@@ -725,6 +725,12 @@ export class ToolRegistry {
     if (mine && stock + mine.quantity >= qty) {
       return { ...base, available: true, asChangeOf: mine.number, say: `available as a change of order ${mine.number} (its ${mine.quantity} unit(s) count): call create_order with replacesOrder=${mine.number}. Only for a separate extra order would the units be short.` };
     }
+    // live retest 29/11 (H-07, CMD-1034 holds 2, free 3, « dirli 6 »): the refusal said « only 3 » — for a change of that order the
+    // customer can have up to free + its own units (5)
+    if (mine && !sell) {
+      const upTo = stock + mine.quantity;
+      return { ...base, available: false, asChangeOf: mine.number, availableQuantity: upTo, say: `short: for the change of order ${mine.number} the customer can have at most ${upTo} (its ${mine.quantity} unit(s) included) — offer ${upTo}, never more, never the lower free count.` };
+    }
     // the shop takes orders beyond the stock (PV 22/10): orderable, the extra units may take longer
     if (sell) return { ...base, available: true, beyondStock: true, say: 'orderable: say that part of it may take a little longer to deliver' };
     const others = v ? p.variants.filter((x) => x.id !== v.id && x.stock > 0).map((x) => ({ variantId: x.id, name: x.name, price: x.price })) : [];

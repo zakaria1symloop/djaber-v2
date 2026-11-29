@@ -73,8 +73,8 @@ describe('full-test 15/11 proposal 2 — check_availability (create_order is nev
     const live = { ...ctx, dryRun: false, clientId: 'cl', conversationId: 'cv' };
     const withHeld = (held: { number: string; quantity: number } | null) => Object.assign(reg(product({ stock: 3 })), { heldByOwnOrder: async () => held }) as ToolRegistry;
     expect(await withHeld({ number: 'CMD-1', quantity: 5 }).execute('check_availability', { productId: 'p1', quantity: 8 }, live)).toMatchObject({ available: true, asChangeOf: 'CMD-1' });
-    // more than stock + held ⇒ still short, with the free count only
-    expect(await withHeld({ number: 'CMD-1', quantity: 5 }).execute('check_availability', { productId: 'p1', quantity: 9 }, live)).toMatchObject({ available: false, availableQuantity: 3 });
+    // more than stock + held ⇒ short, and the count offered for the change is free + held (live retest 29/11: « only 3 » for a change)
+    expect(await withHeld({ number: 'CMD-1', quantity: 5 }).execute('check_availability', { productId: 'p1', quantity: 9 }, live)).toMatchObject({ available: false, asChangeOf: 'CMD-1', availableQuantity: 8 });
     // no open order of the customer ⇒ unchanged
     expect(await withHeld(null).execute('check_availability', { productId: 'p1', quantity: 8 }, live)).toMatchObject({ available: false, availableQuantity: 3 });
   });
