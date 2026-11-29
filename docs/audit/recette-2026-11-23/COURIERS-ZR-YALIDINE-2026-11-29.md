@@ -7,7 +7,8 @@
 - Open:
   1. The price request with `?fromTerritoryId=` answers **HTTP 400**; today we fall back on the default price list. Find
      the right call / parameter in ZR's docs so the prices of the sender's wilaya are used.
-  2. We never move a parcel to « **ReadyToDispatch** ». If ZR only collects parcels in that state, every parcel sent by
+  2. ✅ **Done by Mehdi, 29/11 10:50 (5c7d072)**: parcels are moved to « Prêt à expédier » after creation and after the label. Before:
+     we never moved a parcel to « **ReadyToDispatch** ». If ZR only collects parcels in that state, every parcel sent by
      Djaber waits at ZR (the test parcel of 09/11 was never collected). Check ZR's docs; if needed, add the step after
      creation (and its status mapping in `status-maps.ts`, where « OrderReceived » and « ReadyToDispatch » both show as « sent »).
   3. The shipping label (PDF) was never tested on a real parcel.
@@ -28,8 +29,8 @@ headers `X-API-ID` / `X-API-TOKEN`
 6. Docs in the same commits: 05-integrations §2, one line per assumption in `docs/implementation/assumptions-log.md`.
 
 ## Rules
-- Branch `feat/couriers-zr-yalidine-2911` from `deploy/tester-fixes-2026-10-22`; push the branch; **do not merge, do
-  not deploy** — the direction reviews, merges and deploys.
+- You already push to `deploy/tester-fixes-2026-10-22`: keep doing so, small commits, tests green before each push.
+  **Do not deploy** — the direction deploys, after reading the commits.
 - No real parcel and no real Yalidine call without the owner's OK.
 - Never read or copy the ZR key stored in Houssem's shop. Any Yalidine credentials come from the owner, into a
   git-ignored `.env` only — never in a file, a test, a commit or a message.
