@@ -72,7 +72,7 @@ the home totals must match.
 **S2 — Moderation that tries to get past the filter**
 1. In your QA merchant shop, a forbidden word hidden: in a variant name · in Arabic · « DrOgUé » · « d r o g u e » ·
    inside another word · in the keywords · in the description only. Note which ones pass.
-2. An approved product: price +60 % (must go back to review) then +40 % (must not); a price of 0.
+2. An approved product: a new price NEVER goes back to review (PV 08/11 — corrected 29/11, there is no « +60 % » rule); a price of 0 and a negative price must be refused.
 3. Import an Excel of 20 products with 1 forbidden: only that one is held?
 4. **Two admin tabs, same second**: « Approuver » in one, « Rejeter » in the other on the same item — who wins, is there a clear
    conflict message, what does the merchant receive?
