@@ -719,6 +719,12 @@ export class ToolRegistry {
     const base = { ok: true, productId: p.id, ...(v ? { variantId: v.id, variant: v.name } : {}), quantity: qty };
     if (stock === null) return { ...base, available: true, service: true };
     if (stock >= qty) return { ...base, available: true };
+    // PV-DJABER-01 R2 (29/11, Lella Seba): 8 in stock, 5 held by the customer's own order, « make it 8 » ⇒ the AI said only 3 were
+    // left. The units the customer's open order holds are free for the change of that order (create_order replacesOrder, A9).
+    const mine = await this.heldByOwnOrder(ctx, p.id, v?.id ?? null);
+    if (mine && stock + mine.quantity >= qty) {
+      return { ...base, available: true, asChangeOf: mine.number, say: `available as a change of order ${mine.number} (its ${mine.quantity} unit(s) count): call create_order with replacesOrder=${mine.number}. Only for a separate extra order would the units be short.` };
+    }
     // the shop takes orders beyond the stock (PV 22/10): orderable, the extra units may take longer
     if (sell) return { ...base, available: true, beyondStock: true, say: 'orderable: say that part of it may take a little longer to deliver' };
     const others = v ? p.variants.filter((x) => x.id !== v.id && x.stock > 0).map((x) => ({ variantId: x.id, name: x.name, price: x.price })) : [];
@@ -839,6 +845,19 @@ export class ToolRegistry {
    */
   private ownOrders(ctx: Pick<ToolRunContext, 'clientId' | 'conversationId'>): Prisma.OrderWhereInput[] {
     return [...(ctx.clientId ? [{ clientId: ctx.clientId }] : []), ...(ctx.conversationId ? [{ conversationId: ctx.conversationId }] : [])];
+  }
+
+  /** PV-DJABER-01 R2: the units of this product / variant held by the customer's latest order that can still be changed (`new`, not sent). */
+  private async heldByOwnOrder(ctx: ToolRunContext, productId: string, variantId: string | null): Promise<{ number: string; quantity: number } | null> {
+    const own = this.ownOrders(ctx);
+    if (ctx.dryRun || !own.length) return null;
+    const order = await prisma.order.findFirst({
+      where: { OR: own, status: 'new', deliveryStatus: 'not_sent', items: { some: { productId, variantId } } },
+      orderBy: { orderedAt: 'desc' },
+      select: { number: true, items: { where: { productId, variantId }, select: { quantity: true } } },
+    });
+    const quantity = order?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
+    return order && quantity > 0 ? { number: order.number, quantity } : null;
   }
 
   /**

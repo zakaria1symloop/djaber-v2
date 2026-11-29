@@ -69,6 +69,15 @@ describe('full-test 15/11 proposal 2 — check_availability (create_order is nev
     expect(await reg(product({ hasVariants: true, variants: [{ id: 's', name: 'S', price: 4900, stock: 0 }] })).execute('check_availability', { productId: 'p1' }, ctx)).toMatchObject({ variantRequired: true, variants: [{ id: 's', available: false }] });
     expect(await reg(null).execute('check_availability', { productId: 'zz' }, ctx)).toMatchObject({ ok: false, error: { code: 'PRODUCT_NOT_AVAILABLE' } });
   });
+  it('PV-DJABER-01 R2: the units held by the customer\'s own open order count for its change (8 in stock, 5 held by CMD-1, asks 8)', async () => {
+    const live = { ...ctx, dryRun: false, clientId: 'cl', conversationId: 'cv' };
+    const withHeld = (held: { number: string; quantity: number } | null) => Object.assign(reg(product({ stock: 3 })), { heldByOwnOrder: async () => held }) as ToolRegistry;
+    expect(await withHeld({ number: 'CMD-1', quantity: 5 }).execute('check_availability', { productId: 'p1', quantity: 8 }, live)).toMatchObject({ available: true, asChangeOf: 'CMD-1' });
+    // more than stock + held ⇒ still short, with the free count only
+    expect(await withHeld({ number: 'CMD-1', quantity: 5 }).execute('check_availability', { productId: 'p1', quantity: 9 }, live)).toMatchObject({ available: false, availableQuantity: 3 });
+    // no open order of the customer ⇒ unchanged
+    expect(await withHeld(null).execute('check_availability', { productId: 'p1', quantity: 8 }, live)).toMatchObject({ available: false, availableQuantity: 3 });
+  });
   it('AI-CHAT-16: the playground sees its own TEST-n orders (lookup_order, cancel_order candidates)', async () => {
     const orderHistory = [{ name: 'create_order', result: { ok: true, number: 'TEST-8354', simulated: true, total: 7300, items: [] }, at: new Date() }];
     const r = reg(product());
