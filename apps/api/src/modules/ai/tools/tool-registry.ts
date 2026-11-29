@@ -874,6 +874,12 @@ export class ToolRegistry {
   private async crossSellAfterOrder(ctx: ToolRunContext, productIds: string[]): Promise<{ suggest: { id: string; name: string; price: number } } | Record<string, never>> {
     if ((ctx.agent.capabilities as { crossSell?: boolean } | null)?.crossSell === false) return {};
     const offered = new Set((ctx.orderHistory ?? []).map((h) => (h.result as { suggest?: { id?: string } } | null)?.suggest?.id).filter((x): x is string => !!x));
+    // retest 16:23 (QA Test 2): the bag the agent had already proposed — and the customer declined — was offered again after the order.
+    // Every product already suggested in this conversation (REC-03 impressions of the model's suggestions) is left out.
+    if (ctx.conversationId && !ctx.dryRun) {
+      const shown = await prisma.recommendationEvent.findMany({ where: { conversationId: ctx.conversationId }, select: { recommendation: { select: { recommendedId: true } } } });
+      for (const e of shown) offered.add(e.recommendation.recommendedId);
+    }
     for (const id of [...new Set(productIds)]) {
       const p = await this.oneProduct(ctx.agent, id, true);
       for (const a of p?.also ?? []) {
