@@ -99,9 +99,9 @@ describe('daily figures', () => {
 
 describe('report definitions (GDS-10, D62)', () => {
   const fr = getMessages('fr');
-  it('23 reports, 9 listed in simple mode, unique column keys, sortable default sort, every label translated', () => {
-    expect(REPORT_KEYS).toHaveLength(23);
-    expect(SIMPLE_MODE_REPORTS).toHaveLength(9);
+  it('24 reports (23 + ai_performance, PV-DJABER-01 D3), 10 listed in simple mode, unique column keys, sortable default sort, every label translated', () => {
+    expect(REPORT_KEYS).toHaveLength(24);
+    expect(SIMPLE_MODE_REPORTS).toHaveLength(10);
     for (const key of REPORT_KEYS) {
       const d = REPORT_DEFINITIONS[key];
       expect(d.key).toBe(key);

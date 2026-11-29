@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { email } from '../validators';
 import { ANALYTICS_PERIODS, type AnalyticsUnit, type MoneyFigureName } from './analytics';
 
-export const REPORT_GROUPS = ['sales', 'orders', 'stock', 'purchases_cash', 'clients'] as const;
+export const REPORT_GROUPS = ['sales', 'orders', 'stock', 'purchases_cash', 'clients', 'ai'] as const;
 export type ReportGroup = (typeof REPORT_GROUPS)[number];
 
 export const REPORT_KEYS = [
@@ -39,6 +39,8 @@ export const REPORT_KEYS = [
   // CLIENTS
   'top_customers',
   'inactive_customers',
+  // IA (CDC §7.5 « Performance IA », PV-DJABER-01 D3, 29/11)
+  'ai_performance',
 ] as const;
 export type ReportKey = (typeof REPORT_KEYS)[number];
 export const isReportKey = (v: unknown): v is ReportKey => typeof v === 'string' && (REPORT_KEYS as readonly string[]).includes(v);
@@ -372,6 +374,20 @@ export const REPORT_DEFINITIONS: Record<ReportKey, ReportDefinition> = {
     filters: ['days', 'q'],
     defaultSort: '-daysInactive',
     defaultDays: 90,
+  },
+  // CDC §7.1 widget « Performance IA » + §7.5 weekly report « taux résolution, temps réponse, escalades » (PV-DJABER-01 D3, 29/11):
+  // per day, the conversations the AI kept without a hand-off (resolution = Analytics « aiHandledPct »), the hand-offs, the AI replies
+  // (not understood / unknown answer / errors) and the median AI response time — the same rollups as Analytics › Conversations and › IA
+  ai_performance: {
+    key: 'ai_performance',
+    group: 'ai',
+    simple: true,
+    period: 'range',
+    columns: [c('day', 'date'), c('conversations', 'int', { sum: true }), c('aiResolved', 'int', { sum: true }), c('handoffs', 'int', { sum: true }), c('resolutionPct', 'pct'), c('aiReplies', 'int', { sum: true }), c('aiUnclear', 'int', { sum: true }), c('aiUnknown', 'int', { sum: true }), c('aiErrors', 'int', { sum: true }), c('aiResponseSec', 'int')],
+    kpis: [k('resolutionPct', 'pct'), k('conversations', 'count'), k('handoffs', 'count'), k('aiResponseTime', 'seconds'), k('aiReplies', 'count')],
+    chart: { type: 'line', x: 'day', y: ['resolutionPct'] },
+    filters: [],
+    defaultSort: '-day',
   },
 };
 

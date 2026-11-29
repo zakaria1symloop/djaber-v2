@@ -6950,5 +6950,22 @@
  "agents.learning.ignore": "Ignorer",
  "agents.learning.approved": "Réponse approuvée : l'agent l'utilise désormais.",
  "agents.learning.ignored": "Suggestion ignorée.",
- "agents.faq.source.human_reply": "APPRIS D'UNE RÉPONSE DE L'ÉQUIPE"
+ "agents.faq.source.human_reply": "APPRIS D'UNE RÉPONSE DE L'ÉQUIPE",
+ "report.group.ai": "Intelligence artificielle",
+ "report.ai_performance.title": "Performance IA",
+ "report.ai_performance.description": "Taux de résolution de l’IA, transferts à l’équipe, réponses et temps de réponse, jour par jour.",
+ "report.col.conversations": "Conversations",
+ "report.col.aiResolved": "Gérées par l’IA",
+ "report.col.handoffs": "Transferts à l’équipe",
+ "report.col.resolutionPct": "Taux de résolution",
+ "report.col.aiReplies": "Réponses IA",
+ "report.col.aiUnclear": "Non comprises",
+ "report.col.aiUnknown": "Sans réponse connue",
+ "report.col.aiErrors": "Erreurs",
+ "report.col.aiResponseSec": "Temps de réponse médian (s)",
+ "report.kpi.resolutionPct": "Taux de résolution IA",
+ "report.kpi.conversations": "Conversations",
+ "report.kpi.handoffs": "Transferts à l’équipe",
+ "report.kpi.aiResponseTime": "Temps de réponse IA (médian)",
+ "report.kpi.aiReplies": "Réponses IA"
 }

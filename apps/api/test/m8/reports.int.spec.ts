@@ -29,19 +29,19 @@ afterAll(async () => {
 const get = async (actor: { get: (u: string) => any }, url: string, code = 200) => (await actor.get(url).expect(code)).body;
 
 describe('reports hub (ANA-03)', () => {
-  it('23 reports in 5 groups; simple mode lists 9; favourites through PATCH /me/prefs; canSchedule follows the plan feature', async () => {
+  it('24 reports in 6 groups (+ IA, PV-DJABER-01 D3); simple mode lists 10; favourites through PATCH /me/prefs; canSchedule follows the plan feature', async () => {
     const owner = await asOwner(app);
     const hub = (await get(owner, '/reports')).data;
-    expect(hub.groups.map((g: any) => g.key)).toEqual(['sales', 'orders', 'stock', 'purchases_cash', 'clients']);
-    expect(hub.groups.flatMap((g: any) => g.reports)).toHaveLength(23);
-    expect(hub).toMatchObject({ stockMode: 'simple', visibleCount: 9, canSchedule: true, csvImmediateMaxRows: 5000 });
-    expect(hub.groups.flatMap((g: any) => g.reports).filter((r: any) => r.visible).map((r: any) => r.key)).toEqual(['sales_by_period', 'sales_by_product', 'sales_by_category', 'top_products', 'discounts', 'return_ratio', 'stock_alerts', 'top_customers', 'inactive_customers']);
+    expect(hub.groups.map((g: any) => g.key)).toEqual(['sales', 'orders', 'stock', 'purchases_cash', 'clients', 'ai']);
+    expect(hub.groups.flatMap((g: any) => g.reports)).toHaveLength(24);
+    expect(hub).toMatchObject({ stockMode: 'simple', visibleCount: 10, canSchedule: true, csvImmediateMaxRows: 5000 });
+    expect(hub.groups.flatMap((g: any) => g.reports).filter((r: any) => r.visible).map((r: any) => r.key)).toEqual(['sales_by_period', 'sales_by_product', 'sales_by_category', 'top_products', 'discounts', 'return_ratio', 'stock_alerts', 'top_customers', 'inactive_customers', 'ai_performance']);
     await owner.patch('/me/prefs', { reportFavorites: ['cash_register', 'top_products'] }).expect(200);
     const fav = (await get(owner, '/reports')).data;
     expect(fav.favorites).toEqual(['cash_register', 'top_products']);
     expect(fav.groups.flatMap((g: any) => g.reports).find((r: any) => r.key === 'top_products').favorite).toBe(true);
     const adv = await advancedShop(app);
-    expect((await get(adv, '/reports')).data).toMatchObject({ stockMode: 'advanced', visibleCount: 23 });
+    expect((await get(adv, '/reports')).data).toMatchObject({ stockMode: 'advanced', visibleCount: 24 });
     const starter = await asOwner(app, 'starter');
     expect((await get(starter, '/reports')).data.canSchedule).toBe(false);
   });
@@ -63,7 +63,7 @@ describe('reports hub (ANA-03)', () => {
 });
 
 describe('report template (ANA-04)', () => {
-  it('every one of the 23 reports renders (rows, totals, kpis, definition) on an empty and on a filled workspace', async () => {
+  it('every one of the 24 reports renders (rows, totals, kpis, definition) on an empty and on a filled workspace', async () => {
     const owner = await advancedShop(app);
     for (const key of REPORT_KEYS) {
       const body = await get(owner, `/reports/${key}?period=30d`);

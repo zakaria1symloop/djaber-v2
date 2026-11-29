@@ -5,7 +5,7 @@ import { isCodCashDescription, renderStoredTextIn, textIn, type ReportFilterKey,
 import { Prisma, prisma } from '@djaber/db';
 import { algiersDay } from '../../../core/time/algiers';
 import type { DailyStatsService } from '../../analytics/daily-stats.service';
-import { sumDays } from '../../analytics/day-metrics';
+import { percentile, sumDays } from '../../analytics/day-metrics';
 import { eachDay, pct, round1, type DayRange } from '../../analytics/range';
 import { closingReference } from '../cash-rows';
 import { profitAndLoss } from '../money-figures';
@@ -612,5 +612,26 @@ export const REPORT_PRODUCERS: Record<ReportKey, Producer> = {
     });
     const rows: ReportRow[] = list.map((c) => ({ client: c.name, phone: c.phone, orders: c.orderCount, totalSpent: c.totalSpent, lastOrderAt: day(c.lastOrderAt), daysInactive: Math.floor((ctx.now.getTime() - c.lastOrderAt!.getTime()) / 86_400_000), _ref: { type: 'client', id: c.id } }));
     return { rows, kpis: { clients: rows.length, totalSpent: sumOf(rows, 'totalSpent') } };
+  },
+
+  // CDC §7.5 « Performance IA » (PV-DJABER-01 D3): the daily rollups of Analytics › Conversations / IA, so the figures are the same
+  async ai_performance(ctx) {
+    const range = r(ctx);
+    const res = await ctx.stats.days({ workspaceId: ctx.workspaceId, from: range.from, to: range.to, keys: ['conv', 'ai', 'aiLatency'] }, ctx.now);
+    const zero = sumDays([]);
+    const days = eachDay(range.from, range.to);
+    const rows: ReportRow[] = days.map((d) => {
+      const m = res.byDay.get(d) ?? zero;
+      const conversations = m.conv?.created ?? 0;
+      const handoffs = m.conv?.handoffs ?? 0;
+      const aiResolved = Math.max(0, conversations - handoffs);
+      const latency = m.aiLatency ?? [];
+      return { day: d, conversations, aiResolved, handoffs, resolutionPct: conversations ? pct(aiResolved, conversations) : null, aiReplies: m.ai?.replies ?? 0, aiUnclear: m.ai?.unclear ?? 0, aiUnknown: m.ai?.unknown ?? 0, aiErrors: m.ai?.error ?? 0, aiResponseSec: latency.some((x) => x > 0) ? percentile('aiLatency', latency, 0.5) : null };
+    });
+    const all = sumDays(days.map((d) => res.byDay.get(d) ?? zero));
+    const conversations = all.conv?.created ?? 0;
+    const handoffs = all.conv?.handoffs ?? 0;
+    const latency = all.aiLatency ?? [];
+    return { rows, kpis: { resolutionPct: conversations ? pct(Math.max(0, conversations - handoffs), conversations) : null, conversations, handoffs, aiResponseTime: latency.some((x) => x > 0) ? percentile('aiLatency', latency, 0.5) : null, aiReplies: all.ai?.replies ?? 0 } };
   },
 };

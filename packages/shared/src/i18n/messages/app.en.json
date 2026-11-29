@@ -6950,5 +6950,22 @@
  "agents.learning.ignore": "Ignore",
  "agents.learning.approved": "Answer approved: the agent now uses it.",
  "agents.learning.ignored": "Suggestion ignored.",
- "agents.faq.source.human_reply": "LEARNT FROM A TEAM REPLY"
+ "agents.faq.source.human_reply": "LEARNT FROM A TEAM REPLY",
+ "report.group.ai": "Artificial intelligence",
+ "report.ai_performance.title": "AI performance",
+ "report.ai_performance.description": "AI resolution rate, hand-offs to the team, replies and response time, day by day.",
+ "report.col.conversations": "Conversations",
+ "report.col.aiResolved": "Handled by the AI",
+ "report.col.handoffs": "Hand-offs to the team",
+ "report.col.resolutionPct": "Resolution rate",
+ "report.col.aiReplies": "AI replies",
+ "report.col.aiUnclear": "Not understood",
+ "report.col.aiUnknown": "No known answer",
+ "report.col.aiErrors": "Errors",
+ "report.col.aiResponseSec": "Median response time (s)",
+ "report.kpi.resolutionPct": "AI resolution rate",
+ "report.kpi.conversations": "Conversations",
+ "report.kpi.handoffs": "Hand-offs to the team",
+ "report.kpi.aiResponseTime": "AI response time (median)",
+ "report.kpi.aiReplies": "AI replies"
 }
