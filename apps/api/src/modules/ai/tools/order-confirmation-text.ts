@@ -8,7 +8,7 @@ import { withMsaWording } from '../msa';
 import { articleless, foldText } from './wilaya-aliases';
 
 type Line = { name?: unknown; variant?: unknown; quantity?: unknown; unitPrice?: unknown };
-type Placed = { number: string; items: Line[]; deliveryFee: number; total: number; duplicate: boolean; replaced: string | null; beyondStock: boolean; eta: string; /** every unit is beyond the stock */ beyondAll: boolean; /** UX-082: an order of services, not delivered */ noDelivery: boolean };
+type Placed = { number: string; items: Line[]; deliveryFee: number; total: number; duplicate: boolean; replaced: string | null; beyondStock: boolean; eta: string; /** every unit is beyond the stock */ beyondAll: boolean; /** UX-082: an order of services, not delivered */ noDelivery: boolean; suggest: { name: string; price: number } | null };
 
 /** « 12500 » → « 12 500 » (CLAUDE.md rule 11: Latin digits, space as thousands separator). */
 export const money = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -32,6 +32,7 @@ export const placedOrder = (calls: { name: string; result: unknown }[]): Placed 
       eta,
       beyondAll: r.beyondAll === true,
       noDelivery: r.noDelivery === true,
+      suggest: r.suggest && typeof r.suggest === 'object' && typeof (r.suggest as { name?: unknown }).name === 'string' ? (r.suggest as { name: string; price: number }) : null,
     };
   }
   return null;
@@ -595,6 +596,13 @@ const BLOCKED: Record<Loc, string> = {
 export const blockedOrderText = (calls: { name: string; result: unknown }[], lang: AiLanguage | string | undefined): string | null =>
   calls.some((c) => c.name === 'create_order' && (c.result as { error?: { code?: unknown } } | null)?.error?.code === 'CUSTOMER_BLOCKED') ? BLOCKED[locOf(lang)] : null;
 
+const SUGGEST: Record<Loc, (name: string, price: string) => string> = {
+  fr: (n, p) => `Pour compléter votre commande : ${n} à ${p}. Voulez-vous l’ajouter ?`,
+  ar: (n, p) => `يكمّل طلبيتك: ${n} بـ ${p}. تحب نزيدوه؟`,
+  arabizi: (n, p) => `Ykemmel lek la commande: ${n} b ${p}. T7ebb nzidouh?`,
+  en: (n, p) => `To go with your order: ${n} at ${p}. Would you like to add it?`,
+};
+
 /** The confirmation of the order placed this turn, in the customer's language; null when no order was placed. */
 export const orderConfirmationText = (calls: { name: string; result: unknown }[], lang: AiLanguage | string | undefined): string | null => {
   const o = placedOrder(calls);
@@ -616,6 +624,8 @@ export const orderConfirmationText = (calls: { name: string; result: unknown }[]
     ...(o.beyondStock ? [o.beyondAll ? t.beyondAll : t.beyond] : []),
     ...(o.replaced ? [t.replaced(o.replaced)] : []),
     t.thanks,
+    // PV-DJABER-01 R8 (retest 16:14: no suggestion unless asked): the cross-sell of CDC §6.6.1 is written by the server after the order
+    ...(o.suggest ? [SUGGEST[locOf(lang)](o.suggest.name, amount(o.suggest.price))] : []),
   ].join('\n');
 };
 

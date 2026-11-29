@@ -866,6 +866,26 @@ export class ToolRegistry {
     await prisma.$executeRaw`UPDATE "Conversation" SET "context" = jsonb_set(COALESCE("context", '{}'::jsonb), '{cart}', ${JSON.stringify(cart)}::jsonb) WHERE "id" = ${ctx.conversationId}::uuid AND "workspaceId" = ${ctx.workspaceId}::uuid`;
   }
 
+  /**
+   * PV-DJABER-01 R8 (Houssem retest 16:14: the agent suggested nothing unless asked): after the order, the server offers ONE
+   * complementary product of a CROSS-SELL rule of an ordered product (CDC §6.6.1 « Cross-sell — après sélection ») — active, in
+   * stock (or sold beyond stock), not in the order, never offered before in this conversation (an earlier create_order « suggest »).
+   */
+  private async crossSellAfterOrder(ctx: ToolRunContext, productIds: string[]): Promise<{ suggest: { id: string; name: string; price: number } } | Record<string, never>> {
+    if ((ctx.agent.capabilities as { crossSell?: boolean } | null)?.crossSell === false) return {};
+    const offered = new Set((ctx.orderHistory ?? []).map((h) => (h.result as { suggest?: { id?: string } } | null)?.suggest?.id).filter((x): x is string => !!x));
+    for (const id of [...new Set(productIds)]) {
+      const p = await this.oneProduct(ctx.agent, id, true);
+      for (const a of p?.also ?? []) {
+        if (a.type === 'up_sell' || productIds.includes(a.id) || offered.has(a.id)) continue;
+        const rec = await this.oneProduct(ctx.agent, a.id, false);
+        const inStock = !!rec && (rec.stock === null || rec.stock > 0 || rec.sellOutOfStock || rec.variants.some((v) => v.stock > 0));
+        if (inStock) return { suggest: { id: a.id, name: a.name, price: a.price } };
+      }
+    }
+    return {};
+  }
+
   /** PV-DJABER-01 R2: the units of this product / variant held by the customer's latest order that can still be changed (`new`, not sent). */
   private async heldByOwnOrder(ctx: ToolRunContext, productId: string, variantId: string | null): Promise<{ number: string; quantity: number } | null> {
     const own = this.ownOrders(ctx);
@@ -1325,7 +1345,7 @@ export class ToolRegistry {
     }
     const r = prepared.request;
     // `draft`: the content key (a later turn never places the same order again); `etaDays`: the server's confirmation text
-    const beyond = { ...(prepared.beyondStock ? { beyondStock: prepared.beyondStock } : {}), ...(prepared.beyondAll ? { beyondAll: true } : {}), ...(prepared.noDelivery ? { noDelivery: true } : {}), draft: prepared.draft, ...(prepared.core ? { core: prepared.core } : {}), etaDays: '2–5' };
+    const beyond = { ...(prepared.beyondStock ? { beyondStock: prepared.beyondStock } : {}), ...(prepared.beyondAll ? { beyondAll: true } : {}), ...(prepared.noDelivery ? { noDelivery: true } : {}), draft: prepared.draft, ...(prepared.core ? { core: prepared.core } : {}), etaDays: '2–5', ...(await this.crossSellAfterOrder(ctx, r.items.map((i) => i.productId))) };
     // §8 dry run: everything validated, nothing written; a blocked phone is refused like live (journey J09-14, 04 §13)
     if (ctx.dryRun && (await this.orders.isBlocked?.({ conversationId: ctx.conversationId }, r.clientPhone))) return customerBlockedResult();
     if (ctx.dryRun) return { ok: true, orderId: null, number: `TEST-${seqOf(ctx.callId)}`, simulated: true, subtotal: r.subtotal, deliveryFee: r.deliveryFee, total: r.total, items: r.items.map((i) => ({ name: i.name, variant: i.variant, quantity: i.quantity, unitPrice: i.unitPrice })), duplicateOf: null, paymentOptions: ['cod'], ...(r.replaces ? { replaced: { number: r.replaces.number } } : {}), ...beyond };
