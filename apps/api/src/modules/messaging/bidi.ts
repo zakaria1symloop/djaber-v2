@@ -1,9 +1,8 @@
-// UX-109 / PV-DJABER-01 R6 (29/11): on Messenger, in an Arabic (right-to-left) message, « 2 000 دج » showed « 0002 » and Lella Seba's
-// « 14 000 » showed reversed. The space inside a number is a neutral character between two numbers, which the bidi algorithm sets
-// right-to-left (UAX #9 N1: numbers count as R for the neutrals around them) — the two digit groups swap. A LEFT-TO-RIGHT MARK before
-// that space makes the space and the digits after it left-to-right (W7 + N1): the number stays one left-to-right run. Only texts with
-// Arabic letters are touched; the stored message keeps its text (the change is in what is sent).
+// UX-109 / PV-DJABER-01 R6 (29/11): on Messenger, in an Arabic (right-to-left) message, « 2 000 دج » showed « 0002 » / « 000 2 » and
+// Lella Seba's « 14 000 » showed reversed. The space inside a number is a neutral between two numbers, laid out right-to-left
+// (UAX #9 N1), so the digit groups swap. A LEFT-TO-RIGHT MARK before the space (first fix, 15:28) did not hold in the multi-line recap
+// on Messenger (retest 15:43: « المجموع: 400 2 دج »): in a text with Arabic letters the spaces inside a number are removed —
+// « 2400 دج » can never be split. Only texts with Arabic letters are touched; the stored message keeps its text.
 const ARABIC = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/;
-const LRM = '‎';
 
-export const bidiSafeNumbers = (text: string): string => (ARABIC.test(text) ? text.replace(/(\d)‎?([   ]+)(?=\d)/g, `$1${LRM}$2`) : text);
+export const bidiSafeNumbers = (text: string): string => (ARABIC.test(text) ? text.replace(/(\d)[‎‏]?[   ]+(?=\d)/g, '$1') : text);
