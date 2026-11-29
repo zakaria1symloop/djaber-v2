@@ -613,6 +613,8 @@ function CrossJobBanner({ jobId, onDone }: { jobId: string | null; onDone: () =>
   return (
     <JobBanner state={j.status === 'failed' ? 'failed' : 'done'} pill={j.status === 'failed' ? t('recos.job.failed') : t('recos.job.done')}>
       <span data-testid="cross-job">{j.status === 'failed' ? (j.error ? j.error.message : t('recos.job.failedText')) : t('recos.job.doneText', { created: j.result?.created ?? 0, removed: j.result?.removed ?? 0 })}</span>
+      {/* client 29/11: an analysis that finds nothing says why and what to do */}
+      {j.status !== 'failed' && !(j.result?.created ?? 0) && !(j.result?.updated ?? 0) ? <span className="mt-1 block text-[12px] text-text-secondary" data-testid="cross-job-none">{t('recos.cross.job.none')}</span> : null}
     </JobBanner>
   );
 }

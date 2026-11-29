@@ -5375,6 +5375,7 @@
  "recos.cross.empty.description": "Generate the pairs from sales or add a manual rule.",
  "recos.cross.empty.title": "No cross-sell rule",
  "recos.cross.generate": "Generate",
+ "recos.cross.job.none": "No pair found. The analysis uses three sources: products bought together in at least 2 orders, a pricier product (10 % to twice the price) of the same category, and at least 2 shared keywords. Add keywords and categories to your products, or create a manual rule (+ Manual rule).",
  "recos.cross.job.running": "Analysing products bought together, categories and keywords…",
  "recos.cross.kpi.active": "active rules",
  "recos.cross.kpi.conversions": "conversions · 30 d",

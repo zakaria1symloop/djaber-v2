@@ -5375,6 +5375,7 @@
  "recos.cross.empty.description": "Générez les paires à partir des ventes ou ajoutez une règle manuelle.",
  "recos.cross.empty.title": "Aucune règle de vente croisée",
  "recos.cross.generate": "Générer",
+ "recos.cross.job.none": "Aucune paire trouvée. L'analyse s'appuie sur trois sources : les produits achetés ensemble dans au moins 2 commandes, un produit plus cher (10 % à 2 fois le prix) de la même catégorie, et au moins 2 mots-clés en commun. Ajoutez des mots-clés et des catégories à vos produits, ou créez une règle manuelle (+ Règle manuelle).",
  "recos.cross.job.running": "Analyse des achats groupés, des catégories et des mots-clés…",
  "recos.cross.kpi.active": "règles actives",
  "recos.cross.kpi.conversions": "conversions · 30 j",
