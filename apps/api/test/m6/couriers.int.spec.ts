@@ -90,9 +90,10 @@ describe('courier accounts (DLV-03)', () => {
     expect(ok.body.data).toMatchObject({ ok: true, latencyMs: 42, error: null, account: { lastTest: { ok: true, latencyMs: 42, error: null } } });
     await owner.patch(`/delivery/couriers/${zr.id}`, { credentials: { token: 'invalid-token', key: 'k-123456' } }).expect(200);
     const rejected = await owner.post(`/delivery/couriers/${zr.id}/test`).expect(200);
-    expect(rejected.body.data).toMatchObject({ ok: false, error: 'COURIER_CREDENTIALS_INVALID' });
+    // the courier's own sentence is kept; a bare « HTTP 503 » is not shown on the shop screen (UX-059)
+    expect(rejected.body.data).toMatchObject({ ok: false, error: 'COURIER_CREDENTIALS_INVALID', message: 'Accès refusé' });
     await owner.patch(`/delivery/couriers/${zr.id}`, { credentials: { token: 'down-token', key: 'k-123456' } }).expect(200);
-    expect((await owner.post(`/delivery/couriers/${zr.id}/test`).expect(200)).body.data).toMatchObject({ ok: false, error: 'COURIER_UNAVAILABLE' });
+    expect((await owner.post(`/delivery/couriers/${zr.id}/test`).expect(200)).body.data).toMatchObject({ ok: false, error: 'COURIER_UNAVAILABLE', message: null });
     // credentials of another provider shape are refused
     expect((await owner.patch(`/delivery/couriers/${zr.id}`, { credentials: { apiId: 'a', apiToken: 'b' } }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
     expect(await db.auditLog.count({ where: { workspaceId: owner.workspaceId, action: 'courier.test' } })).toBe(3);

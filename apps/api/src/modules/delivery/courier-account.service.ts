@@ -335,7 +335,9 @@ export class CourierAccountService {
       ok: r.ok,
       latencyMs: r.latencyMs ?? null,
       error: r.ok ? null : r.code,
-      message: r.ok ? null : r.message,
+      // a bare transport status (« HTTP 401 ») is no sentence for a shop screen (UX-059): without it the screen says
+      // what to check (« vérifiez id + token »); a courier's own sentence (« Tenant introuvable ») is kept
+      message: r.ok ? null : /^HTTP \d{3}$/.test(r.message.trim()) ? null : r.message,
       accountName: r.ok ? (r.accountName ?? null) : null,
       wilayasServed: r.ok ? (r.wilayasServed ?? null) : null,
       account: await this.get(id),
