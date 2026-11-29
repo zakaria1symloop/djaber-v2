@@ -2,6 +2,7 @@
 // caller's transaction together with its `meta-send` job (outbox → queue `outbox`, job id `send:<messageId>`); the job
 // talks to Meta, then the message becomes `sent` or `failed`. Messages the 24 h window forbids are stored
 // `skipped_window` and never sent. The job is safe to run twice (status check + per-part bookkeeping).
+import { bidiSafeNumbers } from './bidi';
 import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import { formatMessage, getMessages, isAppLocale, PRODUCT_CARDS_MAX, type AppLocale, type MessageCardView } from '@djaber/shared';
@@ -220,7 +221,8 @@ export class OutboundSendService implements OnModuleInit {
       const type = a.type === 'image' || a.type === 'audio' || a.type === 'video' ? a.type : 'file';
       parts.push({ kind: 'attachment', type, url: a.url });
     }
-    if (m.text) parts.push({ kind: 'text', text: m.text });
+    // UX-109 / PV-DJABER-01 R6: numbers keep their order in an Arabic message (« 2 000 » never « 0002 »)
+    if (m.text) parts.push({ kind: 'text', text: bidiSafeNumbers(m.text) });
     // PV 09/11: one generic template — picture, name, variants and price, « Commander » / « Plus de photos » buttons —
     // instead of a picture and a text line per product, without any button
     const payload = (m.payload ?? null) as { cards?: MessageCardView[]; locale?: 'fr' | 'ar' | 'en'; gallery?: boolean } | null;
