@@ -163,24 +163,27 @@ Every adapter throws `CourierError { kind: 'validation', field?: 'phone'|'commun
 | `Annulé`, `Supprimé` | `cancelled` | |
 
 ### 2.4 Yalidine [V1 delivery.service.ts]
-- Base `https://api.yalidine.app/v1`; headers `X-API-ID`, `X-API-TOKEN`.
+- Base `https://api.yalidine.app/v1`; headers `X-API-ID`, `X-API-TOKEN`. Checked again on 29/11 against the official API docs (the developer's Guepex account: Guepex is the same API on `https://api.guepex.app/v1/`, same headers, endpoints and answers). Quotas: 5 / s, 50 / min, 1 000 / h, 10 000 / day (`x-*-quota-left` headers; 429 + `Retry-After` ⇒ `unavailable`, retried by the next sync); personal data is masked in GET answers (never read back).
+- `address` and `declared_value` (0–150 000) are required: an empty street (stop-desk) sends the commune name, the declared value is clamped to 150 000.
 - `testCredentials`: `GET /wilayas/`.
 - `createShipment` (checked on 26/10 against the reference clients dz-delivery and CourierDZ): `POST /parcels/ [{ order_id: orderNumber, from_wilaya_name: sender wilaya, firstname, familyname (the name split on the first space; one word ⇒ the same twice), contact_phone: local form (comma-separated when two), address, to_commune_name: communeName (a stop-desk parcel: the desk's own `commune_name` / `wilaya_name` from `centers`), to_wilaya_name, product_list: productSummary ≤ 150, price: codAmount (≤ 150 000 DA, else `validation` on `cod`), do_insurance:false, declared_value: declaredValue ?? cod, length:0, width:0, height:0, weight: kg ≥ 1, freeshipping: true (price already includes the delivery fee — false made Yalidine add its fee on top), is_stopdesk, stopdesk_id (numeric, stop-desk only), has_exchange:false }]` ⇒ `data[order_id].success` ⇒ `tracking`, `label` (URL); else `data[order_id].message` mapped to field.
-- `track`: `GET /parcels/{tracking}` ⇒ `data[0].last_status`; `trackMany`: `GET /parcels/?tracking=a,b,c` (≤ 50); `getLabel`: `data[0].label` URL (fetched and stored on S3); `listStopdesks`: `GET /centers/?wilaya_id=` ⇒ `{ center_id, name, commune_name, address }`; `getRates`: `GET /fees/?from_wilaya_id&to_wilaya_id` ⇒ `per_commune { express_home, express_desk }` — the wilaya rate is the lowest commune price (an older `data[0].home_fee / desk_fee` answer is read too); `cancel`: `DELETE /parcels/{tracking}` (only « En préparation »; an answer `deleted: false` ⇒ `cancel_not_allowed`); `parseWebhook`: Yalidine `parcel_status_updated` events JSON `{ events:[{ tracking, status, date_status }] }`, verification by the secret set at subscription (`X-Yalidine-Secret` header equality).
+- `track`: `GET /parcels/{tracking}` ⇒ `data[0].last_status`; `trackMany`: `GET /parcels/?tracking=a,b,c` (≤ 50); `getLabel`: `data[0].label` URL (fetched and stored on S3); `listStopdesks`: `GET /centers/?wilaya_id=` ⇒ `{ center_id, name, commune_name, address }`; `getRates`: `GET /fees/?from_wilaya_id&to_wilaya_id` ⇒ `per_commune { express_home, express_desk }` — the wilaya rate is the lowest commune price (an older `data[0].home_fee / desk_fee` answer is read too); `cancel`: `DELETE /parcels/{tracking}` (only « En préparation »; an answer `deleted: false` ⇒ `cancel_not_allowed`); `parseWebhook`: Yalidine `parcel_status_updated` events JSON `{ events:[{ tracking, status, date_status }] }`, verification by the secret set at subscription (`X-Yalidine-Secret` header equality) — the official docs (29/11) have no webhook section: the parser is kept but no shop screen offers the URL, polling is what tracks Yalidine parcels.
+- Failed attempt reason: the parcel only says `Tentative échouée` / `Echèc livraison`; the reason is in its history. When a tracking answer holds failed parcels, one `GET /histories/?tracking=a,b&status=Tentative échouée,Echèc livraison&fields=tracking,status,reason,date_status&page_size=1000` (newest first) gives each one's last `reason`, written as the event description and mapped (`YALIDINE_REASONS`): « Téléphone injoignable », « Client ne répond pas », « Faux numéro », « Client absent (…) », « Client no-show » ⇒ `unreachable`; « Annulé par le client », « Commande double », « Le client n'a pas commandé », « Client incapable de payer » ⇒ `refused`; « Wilaya erronée », « Commune erronée », « Adresse non livrable » ⇒ `address`; « Produit cassé ou défectueux » ⇒ `damaged`; « Produit erroné », « Produit manquant » ⇒ `other`. A failed history call leaves the status with its table reason.
 - Mapping (`yalidine.statuses.ts`, `last_status` values):
 
 | Raw | mapped | reason |
 |---|---|---|
-| `Pas encore expédié`, `A vérifier`, `En préparation`, `Pas encore ramassé`, `Prêt à expédier` | `sent` | |
+| `Pas encore expédié`, `A vérifier`, `En préparation`, `Pas encore ramassé`, `Prêt à expédier`, `En passation` | `sent` | |
 | `Ramassé` | `picked_up` | |
-| `Transfert`, `Expédié`, `Centre`, `En localisation`, `Vers Wilaya`, `Reçu à Wilaya`, `Bloqué` | `in_transit` | |
+| `Transfert`, `Expédié`, `Centre`, `En localisation`, `Vers Wilaya`, `En transit`, `Reçu à Wilaya`, `Prêt pour livreur`, `Bloqué`, `Débloqué` | `in_transit` | |
 | `En attente du client`, `Sorti en livraison`, `En attente` | `out_for_delivery` | |
 | `Livré` | `delivered` | |
 | `Tentative échouée` | `failed` | `unreachable` |
 | `Echèc livraison` | `failed` | `other` (reason text copied) |
-| `Retour vers centre`, `Retourné au centre`, `Retour transfert`, `Retour groupé`, `Retour à retirer`, `Retour en traitement` | `returned` (pending) → order `returned` after merchant confirms "return received" | |
+| `Retour vers centre`, `Retourné au centre`, `Retour transfert`, `Retour groupé`, `Retour à retirer`, `Retour non retiré`, `Retour vers vendeur`, `Retour en traitement` | `returned` (pending) → order `returned` after merchant confirms "return received" | |
 | `Retourné au vendeur`, `Retour livré` | `returned` | |
 | `Annulé`, `Supprimé` | `cancelled` | |
+| `En alerte`, `Alerte résolue`, `Colis abandonné`, `Switch annulé`, `Echange échoué` | — (stored, status unchanged) | |
 
 ### 2.5 Manual (`Livraison propre`)
 `createShipment` returns `{ trackingNumber: input.trackingNumber ?? 'MAN-'+orderNumber }`; no tracking; status changes only by the merchant (order page actions); capabilities all false.

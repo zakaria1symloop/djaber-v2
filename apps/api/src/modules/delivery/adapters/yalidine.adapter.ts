@@ -7,14 +7,20 @@
 // desk's own commune / wilaya names with a numeric `stopdesk_id`; `product_list` ≤ 150 characters, price ≤ 150 000 DA;
 // `fees/?from_wilaya_id&to_wilaya_id` answers `per_commune` rows (`express_home` / `express_desk`); a DELETE answered
 // `deleted: false` is a refusal.
+// Checked again on 29/11 against the official API docs (Guepex = the same API on its own host, docs given by the
+// developer): `declared_value` ≤ 150 000 and `address` are required, the reason of a failed attempt is only in the parcel's
+// history (`histories/?tracking=…&status=…`, read in one call per batch), quotas 5 / s, 50 / min, 1 000 / h, 10 000 / day
+// (429 ⇒ unavailable, retried later). The docs have no webhook section: the parser stays, unused until Yalidine offers one.
 import { timingSafeEqual } from 'node:crypto';
 import { normalizePhoneDz } from '@djaber/shared';
 import { courierDate, checkStatus, fieldOfMessage, num, str, type CourierTransport } from './http';
 import { CourierError, PROVIDER_CAPABILITIES, type AnyCredentials, type CourierAdapter, type CreateShipmentInput, type Stopdesk, type TestResult, type TrackResult, type WebhookEvent } from './courier-adapter';
-import { mapCourierStatus } from './status-maps';
+import { mapCourierStatus, yalidineReason } from './status-maps';
 
 export const YALIDINE_BASE = 'https://api.yalidine.app/v1';
 export const YALIDINE_MAX_PRICE = 150_000;
+/** The `last_status` values of a failed attempt, whose reason sits in the history. */
+const FAILED_STATUSES = ['Tentative échouée', 'Echèc livraison'];
 const PRODUCT_LIST_MAX = 150;
 type Row = Record<string, unknown>;
 const obj = (v: unknown): Row => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Row) : {});
@@ -92,13 +98,14 @@ export class YalidineAdapter implements CourierAdapter {
         from_wilaya_name: input.sender.wilayaName,
         ...splitName(input.recipient.name),
         contact_phone: phones.join(','),
-        address: input.address,
+        // required by Yalidine: a stop-desk order may come without a street
+        address: input.address.trim() || toCommune,
         to_commune_name: toCommune,
         to_wilaya_name: toWilaya,
         product_list: input.productSummary.slice(0, PRODUCT_LIST_MAX),
         price: input.codAmount,
         do_insurance: false,
-        declared_value: input.declaredValue ?? input.codAmount,
+        declared_value: Math.min(YALIDINE_MAX_PRICE, Math.max(0, input.declaredValue ?? input.codAmount)),
         length: 0,
         width: 0,
         height: 0,
@@ -132,12 +139,38 @@ export class YalidineAdapter implements CourierAdapter {
     const res = checkStatus(await this.http({ method: 'GET', url: `${YALIDINE_BASE}/parcels/${encodeURIComponent(trackingNumber)}`, headers: this.headers(c) }), { notFound: true });
     const row = ((res.json as { data?: Record<string, unknown>[] } | null)?.data ?? [])[0];
     if (!row) throw new CourierError('not_found', 'unknown tracking');
-    return this.toTrack(row);
+    return (await this.withReasons(c, [this.toTrack(row)]))[0]!;
   }
 
   async trackMany(c: AnyCredentials, trackingNumbers: string[]): Promise<TrackResult[]> {
     const res = checkStatus(await this.http({ method: 'GET', url: `${YALIDINE_BASE}/parcels/?tracking=${trackingNumbers.map(encodeURIComponent).join(',')}`, headers: this.headers(c) }));
-    return ((res.json as { data?: Record<string, unknown>[] } | null)?.data ?? []).filter((r) => str(r.tracking) && str(r.last_status)).map((r) => this.toTrack(r));
+    return this.withReasons(c, ((res.json as { data?: Record<string, unknown>[] } | null)?.data ?? []).filter((r) => str(r.tracking) && str(r.last_status)).map((r) => this.toTrack(r)));
+  }
+
+  /**
+   * A failed attempt gets the reason of its history (« Client ne répond pas » ⇒ unreachable, « Commune erronée » ⇒ address,
+   * « Annulé par le client » ⇒ refused…), written as its description: one `histories` call for all the failed parcels of
+   * the batch, newest first. Any failure there leaves the statuses as they are.
+   */
+  private async withReasons(c: AnyCredentials, list: TrackResult[]): Promise<TrackResult[]> {
+    const failed = list.filter((t) => t.mapped === 'failed').map((t) => t.trackingNumber);
+    if (!failed.length) return list;
+    const why = new Map<string, string>();
+    try {
+      const url = `${YALIDINE_BASE}/histories/?tracking=${failed.map(encodeURIComponent).join(',')}&status=${FAILED_STATUSES.map(encodeURIComponent).join(',')}&fields=tracking,status,reason,date_status&page_size=1000`;
+      const res = checkStatus(await this.http({ method: 'GET', url, headers: this.headers(c) }));
+      for (const r of (res.json as { data?: Row[] } | null)?.data ?? []) {
+        const t = str(obj(r).tracking);
+        const reason = str(obj(r).reason).trim();
+        if (t && reason && !why.has(t)) why.set(t, reason);
+      }
+    } catch {
+      return list;
+    }
+    return list.map((t) => {
+      const reason = why.get(t.trackingNumber);
+      return reason ? { ...t, failureReason: yalidineReason(reason) ?? t.failureReason, description: reason } : t;
+    });
   }
 
   async getLabel(c: AnyCredentials, trackingNumber: string, labelUrl?: string | null) {

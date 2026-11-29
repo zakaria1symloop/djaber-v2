@@ -332,15 +332,31 @@ describe('Yalidine (05-integrations §2.4)', () => {
     expect(await yal.createShipment(f.credentials, input({ isStopdesk: true, stopdeskId: '16201' }))).toMatchObject({ trackingNumber: 'yal-8CX2QK', labelUrl: expect.stringContaining('bordereau') });
     await expect(yal.createShipment(f.credentials, input())).rejects.toMatchObject({ kind: 'validation', field: 'commune' });
   });
-  it('trackMany (comma list ≤ 50): "Pas encore expédié" ⇒ sent (not "Expédié"), "Echèc livraison" ⇒ failed other (reason text kept), "Retour vers centre" ⇒ returned', async () => {
-    const r = replay(f, 'track_many');
+  it('trackMany (comma list ≤ 50): "Pas encore expédié" ⇒ sent (not "Expédié"), "Echèc livraison" ⇒ failed with the reason of its history, "Retour vers centre" ⇒ returned', async () => {
+    const r = replay(f, 'track_many', 'histories_failed');
     const res = await new YalidineAdapter(r.transport).trackMany(f.credentials, ['yal-1', 'yal-2', 'yal-3']);
     expect(res.map((t) => [t.trackingNumber, t.mapped, t.failureReason])).toEqual([
       ['yal-1', 'sent', null],
-      ['yal-2', 'failed', 'other'],
+      ['yal-2', 'failed', 'unreachable'],
       ['yal-3', 'returned', null],
     ]);
-    expect(res[1]).toMatchObject({ description: 'Echèc livraison', location: 'Bab Ezzouar' });
+    // the newest history row of the failed parcel gives the reason (one histories call for the batch)
+    expect(res[1]).toMatchObject({ description: 'Client ne répond pas', location: 'Bab Ezzouar' });
+    r.done();
+  });
+  // official API docs (Guepex = same API, 29/11): the reason of a failed attempt is only in the parcel's history
+  it('track: a failed attempt reads its reason (« Commune erronée » ⇒ address); a refused history call (429) keeps the status; docs statuses mapped', async () => {
+    const r = replay(f, 'track_attempt', 'histories_attempt', 'track_attempt_again', 'histories_429', 'track_new_statuses');
+    const yal = new YalidineAdapter(r.transport);
+    expect(await yal.track(f.credentials, 'yal-4')).toMatchObject({ mapped: 'failed', failureReason: 'address', description: 'Commune erronée' });
+    expect(await yal.track(f.credentials, 'yal-4')).toMatchObject({ mapped: 'failed', failureReason: 'unreachable', description: null });
+    const res = await yal.trackMany(f.credentials, ['yal-5', 'yal-6', 'yal-7']);
+    expect(res.map((t) => [t.trackingNumber, t.mapped])).toEqual([
+      ['yal-5', 'in_transit'],
+      ['yal-6', 'returned'],
+      ['yal-7', null],
+    ]);
+    r.done();
   });
   it('label: the URL of the parcel is fetched and returned as PDF bytes; stop-desks; rates = lowest per-commune price of `fees`; cancel, refused when deleted: false', async () => {
     const r = replay(f, 'track_one', 'label_file', 'centers', 'fees', 'cancel_ok', 'cancel_refused');

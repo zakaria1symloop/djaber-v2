@@ -267,6 +267,132 @@
           }
         ]
       }
+    },
+    "histories_failed": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.yalidine.app/v1/histories/?tracking=yal-2&status=Tentative%20%C3%A9chou%C3%A9e,Ech%C3%A8c%20livraison&fields=tracking,status,reason,date_status&page_size=1000"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "has_more": false,
+          "total_data": 2,
+          "data": [
+            {
+              "date_status": "2026-10-12 13:00:00",
+              "tracking": "yal-2",
+              "status": "Echèc livraison",
+              "reason": "Client ne répond pas"
+            },
+            {
+              "date_status": "2026-10-11 10:00:00",
+              "tracking": "yal-2",
+              "status": "Tentative échouée",
+              "reason": "Téléphone injoignable"
+            }
+          ]
+        }
+      }
+    },
+    "track_attempt": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.yalidine.app/v1/parcels/yal-4"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "data": [
+            {
+              "tracking": "yal-4",
+              "last_status": "Tentative échouée",
+              "date_last_status": "2026-11-29 11:20:00",
+              "current_center_name": "Centre de Bir el Ater"
+            }
+          ]
+        }
+      }
+    },
+    "histories_attempt": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.yalidine.app/v1/histories/?tracking=yal-4&status=Tentative%20%C3%A9chou%C3%A9e,Ech%C3%A8c%20livraison&fields=tracking,status,reason,date_status&page_size=1000"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "has_more": false,
+          "total_data": 1,
+          "data": [
+            {
+              "date_status": "2026-11-29 11:20:00",
+              "tracking": "yal-4",
+              "status": "Tentative échouée",
+              "reason": "Commune erronée"
+            }
+          ]
+        }
+      }
+    },
+    "track_attempt_again": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.yalidine.app/v1/parcels/yal-4"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "data": [
+            {
+              "tracking": "yal-4",
+              "last_status": "Tentative échouée",
+              "date_last_status": "2026-11-29 11:20:00",
+              "current_center_name": "Centre de Bir el Ater"
+            }
+          ]
+        }
+      }
+    },
+    "histories_429": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.yalidine.app/v1/histories/?tracking=yal-4&status=Tentative%20%C3%A9chou%C3%A9e,Ech%C3%A8c%20livraison&fields=tracking,status,reason,date_status&page_size=1000"
+      },
+      "response": {
+        "status": 429,
+        "json": {
+          "error": "Too many requests"
+        }
+      }
+    },
+    "track_new_statuses": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.yalidine.app/v1/parcels/?tracking=yal-5,yal-6,yal-7"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "data": [
+            {
+              "tracking": "yal-5",
+              "last_status": "En transit",
+              "date_last_status": "2026-11-29 08:00:00"
+            },
+            {
+              "tracking": "yal-6",
+              "last_status": "Retour vers vendeur",
+              "date_last_status": "2026-11-29 09:00:00"
+            },
+            {
+              "tracking": "yal-7",
+              "last_status": "En alerte",
+              "date_last_status": "2026-11-29 09:30:00"
+            }
+          ]
+        }
+      }
     }
   }
 }

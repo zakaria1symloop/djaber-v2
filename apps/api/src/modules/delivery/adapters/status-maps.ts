@@ -159,14 +159,20 @@ export const YALIDINE_STATUSES: readonly StatusRow[] = [
   ['En préparation', 'sent'],
   ['Pas encore ramassé', 'sent'],
   ['Prêt à expédier', 'sent'],
+  // official list of `last_status` (Yalidine / Guepex API docs « Parcels », 29/11); « En alerte », « Alerte résolue »,
+  // « Colis abandonné », « Switch annulé », « Echange échoué » stay unmapped (stored, the status is left as it is)
+  ['En passation', 'sent'],
   ['Ramassé', 'picked_up'],
   ['Transfert', 'in_transit'],
   ['Expédié', 'in_transit'],
   ['Centre', 'in_transit'],
   ['En localisation', 'in_transit'],
   ['Vers Wilaya', 'in_transit'],
+  ['En transit', 'in_transit'],
   ['Reçu à Wilaya', 'in_transit'],
+  ['Prêt pour livreur', 'in_transit'],
   ['Bloqué', 'in_transit'],
+  ['Débloqué', 'in_transit'],
   ['En attente du client', 'out_for_delivery'],
   ['Sorti en livraison', 'out_for_delivery'],
   ['En attente', 'out_for_delivery'],
@@ -179,11 +185,41 @@ export const YALIDINE_STATUSES: readonly StatusRow[] = [
   ['Retour groupé', 'returned'],
   ['Retour à retirer', 'returned'],
   ['Retour en traitement', 'returned'],
+  ['Retour non retiré', 'returned'],
+  ['Retour vers vendeur', 'returned'],
   ['Retourné au vendeur', 'returned'],
   ['Retour livré', 'returned'],
   ['Annulé', 'cancelled'],
   ['Supprimé', 'cancelled'],
 ];
+
+/**
+ * Yalidine / Guepex `histories[].reason` of a failed attempt (API docs « Histories », 29/11) → failure reason. The parcel
+ * itself only says « Tentative échouée » / « Echèc livraison »; the reason is read from its history.
+ */
+export const YALIDINE_REASONS: readonly (readonly [reason: string, code: FailureReasonCode])[] = [
+  ['Téléphone injoignable', 'unreachable'],
+  ['Client ne répond pas', 'unreachable'],
+  ['Faux numéro', 'unreachable'],
+  ['Client absent', 'unreachable'],
+  ['Client no-show', 'unreachable'],
+  ['Annulé par le client', 'refused'],
+  ['Commande double', 'refused'],
+  ["Le client n'a pas commandé", 'refused'],
+  ['Client incapable de payer', 'refused'],
+  ['Wilaya erronée', 'address'],
+  ['Commune erronée', 'address'],
+  ['Adresse non livrable', 'address'],
+  ['Produit cassé ou défectueux', 'damaged'],
+  ['Produit erroné', 'other'],
+  ['Produit manquant', 'other'],
+];
+/** The failure reason of a Yalidine history reason (« Client absent (reporté) » ⇒ unreachable); unknown ⇒ null. */
+export const yalidineReason = (reason: string | null | undefined): FailureReasonCode | null => {
+  const n = normalizeRaw(reason ?? '');
+  if (!n) return null;
+  return YALIDINE_REASONS.find(([r]) => ` ${n} `.includes(` ${normalizeRaw(r)} `))?.[1] ?? null;
+};
 
 export const STATUS_TABLES: Record<Exclude<CourierProvider, 'manual'>, readonly StatusRow[]> = {
   zrexpress: ZREXPRESS_STATUSES,
