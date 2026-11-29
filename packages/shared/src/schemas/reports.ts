@@ -385,7 +385,8 @@ export const REPORT_DEFINITIONS: Record<ReportKey, ReportDefinition> = {
     period: 'range',
     columns: [c('day', 'date'), c('conversations', 'int', { sum: true }), c('aiResolved', 'int', { sum: true }), c('handoffs', 'int', { sum: true }), c('resolutionPct', 'pct'), c('aiReplies', 'int', { sum: true }), c('aiUnclear', 'int', { sum: true }), c('aiUnknown', 'int', { sum: true }), c('aiErrors', 'int', { sum: true }), c('aiResponseSec', 'int')],
     kpis: [k('resolutionPct', 'pct'), k('conversations', 'count'), k('handoffs', 'count'), k('aiResponseTime', 'seconds'), k('aiReplies', 'count')],
-    chart: { type: 'line', x: 'day', y: ['resolutionPct'] },
+    // UX-111 remark (29/11): a line of 0 % read « No data » — the bars of the conversations and of those the AI kept alone
+    chart: { type: 'bar', x: 'day', y: ['conversations', 'aiResolved'] },
     filters: [],
     defaultSort: '-day',
   },
