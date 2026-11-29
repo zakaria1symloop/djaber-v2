@@ -728,5 +728,6 @@
  "validation.unknownVariable": "Variable inconnue : {names} — utilisez {allowed}.",
  "notification.shipment.returned.done.title": "Commande retournée #{number}",
  "notification.job.finished.orderImport.title": "Import terminé · commandes importées : {imported} · lignes ignorées : {skipped}",
- "notification.job.finished.orderImport.body": "Téléchargez le rapport d'erreurs pour corriger les lignes ignorées ({skipped})."
+ "notification.job.finished.orderImport.body": "Téléchargez le rapport d'erreurs pour corriger les lignes ignorées ({skipped}).",
+ "customer.cartReminder": "Bonjour 👋 Votre commande chez {shop} n’est pas encore confirmée. Voulez-vous la finaliser ? Répondez simplement ici."
 }

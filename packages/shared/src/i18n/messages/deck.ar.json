@@ -728,5 +728,6 @@
  "validation.unknownVariable": "متغير غير معروف: {names} — استعمل {allowed}.",
  "notification.shipment.returned.done.title": "طلب مُرجَع #{number}",
  "notification.job.finished.orderImport.title": "انتهى الاستيراد · الطلبات المستوردة: {imported} · الأسطر المتجاهَلة: {skipped}",
- "notification.job.finished.orderImport.body": "نزّل تقرير الأخطاء لتصحيح الأسطر ({skipped})."
+ "notification.job.finished.orderImport.body": "نزّل تقرير الأخطاء لتصحيح الأسطر ({skipped}).",
+ "customer.cartReminder": "مرحبًا 👋 طلبك عند {shop} لم يُؤكَّد بعد. هل تريد إتمامه؟ يكفي أن تردّ هنا."
 }

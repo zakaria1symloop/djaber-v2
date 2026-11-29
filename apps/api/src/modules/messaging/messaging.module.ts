@@ -3,6 +3,7 @@ import { ChannelsModule } from '../channels/channels.module';
 import { BatchingService } from './batching.service';
 import { ConversationResolver } from './conversation-resolver';
 import { ConversationService } from './conversation.service';
+import { CartReminderService } from './cart-reminder.service';
 import { DataLifecycleService } from './data-lifecycle.service';
 import { HistorySyncService } from './history-sync.service';
 import { InboundProcessor } from './inbound.processor';
@@ -20,7 +21,7 @@ import { SafetyService } from './safety.service';
 @Module({
   imports: [ChannelsModule],
   controllers: [MetaWebhookController, DataDeletionController, AdminDataDeletionController, ConversationsController, MessagesController, ChannelMessagesController, SafetyController, DevSimulatorController],
-  providers: [MetaWebhookService, ConversationResolver, SafetyService, OutboundSendService, ConversationService, BatchingService, InboundProcessor, HistorySyncService, DataLifecycleService],
+  providers: [MetaWebhookService, ConversationResolver, SafetyService, OutboundSendService, ConversationService, BatchingService, InboundProcessor, HistorySyncService, DataLifecycleService, CartReminderService],
   exports: [OutboundSendService, ConversationService, BatchingService, SafetyService, MetaWebhookService, InboundProcessor, HistorySyncService, DataLifecycleService],
 })
 export class MessagingModule {}

@@ -728,5 +728,6 @@
  "validation.unknownVariable": "Unknown variable: {names} — use {allowed}.",
  "notification.shipment.returned.done.title": "Order returned #{number}",
  "notification.job.finished.orderImport.title": "Import finished · orders imported: {imported} · rows skipped: {skipped}",
- "notification.job.finished.orderImport.body": "Download the error report to fix the skipped rows ({skipped})."
+ "notification.job.finished.orderImport.body": "Download the error report to fix the skipped rows ({skipped}).",
+ "customer.cartReminder": "Hello 👋 Your order at {shop} is not confirmed yet. Would you like to complete it? Just reply here."
 }

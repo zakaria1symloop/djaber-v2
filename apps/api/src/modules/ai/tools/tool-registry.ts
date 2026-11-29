@@ -847,6 +847,19 @@ export class ToolRegistry {
     return [...(ctx.clientId ? [{ clientId: ctx.clientId }] : []), ...(ctx.conversationId ? [{ conversationId: ctx.conversationId }] : [])];
   }
 
+  /**
+   * PV-DJABER-01 R5 / D4 (29/11): the recap the platform sends opens the conversation's cart (`context.cart` = { items, recapShownAt,
+   * orderId: null }) — read by Inbox › Commande « Panier en cours » / « Abandonné » and by the 1 h reminder (CDC §6.3.1). It was never
+   * written (only closed by the order): both filters stayed empty. One atomic jsonb_set, the rest of the context untouched.
+   */
+  private async markCart(result: ToolResult, ctx: ToolRunContext): Promise<void> {
+    const r = result as { recapToShow?: unknown; recap?: { items?: unknown[] } } | null;
+    if (ctx.dryRun || !ctx.conversationId || r?.recapToShow !== true) return;
+    const now = new Date().toISOString();
+    const cart = { items: Array.isArray(r.recap?.items) ? r.recap.items.length : 1, recapShownAt: now, orderId: null, updatedAt: now };
+    await prisma.$executeRaw`UPDATE "Conversation" SET "context" = jsonb_set(COALESCE("context", '{}'::jsonb), '{cart}', ${JSON.stringify(cart)}::jsonb) WHERE "id" = ${ctx.conversationId}::uuid AND "workspaceId" = ${ctx.workspaceId}::uuid`;
+  }
+
   /** PV-DJABER-01 R2: the units of this product / variant held by the customer's latest order that can still be changed (`new`, not sent). */
   private async heldByOwnOrder(ctx: ToolRunContext, productId: string, variantId: string | null): Promise<{ number: string; quantity: number } | null> {
     const own = this.ownOrders(ctx);
@@ -1300,7 +1313,10 @@ export class ToolRegistry {
 
   private async createOrder(args: Record<string, unknown>, ctx: ToolRunContext): Promise<ToolResult> {
     const prepared = await this.prepareOrder(args, ctx);
-    if (!prepared.ok) return prepared.result;
+    if (!prepared.ok) {
+      await this.markCart(prepared.result, ctx);
+      return prepared.result;
+    }
     const r = prepared.request;
     // `draft`: the content key (a later turn never places the same order again); `etaDays`: the server's confirmation text
     const beyond = { ...(prepared.beyondStock ? { beyondStock: prepared.beyondStock } : {}), ...(prepared.beyondAll ? { beyondAll: true } : {}), ...(prepared.noDelivery ? { noDelivery: true } : {}), draft: prepared.draft, ...(prepared.core ? { core: prepared.core } : {}), etaDays: '2–5' };
