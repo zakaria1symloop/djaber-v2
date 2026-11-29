@@ -161,8 +161,18 @@ export const wordingChangedNow = (recap: RecapWording & { wilaya?: string | null
 };
 
 /** An earlier turn of this conversation showed this recap (and it is still fresh). */
-export const hasDraft = (history: OrderCallHistory | undefined, key: string, now = Date.now()): boolean =>
-  !!history?.some((h) => now - h.at.getTime() <= DRAFT_TTL_MS && codeOf(h.result) === 'CONFIRMATION_REQUIRED' && (h.result as { error: { draft?: unknown } }).error.draft === key);
+/**
+ * A server recap of an earlier turn for exactly this order content, still to be confirmed. PV-DJABER-01 R8 retest (29/11 16:23, QA Test 2):
+ * a recap already used by an order (CMD-1036) was matched again ⇒ « oui commande jdida » placed CMD-1037 with no new recap — a recap
+ * followed by an order placed from the same draft no longer counts: the customer gets a fresh recap.
+ */
+export const hasDraft = (history: OrderCallHistory | undefined, key: string, now = Date.now()): boolean => {
+  const recaps = (history ?? []).filter((h) => now - h.at.getTime() <= DRAFT_TTL_MS && codeOf(h.result) === 'CONFIRMATION_REQUIRED' && (h.result as { error: { draft?: unknown } }).error.draft === key);
+  if (!recaps.length) return false;
+  const last = Math.max(...recaps.map((h) => h.at.getTime()));
+  const usedAfter = (history ?? []).some((h) => h.at.getTime() >= last && (h.result as { ok?: unknown; draft?: unknown } | null)?.ok === true && (h.result as { draft?: unknown }).draft === key);
+  return !usedAfter;
+};
 /** An earlier turn asked the customer to re-confirm this phone (04 §21 « faux numéro »). */
 export const phoneCheckAsked = (history: OrderCallHistory | undefined, phone: string, now = Date.now()): boolean =>
   !!history?.some((h) => now - h.at.getTime() <= DRAFT_TTL_MS && codeOf(h.result) === 'PHONE_CONFIRMATION_REQUIRED' && (h.result as { error: { phone?: unknown } }).error.phone === phone);
