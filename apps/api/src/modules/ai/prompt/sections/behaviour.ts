@@ -15,6 +15,8 @@ export const imageRuleSection = (c: PromptContext): string =>
 
 /** REC-01: never more than 3 suggestions in one reply (the `recommendations` output is capped to 3 as well). */
 export const RECOMMENDATIONS_PER_TURN_MAX = 3;
+/** CDC §6.6.2 « Limitation nombre de suggestions (max 3) » — per conversation (PV-DJABER-01 R8, 29/11; was 1). */
+export const RECOMMENDATIONS_PER_CONVERSATION_MAX = 3;
 /** Pairs listed in the section (the catalogue keeps ≤ 2 active rules per product); beyond that the model reads ALSO lines. */
 const RECOMMENDATION_PAIRS_MAX = 30;
 
@@ -25,10 +27,11 @@ const RECOMMENDATION_PAIRS_MAX = 30;
  */
 export const crossSellSection = (c: PromptContext): string => {
   if (c.agent.capabilities.crossSell === false) return '';
-  const pairs = c.catalogue.products.flatMap((p) => p.also.map((a) => `- [ID:${p.id}] ${p.name} → [ID:${a.id}] ${a.name} ${a.price} DA — ${a.reason?.trim() || 'often bought together'}`)).slice(0, RECOMMENDATION_PAIRS_MAX);
+  const pairs = c.catalogue.products.flatMap((p) => p.also.map((a) => `- ${a.type === 'up_sell' ? 'UP-SELL' : 'CROSS-SELL'} [ID:${p.id}] ${p.name} → [ID:${a.id}] ${a.name} ${a.price} DA — ${a.reason?.trim() || (a.type === 'up_sell' ? 'the higher version' : 'often bought together')}`)).slice(0, RECOMMENDATION_PAIRS_MAX);
   return [
     'CROSS-SELL (RECOMMENDATIONS)',
-    'Suggest at most 1 complementary product per conversation, only from ALSO lines, only after the customer chose a product.',
+    // PV-DJABER-01 R8 (29/11, CDC §6.6.1): cross-sell after the choice and at any later moment, up-sell before the confirmation, max 3 per conversation
+    `Suggest only from these pairs, and only once the customer chose a product (or is asking about one): CROSS-SELL pairs (a complementary product) right after the choice and at any later moment of the conversation (also after the order is placed); UP-SELL pairs (the higher version of the chosen product) before the customer confirms the recap — never after. At most  different suggestions in the whole conversation, never the same product twice, never pushed again after the customer declined it.`,
     pairs.length ? `RECOMMENDATION PAIRS (source → recommended):\n${pairs.join('\n')}` : 'RECOMMENDATION PAIRS: only the ALSO lines returned by search_products / get_product.',
     `Never more than ${RECOMMENDATIONS_PER_TURN_MAX} suggestions in one reply. Never suggest a product that is out of stock or that the customer already chose.`,
     'List every product you suggest in "recommendations" as { "sourceId", "recommendedId" } taken from these pairs; an empty list when you suggest nothing.',

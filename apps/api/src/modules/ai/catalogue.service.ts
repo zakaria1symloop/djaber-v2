@@ -29,7 +29,7 @@ export type CatalogueProduct = {
   /** storage keys of every approved picture, the primary first (client list L56: a customer photo is compared with all of them) */
   imageKeys?: string[];
   category: string | null;
-  also: { id: string; name: string; price: number; reason: string | null }[];
+  also: { id: string; name: string; price: number; reason: string | null; type?: 'cross_sell' | 'up_sell' }[];
 };
 /** `awaitingReview` (journey 16/11 J04-1): the agent sells nothing yet, but this many of its products wait for Djaber's first review */
 export type CatalogueSlice = { count: number; full: boolean; products: CatalogueProduct[]; awaitingReview?: number };
@@ -123,7 +123,8 @@ export class CatalogueService {
         const list = also.get(r.productId) ?? [];
         // the approved name and price while a change of the recommended product waits for moderation (UX-038)
         const shown = approvedFields(r.recommended);
-        if (list.length < 2) list.push({ id: r.recommended.id, name: shown.name, price: shown.price, reason: r.reason });
+        // PV-DJABER-01 R8 / CDC §6.6.2 « max 3 suggestions »: up to 3 pairs per product, each with its type (cross-sell / up-sell)
+        if (list.length < 3) list.push({ id: r.recommended.id, name: shown.name, price: shown.price, reason: r.reason, type: r.type });
         also.set(r.productId, list);
       }
     }
