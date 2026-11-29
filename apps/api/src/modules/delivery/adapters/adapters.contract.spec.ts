@@ -115,9 +115,11 @@ describe('ZR Express new platform (05-integrations §2.2b)', () => {
     r.done();
   });
   it('createShipment: wilaya / commune → territory ids (all pages, searched once), externalId = order number; field errors mapped; unknown commune refused without a call', async () => {
-    const r = replay(f, 'territories', 'territories_p2', 'create_ok', 'create_bad_phone', 'create_new_wilaya');
+    const r = replay(f, 'territories', 'territories_p2', 'create_ok', 'workflows', 'ready_moved', 'create_bad_phone', 'create_new_wilaya', 'ready_6801');
     const zr = new ZrExpressAppAdapter(r.transport);
-    expect(await zr.createShipment(f.credentials, input())).toMatchObject({ trackingNumber: 'ZR-APP-778899', externalId: 'p-778899' });
+    expect(await zr.createShipment(f.credentials, input())).toMatchObject({ trackingNumber: 'ZR-APP-778899', externalId: 'p-778899', rawStatus: 'Prêt à expédier', raw: { readyToDispatch: { outcome: 'moved' } } });
+    // ZR's hub only collects « Prêt à expédier »: the parcel is moved there at once, state id of the DEFAULT workflow
+    expect(r.seen[4]!.body).toEqual({ items: [{ parcelId: 'p-778899', stateId: 'st-ready' }] });
     // tester report 25/10 UX-009 (checked against ZR's public contract): no catalogue stock, a description, international phone, a customer id
     expect(r.seen[2]!.body).toEqual({
       customer: { customerId: expect.stringMatching(/^[0-9a-f-]{36}$/), name: 'Amine Benali', phone: { number1: '+213555123456' } },
@@ -133,18 +135,31 @@ describe('ZR Express new platform (05-integrations §2.2b)', () => {
     await expect(zr.createShipment(f.credentials, input({ communeName: 'Inconnue', communeCode: null }))).rejects.toMatchObject({ kind: 'validation', field: 'commune' });
     // a commune of a 2026 wilaya (68 Bou Saâda) shipped under its parent code 28: found in the new wilaya
     await zr.createShipment(f.credentials, input({ wilayaId: 28, wilayaName: "M'Sila", communeName: 'Bou Saada', communeCode: null }));
-    expect(r.seen[4]!.body).toMatchObject({ deliveryAddress: { cityTerritoryId: 'w-68', districtTerritoryId: 'c-68-1' } });
+    expect(r.seen[6]!.body).toMatchObject({ deliveryAddress: { cityTerritoryId: 'w-68', districtTerritoryId: 'c-68-1' } });
+    // the workflow is read once per tenant (kept 24 h)
+    expect(r.seen[7]!.body).toEqual({ items: [{ parcelId: 'p-6801', stateId: 'st-ready' }] });
     r.done();
   });
   it('createShipment answered with the parcel id only: the tracking number is read back (no retry, no second parcel); > 150 000 DA refused without a call', async () => {
-    const r = replay(f, 'territories', 'territories_p2', 'create_id_only', 'parcel_by_id');
+    const r = replay(f, 'territories', 'territories_p2', 'create_id_only', 'parcel_by_id', 'workflows', 'ready_label_not_printed');
     const zr = new ZrExpressAppAdapter(r.transport);
-    expect(await zr.createShipment(f.credentials, input({ orderNumber: 'CMD-1043' }))).toMatchObject({ trackingNumber: 'ZR-APP-7790', externalId: 'p-7790' });
+    // ZR refusing the hand-over (label not printed yet) never fails the send: the parcel exists, it stays « Commande reçue »
+    expect(await zr.createShipment(f.credentials, input({ orderNumber: 'CMD-1043' }))).toMatchObject({
+      trackingNumber: 'ZR-APP-7790',
+      externalId: 'p-7790',
+      rawStatus: 'Commande reçue',
+      raw: { readyToDispatch: { outcome: 'refused', code: 'LabelNotPrinted' } },
+    });
     await expect(zr.createShipment(f.credentials, input({ codAmount: 150_001 }))).rejects.toMatchObject({ kind: 'validation', field: 'cod' });
     r.done();
   });
+  it('a workflow without « Prêt à expédier » leaves the parcel as created, without a state call', async () => {
+    const r = replay(f, 'territories', 'territories_p2', 'create_ok', 'workflows_none');
+    expect(await new ZrExpressAppAdapter(r.transport).createShipment(f.credentials, input())).toMatchObject({ trackingNumber: 'ZR-APP-778899', rawStatus: 'Commande reçue', raw: { readyToDispatch: { outcome: 'no_state' } } });
+    r.done();
+  });
   it('stop-desk parcel: hubId + pickup-point; stop-desks = visible pickup-point hubs per courier wilaya', async () => {
-    const r = replay(f, 'territories', 'territories_p2', 'hubs', 'create_desk');
+    const r = replay(f, 'territories', 'territories_p2', 'hubs', 'create_desk', 'workflows', 'ready_desk');
     const zr = new ZrExpressAppAdapter(r.transport);
     await expect(zr.createShipment(f.credentials, input({ isStopdesk: true, stopdeskId: null }))).rejects.toMatchObject({ kind: 'validation', field: 'stopdesk' });
     await zr.createShipment(f.credentials, input({ isStopdesk: true, stopdeskId: 'hub-16-a' }));
@@ -161,14 +176,30 @@ describe('ZR Express new platform (05-integrations §2.2b)', () => {
     await expect(zr.track(f.credentials, 'ZR-APP-0')).rejects.toMatchObject({ kind: 'not_found', code: 'TRACKING_NOT_FOUND' });
     r.done();
   });
+  // ZR workflow (docs.zrexpress.app, 29/11): states come as slugs or enum names; a failed attempt is a driver's situation
+  // inside « Sortie en livraison »; the call-centre situations before the pickup are no failed delivery
+  it('track: slug / enum states read as words; driver situations of « Sortie en livraison » = failed attempt (refused at the door too)', async () => {
+    const r = replay(f, 'track_slug_attempt', 'track_enum_out', 'track_refused_door', 'track_confirm_call', 'track_recouvert');
+    const zr = new ZrExpressAppAdapter(r.transport);
+    expect(await zr.track(f.credentials, 'ZR-APP-9001')).toMatchObject({ mapped: 'failed', failureReason: 'unreachable', rawStatus: 'Sortie en livraison · Ne répond pas 1', at: '2026-11-29T10:15:00.000Z' });
+    expect(await zr.track(f.credentials, 'ZR-APP-9002')).toMatchObject({ mapped: 'out_for_delivery', rawStatus: 'Out For Delivery', failureReason: null });
+    expect(await zr.track(f.credentials, 'ZR-APP-9003')).toMatchObject({ mapped: 'failed', failureReason: 'refused' });
+    expect(await zr.track(f.credentials, 'ZR-APP-9004')).toMatchObject({ mapped: 'sent', failureReason: null, rawStatus: 'Appel confirmation · Ne répond pas 2' });
+    expect(await zr.track(f.credentials, 'ZR-APP-9005')).toMatchObject({ mapped: 'delivered' });
+    r.done();
+  });
   it('cancel = DELETE of the parcel while not picked up, else COURIER_CANCEL_NOT_ALLOWED (no DELETE); label PDF fetched without the API key off ZR', async () => {
-    const r = replay(f, 'cancel_get', 'cancel_delete', 'cancel_get_picked', 'label', 'label_file');
+    const r = replay(f, 'cancel_get', 'cancel_delete', 'cancel_get_picked', 'label', 'label_file', 'label_parcel_received', 'workflows', 'ready_moved', 'label', 'label_file', 'label_parcel_ready');
     const zr = new ZrExpressAppAdapter(r.transport);
     expect(await zr.cancel(f.credentials, 'ZR-APP-778899')).toEqual({ ok: true, rawStatus: 'Annulé' });
     await expect(zr.cancel(f.credentials, 'ZR-APP-778899')).rejects.toMatchObject({ kind: 'cancel_not_allowed' });
     const label = await zr.getLabel(f.credentials, 'ZR-APP-778899');
     expect(label.pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(r.seen[4]!.headers['X-Api-Key']).toBeUndefined();
+    // the label is printed: a parcel still « Commande reçue » (ZR refused it before: LabelNotPrinted) is handed over now
+    expect(r.seen[7]!.body).toEqual({ items: [{ parcelId: 'p-778899', stateId: 'st-ready' }] });
+    // already « Prêt à expédier » ⇒ no state call
+    await zr.getLabel(f.credentials, 'ZR-APP-778899');
     expect(zr.capabilities).toMatchObject({ cancel: true, label: true, stopdesks: true, rates: true, batchTrack: false });
     r.done();
   });

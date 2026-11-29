@@ -44,7 +44,7 @@ Show, do not change anything in the meeting.
 | Google Sheets | Live (orders to a sheet); H-07 has one. | Her Google account at connection time |
 | Clés API · Webhooks | Settings › Intégrations (her own systems). | — |
 Her two shops have no courier and no Sheets connected yet.
-Open question (**owner**): ZR may only collect parcels in « ReadyToDispatch »; we do not move them there yet.
+ZR only collects parcels in « Prêt à expédier » (ReadyToDispatch): since 29/11 every parcel is moved there right after its creation (and again after its label is printed when ZR asked for the label first) — to see on the first real parcel.
 
 ## 4. « Recommendation ne fonctionne pas comme prévu »
 What we found on the server (29/11):

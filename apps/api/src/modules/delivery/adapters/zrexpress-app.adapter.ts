@@ -4,7 +4,12 @@
 //   is the territory with the courier code (58 historical codes, `courierWilayaId`), the commune its child matched by
 //   folded name (a commune carved into a wilaya 59–69 is looked up there too);
 // - stop-desks are the pickup-point hubs (`hubId`, delivery type `pickup-point`), also kept 24 h per tenant;
-// - status = `state.name` (+ `situation.name`, the reason inside the state), mapped with the ZR table;
+// - a new parcel is « Commande reçue » and ZR's hub only collects « Prêt à expédier » (ReadyToDispatch): right after the
+//   creation it is moved there (`parcels/bulk-state`, the state id read from the tenant's default workflow, kept 24 h); a
+//   refusal never fails the send (the parcel exists) — ZR may want the label printed first, so the label fetch moves it again;
+// - status = `state.name` (+ `situation.name`, the reason inside the state), mapped with the ZR table; ZR writes states as
+//   slugs (`sortie_en_livraison`) or enum names (`OutForDelivery`), both read as words; a failed attempt is a situation of
+//   « Sortie en livraison » (« Ne répond pas 1 », « Commune erronée », « Commande annulée » = refused at the door);
 // - label = individual A6 PDF (`labels/individual/pdf` gives a file URL, fetched; the API key is only sent to ZR's host);
 // - cancel = DELETE of the parcel, refused by ZR once the parcel left the merchant (⇒ COURIER_CANCEL_NOT_ALLOWED);
 // - rates = `delivery-pricing/rates` from the sender wilaya (home / pickup-point, TTC when given).
@@ -33,6 +38,19 @@ type Row = Record<string, unknown>;
 /** Accent-, case-, space- and punctuation-insensitive form of a place name ("Aïn Témouchent" = "ain temouchent" = "AinTemouchent"). */
 export const foldPlace = (s: string) => normalizeRaw(s).replace(/ /g, '');
 const obj = (v: unknown): Row => (v && typeof v === 'object' ? (v as Row) : {});
+
+/** A ZR state / situation as words: `sortie_en_livraison` ⇒ « Sortie en livraison », `OutForDelivery` ⇒ « Out For Delivery ». */
+export const zrWords = (s: string): string => {
+  const w = s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
+  return w ? w.charAt(0).toUpperCase() + w.slice(1) : '';
+};
+/** The workflow state ZR's hub collects (« Prêt à expédier », slug `pret_a_expedier`, enum `ReadyToDispatch`). */
+const READY_STATE = new Set(['pretaexpedier', 'readytodispatch', 'readytoship']);
+/** The state of a parcel just created, before it is handed over. */
+const RECEIVED_STATE = new Set(['commanderecue', 'orderreceived']);
+/** `parcels/bulk-state` outcome for the parcel (`moved`, `alreadyThere`, `ahead`, `refused` + code such as `LabelNotPrinted`…). */
+export type ZrReady = { outcome: string; code?: string; reason?: string };
+const handedOver = (r: ZrReady) => r.outcome === 'moved' || r.outcome === 'alreadyThere' || r.outcome === 'ahead';
 
 /** Territory list → wilayas (parents of the communes) and communes. A level name is only a fallback when the list is flat. */
 export const buildGeo = (rows: Territory[]): Geo => {
@@ -101,6 +119,7 @@ export class ZrExpressAppAdapter implements CourierAdapter {
   readonly capabilities = ZR_APP_CAPABILITIES;
   private readonly geo = new Map<string, { at: number; value: Promise<Geo> }>();
   private readonly hubs = new Map<string, { at: number; value: Promise<Hub[]> }>();
+  private readonly readyStates = new Map<string, { at: number; value: Promise<string | null> }>();
   constructor(private readonly http: CourierTransport) {}
 
   private headers(c: AnyCredentials) {
@@ -153,6 +172,39 @@ export class ZrExpressAppAdapter implements CourierAdapter {
       }
       return out;
     });
+  }
+
+  /** Id of « Prêt à expédier » in the tenant's workflow (the default one first); null when ZR names no such state. */
+  private readyStateId(c: AnyCredentials): Promise<string | null> {
+    return this.cached(this.readyStates, c, async () => {
+      const res = checkStatus(await this.call(c, 'POST', '/workflows/search', { pageNumber: 1, pageSize: 50 }));
+      if (res.status >= 400) throw new CourierError('unavailable', `workflows: HTTP ${res.status}`);
+      const items = (Array.isArray(obj(res.json).items) ? obj(res.json).items : []) as Row[];
+      for (const w of [...items.filter((x) => x.isDefault === true), ...items.filter((x) => x.isDefault !== true)]) {
+        const states = (Array.isArray(w.states) ? w.states : []) as Row[];
+        const ready = states.find((s) => READY_STATE.has(foldPlace(str(s.name))) || READY_STATE.has(foldPlace(str(s.description))));
+        if (ready && str(ready.id)) return str(ready.id);
+      }
+      return null;
+    });
+  }
+
+  /**
+   * Hands the parcel to ZR (« Prêt à expédier »): without it the hub never collects it. Never throws — the parcel exists
+   * whatever happens here (a retry of the creation would make a second parcel); the outcome is kept in the raw answer.
+   */
+  private async markReady(c: AnyCredentials, parcelId: string): Promise<ZrReady> {
+    try {
+      const stateId = await this.readyStateId(c);
+      if (!stateId) return { outcome: 'no_state' };
+      const res = checkStatus(await this.call(c, 'POST', '/parcels/bulk-state', { items: [{ parcelId, stateId }] }));
+      const items = (Array.isArray(obj(res.json).items) ? obj(res.json).items : []) as Row[];
+      const item = items.find((i) => str(i.parcelId) === parcelId) ?? items[0];
+      if (res.status >= 400 || !item) return { outcome: 'failed', code: `HTTP ${res.status}` };
+      return { outcome: str(item.outcome) || 'failed', ...(str(item.code) ? { code: str(item.code) } : {}), ...(str(item.reason) ? { reason: str(item.reason).slice(0, 200) } : {}) };
+    } catch (e) {
+      return { outcome: 'failed', code: e instanceof Error ? e.message.slice(0, 120) : 'error' };
+    }
   }
 
   /** Wilaya + commune territories of an address; the commune may sit in a wilaya carved out of the courier code (59–69). */
@@ -224,7 +276,9 @@ export class ZrExpressAppAdapter implements CourierAdapter {
     let trackingNumber = str(j.trackingNumber);
     if (!trackingNumber && id) trackingNumber = str((await this.parcel(c, id).catch(() => ({}) as Row)).trackingNumber);
     if (!trackingNumber && !id) throw new CourierError('unavailable', 'no tracking returned');
-    return { trackingNumber: trackingNumber || id, externalId: id || trackingNumber, labelUrl: null, rawStatus: 'Commande reçue', raw: j };
+    // « Commande reçue » is never collected by the hub: handed over at once (05-integrations §2.2b)
+    const ready: ZrReady = id ? await this.markReady(c, id) : { outcome: 'failed', code: 'no parcel id' };
+    return { trackingNumber: trackingNumber || id, externalId: id || trackingNumber, labelUrl: null, rawStatus: handedOver(ready) ? 'Prêt à expédier' : 'Commande reçue', raw: { ...j, readyToDispatch: ready } };
   }
 
   private async parcel(c: AnyCredentials, trackingNumber: string): Promise<Row> {
@@ -235,14 +289,21 @@ export class ZrExpressAppAdapter implements CourierAdapter {
 
   /** `state.name` gives the status, `situation.name` the reason inside it (failure reason, description). */
   private toTrack(trackingNumber: string, p: Row): TrackResult | null {
-    const state = str(obj(p.state).name);
-    const situation = str(obj(p.situation).name) || str(obj(p.situation).slug);
+    const state = zrWords(str(obj(p.state).name) || str(obj(p.state).description));
+    const situation = zrWords(str(obj(p.situation).name) || str(obj(p.situation).slug));
     const rawStatus = situation && normalizeRaw(situation) !== normalizeRaw(state) ? `${state} · ${situation}` : state;
     if (!rawStatus) return null;
     const ms = mapCourierStatus('zrexpress', state);
     const mi = situation ? mapCourierStatus('zrexpress', situation) : null;
-    const mapped = ms?.mapped ?? mi?.mapped ?? null;
-    const failureReason = mapped === 'failed' ? (mi?.failureReason ?? ms?.failureReason ?? 'other') : null;
+    let mapped = ms?.mapped ?? mi?.mapped ?? null;
+    let attemptReason: TrackResult['failureReason'] = null;
+    // ZR workflow: a failed delivery attempt is a driver's situation inside « Sortie en livraison » (the state stays) —
+    // « Ne répond pas 1 », « Commune erronée »…; « Commande annulée » there is the customer refusing at the door
+    if (ms?.mapped === 'out_for_delivery' && mi && (mi.mapped === 'failed' || mi.mapped === 'cancelled')) {
+      mapped = 'failed';
+      attemptReason = mi.mapped === 'cancelled' ? 'refused' : (mi.failureReason ?? 'other');
+    }
+    const failureReason = mapped === 'failed' ? (attemptReason ?? mi?.failureReason ?? ms?.failureReason ?? 'other') : null;
     return {
       trackingNumber: str(p.trackingNumber) || trackingNumber,
       rawStatus,
@@ -279,7 +340,20 @@ export class ZrExpressAppAdapter implements CourierAdapter {
     const own = new URL(url).origin === new URL(ZR_APP_BASE_URL).origin;
     const file = checkStatus(await this.http({ method: 'GET', url, headers: own ? { ...this.headers(c), Accept: 'application/pdf' } : { Accept: 'application/pdf' } }), { notFound: true });
     if (file.status !== 200 || file.bytes.subarray(0, 5).toString('latin1') !== '%PDF-') throw new CourierError('label_unavailable', `HTTP ${file.status}`);
+    // the label is printed now: a parcel ZR refused to move before (« LabelNotPrinted ») is handed over to the hub
+    await this.readyAfterLabel(c, trackingNumber);
     return { pdf: file.bytes };
+  }
+
+  /** Moves a parcel still « Commande reçue » to « Prêt à expédier »; any failure is left to the merchant on the ZR portal. */
+  private async readyAfterLabel(c: AnyCredentials, trackingNumber: string) {
+    try {
+      const p = await this.parcel(c, trackingNumber);
+      const state = foldPlace(str(obj(p.state).name) || str(obj(p.state).description));
+      if (RECEIVED_STATE.has(state) && str(p.id)) await this.markReady(c, str(p.id));
+    } catch {
+      // the label is what was asked: it is returned whatever happens here
+    }
   }
 
   async listStopdesks(c: AnyCredentials, wilayaId: number): Promise<Stopdesk[]> {

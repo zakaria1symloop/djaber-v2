@@ -543,6 +543,320 @@
           }
         }
       }
+    },
+    "workflows": {
+      "request": {
+        "method": "POST",
+        "url": "https://api.zrexpress.app/api/v1/workflows/search",
+        "body": {
+          "pageNumber": 1,
+          "pageSize": 50
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "items": [
+            {
+              "id": "wf-old",
+              "name": "Ancien workflow",
+              "isDefault": false,
+              "states": [
+                {
+                  "id": "st-old-ready",
+                  "name": "pret_a_expedier",
+                  "description": "Prêt à expédier"
+                }
+              ]
+            },
+            {
+              "id": "wf-1",
+              "name": "New Delivery Workflow",
+              "isDefault": true,
+              "states": [
+                {
+                  "id": "st-received",
+                  "name": "commande_recue",
+                  "description": "Commande reçue"
+                },
+                {
+                  "id": "st-ready",
+                  "name": "pret_a_expedier",
+                  "description": "Prêt à expédier"
+                },
+                {
+                  "id": "st-out",
+                  "name": "sortie_en_livraison",
+                  "description": "Sortie en livraison"
+                }
+              ]
+            }
+          ],
+          "pageNumber": 1,
+          "pageSize": 50,
+          "totalCount": 2,
+          "hasNext": false
+        }
+      }
+    },
+    "workflows_none": {
+      "request": {
+        "method": "POST",
+        "url": "https://api.zrexpress.app/api/v1/workflows/search",
+        "body": {
+          "pageNumber": 1,
+          "pageSize": 50
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "items": [
+            {
+              "id": "wf-1",
+              "name": "Workflow",
+              "isDefault": true,
+              "states": [
+                {
+                  "id": "st-received",
+                  "name": "commande_recue",
+                  "description": "Commande reçue"
+                }
+              ]
+            }
+          ],
+          "hasNext": false
+        }
+      }
+    },
+    "ready_moved": {
+      "request": {
+        "method": "POST",
+        "url": "https://api.zrexpress.app/api/v1/parcels/bulk-state"
+      },
+      "response": {
+        "status": 207,
+        "json": {
+          "items": [
+            {
+              "parcelId": "p-778899",
+              "outcome": "moved"
+            }
+          ]
+        }
+      }
+    },
+    "ready_6801": {
+      "request": {
+        "method": "POST",
+        "url": "https://api.zrexpress.app/api/v1/parcels/bulk-state"
+      },
+      "response": {
+        "status": 207,
+        "json": {
+          "items": [
+            {
+              "parcelId": "p-6801",
+              "outcome": "moved"
+            }
+          ]
+        }
+      }
+    },
+    "ready_desk": {
+      "request": {
+        "method": "POST",
+        "url": "https://api.zrexpress.app/api/v1/parcels/bulk-state"
+      },
+      "response": {
+        "status": 207,
+        "json": {
+          "items": [
+            {
+              "parcelId": "p-desk",
+              "outcome": "alreadyThere"
+            }
+          ]
+        }
+      }
+    },
+    "ready_label_not_printed": {
+      "request": {
+        "method": "POST",
+        "url": "https://api.zrexpress.app/api/v1/parcels/bulk-state"
+      },
+      "response": {
+        "status": 207,
+        "json": {
+          "items": [
+            {
+              "parcelId": "p-7790",
+              "outcome": "refused",
+              "code": "LabelNotPrinted",
+              "reason": "The parcel label must be printed before it is ready to dispatch."
+            }
+          ]
+        }
+      }
+    },
+    "label_parcel_received": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.zrexpress.app/api/v1/parcels/ZR-APP-778899"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "id": "p-778899",
+          "trackingNumber": "ZR-APP-778899",
+          "state": {
+            "id": "st-received",
+            "name": "commande_recue",
+            "description": "Commande reçue"
+          },
+          "situation": null,
+          "lastStateUpdateAt": "2026-11-29T09:00:00.000Z",
+          "lastSituationUpdateAt": "2026-11-29T10:15:00.000Z"
+        }
+      }
+    },
+    "label_parcel_ready": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.zrexpress.app/api/v1/parcels/ZR-APP-778899"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "id": "p-778899",
+          "trackingNumber": "ZR-APP-778899",
+          "state": {
+            "id": "st-ready",
+            "name": "ReadyToDispatch",
+            "description": "Ready to dispatch"
+          },
+          "situation": null,
+          "lastStateUpdateAt": "2026-11-29T09:00:00.000Z",
+          "lastSituationUpdateAt": "2026-11-29T10:15:00.000Z"
+        }
+      }
+    },
+    "track_slug_attempt": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.zrexpress.app/api/v1/parcels/ZR-APP-9001"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "id": "p-9001",
+          "trackingNumber": "ZR-APP-9001",
+          "state": {
+            "id": "st-out",
+            "name": "sortie_en_livraison",
+            "description": "Sortie en livraison"
+          },
+          "situation": {
+            "id": "si-1",
+            "name": "Ne répond pas 1",
+            "description": "Ne réponds pas 1",
+            "slug": "ne_repond_pas_1"
+          },
+          "lastStateUpdateAt": "2026-11-29T09:00:00.000Z",
+          "lastSituationUpdateAt": "2026-11-29T10:15:00.000Z"
+        }
+      }
+    },
+    "track_enum_out": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.zrexpress.app/api/v1/parcels/ZR-APP-9002"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "id": "p-9002",
+          "trackingNumber": "ZR-APP-9002",
+          "state": {
+            "id": "s-9",
+            "name": "OutForDelivery",
+            "description": "Parcel is currently being delivered"
+          },
+          "situation": null,
+          "lastStateUpdateAt": "2026-11-29T09:00:00.000Z",
+          "lastSituationUpdateAt": "2026-11-29T10:15:00.000Z"
+        }
+      }
+    },
+    "track_refused_door": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.zrexpress.app/api/v1/parcels/ZR-APP-9003"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "id": "p-9003",
+          "trackingNumber": "ZR-APP-9003",
+          "state": {
+            "id": "st-out",
+            "name": "sortie_en_livraison"
+          },
+          "situation": {
+            "id": "si-9",
+            "name": "Commande annulée",
+            "slug": "commande_annulee"
+          },
+          "lastStateUpdateAt": "2026-11-29T09:00:00.000Z",
+          "lastSituationUpdateAt": "2026-11-29T10:15:00.000Z"
+        }
+      }
+    },
+    "track_confirm_call": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.zrexpress.app/api/v1/parcels/ZR-APP-9004"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "id": "p-9004",
+          "trackingNumber": "ZR-APP-9004",
+          "state": {
+            "id": "st-call",
+            "name": "appel_confirmation",
+            "description": "Appel de confirmation"
+          },
+          "situation": {
+            "id": "si-2",
+            "name": "Ne répond pas 2",
+            "slug": "ne_repond_pas_2"
+          },
+          "lastStateUpdateAt": "2026-11-29T09:00:00.000Z",
+          "lastSituationUpdateAt": "2026-11-29T10:15:00.000Z"
+        }
+      }
+    },
+    "track_recouvert": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.zrexpress.app/api/v1/parcels/ZR-APP-9005"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "id": "p-9005",
+          "trackingNumber": "ZR-APP-9005",
+          "state": {
+            "id": "st-paid",
+            "name": "recouvert",
+            "description": "Recouvert"
+          },
+          "situation": null,
+          "lastStateUpdateAt": "2026-11-29T09:00:00.000Z",
+          "lastSituationUpdateAt": "2026-11-29T10:15:00.000Z"
+        }
+      }
     }
   }
 }
