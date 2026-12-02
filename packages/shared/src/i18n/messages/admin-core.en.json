@@ -452,7 +452,7 @@
  "admin.overview.trials.title": "Trials expiring within 7 d",
  "admin.picker.none": "No workspace found",
  "admin.picker.workspace": "Pick a workspace",
- "admin.picker.workspaceSearch": "Workspace name, owner…",
+ "admin.picker.workspaceSearch": "Name, identifier, owner's e-mail…",
  "admin.plans.action.archive": "Archive",
  "admin.plans.action.delete": "Delete",
  "admin.plans.action.duplicate": "Duplicate",

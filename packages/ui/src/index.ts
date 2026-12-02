@@ -13,6 +13,7 @@ export * from './data-table';
 export * from './image-grid';
 export * from './status-pill';
 export * from './notifications';
+export { isolateNumbers } from './bidi';
 export * from './inbox';
 export * from './agents';
 export * from './orders';

@@ -55,6 +55,13 @@ describe('credit packs (PCK-01 / PCK-02)', () => {
     const f = (await owner.post('/credits/packs/checkout', { packId: web[0].id }).set(idem()).expect(200)).body.data;
     await payFake(app, f.checkoutUrl, 'failed');
     expect((await db.creditPackPurchase.findUniqueOrThrow({ where: { id: f.purchaseId } })).status).toBe('failed');
+    // super admin bug hunt 01/12: the audit log tells who started each payment and its outcome — once, even when the return page
+    // and the webhook bring the same verdict
+    await owner.get(`/billing/checkout/return?ref=${r.ref}`).expect(200);
+    const lines = async (ref: string) => (await db.auditLog.findMany({ where: { workspaceId: owner.workspaceId, entity: 'BillingPayment', entityId: ref }, orderBy: { at: 'asc' } })).map((x) => [x.action, x.actorType, x.actorId]);
+    expect(await lines(r.ref)).toEqual([['payment.checkout', 'user', owner.userId], ['payment.paid', 'system', null]]);
+    expect(await lines(f.ref)).toEqual([['payment.checkout', 'user', owner.userId], ['payment.failed', 'system', null]]);
+    expect((await db.auditLog.findFirstOrThrow({ where: { entityId: r.ref, action: 'payment.paid' } })).after).toMatchObject({ kind: 'pack', amount: 1500, status: 'paid', invoiceId: expect.any(String) });
   });
 
   it('AT-PCK-01 Google Play: valid receipt ⇒ +500 once, Invoice(credit_pack, google_play, net 30 %); same receipt ⇒ 409 IAP_RECEIPT_ALREADY_USED; tampered ⇒ 422; web-only product ⇒ 404; store down ⇒ 503 then polled', async () => {

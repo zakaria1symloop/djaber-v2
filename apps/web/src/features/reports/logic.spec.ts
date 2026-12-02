@@ -67,6 +67,6 @@ describe('report template cells', () => {
     expect(chartForm(REPORT_DEFINITIONS.sales_by_category)).toBe('donut');
     expect(chartForm(REPORT_DEFINITIONS.sales_by_product)).toBe('ranking');
     expect(chartForm(REPORT_DEFINITIONS.cash_register)).toBeNull();
-    expect(SIMPLE_MODE_REPORTS).toHaveLength(9);
+    expect(SIMPLE_MODE_REPORTS).toHaveLength(10);
   });
 });

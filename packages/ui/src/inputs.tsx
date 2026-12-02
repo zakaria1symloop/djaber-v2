@@ -451,7 +451,8 @@ export function SearchInput({
 
 /* ---------- Combobox: searchable single select (category, unit, product, agent…) ---------- */
 /** `keywords`: more text the search matches (journey J14-5: the other-language name of a commune), never shown */
-export type ComboOption = { value: string; label: string; hint?: string; keywords?: string; disabled?: boolean };
+/** `description`: second line of the option (an identifier: slug, e-mail…), also shown after the label once picked */
+export type ComboOption = { value: string; label: string; hint?: string; description?: string; keywords?: string; disabled?: boolean };
 
 const TABBABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 /** Focus the next (1) or previous (-1) Tab stop of the page after `from`, as the Tab key would. */
@@ -505,7 +506,7 @@ export function Combobox({
   const shown = React.useMemo(() => {
     if (onSearch || !q.trim()) return options;
     const needle = q.trim().toLowerCase();
-    return options.filter((o) => `${o.label} ${o.hint ?? ''} ${o.keywords ?? ''}`.toLowerCase().includes(needle));
+    return options.filter((o) => `${o.label} ${o.hint ?? ''} ${o.description ?? ''} ${o.keywords ?? ''}`.toLowerCase().includes(needle));
   }, [options, q, onSearch]);
   const rows: (ComboOption | null)[] = clearLabel ? [null, ...shown] : shown;
   const pick = (o: ComboOption | null) => {
@@ -541,7 +542,15 @@ export function Combobox({
             className,
           )}
         >
-          <span className={cn('min-w-0 flex-1 truncate', !selected && 'text-text-muted')}>{selected ? selected.label : placeholder}</span>
+          <span className={cn('min-w-0 flex-1 truncate', !selected && 'text-text-muted')}>
+            {selected ? selected.label : placeholder}
+            {selected?.description ? (
+              <span className="ts-label-meta text-text-muted">
+                {' · '}
+                <bdi dir="ltr">{selected.description}</bdi>
+              </span>
+            ) : null}
+          </span>
           <ChevronDown className="size-4 shrink-0 text-text-muted" aria-hidden />
         </button>
       </Popover.Trigger>
@@ -612,7 +621,14 @@ export function Combobox({
                   !o && 'text-text-secondary',
                 )}
               >
-                <span className="min-w-0 flex-1 truncate">{o ? o.label : clearLabel}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{o ? o.label : clearLabel}</span>
+                  {o?.description ? (
+                    <span className="block truncate ts-label-meta text-text-muted">
+                      <bdi dir="ltr">{o.description}</bdi>
+                    </span>
+                  ) : null}
+                </span>
                 {o?.hint ? <span className="ts-label-meta shrink-0 text-text-muted">{o.hint}</span> : null}
                 {o && o.value === value ? <Check className="size-3.5 shrink-0" aria-hidden /> : null}
               </li>

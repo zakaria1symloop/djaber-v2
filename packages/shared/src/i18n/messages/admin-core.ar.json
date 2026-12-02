@@ -452,7 +452,7 @@
  "admin.overview.trials.title": "تجارب تنتهي خلال 7 أيام",
  "admin.picker.none": "لم يتم العثور على مساحة",
  "admin.picker.workspace": "اختر مساحة",
- "admin.picker.workspaceSearch": "اسم المساحة، المالك…",
+ "admin.picker.workspaceSearch": "الاسم، المعرّف، بريد المالك…",
  "admin.plans.action.archive": "أرشفة",
  "admin.plans.action.delete": "حذف",
  "admin.plans.action.duplicate": "نسخ",

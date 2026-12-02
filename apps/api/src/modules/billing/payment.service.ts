@@ -85,6 +85,10 @@ export class PaymentService implements OnModuleInit {
     await prisma.billingPayment.create({
       data: { id: ref, workspaceId, invoiceId: o.invoiceId ?? null, subscriptionId: o.subscriptionId ?? null, amount: o.amount, status: 'pending', provider: 'chargily', providerCheckoutId: created.checkoutId, raw: { intent: o.intent } as unknown as Prisma.InputJsonValue },
     });
+    // super admin bug hunt 01/12: a pack / plan bought on Chargily left no line in the audit log — who started the payment
+    // here, its outcome in `applyVerdict` (the amount and the target, never the checkout link)
+    const t = TenantContext.get();
+    await this.audit.write({ workspaceId, actorType: t.userId ? 'user' : 'system', actorId: t.userId ?? null, actorRole: t.role ?? null, action: 'payment.checkout', entity: 'BillingPayment', entityId: ref, after: { kind: o.intent.kind, amount: o.amount, provider: 'chargily' } });
     return { checkoutUrl: created.url, ref };
   }
 
@@ -125,6 +129,7 @@ export class PaymentService implements OnModuleInit {
       }
       return true;
     }
+    let settled: { status: 'paid' | 'failed'; invoiceId: string | null } | null = null;
     await TenantContext.run(tenant, () =>
       prisma.$transaction(
         async (db) => {
@@ -137,6 +142,7 @@ export class PaymentService implements OnModuleInit {
           const told = { workspace: shop?.name ?? '—', amount: formatMoney(row.amount), what: raw.intent.kind };
           if (status !== 'paid') {
             await this.failers.get(raw.intent.kind)?.(tx, raw.intent);
+            if (status === 'failed') settled = { status, invoiceId: null };
             if (status === 'failed') await this.admins.notify(tx, { kind: 'payment_failed', key: `payment_failed:${row.id}`, params: told, ids: { workspaceId: row.workspaceId } });
             return;
           }
@@ -145,10 +151,15 @@ export class PaymentService implements OnModuleInit {
           if (!fn) throw new Error(`no activator for ${raw.intent.kind}`);
           const r = await fn(tx, raw.intent, { paymentId: row.id, amount: row.amount, method: v.method, provider: 'chargily', reference: checkoutId, paidAt: new Date() });
           if (r.invoiceId) await tx.billingPayment.update({ where: { id: row.id }, data: { invoiceId: r.invoiceId } });
+          settled = { status: 'paid', invoiceId: r.invoiceId };
         },
         { timeout: 30_000 },
       ),
     );
+    // one line per payment, after the commit: only the call that moved the pending row sets `settled` (webhook, return page and
+    // reconcile may all bring the same verdict); a checkout left to expire is not an action
+    const done = settled as { status: 'paid' | 'failed'; invoiceId: string | null } | null;
+    if (done) await this.audit.write({ workspaceId: row.workspaceId, actorType: 'system', action: `payment.${done.status}`, entity: 'BillingPayment', entityId: row.id, before: { status: 'pending' }, after: { status: done.status, kind: raw.intent?.kind ?? null, amount: row.amount, method: v.method, invoiceId: done.invoiceId, source } });
     await this.tenants.invalidate(row.workspaceId);
     return true;
   }

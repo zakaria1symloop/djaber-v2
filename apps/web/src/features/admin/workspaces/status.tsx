@@ -18,6 +18,9 @@ export const creditsText = (c: Pick<AdminWorkspaceRowDto['credits'], 'used' | 'l
   return `${plan} · ${t('admin.ws.credits.packs', { used: num(total - c.pack), count: num(total) })}`;
 };
 
+/** « boutique-de-qa-2 · owner@mail.dz » — what tells two workspaces of the same name apart (the slug is unique). */
+export const workspaceIdentity = (ws: { slug: string; owner?: { email: string } | null }): string => [ws.slug, ws.owner?.email].filter(Boolean).join(' · ');
+
 export const workspacePill = (ws: Pick<AdminWorkspaceRowDto, 'status' | 'subscriptionStatus'>): { group: string; value: string; key: string } =>
   ws.status !== 'active'
     ? { group: 'Workspace.status', value: ws.status, key: `enum.Workspace.status.${ws.status}` }

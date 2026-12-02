@@ -262,7 +262,10 @@ export function RedemptionsDialog({ promo, onClose }: { promo: PromoCodeDto | nu
         <ul className="flex flex-col divide-y divide-line-hairline">
           {q.data.rows.map((r) => (
             <li key={r.id} className="flex items-center gap-3 py-2 text-[13px]">
-              <span className="flex-1">{r.workspace.name}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{r.workspace.name}</span>
+                <bdi dir="ltr" className="block truncate ts-label-meta text-text-muted">{r.workspace.slug}</bdi>
+              </span>
               <span className="text-text-secondary">{fullName(r.user)}</span>
               <span className="ts-label-micro text-text-muted">{f.short(r.redeemedAt)}</span>
             </li>

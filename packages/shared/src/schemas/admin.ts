@@ -132,6 +132,8 @@ export type AdminWorkspacesQuery = z.infer<typeof AdminWorkspacesQuerySchema>;
 export type AdminWorkspaceRowDto = {
   id: string;
   name: string;
+  /** unique and stable: tells two workspaces of the same name apart (super admin bug hunt 01/12) */
+  slug: string;
   owner: AdminUserRef & { emailVerified: boolean; totpEnabled: boolean };
   plan: { slug: string; name: string };
   subscriptionStatus: 'trial' | 'active' | 'dunning' | 'expired' | 'cancelled';
@@ -149,7 +151,6 @@ export type AdminWorkspaceRowDto = {
 };
 /** `GET /admin/workspaces/:id` — the detail sheet "Résumé". */
 export type AdminWorkspaceDetailDto = AdminWorkspaceRowDto & {
-  slug: string;
   wilaya: string | null;
   stockMode: 'simple' | 'advanced';
   suspendedAt: string | null;
@@ -459,7 +460,7 @@ export type PromoCodeDto = {
   planSlugs: string[];
   target: 'new_workspaces' | 'existing' | 'all' | 'workspace';
   targetWorkspaceId: string | null;
-  targetWorkspace: { id: string; name: string } | null;
+  targetWorkspace: { id: string; name: string; slug: string } | null;
   maxUses: number | null;
   perWorkspaceLimit: number;
   validFrom: string | null;
@@ -471,7 +472,7 @@ export type PromoCodeDto = {
   state: 'active' | 'used' | 'expired' | 'inactive';
   createdAt: string;
 };
-export type PromoRedemptionRowDto = { id: string; workspace: { id: string; name: string }; user: AdminUserRef; redeemedAt: string };
+export type PromoRedemptionRowDto = { id: string; workspace: { id: string; name: string; slug: string }; user: AdminUserRef; redeemedAt: string };
 export type CreditPricingDto = { id: string; version: number; usdToDzd: number; creditPriceDzd: number; costs: { text: number; image: number; voice: number; order: number }; avgTokensPerMessage: number | null; targetMarginPct: number | null; effectiveAt: string; createdBy: AdminUserRef | null; announcementCmsEntryId: string | null; createdAt: string; current: boolean };
 
 // =============================================================================================================================

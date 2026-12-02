@@ -452,7 +452,7 @@
  "admin.overview.trials.title": "Essais qui expirent sous 7 j",
  "admin.picker.none": "Aucun espace trouvé",
  "admin.picker.workspace": "Choisir un espace",
- "admin.picker.workspaceSearch": "Nom de l'espace, propriétaire…",
+ "admin.picker.workspaceSearch": "Nom, identifiant, e-mail du propriétaire…",
  "admin.plans.action.archive": "Archiver",
  "admin.plans.action.delete": "Supprimer",
  "admin.plans.action.duplicate": "Dupliquer",

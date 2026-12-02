@@ -674,7 +674,7 @@ export class AdminBillingCatalogService {
     return 'active';
   }
 
-  private async promoDtos(rows: Prisma.PromoCodeGetPayload<{ include: { createdBy: { select: typeof userSelect }; targetWorkspace: { select: { id: true; name: true } }; _count: { select: { redemptions: true } } } }>[]): Promise<PromoCodeDto[]> {
+  private async promoDtos(rows: Prisma.PromoCodeGetPayload<{ include: { createdBy: { select: typeof userSelect }; targetWorkspace: { select: { id: true; name: true; slug: true } }; _count: { select: { redemptions: true } } } }>[]): Promise<PromoCodeDto[]> {
     return rows.map((p) => ({
       id: p.id,
       code: p.code,
@@ -697,7 +697,7 @@ export class AdminBillingCatalogService {
       createdAt: p.createdAt.toISOString(),
     }));
   }
-  private readonly promoInclude = { createdBy: { select: userSelect }, targetWorkspace: { select: { id: true, name: true } }, _count: { select: { redemptions: true } } } as const;
+  private readonly promoInclude = { createdBy: { select: userSelect }, targetWorkspace: { select: { id: true, name: true, slug: true } }, _count: { select: { redemptions: true } } } as const;
 
   async promos(q: { page: number; pageSize: number; state?: string[]; kind?: string[]; q?: string }): Promise<Page<PromoCodeDto>> {
     const where: Prisma.PromoCodeWhereInput = { ...(q.kind?.length ? { kind: { in: q.kind as never } } : {}), ...(q.q ? { code: { contains: q.q.toUpperCase() } } : {}) };
@@ -755,7 +755,7 @@ export class AdminBillingCatalogService {
     assertUuid(id);
     if (!(await prisma.promoCode.findUnique({ where: { id } }))) throw notFound();
     const where = { promoCodeId: id };
-    const [total, rows] = await Promise.all([prisma.promoRedemption.count({ where }), prisma.promoRedemption.findMany({ where, include: { workspace: { select: { id: true, name: true } }, user: { select: userSelect } }, orderBy: [{ redeemedAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) })]);
+    const [total, rows] = await Promise.all([prisma.promoRedemption.count({ where }), prisma.promoRedemption.findMany({ where, include: { workspace: { select: { id: true, name: true, slug: true } }, user: { select: userSelect } }, orderBy: [{ redeemedAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) })]);
     return page(rows.map((r) => ({ id: r.id, workspace: r.workspace, user: userRef(r.user)!, redeemedAt: r.redeemedAt.toISOString() })), total, q);
   }
 }

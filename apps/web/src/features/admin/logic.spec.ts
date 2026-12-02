@@ -8,7 +8,17 @@ import { reasonOk } from './dialog-kit';
 import { adminReason } from './reasons';
 import { courierLabel, ledgerReason, paymentMethodLabel } from './ui';
 import { EMPTY_PLAN, hasOneLimit, yearlyDiscount } from './plans/form';
-import { creditsText, workspacePill } from './workspaces/status';
+import { creditsText, workspaceIdentity, workspacePill } from './workspaces/status';
+
+// super admin bug hunt 01/12: two workspaces of the same name in the selectors (promo code, subscription, payment, ticket…)
+describe('workspaceIdentity', () => {
+  it('slug (unique) and owner e-mail; a workspace without owner keeps its slug', () => {
+    const a = workspaceIdentity({ slug: 'boutique-qa', owner: { email: 'a@mail.dz' } });
+    expect(a).toBe('boutique-qa · a@mail.dz');
+    expect(workspaceIdentity({ slug: 'boutique-qa-2', owner: { email: 'a@mail.dz' } })).not.toBe(a);
+    expect(workspaceIdentity({ slug: 'boutique-qa', owner: { email: '' } })).toBe('boutique-qa');
+  });
+});
 
 describe('decideAdmin (02 §2.3)', () => {
   const base = { pathname: '/admin/plans', search: '' };

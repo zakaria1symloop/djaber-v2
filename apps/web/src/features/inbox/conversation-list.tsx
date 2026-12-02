@@ -3,7 +3,7 @@
 // conversation menu", "DLG — Inbox & queue" (sélecteur de canal). Channel switcher, search, status tabs with server
 // counts (`GET /conversations/counts`), "Filtres (n)" panel, cursor-paginated rows (50, infinite) with their
 // `Actions` menu. Every piece of state lives in the URL (`?tab&channel&q&ai&unread&assignee&…`).
-import { ActionsMenu, ActiveFilters, Avatar, Button, Checkbox, cn, ConversationItem, FilterChips, FilterGroup, FilterPanel, Menu, MenuItem, MenuLabel, MonoTag, SearchInput, Skeleton } from '@djaber/ui';
+import { ActionsMenu, ActiveFilters, Avatar, Button, Checkbox, cn, ConversationItem, FilterChips, FilterGroup, FilterPanel, isolateNumbers, Menu, MenuItem, MenuLabel, MonoTag, SearchInput, Skeleton } from '@djaber/ui';
 import { Check, ChevronDown, ListChecks, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ListEmpty, ListFilteredEmpty, QueryError } from '@/components/global-states';
@@ -320,7 +320,8 @@ function RowPreview({ id, text }: { id: string; text: string }) {
       </span>
     );
   }
-  return <>{text}</>;
+  // a link, a time or a tracking number of an Arabic message keeps its order (bug hunt 01/12)
+  return <>{isolateNumbers(text)}</>;
 }
 
 /** "Filtres" side panel (model: Conversation). Filters apply live; the footer button closes the panel. */

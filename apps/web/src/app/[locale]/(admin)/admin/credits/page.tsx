@@ -136,7 +136,7 @@ export default function AdminCreditsPage() {
   const promoColumns: Column<PromoCodeDto>[] = [
     { key: 'code', header: t('admin.credits.col.code'), hideable: false, cell: (p) => <span dir="ltr" className="font-medium">{p.code}</span> },
     { key: 'effect', header: t('admin.credits.col.effect'), cell: effect },
-    { key: 'conditions', header: t('admin.credits.col.conditions'), hideBelow: 'lg', cell: (p) => [t(`admin.credits.target.${p.target}`), p.targetWorkspace?.name, t('admin.credits.perWorkspace', { count: p.perWorkspaceLimit })].filter(Boolean).join(' · ') },
+    { key: 'conditions', header: t('admin.credits.col.conditions'), hideBelow: 'lg', cell: (p) => [t(`admin.credits.target.${p.target}`), p.targetWorkspace ? `${p.targetWorkspace.name} (${p.targetWorkspace.slug})` : null, t('admin.credits.perWorkspace', { count: p.perWorkspaceLimit })].filter(Boolean).join(' · ') },
     { key: 'validity', header: t('admin.credits.col.validity'), hideBelow: 'lg', cell: (p) => (p.validFrom || p.validTo ? `${f.short(p.validFrom)} → ${f.short(p.validTo)}` : t('admin.credits.permanent')) },
     { key: 'uses', header: t('admin.credits.col.uses'), cell: (p) => <span dir="ltr">{f.num(p.uses)} / {p.maxUses ? f.num(p.maxUses) : t('admin.common.unlimited')}</span> },
     { key: 'by', header: t('admin.credits.col.createdBy'), hideBelow: 'xl', cell: (p) => (typeof p.createdBy === 'string' ? p.createdBy : shortName(p.createdBy)) },

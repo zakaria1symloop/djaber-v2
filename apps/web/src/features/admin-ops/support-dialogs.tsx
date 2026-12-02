@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useCloseGuard, useTypedFlag } from '@/components/close-guard';
 import { adminKey, adminList } from '@/features/admin/api';
+import { workspaceIdentity } from '@/features/admin/workspaces/status';
 import { DialogFooter, RadioList, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
@@ -20,7 +21,7 @@ export function NewTicketDialog({ open, onClose, onCreated }: { open: boolean; o
   const t = useT();
   const qc = useQueryClient();
   const [q, setQ] = useState('');
-  const [ws, setWs] = useState<Pick<AdminWorkspaceRowDto, 'id' | 'name'> | null>(null);
+  const [ws, setWs] = useState<Pick<AdminWorkspaceRowDto, 'id' | 'name' | 'slug' | 'owner'> | null>(null);
   const [userId, setUserId] = useState('');
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState<AdminTicketDto['category']>('other');
@@ -75,7 +76,10 @@ export function NewTicketDialog({ open, onClose, onCreated }: { open: boolean; o
       <div onChange={typed.onChange} className="flex flex-col gap-4" data-testid="new-ticket-form">
         {ws ? (
           <div className="flex items-center justify-between gap-3 rounded-card border border-line-edge px-3 py-2.5 text-[13px]">
-            <span>{ws.name}</span>
+            <span className="min-w-0">
+              <span className="block truncate">{ws.name}</span>
+              <bdi dir="ltr" className="block truncate ts-label-meta text-text-muted">{workspaceIdentity(ws)}</bdi>
+            </span>
             <button type="button" className="ts-label-meta text-accent-inbound" onClick={() => (setWs(null), setUserId(''))}>
               {t('action.edit')}
             </button>
@@ -87,8 +91,9 @@ export function NewTicketDialog({ open, onClose, onCreated }: { open: boolean; o
               <ul className="max-h-48 divide-y divide-line-hairline overflow-auto rounded-card border border-line-edge">
                 {search.data.rows.map((w) => (
                   <li key={w.id}>
-                    <button type="button" className="w-full px-3 py-2 text-start text-[13px] hover:bg-ink-raised" onClick={() => setWs({ id: w.id, name: w.name })}>
+                    <button type="button" className="w-full px-3 py-2 text-start text-[13px] hover:bg-ink-raised" onClick={() => setWs(w)}>
                       {w.name} <span className="ts-label-meta text-text-muted">· {w.plan.name}</span>
+                      <bdi dir="ltr" className="block truncate ts-label-meta text-text-muted">{workspaceIdentity(w)}</bdi>
                     </button>
                   </li>
                 ))}
