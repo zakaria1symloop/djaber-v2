@@ -17,7 +17,7 @@ import { contextOf } from '../../messaging/messaging.presenter';
 import { FlagsService } from '../../../core/flags/flags.service';
 import { articleless, fold, foldText, WILAYA_ALIASES } from './wilaya-aliases';
 import { handoffReason, handoffRefusedInstruction, judgeHandoff } from '../handoff-judge';
-import { storedOrderArgs, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
+import { storedOrderArgs, placedOrderNamed, recapPending, recapRefused, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
 import { asksSomething, withoutPlaceSegments } from './order-confirmation-text';
 
 export type ToolName = 'search_products' | 'get_product' | 'check_availability' | 'quote_delivery' | 'create_order' | 'cancel_order' | 'lookup_order' | 'handoff_to_human' | 'add_faq_candidate' | 'create_payment_link';
@@ -866,6 +866,13 @@ export class ToolRegistry {
     await prisma.$executeRaw`UPDATE "Conversation" SET "context" = jsonb_set(COALESCE("context", '{}'::jsonb), '{cart}', ${JSON.stringify(cart)}::jsonb) WHERE "id" = ${ctx.conversationId}::uuid AND "workspaceId" = ${ctx.workspaceId}::uuid`;
   }
 
+  /** client row 89 (02/12): the customer refused the recap — the conversation's cart is closed (no « Panier en cours », no 1 h reminder). */
+  private async closeCart(ctx: ToolRunContext): Promise<void> {
+    if (ctx.dryRun || !ctx.conversationId) return;
+    const closed = JSON.stringify({ items: 0, orderId: null, updatedAt: new Date().toISOString() });
+    await prisma.$executeRaw`UPDATE "Conversation" SET "context" = jsonb_set("context", '{cart}', ("context"->'cart') || ${closed}::jsonb) WHERE "id" = ${ctx.conversationId}::uuid AND "workspaceId" = ${ctx.workspaceId}::uuid AND jsonb_typeof("context"->'cart') = 'object'`;
+  }
+
   /**
    * PV-DJABER-01 R8 (Houssem retest 16:14: the agent suggested nothing unless asked): after the order, the server offers ONE
    * complementary product of a CROSS-SELL rule of an ordered product (CDC §6.6.1 « Cross-sell — après sélection ») — active, in
@@ -1362,6 +1369,15 @@ export class ToolRegistry {
   /** FL-02 F-5: this client's open orders only; one confirmed ⇒ cancel, several ⇒ ask which, none ⇒ hand off. */
   private async cancelOrder(args: Record<string, unknown>, ctx: ToolRunContext): Promise<ToolResult> {
     const number = typeof args.orderNumber === 'string' && args.orderNumber.trim() ? args.orderNumber.trim().toLowerCase() : null;
+    // client row 89 (02/12): while a recap waits, « annule » / « نلغي » is about that recap — nothing is placed yet. The recap is dropped
+    // (a later « oui » confirms nothing, the conversation's cart is closed) and no older order is proposed; an order already placed is
+    // only meant when the customer names it (its number, « la commande déjà passée »).
+    const open89 = recapPending(ctx.orderHistory) || ctx.recapShownLast === true;
+    if (open89 && ctx.customerText !== undefined && recapRefused(ctx.customerText, { recapShownLast: ctx.recapShownLast === true })) {
+      const replaces = latestRecap(ctx.orderHistory)?.order?.replacesOrder ?? null;
+      await this.closeCart(ctx);
+      return { ok: true, recapDropped: true, nothingOrdered: true, ...(replaces ? { replaces } : {}), ...(ctx.dryRun ? { simulated: true } : {}), say: `The customer refused the recap that was waiting: it is dropped and nothing was ordered${replaces ? ` (order ${replaces} stays as it is)` : ''}. Answer the rest of their message (another product or a change ⇒ take that order: create_order gives its new recap), or say in one short sentence that nothing was ordered and ask what they would like instead. Never name or propose to cancel an older order.` };
+    }
     // journey retest R10-3 (17/11): a call without an order number while the customer asked no cancellation is a probe (N11 T3
     // `cancel_order {}` on a tracking question ⇒ « ok, candidates ») — refused precisely, nothing is looked up
     if (!number && ctx.customerText !== undefined && !cancelWordsIn(ctx.customerText, ctx.customerHistory)) return { ok: false, error: { code: 'CANCEL_NOT_ASKED' }, say: 'Nothing is cancelled: the customer did not ask to cancel an order. cancel_order is only for a cancellation they ask for — an order status question is answered with lookup_order. Answer their message now.' };

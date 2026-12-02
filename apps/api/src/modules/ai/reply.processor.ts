@@ -40,7 +40,7 @@ import { FIELD_QUESTIONS, guardFactsOf, SAFE_SENTENCES } from './reply-guard';
 import { handoffSystemLineShown } from './reply-fixes';
 import { AiProviderError } from './provider/ai.gateway';
 import { canonicalTool } from './tools/tool-registry';
-import { latestRecap, nextChosen, orderHistoryOf, placedThisTurn } from './tools/order-confirmation';
+import { latestRecap, nextChosen, orderHistoryOf, placedThisTurn, recapDroppedThisTurn } from './tools/order-confirmation';
 import { orderRecapText, pendingRecap } from './tools/order-confirmation-text';
 import { TurnContextService } from './turn-context.service';
 import { VisionService, visionNoteText, type VisionNote } from './vision.service';
@@ -518,7 +518,7 @@ export class ReplyProcessor implements OnModuleInit {
         // A4: what the customer gave is kept, a later turn only adds or corrects (an empty value never erases)
         customer: mergeCustomer(contextOf(latest).customer, out.customer),
         // full-test 15/11 AI-CHAT-05: the chosen product(s) stay until an order is placed (CURRENT ORDER)
-        chosen: nextChosen(contextOf(latest).chosen, out.cart, placedThisTurn(turn.tools.map((t) => ({ name: canonicalTool(t.name), result: t.result })))),
+        chosen: nextChosen(recapDroppedThisTurn(turn.tools) ? null : contextOf(latest).chosen, out.cart, placedThisTurn(turn.tools.map((t) => ({ name: canonicalTool(t.name), result: t.result })))),
       };
       await tx.conversation.update({ where: { id: conv.id }, data: { lastAiIntent: intentOf(out.intent), agentId: agent.id, context: context as Prisma.InputJsonValue } });
       await tx.agent.update({ where: { id: agent.id }, data: { lastActiveAt: new Date() } });

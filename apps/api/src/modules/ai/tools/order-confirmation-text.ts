@@ -294,6 +294,15 @@ export const orderRecapText = (recap: Recap, lang: AiLanguage | string | undefin
   ].join('\n');
 };
 
+/** client row 89 (02/12): the answer to a refused recap — nothing was ordered (or the placed order it would have replaced is unchanged). */
+const DROPPED: Record<Loc, { none: string; kept: (n: string) => string }> = {
+  fr: { none: 'D’accord, rien n’a été commandé. Que souhaitez-vous à la place ?', kept: (n) => `D’accord, rien n’a changé : votre commande ${n} reste comme elle est. Que souhaitez-vous ?` },
+  ar: { none: 'ماشي مشكل، ما تطلب والو. واش تحب في بلاصتها؟', kept: (n) => `ماشي مشكل، ما تبدل والو: الطلبية ${n} تبقى كيما راهي. واش تحب؟` },
+  arabizi: { none: 'Machi mochkil, ma ttleb walou. Wach t7ebb f blasetha?', kept: (n) => `Machi mochkil, ma tbeddel walou: la commande ${n} teb9a kima rahi. Wach t7ebb?` },
+  en: { none: 'No problem, nothing has been ordered. What would you like instead?', kept: (n) => `No problem, nothing has changed: your order ${n} stays as it is. What would you like?` },
+};
+export const recapDroppedText = (lang: AiLanguage | string | undefined, replaces: string | null): string => (replaces ? DROPPED[locOf(lang)].kept(replaces) : DROPPED[locOf(lang)].none);
+
 /** Latin digits, thousands separators dropped: the numbers a text writes. */
 const numbersOf = (text: string) => new Set([...text.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/(?<=\d)[ .,\u00a0\u202f](?=\d{3}(?!\d))/g, '').matchAll(/\d+/g)].map((m) => m[0]));
 const wordsOf = (t: string) => ` ${folded(t).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;

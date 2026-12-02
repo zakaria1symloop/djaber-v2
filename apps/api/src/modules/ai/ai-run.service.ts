@@ -21,8 +21,8 @@ import { absentFields, canonicalTool, TOOL_DEFS, ToolRegistry, type ToolRunConte
 import { allowedHandoffReasons, complaintIn, establishedReasons, HANDOFF_REFUSED_MARK, productAsk, fieldOnlyMessage, handoffReason, handoffRefusedInstruction, judgeHandoff, messageHandoffReasons, orderDetailsMessage, orderStatusAsk, placeCandidate, type HandoffRefusal, asksTeam } from './handoff-judge';
 import { offCatalogueWords, productNamedIn, productsNamedIn, productWanted, productWords } from './product-named';
 import { AUTO_FIX_RULES, checkReply, enforceReply, feeSentence, FIELD_QUESTIONS, greetingOnly, guardInstruction, priceQuestionOnly, numbersIn, orderClaimsIn, owedQuotes, quoteFacts, stripMarkdown, withToolResults, type CataloguePrice, type CatalogueStock, type GuardFacts, type GuardOutcome, type GuardViolation } from './reply-guard';
-import { asksDelivery, asksSomething, blockedOrderText, confirmRequest, deliveryAnswer, orderConfirmationText, pendingRecap, recapReply, serverRecapAsked, withoutRecapClaims } from './tools/order-confirmation-text';
-import { asksCancel, cancelAsked, cancelledAsked, cancelledNumber, confirmation, lastCancelled, phonesIn, placedNumbers, recapPending, recapYesArgs } from './tools/order-confirmation';
+import { recapDroppedText, asksDelivery, asksSomething, blockedOrderText, confirmRequest, deliveryAnswer, orderConfirmationText, pendingRecap, recapReply, serverRecapAsked, withoutRecapClaims } from './tools/order-confirmation-text';
+import { recapDroppedBy, recapRefused, asksCancel, cancelAsked, cancelledAsked, cancelledNumber, confirmation, lastCancelled, phonesIn, placedNumbers, recapPending, recapYesArgs } from './tools/order-confirmation';
 import { matchWilaya, namedVariant } from './tools/tool-registry';
 import { offCatalogueWordsOf, placeIndex, placeNamedIn, placeOnlyMessage, wilayaIn, withoutPlaceNames, type PlaceIndex } from './tools/place-index';
 import { contextOf } from '../messaging/messaging.presenter';
@@ -929,7 +929,7 @@ export class AiRunService implements OnModuleInit {
     const noLookup = noLookupFor(said, fieldOnly) || (said !== undefined && (orderDetailsMessage(said, (t) => phonesIn(t).size > 0, true) || productWanted(said)) && !ORDER_WORD.test(foldGuard(said).replace(/(?<![\p{L}])livraisons?(?![\p{L}])/gu, ' ')));
     const noFaq = said !== undefined && !asksSomething(said);
     // journey retest R10-2: a server recap of an earlier turn waits for the customer's « oui » (a request to confirm points at it)
-    const pendingBefore = recapPending(req.toolCtx.orderHistory);
+    let pendingBefore = recapPending(req.toolCtx.orderHistory);
     // journey retest R12-3 (17/11): nor on a « oui » to that recap (F6 T3, F3 T4: `create_order` ⇒ TEST-n, then `lookup_order {}` ⇒
     // no order) — the yes places the order, nothing is to be looked up; a question or a change in the message keeps it
     const confirmingYes = pendingBefore && said !== undefined && confirmation(said) === 'yes' && !asksSomething(said) && !ORDER_WORD_ASK.test(foldGuard(said));
@@ -970,8 +970,11 @@ export class AiRunService implements OnModuleInit {
     const greetOnly = greetingOnly(said) && !yesOrder;
     // UX-095: a message that only asks a price starts no order either (the customer's saved details made a recap of it)
     const priceOnly = !greetOnly && !yesOrder && priceQuestionOnly(said);
+    // client row 89 (02/12): the customer refuses the recap that waits (« لا لا نلغي الطلبية ديالي ») — the server drops that recap, whatever the
+    // model does; no tool of an older order is offered on that message
+    const refusal = !yesOrder && (pendingBefore || recapShownLast) ? recapRefused(said, { recapShownLast }) : null;
     const withheld = (name: string) =>
-      (name === 'handoff_to_human' && (noHandoff || !reasons.length)) || (name === 'create_order' && (noPhone || noPlace || noStreet || noAddressHere || !!takesGone || greetOnly || priceOnly)) || (name === 'cancel_order' && noCancel) || (name === 'lookup_order' && (noLookup || confirmingYes)) || (name === 'add_faq_candidate' && noFaq);
+      (!!refusal && (name === 'cancel_order' || name === 'lookup_order')) || (name === 'handoff_to_human' && (noHandoff || !reasons.length)) || (name === 'create_order' && (noPhone || noPlace || noStreet || noAddressHere || !!takesGone || greetOnly || priceOnly)) || (name === 'cancel_order' && noCancel) || (name === 'lookup_order' && (noLookup || confirmingYes)) || (name === 'add_faq_candidate' && noFaq);
     // every tool of the turn, in its fixed order (AI_STABLE_TOOLS: sent on each step so the cached prefix stays the same)
     const allDefs = await this.tools.defsFor(req.toolCtx.workspaceId);
     const defs = allDefs.filter((d) => !withheld(d.name)).map((d) => (d.name === 'handoff_to_human' ? handoffDefWith(d, reasons) : d));
@@ -1176,7 +1179,7 @@ export class AiRunService implements OnModuleInit {
       // journey re-run J04r-2 (18/11): a cancellation is said only when the server made it — C1 T13 `cancel_order {}` ⇒ `{ ok, candidates }`
       // (nothing cancelled) and the reply « La commande TEST-1525 … est annulée »: the server's question replaces that text
       const cancelCalls = executed.filter((t) => canonicalTool(t.name) === 'cancel_order');
-      if (!recap && cancelCalls.length && !cancelCalls.some((t) => cancelledNumber(t.result) || (t.result as { alreadyCancelled?: unknown } | null)?.alreadyCancelled) && !lastCancelled(req.toolCtx.orderHistory) && cancelClaimed(plain.reply)) {
+      if (!recap && cancelCalls.length && !cancelCalls.some((t) => recapDroppedBy(t.result)) && !cancelCalls.some((t) => cancelledNumber(t.result) || (t.result as { alreadyCancelled?: unknown } | null)?.alreadyCancelled) && !lastCancelled(req.toolCtx.orderHistory) && cancelClaimed(plain.reply)) {
         const open = cancelCalls.flatMap((t) => ((t.result as { candidates?: { number?: unknown }[] } | null)?.candidates ?? []).map((c) => c?.number)).filter((n): n is string => typeof n === 'string');
         return { ...plain, reply: cancelQuestion([...new Set(open)], textLang) };
       }
@@ -1488,6 +1491,23 @@ export class AiRunService implements OnModuleInit {
       if (m) {
         model = m;
         return ok({ ...serverOutput(cancelledReply(cancelledNow, textLang)), intent: 'TRACKING' });
+      }
+    }
+    if (refusal && !forcedHandoff) {
+      const call: AiToolCallRequest = { id: 'server-drop-recap', name: 'cancel_order', args: { refusesRecap: true } };
+      seen.set(toolCallId(call.name, call.args, 0), 1);
+      const done = await this.toolCall(req, call, 0, executed);
+      executed.push(done);
+      if (recapDroppedBy(done.result)) {
+        pendingBefore = false;
+        req.toolCtx.orderHistory = [...(req.toolCtx.orderHistory ?? []), { name: 'cancel_order', result: done.result, at: new Date() }];
+        const replaces = (done.result as { replaces?: unknown }).replaces;
+        const m = refusal.only ? await this.serverModel() : null;
+        if (m) {
+          model = m;
+          return ok(serverOutput(recapDroppedText(textLang, typeof replaces === 'string' ? replaces : null)));
+        }
+        messages.push({ role: 'assistant', content: '', toolCalls: [call] }, { role: 'tool', toolCallId: call.id, name: call.name, result: done.result });
       }
     }
     if (yesOrder && !forcedHandoff) {
