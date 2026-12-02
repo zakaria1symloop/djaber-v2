@@ -89,7 +89,7 @@ test('M5 carry-over — /orders/import: CSV → preview with row errors → impo
   await expect(page.getByTestId('order-import-done')).toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId('order-report-created')).toContainText('1');
   await page.getByRole('link', { name: 'Voir les commandes importées' }).click();
-  await expect(page).toHaveURL(/\/fr\/orders\?source=import/, { timeout: 90_000 });
+  await expect(page).toHaveURL(/\/fr\/orders\?importJobId=/, { timeout: 90_000 });
 });
 
 test('AT-ST-07 — simple stock mode: GDS screens explain the advanced mode, recommendations keep the simple subset', async ({ page, request }) => {
