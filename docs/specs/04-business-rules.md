@@ -157,6 +157,8 @@ Per-workspace row-locked counters: orders `CMD-1001…` (legacy `ORD-…` kept, 
 
 Orders, products, agents, conversations carry `version`; `PATCH` with stale version ⇒ `409 CONFLICT`. Stock decrements are conditional updates. Counters row-locked. Idempotency keys stored 24 h (06 §1).
 
+Simultaneous actions (02/12): a state is checked under a lock, so of two actions sent in the same instant one wins and the other sees its result (its own error code, else `409 CONFLICT`; a record gone meanwhile ⇒ 404) — never a 500, never both. Covered: client merge / removal, invitations (one pending per e-mail, plan member limit), role / removal of a member, ownership transfer (exactly one Owner), shop suspension / reactivation / deletion, extension, account deletion (a request cancelled in the same instant erases nothing), customer block, product units, blacklist, flags, moderation rules, promo codes. Test: `apps/api/test/races`.
+
 ---
 
 # Rules added from the Figma web design (2026-10-06)
@@ -224,6 +226,8 @@ Sections 12–24 implement decisions D36–D71 (README Decisions, all DECIDED, c
 | Defaults | `apiRateLimitPerMin=600` (per key, `429 RATE_LIMITED`), `webhookAttempts=6 / 24 h`, `trialDays=14`, `trialCredits=300`, `workspaceDeletionDays=30`, `impersonationMinutes=30`. Changes versioned (`PlatformSettingVersion`) and audited. |
 
 ## 16. Account & workspace deletion, ownership (D50, D51, D31) `[FIG ADM-16, PUB deletion, DLG Settings]`
+
+A sanction outlives a deletion (02/12): cancelling a scheduled shop deletion (admin or Owner) gives back a **suspended** shop when it was suspended; a **blocked** account stays blocked when its deletion starts or is cancelled; unblocking it during the 30 days leaves the deletion running.
 
 | Rule | |
 |---|---|

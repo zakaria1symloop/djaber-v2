@@ -8,6 +8,7 @@ import { ConfigService } from '../../core/config/config.service';
 import { CryptoService } from '../../core/crypto/crypto.service';
 import { dbOf } from '../../core/db';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
@@ -75,6 +76,7 @@ export class InvitationService {
     const now = new Date();
     const token = this.crypto.randomToken(32);
     const inv = await prisma.$transaction(async (tx) => {
+      await lockRowById(tx as Tx, 'Workspace', t.workspaceId); // the member limit and the pending invitation are checked one at a time
       const [existingMember, pending, members, workspace, inviter] = await Promise.all([
         tx.membership.findFirst({ where: { user: { email: input.email } } }),
         tx.invitation.findFirst({ where: { email: input.email, acceptedAt: null, revokedAt: null } }),
@@ -138,6 +140,7 @@ export class InvitationService {
     const t = TenantContext.get();
     const token = this.crypto.randomToken(32);
     const inv = await prisma.$transaction(async (tx) => {
+      await lockRowById(tx as Tx, 'Workspace', t.workspaceId); // two clicks sent two links
       const current = await this.pendingById(tx, id);
       const waitMs = current.lastSentAt.getTime() + RESEND_COOLDOWN_S * 1000 - Date.now();
       if (waitMs > 0) throw new AppException('RATE_LIMITED', { retryAfter: Math.ceil(waitMs / 1000) });
@@ -172,6 +175,7 @@ export class InvitationService {
   async revoke(id: string, client: ClientInfo) {
     const t = TenantContext.get();
     const inv = await prisma.$transaction(async (tx) => {
+      await lockRowById(tx as Tx, 'Workspace', t.workspaceId);
       const current = await this.pendingById(tx, id);
       // UX-103 (tester 25/11): the revoked link read « Invitation invalide » because the row was gone — it is kept, marked revoked
       await tx.invitation.update({ where: { id }, data: { revokedAt: new Date() } });
@@ -235,6 +239,10 @@ export class InvitationService {
    */
   async acceptInTx(tx: Tx, inv: Invitation, user: Pick<User, 'id' | 'email' | 'emailVerifiedAt'>) {
     if (user.email !== inv.email) throw new AppException('INVITATION_EMAIL_MISMATCH', { email: inv.email });
+    await lockRowById(tx, 'Workspace', inv.workspaceId);
+    // revoked while the invitee was accepting
+    const live = await tx.invitation.findUnique({ where: { id: inv.id }, select: { revokedAt: true } });
+    if (!live || live.revokedAt) throw new AppException('INVITATION_EXPIRED', {}, {}, { reason: 'revoked' });
     const existing = await tx.membership.findUnique({ where: { workspaceId_userId: { workspaceId: inv.workspaceId, userId: user.id } } });
     await tx.invitation.update({ where: { id: inv.id }, data: { acceptedAt: new Date() } });
     if (existing) return { membership: existing, created: false };

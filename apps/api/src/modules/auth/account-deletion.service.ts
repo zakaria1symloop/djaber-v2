@@ -8,6 +8,7 @@ import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { CryptoService } from '../../core/crypto/crypto.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { RedisService } from '../../core/redis/redis.provider';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
@@ -135,7 +136,8 @@ export class AccountDeletionService {
         const req = open
           ? await tx.accountDeletionRequest.update({ where: { id: open.id }, data })
           : await tx.accountDeletionRequest.create({ data: { userId: user.id, ...data } });
-        await tx.user.update({ where: { id: user.id }, data: { status: 'deletion_scheduled' } });
+        // a blocked account (link confirmed after the block) stays blocked during the grace
+        await tx.user.updateMany({ where: { id: user.id, status: { not: 'blocked' } }, data: { status: 'deletion_scheduled' } });
         // owner request 09/11: the Djaber team is told
         await this.admins.notify(tx as Tx, { kind: 'account_deletion', key: `account_deletion:${user.id}:${scheduledAt.toISOString().slice(0, 10)}`, params: { email: user.email, date: scheduledAt.toISOString().slice(0, 10) }, ids: { userId: user.id } });
         // memberships removed (assignments cleared, authored content kept); sessions and device tokens revoked
@@ -188,7 +190,11 @@ export class AccountDeletionService {
   private cancelRow(open: AccountDeletionRequest) {
     return TenantContext.runSystem(() =>
       prisma.$transaction(async (tx) => {
-        await tx.user.update({ where: { id: open.userId }, data: { status: 'active' } });
+        await lockRowById(tx as Tx, 'AccountDeletionRequest', open.id);
+        const still = await tx.accountDeletionRequest.findUniqueOrThrow({ where: { id: open.id }, select: { status: true } });
+        if (!(OPEN as readonly string[]).includes(still.status)) throw notFound();
+        // only a running deletion is lifted: a blocked account stays blocked
+        await tx.user.updateMany({ where: { id: open.userId, status: 'deletion_scheduled' }, data: { status: 'active' } });
         return tx.accountDeletionRequest.update({ where: { id: open.id }, data: { status: 'cancelled', cancelledAt: new Date(), tokenHash: null } });
       }),
     );
@@ -328,6 +334,10 @@ export class AccountDeletionService {
       for (const req of due) {
         try {
           await prisma.$transaction(async (tx) => {
+            // 04 §11: cancelled in the same instant ⇒ nothing is erased
+            await lockRowById(tx as Tx, 'AccountDeletionRequest', req.id);
+            const current = await tx.accountDeletionRequest.findUnique({ where: { id: req.id }, select: { status: true } });
+            if (current?.status !== 'grace') return;
             const user = await tx.user.findUnique({ where: { id: req.userId } });
             // an account that still owns a workspace is not anonymised: the request goes back to "blocked"
             if (user?.ownedWorkspaceId) {

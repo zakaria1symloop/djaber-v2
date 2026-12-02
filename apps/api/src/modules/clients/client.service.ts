@@ -20,6 +20,7 @@ import {
 } from '@djaber/shared';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { page, type Page } from '../../core/http/pagination';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { can } from '../../core/rbac/permission-matrix';
@@ -452,6 +453,7 @@ export class ClientService implements OnModuleInit {
   /** `DELETE /clients/:id[?archive=true]` (CLI-05: always soft; with orders only on explicit archive ⇒ else 409 CUSTOMER_HAS_ORDERS {count}). */
   async remove(id: string, archive: boolean, tx?: Tx) {
     const run = async (db: Tx) => {
+      await lockRowById(db, 'Client', id);
       const c = await db.client.findFirst({ where: { id, deletedAt: null } });
       if (!c) throw notFound();
       const count = await db.order.count({ where: { clientId: id } });
@@ -532,7 +534,14 @@ export class ClientService implements OnModuleInit {
     const [keep, merge] = await Promise.all([prisma.client.findFirst({ where: { id: keepId, deletedAt: null } }), prisma.client.findFirst({ where: { id: mergeId, deletedAt: null } })]);
     if (!keep || !merge) throw notFound();
     if (!confirm) throw new AppException('CUSTOMER_MERGE_IRREVERSIBLE', {}, {}, await this.mergePreview(keep, merge));
-    await prisma.$transaction((db) => this.mergeInto(db as Tx, keep, merge));
+    await prisma.$transaction(async (db) => {
+      const tx = db as Tx;
+      // A→B and B→A in the same instant (04 §11): both cards were archived. Locked in id order, then read again.
+      for (const id of [keepId, mergeId].sort()) await lockRowById(tx, 'Client', id);
+      const [k, m] = await Promise.all([tx.client.findFirst({ where: { id: keepId, deletedAt: null } }), tx.client.findFirst({ where: { id: mergeId, deletedAt: null } })]);
+      if (!k || !m) throw notFound();
+      await this.mergeInto(tx, k, m);
+    });
     const t = TenantContext.get();
     await this.audit.write({ workspaceId: t.workspaceId, actorType: 'user', actorId: t.userId, actorRole: t.role, action: 'client.merge', entity: 'Client', entityId: keepId, after: { mergedId: mergeId, mergedName: merge.name } });
     return this.get(keepId);

@@ -25,6 +25,7 @@ import { Prisma, prisma, TenantContext, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
@@ -337,7 +338,7 @@ export class AdminWorkspacesService {
         await tx.subscription.update({ where: { id: sub.id }, data: { ...(plan ? { planId: plan.id, planVersion: plan.version } : {}), ...(trialEnd ? { currentPeriodEnd: trialEnd, trialEndsAt: trialEnd } : {}) } });
       }
       if (input.initialCredits) {
-        await tx.creditLedger.create({ data: { workspaceId: ws.id, periodStart: sub.currentPeriodStart, bucket: 'plan', action: 'grant', kind: 'credit', credits: input.initialCredits, balanceAfter: input.initialCredits + 300, reason, grantedById: actor.userId, idempotencyKey: `admin-create:${ws.id}` } });
+        await tx.creditLedger.create({ data: { workspaceId: ws.id, periodStart: sub.currentPeriodStart, bucket: 'plan', action: 'grant', kind: 'credit', credits: input.initialCredits, balanceAfter: input.initialCredits + ((await tx.creditLedger.aggregate({ where: { workspaceId: ws.id }, _sum: { credits: true } }))._sum.credits ?? 0), reason, grantedById: actor.userId, idempotencyKey: `admin-create:${ws.id}` } });
       }
       if (input.sendInvite) {
         // UX-119: an invitation, not « mot de passe oublié ». A new owner chooses their password (link 7 days, as the member
@@ -367,6 +368,13 @@ export class AdminWorkspacesService {
     return this.detail(id, actor);
   }
 
+  /** 04 §11: the state checked by the caller is still the one of the row (two admins, the same instant). */
+  private async lockStatus(tx: Tx, id: string, status: string) {
+    await lockRowById(tx, 'Workspace', id);
+    const now = await tx.workspace.findUniqueOrThrow({ where: { id }, select: { status: true } });
+    if (now.status !== status) throw new AppException('CONFLICT', {}, {}, { status: now.status });
+  }
+
   /** ADM-02 "Suspendre": `Workspace.status=suspended` (AI + webhooks stopped, mutations `403 WORKSPACE_SUSPENDED`), `workspace.suspended`. */
   async suspend(id: string, input: AdminSuspendInput, actor: AdminActor) {
     const note = requireReason(input.note, 'note');
@@ -374,6 +382,7 @@ export class AdminWorkspacesService {
     if (w.status !== 'active') throw new AppException('CONFLICT', {}, {}, { status: w.status });
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
+      await this.lockStatus(tx, id, 'active');
       await tx.workspace.update({ where: { id }, data: { status: 'suspended', suspendedAt: new Date(), suspendReason: input.reason, suspendNote: note } });
       if (input.notifyOwner) {
         await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'workspace_suspended', workspaceId: id, target: { owner: true }, key: `workspace_suspended:${id}:${Date.now()}`, data: { reason: input.reason } }));
@@ -391,6 +400,7 @@ export class AdminWorkspacesService {
     if (w.status !== 'suspended') throw new AppException('CONFLICT', {}, {}, { status: w.status });
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
+      await this.lockStatus(tx, id, 'suspended');
       await tx.workspace.update({ where: { id }, data: { status: 'active', suspendedAt: null, suspendReason: null, suspendNote: null } });
       await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'workspace_reactivated', workspaceId: id, target: { owner: true }, key: `workspace_reactivated:${id}:${Date.now()}`, data: {} }));
       await this.afterChange(tx, id);
@@ -457,6 +467,10 @@ export class AdminWorkspacesService {
     } else if (until <= base || Date.parse(algiersDay(until)) - Date.parse(algiersDay(base)) > ADMIN_EXTEND_MAX_DAYS * DAY) throw new AppException('VALIDATION_ERROR', {}, { until: 'validation.range' });
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
+      // two « Prolonger » in the same instant: the second one was computed from an end that has changed
+      await lockBilling(tx, id);
+      const fresh = await tx.subscription.findUniqueOrThrow({ where: { id: sub.id } });
+      if (fresh.currentPeriodEnd.getTime() !== sub.currentPeriodEnd.getTime() || fresh.status !== sub.status) throw new AppException('CONFLICT', {}, {}, { until: fresh.currentPeriodEnd.toISOString() });
       await tx.subscription.update({ where: { id: sub.id }, data: { currentPeriodEnd: until, ...(sub.status === 'trial' ? { trialEndsAt: until } : {}) } });
       await TenantContext.runAs(id, () => this.subs.emitWorkspace(tx, id));
       // tester report 22/10 UX-020: the Owner is told (in-app + e-mail) that the trial now ends later; UX-120 (owner decision 02/12): a
@@ -484,6 +498,7 @@ export class AdminWorkspacesService {
     await TenantContext.runAs(id, () =>
       prisma.$transaction(async (db) => {
         const tx = db as Tx;
+        await this.lockStatus(tx, id, w.status);
         await tx.workspace.update({ where: { id }, data: { status: 'deletion_scheduled', deletionScheduledAt: at } });
         await tx.subscription.updateMany({ where: { workspaceId: id, status: { in: ['active', 'dunning'] }, billingCycle: { not: 'none' }, cancelAtPeriodEnd: false }, data: { cancelAtPeriodEnd: true, cancelledAt: new Date(), cancelReason: 'workspace_deletion' } });
         await tx.invoice.updateMany({ where: { workspaceId: id, status: 'upcoming' }, data: { status: 'void' } });
@@ -510,13 +525,15 @@ export class AdminWorkspacesService {
     await TenantContext.runAs(id, () =>
       prisma.$transaction(async (db) => {
         const tx = db as Tx;
-        await tx.workspace.update({ where: { id }, data: { status: 'active', deletionScheduledAt: null } });
+        await this.lockStatus(tx, id, 'deletion_scheduled');
+        // a shop suspended before its deletion was scheduled is suspended again: cancelling never lifts a suspension
+        await tx.workspace.update({ where: { id }, data: { status: w.suspendedAt ? 'suspended' : 'active', deletionScheduledAt: null } });
         await tx.subscription.updateMany({ where: { workspaceId: id, cancelReason: 'workspace_deletion', status: { in: ['active', 'dunning'] } }, data: { cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
         await this.afterChange(tx, id);
       }),
     );
     await this.tenants.invalidate(id);
-    await this.log(actor, id, 'workspace.deletion_cancelled', 'Workspace', id, { status: w.status, deletionScheduledAt: iso(w.deletionScheduledAt) }, { status: 'active' }, reason);
+    await this.log(actor, id, 'workspace.deletion_cancelled', 'Workspace', id, { status: w.status, deletionScheduledAt: iso(w.deletionScheduledAt) }, { status: w.suspendedAt ? 'suspended' : 'active' }, reason);
     return this.detail(id, actor);
   }
 

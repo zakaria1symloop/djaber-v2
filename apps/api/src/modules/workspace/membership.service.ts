@@ -1,8 +1,9 @@
 // FL-13 / D30 — members list, role change, removal. The Owner can never be removed or demoted (OWNER_IMMUTABLE).
 import { Injectable } from '@nestjs/common';
-import { prisma, TenantContext, type MemberRole, type Membership, type User } from '@djaber/db';
+import { prisma, TenantContext, type Tx, type MemberRole, type Membership, type User } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { SessionService, type ClientInfo } from '../auth/session.service';
@@ -63,6 +64,14 @@ export class MembershipService {
     return m;
   }
 
+  /** The member still exists and did not become the Owner meanwhile (ownership transfer in the same instant, 04 §11). */
+  private async lockMember(tx: Tx, id: string) {
+    await lockRowById(tx, 'Workspace', TenantContext.workspaceId());
+    const m = await tx.membership.findFirst({ where: { id }, select: { role: true } });
+    if (!m) throw notFound();
+    if (m.role === 'owner') throw new AppException('OWNER_IMMUTABLE');
+  }
+
   /** `PATCH /workspace/members/:id { role?, hiddenSections? }` */
   async update(id: string, input: { role?: 'owner' | 'admin' | 'operator'; hiddenSections?: string[] }, client: ClientInfo) {
     let member = await this.byId(id);
@@ -80,6 +89,7 @@ export class MembershipService {
     const next = [...new Set(sections)].sort();
     if (next.join(',') === [...member.hiddenSections].sort().join(',')) return member;
     const row = await prisma.$transaction(async (tx) => {
+      await this.lockMember(tx as Tx, member.id);
       const r = await tx.membership.update({ where: { id: member.id }, data: { hiddenSections: next }, include: { user: true } });
       await this.outbox.ws(tx, `ws:${t.workspaceId}`, 'member.updated', { id: r.id, membership: { userId: r.userId, role: r.role, readOnly: r.readOnly, hiddenSections: r.hiddenSections } });
       return r;
@@ -96,6 +106,7 @@ export class MembershipService {
     if (member.role === 'owner' || role === 'owner') throw new AppException('OWNER_IMMUTABLE');
     if (member.role === role) return toMemberDto(member);
     const updated = await prisma.$transaction(async (tx) => {
+      await this.lockMember(tx as Tx, id);
       const row = await tx.membership.update({ where: { id }, data: { role }, include: { user: true } });
       // 03-events §5.1 `member.role_changed`: in-app, to the member whose role changed
       await this.notifications.emit(tx, {
@@ -134,6 +145,7 @@ export class MembershipService {
     const member = await this.byId(id);
     if (member.role === 'owner') throw new AppException('OWNER_IMMUTABLE');
     await prisma.$transaction(async (tx) => {
+      await this.lockMember(tx as Tx, id);
       await tx.conversation.updateMany({ where: { assigneeId: member.userId }, data: { assigneeId: null } });
       await tx.order.updateMany({ where: { assigneeId: member.userId }, data: { assigneeId: null } });
       await tx.membership.delete({ where: { id } });

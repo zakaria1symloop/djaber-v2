@@ -4,6 +4,7 @@ import { Injectable } from '@nestjs/common';
 import { prisma, TenantContext, type Category, type Prisma, type Tx, type Unit } from '@djaber/db';
 import { LOCALES, systemUnitText, type CategoryView, type CreateCategoryInput, type CreateUnitInput, type UnitView, type UpdateCategoryInput, type UpdateUnitInput } from '@djaber/shared';
 import { AppException, notFound, validationError } from '../../core/errors/app.exception';
+import { lockKey } from '../../core/lock';
 import { action, isUnique } from './catalog.util';
 import { viewLocale } from './product.presenter';
 import { ModerationHookService } from './moderation-hook.service';
@@ -195,6 +196,7 @@ export class UnitService {
    * (the import and the labels match a unit by its abbreviation) — full-test 15/11 PRODUCTS-05.
    */
   private async assertFree(tx: Tx, name: string, abbreviation: string, exceptId?: string) {
+    await lockKey(tx, `unit:${TenantContext.workspaceId()}`); // 04 §11: two units of the same name in the same instant
     const rows = await tx.unit.findMany({ where: { AND: [this.visible(), exceptId ? { NOT: { id: exceptId } } : {}] }, select: { name: true, abbreviation: true, isSystem: true, workspaceId: true } });
     const key = (v: string) => v.trim().toLocaleLowerCase();
     const names = new Set<string>();

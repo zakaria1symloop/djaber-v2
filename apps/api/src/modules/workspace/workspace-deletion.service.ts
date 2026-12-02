@@ -8,6 +8,7 @@ import { Prisma, prisma, TenantContext, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
@@ -123,7 +124,11 @@ export class WorkspaceDeletionService implements OnModuleInit {
     if (!ws) throw notFound();
     if (ws.status !== 'deletion_scheduled') throw conflict({ status: ws.status });
     const updated = await prisma.$transaction(async (tx) => {
-      const row = await tx.workspace.update({ where: { id: ws.id }, data: { status: 'active', deletionScheduledAt: null } });
+      await lockRowById(tx as Tx, 'Workspace', ws.id);
+      const still = await tx.workspace.findUniqueOrThrow({ where: { id: ws.id }, select: { status: true, suspendedAt: true } });
+      if (still.status !== 'deletion_scheduled') throw conflict({ status: still.status });
+      // the owner cancelling the deletion never lifts a suspension by Djaber
+      const row = await tx.workspace.update({ where: { id: ws.id }, data: { status: still.suspendedAt ? 'suspended' : 'active', deletionScheduledAt: null } });
       await tx.subscription.updateMany({ where: { status: { in: ['active', 'dunning'] }, cancelReason: 'workspace_deletion' }, data: { cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
       await this.outbox.ws(tx, `ws:${ws.id}`, 'workspace.updated', { id: ws.id, workspace: { status: row.status, stockMode: row.stockMode, locale: row.locale } });
       return row;

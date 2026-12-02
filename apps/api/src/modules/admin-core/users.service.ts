@@ -19,6 +19,7 @@ import { Prisma, prisma, TenantContext, type AccountDeletionRequest, type Tx } f
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { canPlatform } from '../../core/rbac/permission-matrix';
@@ -210,8 +211,9 @@ export class AdminUsersService {
         break;
       case 'unblock':
         if (u.status !== 'blocked') throw new AppException('CONFLICT', {}, {}, { status: u.status });
-        await prisma.user.update({ where: { id }, data: { status: 'active', blockedAt: null, blockReason: null } });
-        after = { status: 'active' };
+        // a deletion in its grace goes on when the account is unblocked
+        after = { status: (await prisma.accountDeletionRequest.count({ where: { userId: id, status: 'grace' } })) ? 'deletion_scheduled' : 'active' };
+        await prisma.user.update({ where: { id }, data: { status: after.status as 'active', blockedAt: null, blockReason: null } });
         break;
     }
     const action = { 'resend-verification': 'user.resend_verification', 'reset-password': 'user.reset_password', 'disable-2fa': 'user.2fa_disable', 'revoke-sessions': 'user.revoke_sessions', block: 'user.block', unblock: 'user.unblock' }[kind];
@@ -388,6 +390,9 @@ export class AdminUsersService {
 
   /** Grace entry (04 §16): account deactivated, memberships (non-owner) removed, sessions / devices revoked, e-mail. */
   private async enterGrace(tx: Tx, req: { id?: string; userId: string; source: 'admin' | 'app' | 'public_page' }, actor: AdminActor) {
+    await lockRowById(tx, 'User', req.userId);
+    const running = await tx.accountDeletionRequest.findFirst({ where: { userId: req.userId, status: 'grace' } });
+    if (running) throw new AppException('ACCOUNT_DELETION_PENDING', { scheduledAt: running.scheduledAt?.toISOString() ?? '' });
     const user = await tx.user.findUniqueOrThrow({ where: { id: req.userId } });
     const s = await tx.platformSetting.findUnique({ where: { key: 'limits' } });
     const days = (s?.value as { deletionGraceDays?: number } | null)?.deletionGraceDays ?? 30;
@@ -401,7 +406,8 @@ export class AdminUsersService {
     await tx.membership.deleteMany({ where: { userId: user.id, role: { not: 'owner' } } });
     await tx.deviceToken.deleteMany({ where: { userId: user.id } });
     await this.sessions.revokeAll(user.id, {}, tx);
-    await tx.user.update({ where: { id: user.id }, data: { status: 'deletion_scheduled' } });
+    // a blocked account stays blocked during the grace: cancelling the deletion made it active again
+    if (user.status !== 'blocked') await tx.user.update({ where: { id: user.id }, data: { status: 'deletion_scheduled' } });
     const data = { status: 'grace' as const, blockedReason: null, confirmedAt: now, scheduledAt, processedById: actor.userId };
     const row = req.id ? await tx.accountDeletionRequest.update({ where: { id: req.id }, data }) : await tx.accountDeletionRequest.create({ data: { userId: user.id, source: req.source, ...data } });
     await this.mail.send({ to: user.email, template: 'auth/account-deletion-confirm', locale: user.locale, params: { scheduledAt: scheduledAt.toISOString(), url: this.web('/login') }, key: `account-deletion:${row.id}:${now.getTime()}` }, tx);
@@ -429,6 +435,13 @@ export class AdminUsersService {
     return this.detail(id, actor);
   }
 
+  /** 04 §11: « Annuler » and « Traiter maintenant » in the same instant — the second one sees the first. */
+  private async lockDeletion(tx: Tx, id: string, status: string) {
+    await lockRowById(tx, 'AccountDeletionRequest', id);
+    const now = await tx.accountDeletionRequest.findUniqueOrThrow({ where: { id }, select: { status: true } });
+    if (now.status !== status) throw new AppException('CONFLICT', {}, {}, { status: now.status });
+  }
+
   async deletionAction(id: string, kind: 'cancel' | 'resolve' | 'process-now', reasonIn: string, actor: AdminActor) {
     const reason = requireReason(reasonIn);
     assertUuid(id);
@@ -437,6 +450,7 @@ export class AdminUsersService {
     if (kind === 'cancel') {
       if (!(OPEN_DELETION as readonly string[]).includes(r.status)) throw new AppException('CONFLICT', {}, {}, { status: r.status });
       await prisma.$transaction(async (db) => {
+        await this.lockDeletion(db as Tx, id, r.status);
         await db.accountDeletionRequest.update({ where: { id }, data: { status: 'cancelled', cancelledAt: new Date(), processedById: actor.userId } });
         await db.user.updateMany({ where: { id: r.userId, status: 'deletion_scheduled' }, data: { status: 'active' } });
       });
@@ -452,8 +466,14 @@ export class AdminUsersService {
       }
     } else {
       if (r.status !== 'grace') throw new AppException('CONFLICT', {}, {}, { status: r.status });
-      await prisma.accountDeletionRequest.update({ where: { id }, data: { scheduledAt: new Date(), processedById: actor.userId } });
+      await prisma.$transaction(async (db) => {
+        await this.lockDeletion(db as Tx, id, 'grace');
+        await db.accountDeletionRequest.update({ where: { id }, data: { scheduledAt: new Date(), processedById: actor.userId } });
+      });
       await this.deletions.anonymiseDue(new Date());
+      // cancelled between the two steps: nothing was erased, say so
+      const left = await prisma.accountDeletionRequest.findUniqueOrThrow({ where: { id }, select: { status: true } });
+      if (left.status === 'cancelled') throw new AppException('CONFLICT', {}, {}, { status: left.status });
     }
     const after = await prisma.accountDeletionRequest.findUniqueOrThrow({ where: { id } });
     await this.log(actor, `account.deletion_${kind.replace('-', '_')}`, 'AccountDeletionRequest', id, { status: r.status, blockedReason: r.blockedReason }, { status: after.status, blockedReason: after.blockedReason }, reason);

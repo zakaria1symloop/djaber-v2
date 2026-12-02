@@ -17,6 +17,7 @@ import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { prisma, Prisma, TenantContext, type BlockReason, type Conversation, type CustomerBlock, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockKey } from '../../core/lock';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
@@ -142,6 +143,7 @@ export class SafetyService {
     if (target.clientId) or.push({ clientId: target.clientId });
     if (target.phone) or.push({ phone: target.phone });
     if (target.channelId && target.externalSenderId) or.push({ channelId: target.channelId, externalSenderId: target.externalSenderId });
+    await lockKey(tx, `${t.workspaceId}:customer-block`); // 04 §11: the same customer blocked twice in the same instant ⇒ one block
     const existing = await tx.customerBlock.findFirst({ where: { unblockedAt: null, OR: or } });
     if (existing) return existing;
     const block = await tx.customerBlock.create({

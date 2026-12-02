@@ -2,6 +2,7 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import { ZodValidationException } from 'nestjs-zod';
 import { ZodError } from 'zod';
+import { Prisma } from '@djaber/db';
 import { formatDate, isAppLocale } from '@djaber/shared';
 import { AppException } from './app.exception';
 import { I18nService } from '../i18n/i18n.service';
@@ -25,6 +26,18 @@ export const readableDates = (params: Record<string, string | number>, locale: s
   Object.fromEntries(
     Object.entries(params).map(([k, v]) => [k, DATE_PARAMS.has(k) && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? formatDate(v.length === 10 ? `${v}T12:00:00Z` : v, isAppLocale(locale) ? locale : 'fr') : v]),
   );
+
+/**
+ * Two actions in the same instant that the database settles (04 §11): unique value taken meanwhile (P2002), deadlock / write conflict
+ * (P2034, 40P01, 40001) ⇒ 409 CONFLICT; the row to change was removed meanwhile (P2025) ⇒ 404 NOT_FOUND. They answered 500.
+ */
+export const databaseRace = (err: unknown): 'CONFLICT' | 'NOT_FOUND' | null => {
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError)) return null;
+  if (err.code === 'P2002' || err.code === 'P2034') return 'CONFLICT';
+  if (err.code === 'P2025') return 'NOT_FOUND';
+  if (err.code === 'P2010' && ['40P01', '40001'].includes(String(err.meta?.code ?? ''))) return 'CONFLICT';
+  return null;
+};
 
 @Catch()
 export class AppExceptionFilter implements ExceptionFilter {
@@ -82,6 +95,11 @@ export class AppExceptionFilter implements ExceptionFilter {
                   ? 'RATE_LIMITED'
                   : 'BAD_REQUEST';
       return res.status(status).json(body(code, {}, {}, null));
+    }
+    const race = databaseRace(err);
+    if (race) {
+      this.log.warn({ ref, code: (err as Prisma.PrismaClientKnownRequestError).code, meta: (err as Prisma.PrismaClientKnownRequestError).meta }, 'simultaneous change');
+      return res.status(race === 'CONFLICT' ? 409 : 404).json(body(race, {}, {}, null));
     }
     this.log.error({ ref, err: err instanceof Error ? { message: err.message, stack: err.stack } : err }, 'unhandled');
     return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json(body('INTERNAL', {}, {}, null));
