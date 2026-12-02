@@ -117,7 +117,7 @@ export function HealthPage() {
           </OpsPanel>
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
             <OpsPanel title={t('adminHealth.dlq.title')} sub={t('adminHealth.dlq.sub')} data-testid="dlq">
-              <FailedList jobs={failed.data} error={failed.error} pending={failed.isPending} onRetry={() => void failed.refetch()} onOpen={setOpenJob} />
+              <FailedList jobs={failed.data} total={health.data.queues.reduce((n, q) => n + q.failed, 0)} error={failed.error} pending={failed.isPending} onRetry={() => void failed.refetch()} onOpen={setOpenJob} />
             </OpsPanel>
             <OpsPanel title={t('adminHealth.incidents.title')} sub={t('adminHealth.incidents.sub')} data-testid="incidents">
               <IncidentList rows={incidents.data?.rows} error={incidents.error} pending={incidents.isPending} onRetry={() => void incidents.refetch()} onOpen={setOpenIncident} />
@@ -270,18 +270,23 @@ function QueuesTable({ data, canWrite, writeReason, onAction }: { data: HealthDt
 }
 
 /* ---------- Recent failures (DLQ) ---------- */
-function FailedList({ jobs, error, pending, onRetry, onOpen }: { jobs: FailedJobDto[] | undefined; error: unknown; pending: boolean; onRetry: () => void; onOpen: (job: { id: string; queue: string }) => void }) {
+const FAILED_FIRST = 10;
+function FailedList({ jobs, total, error, pending, onRetry, onOpen }: { jobs: FailedJobDto[] | undefined; total: number; error: unknown; pending: boolean; onRetry: () => void; onOpen: (job: { id: string; queue: string }) => void }) {
   const t = useT();
   const locale = useLocaleCode() as 'fr' | 'ar' | 'en';
+  // UX-127: 10 rows first, then every failure the queues count (the list said nothing of the others)
+  const [all, setAll] = useState(false);
   if (pending) return <Skeleton className="h-40" />;
   if (!jobs) return <AdminQueryError error={error} onRetry={onRetry} />;
   if (!jobs.length) return <EmptyState title={t('adminHealth.dlq.empty')} />;
+  const shown = all ? jobs : jobs.slice(0, FAILED_FIRST);
   return (
-    <ul className="divide-y divide-line-hairline rounded-card border border-line-edge">
-      {jobs.map((j) => (
-        <li key={j.id}>
+    <div className="flex flex-col gap-2">
+    <ul className={`divide-y divide-line-hairline rounded-card border border-line-edge ${all ? 'max-h-[480px] overflow-y-auto' : ''}`}>
+      {shown.map((j) => (
+        <li key={`${j.queue}:${j.id}`}>
           <button type="button" onClick={() => onOpen({ id: j.id, queue: j.queue })} data-job={j.id} className="flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-ink-raised/60">
-            <Ltr className="w-12 shrink-0 ts-label-micro text-text-muted">{formatDateTime(j.finishedOn ?? j.timestamp, locale).slice(-5)}</Ltr>
+            <Ltr className="w-32 shrink-0 ts-label-micro !normal-case text-text-muted">{formatDateTime(j.finishedOn ?? j.timestamp, locale)}</Ltr>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13px]">
                 {j.queue} · {j.name}
@@ -293,6 +298,15 @@ function FailedList({ jobs, error, pending, onRetry, onOpen }: { jobs: FailedJob
         </li>
       ))}
     </ul>
+    <div className="flex items-center justify-between gap-3 ts-label-micro !normal-case text-text-muted">
+      <span data-testid="dlq-count">{t('adminHealth.dlq.count', { shown: formatNumber(shown.length), total: formatNumber(Math.max(total, jobs.length)) })}</span>
+      {jobs.length > FAILED_FIRST ? (
+        <Button size="sm" variant="ghost" onClick={() => setAll(!all)} data-testid="dlq-all">
+          {t(all ? 'adminHealth.dlq.less' : 'adminHealth.dlq.all')}
+        </Button>
+      ) : null}
+    </div>
+    </div>
   );
 }
 

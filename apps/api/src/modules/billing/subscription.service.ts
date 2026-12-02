@@ -141,7 +141,7 @@ export class SubscriptionService implements OnModuleInit {
       return { checkoutUrl: null, ref: null, prorata: q.prorataDays, preview };
     }
     const label = `${this.plans.name(q.plan, locale)} (${q.cycle})`;
-    const r = await this.payments.start({ amount: q.amountNow, description: `Djaber — ${label}`, intent, locale, subscriptionId: q.current?.id ?? null, ...(q.promo?.maxUses != null ? { before: (tx: Tx) => this.promos.claim(tx, q.promo!.id, t.workspaceId) } : {}) });
+    const r = await this.payments.start({ amount: q.amountNow, description: `Djaber — ${label}`, intent, locale, subscriptionId: q.current?.id ?? null, ...(q.promo && q.promo.maxUses !== null ? { before: (tx: Tx) => this.promos.claim(tx, q.promo!.id, t.workspaceId) } : {}) });
     return { checkoutUrl: r.checkoutUrl, ref: r.ref, prorata: q.prorataDays, preview };
   }
 

@@ -44,11 +44,13 @@ export const queueState = (o: { paused: boolean; incident: boolean; failedLastHo
   o.paused ? 'paused' : o.incident ? 'incident' : o.failedLastHour > FAILED_WARN_PER_HOUR || (o.p95Ms > 0 && o.p95Ms > 3 * o.baselineMs) ? 'warning' : 'ok';
 
 const PHONE = /(\+?213|0)[5-7]\d{8}/g;
-/** DLQ payloads: secrets redacted (audit rule) and phone numbers masked (PII in admin viewers, CLAUDE.md rule 9). */
+const EMAIL = /([A-Z0-9])[A-Z0-9._%+-]*@((?:[A-Z0-9-]+\.)+[A-Z]{2,})\b/gi;
+const maskPii = (s: string) => s.replace(PHONE, (p) => `${p.slice(0, 2)}•• •• •• ${p.slice(-2)}`).replace(EMAIL, '$1•••@$2');
+/** DLQ payloads, reasons and traces: secrets redacted (audit rule), phone numbers and e-mail addresses masked (PII in admin viewers, CLAUDE.md rule 9). */
 export const maskJobData = (v: unknown, depth = 0): unknown => {
   if (depth > 6) return null;
   const r = depth === 0 ? redact(v) : v;
-  if (typeof r === 'string') return r.replace(PHONE, (p) => `${p.slice(0, 2)}•• •• •• ${p.slice(-2)}`);
+  if (typeof r === 'string') return maskPii(r);
   if (Array.isArray(r)) return r.slice(0, 50).map((x) => maskJobData(x, depth + 1));
   if (r && typeof r === 'object') return Object.fromEntries(Object.entries(r as Record<string, unknown>).map(([k, x]) => [k, maskJobData(x, depth + 1)]));
   return r;
@@ -259,8 +261,8 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
       queue,
       name: j.name,
       data: maskJobData(j.data),
-      failedReason: j.failedReason ?? null,
-      stacktrace: (j.stacktrace ?? []).slice(0, 5).map((s) => s.slice(0, 4000)),
+      failedReason: j.failedReason ? maskPii(j.failedReason) : null,
+      stacktrace: (j.stacktrace ?? []).slice(0, 5).map((s) => maskPii(s).slice(0, 4000)),
       attemptsMade: j.attemptsMade,
       timestamp: new Date(j.timestamp).toISOString(),
       finishedOn: j.finishedOn ? new Date(j.finishedOn).toISOString() : null,

@@ -37,6 +37,9 @@ describe('queue health', () => {
     expect(queueState({ ...base, incident: true, paused: true })).toBe('paused');
   });
 
+  it('DLQ payloads: e-mail addresses masked, also inside a text (tester log 02/12)', () => {
+    expect(maskJobData({ to: 'amel.b+x@shop.example.dz', template: 'reset', note: 'sent to K@x.co twice', at: 'node_modules/.pnpm/bullmq@5.0.0/index.js' })).toEqual({ to: 'a•••@shop.example.dz', template: 'reset', note: 'sent to K•••@x.co twice', at: 'node_modules/.pnpm/bullmq@5.0.0/index.js' });
+  });
   it('DLQ payloads: secrets redacted, phones masked', () => {
     expect(maskJobData({ messageId: 'm1', accessToken: 'abc', text: 'appelle 0555123456 svp', nested: { phone: '+213661234567' } })).toEqual({
       messageId: 'm1',
