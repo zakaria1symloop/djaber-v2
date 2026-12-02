@@ -86,15 +86,16 @@ export function RiskPill({ client, risk }: { client: Pick<ClientRef, 'orderCount
   return <span className="text-text-muted">—</span>;
 }
 
-export function SourceCell({ source }: { source: SourceBadge }) {
+/** `page`: the page's name (`pageLabel`), shown in place of the bare platform of an AI order. */
+export function SourceCell({ source, page }: { source: SourceBadge; page?: string | null }) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
-  const detail = sourceDetail(source, {
+  const detail = sourceDetail(page && source.source === 'ai' ? { ...source, channel: undefined } : source, {
     member: (u) => shortName(u),
     platform: (p) => t(`orders.source.platform.${p}`),
     date: (iso) => formatDate(iso, locale),
   });
-  return <SourceTag source={source.source} label={t(`enum.Order.source.${source.source}`)} detail={detail} />;
+  return <SourceTag source={source.source} label={t(`enum.Order.source.${source.source}`)} detail={detail} page={page} />;
 }
 
 /** Name + "0555 12 34 56 · 3 cmd" (or "nouveau"); the name opens the client sheet. */

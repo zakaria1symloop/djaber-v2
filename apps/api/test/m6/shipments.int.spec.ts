@@ -577,6 +577,33 @@ describe('journey J08 — self-delivery parcels and delivery figures', () => {
     expect(keys((await owner.get(`/shipments/${parcel.id}`).expect(200)).body.data.actions).get('change_courier')).toMatchObject({ enabled: true });
   });
 
+  it('row 107 (client list 29/11): a manual order shipped by the merchant is in « Livraison & suivi » (En transit, Toutes), the greyed courier send says who has the parcel; a 30-day silent parcel stays in « Sans mouvement »; a service order is never « à envoyer »', async () => {
+    const owner = await manualShop();
+    await addCourier(owner, 'zrexpress');
+    const { order } = await confirmedOrder(owner);
+    const parcel = await shipManual(owner, order);
+    const view = await reloadOrder(owner, order.id);
+    expect(view.shipments[0].events[0]).toMatchObject({ mappedStatus: 'sent' }); // « Expédition créée »
+    expect(keys(view.actions).get('send_courier')).toMatchObject({ enabled: false, reasonCode: 'DELIVERY_ORDER_ALREADY_SENT', reasonParams: { provider: 'manual' } });
+    const ids = async (q: string) => (await owner.get(`/shipments${q}`).expect(200)).body.data.map((r: any) => r.id);
+    expect(await ids('')).toEqual([order.id]);
+    expect(await ids('?shipmentStatus=pending,sent,picked_up,in_transit,out_for_delivery')).toEqual([order.id]);
+    const [row] = (await owner.get('/shipments').expect(200)).body.data;
+    expect(keys(row.actions).get('send_courier')).toMatchObject({ enabled: false, reasonParams: { provider: 'manual' } });
+    expect((await owner.get('/delivery/overview').expect(200)).body.data.tabs).toMatchObject({ failed: 0, in_transit: 1, all: 1 });
+    // a courier parcel without event for 30 days (`stale`)
+    await db.shipment.update({ where: { id: parcel.id }, data: { provider: 'zrexpress', status: 'stale', trackingNumber: 'ZR-1', lastEventAt: new Date(Date.now() - 31 * 86_400_000) } });
+    expect(await ids('?lastEvent=gt5d_stale')).toEqual([order.id]);
+    expect((await owner.get('/delivery/overview').expect(200)).body.data.tabs).toMatchObject({ no_movement: 1 });
+    // services only: no parcel to create
+    const { order: service } = await confirmedOrder(owner);
+    expect((await owner.get('/delivery/overview').expect(200)).body.data.tabs.to_send).toBe(1);
+    await db.order.update({ where: { id: service.id }, data: { noDelivery: true } });
+    expect((await owner.get('/delivery/overview').expect(200)).body.data.tabs.to_send).toBe(0);
+    expect(await ids('')).toEqual([order.id]);
+    expect((await owner.get('/orders/stats').expect(200)).body.data.confirmedNotSent).toBe(0);
+  });
+
   it('J08-6 delivered after a failure with less cashed: COD encaissé = the cash (overview, parcel), 2nd attempt; J08-8 a sent self-delivery is « en transit », never « en attente de ramassage »', async () => {
     const owner = await manualShop();
     const { order: first } = await confirmedOrder(owner);

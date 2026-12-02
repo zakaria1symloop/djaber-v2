@@ -96,10 +96,11 @@ export function DeliveryOverviewPage() {
     const qs = listQueryString(DELIVERY_LIST, patchListState(s, { filters: { ids: [orderLink] } }), [...params.entries()].filter(([key]) => key !== 'order'));
     router.replace(`/delivery?${qs}`, { scroll: false });
   }, [orderLink]); // eslint-disable-line react-hooks/exhaustive-deps
-  const tab = currentTab(s);
-  const query = useMemo(() => shipmentsQuery(list.apiQuery(), tab), [list, tab]);
-  const rowsQ = useShipments(query);
   const overview = useDeliveryOverview();
+  // the first tab depends on the counts: the list waits for them (no flash of an empty « Échecs »)
+  const tab = currentTab(s, overview.data?.tabs);
+  const query = useMemo(() => shipmentsQuery(list.apiQuery(), tab), [list, tab]);
+  const rowsQ = useShipments(query, !!s.tab || !overview.isPending);
   const couriers = useCouriers();
   const offline = useOffline();
   const refresh = useDeliveryRefresh();
@@ -365,14 +366,14 @@ export function DeliveryOverviewPage() {
       <nav aria-label={t('delivery.tab.label')} className="flex gap-1.5 overflow-x-auto">
         {DELIVERY_TAB_LIST.map((key) => {
           const on = tab === key;
-          const n = key === 'all' ? undefined : tabCount(key);
+          const n = tabCount(key);
           return (
             <button
               key={key}
               type="button"
               aria-current={on ? 'page' : undefined}
               data-tab={key}
-              onClick={() => list.set({ tab: key === 'failed' ? null : key })}
+              onClick={() => list.set({ tab: key })}
               className={cn('inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-card border px-3 text-[13px]', on ? 'border-white bg-white font-medium text-black' : 'border-line-edge bg-ink-surface text-text-secondary hover:text-text-primary')}
             >
               {t(`delivery.tab.${key}`)}
@@ -419,6 +420,11 @@ export function DeliveryOverviewPage() {
           <p className="ts-label-meta max-w-md text-text-muted">{t(`delivery.empty.${tab}.description`)}</p>
           {tab !== 'to_send' && tab !== 'all' && (tabs?.to_send ?? 0) > 0 ? (
             <Button onClick={() => list.set({ tab: 'to_send' })}>{t('delivery.empty.toSendCta', { count: tabs?.to_send ?? 0 })}</Button>
+          ) : null}
+          {tab !== 'all' && (tabs?.all ?? 0) > 0 ? (
+            <Button variant="ghost" onClick={() => list.set({ tab: 'all' })} data-testid="delivery-see-all">
+              {t('delivery.empty.allCta', { count: tabs?.all ?? 0 })}
+            </Button>
           ) : null}
         </Card>
       ) : (

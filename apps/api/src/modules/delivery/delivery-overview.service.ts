@@ -23,8 +23,11 @@ import { syncAvailability } from './sync-cooldown';
 const DAY = 86_400_000;
 const ACTIVE = Prisma.sql`('pending','sent','picked_up','in_transit','out_for_delivery','delivered')`;
 const LATEST = Prisma.sql`LEFT JOIN LATERAL (SELECT x.* FROM "Shipment" x WHERE x."orderId" = o."id" ORDER BY x."createdAt" DESC, x."id" DESC LIMIT 1) s ON true`;
-const NOT_SENT = Prisma.sql`(o."status" IN ('confirmed','preparing') AND NOT EXISTS (SELECT 1 FROM "Shipment" y WHERE y."orderId" = o."id" AND y."status" IN ${ACTIVE}))`;
+// row 107: an order that is not delivered (services only) is never « à envoyer »
+const NOT_SENT = Prisma.sql`(o."status" IN ('confirmed','preparing') AND NOT o."noDelivery" AND NOT EXISTS (SELECT 1 FROM "Shipment" y WHERE y."orderId" = o."id" AND y."status" IN ${ACTIVE}))`;
 const lastEvent = Prisma.sql`COALESCE(s."lastEventAt", s."createdAt")`;
+/** « Sans mouvement » > 5 days — row 107: a parcel stopped after 30 days (`stale`) stays there (it was in no tab but « Toutes »). */
+const NO_MOVEMENT = (before: Date) => Prisma.sql`(s."status" = 'stale' OR (s."status" IN ('sent','picked_up','in_transit') AND ${lastEvent} < ${before}))`;
 const SORTS: Record<string, Prisma.Sql> = {
   // full-test DELIVERY-11: the list default — newest activity first (an order not sent yet counts from its confirmation)
   lastEventAt: Prisma.sql`COALESCE(s."lastEventAt", s."createdAt", o."confirmedAt", o."orderedAt")`,
@@ -89,7 +92,7 @@ export class DeliveryOverviewService implements OnModuleInit {
 
   private where(q: Partial<ShipmentsQuery>, now = new Date()): Prisma.Sql {
     const ws = TenantContext.workspaceId();
-    const and: Prisma.Sql[] = [Prisma.sql`o."workspaceId" = ${ws}::uuid`, Prisma.sql`(s."id" IS NOT NULL OR o."status" IN ('confirmed','preparing'))`];
+    const and: Prisma.Sql[] = [Prisma.sql`o."workspaceId" = ${ws}::uuid`, Prisma.sql`(s."id" IS NOT NULL OR (o."status" IN ('confirmed','preparing') AND NOT o."noDelivery"))`];
     if (q.shipmentStatus?.length) {
       const statuses = q.shipmentStatus.filter((x) => x !== 'not_sent' && x !== 'failed');
       const or: Prisma.Sql[] = [];
@@ -106,7 +109,7 @@ export class DeliveryOverviewService implements OnModuleInit {
     if (q.orderStatus?.length) and.push(Prisma.sql`o."status" IN (${list(q.orderStatus, '"OrderStatus"')})`);
     if (q.lastEvent === 'lt24h') and.push(Prisma.sql`s."id" IS NOT NULL AND ${lastEvent} >= ${new Date(now.getTime() - DAY)}`);
     if (q.lastEvent === '2_5d') and.push(Prisma.sql`s."id" IS NOT NULL AND ${lastEvent} < ${new Date(now.getTime() - 2 * DAY)} AND ${lastEvent} >= ${new Date(now.getTime() - 5 * DAY)}`);
-    if (q.lastEvent === 'gt5d_stale') and.push(Prisma.sql`s."status" IN ('sent','picked_up','in_transit') AND ${lastEvent} < ${new Date(now.getTime() - SHIPMENT_STALE_AFTER_DAYS * DAY)}`);
+    if (q.lastEvent === 'gt5d_stale') and.push(NO_MOVEMENT(new Date(now.getTime() - SHIPMENT_STALE_AFTER_DAYS * DAY)));
     if (q.failureReason?.length) and.push(Prisma.sql`s."failureReason" IN (${list(q.failureReason, '"FailureReason"')})`);
     if (q.lastError?.length) and.push(Prisma.sql`split_part(s."lastError", '|', 1) IN (${Prisma.join(q.lastError)})`);
     if (q.from) and.push(Prisma.sql`COALESCE(s."createdAt", o."confirmedAt", o."orderedAt") >= ${algiersDayStart(q.from)}`);
@@ -171,7 +174,7 @@ export class DeliveryOverviewService implements OnModuleInit {
       // UX-060: a transition the state machine refuses is not offered (12 GLOBAL), whatever the member's permission
       const push = (key: string, permitted: boolean, reasonCode: string | null, primary = false) => {
         if (reasonCode && isNotOffered({ enabled: false, reasonCode })) return;
-        orderActs.push({ key, enabled: permitted && !reasonCode, ...(!permitted ? { reasonCode: 'FORBIDDEN' } : reasonCode ? { reasonCode } : {}), ...(primary ? { primary: true } : {}) });
+        orderActs.push({ key, enabled: permitted && !reasonCode, ...(!permitted ? { reasonCode: 'FORBIDDEN' } : reasonCode ? { reasonCode, ...(reasonCode === 'DELIVERY_ORDER_ALREADY_SENT' && active ? { reasonParams: { provider: active.provider } } : {}) } : {}), ...(primary ? { primary: true } : {}) });
       };
       push('send_courier', can(role, 'delivery.send'), sendClosedCode(o.status) ?? (active && active.status !== 'delivered' ? 'DELIVERY_ORDER_ALREADY_SENT' : o.status === 'new' ? 'DELIVERY_ORDER_NOT_CONFIRMED' : !sendable ? 'ORDER_INVALID_TRANSITION' : couriers ? null : 'DELIVERY_NO_COURIER'), sendable && couriers > 0);
       push('ship_manual', can(role, 'orders.write'), checkTransition(state, 'shipped', { role })?.code ?? null);
@@ -245,7 +248,7 @@ export class DeliveryOverviewService implements OnModuleInit {
     const [tabs] = await prisma.$queryRaw<Record<string, bigint>[]>`
       SELECT
         count(*) FILTER (WHERE ${FAILED_OPEN}) AS failed,
-        count(*) FILTER (WHERE s."status" IN ('sent','picked_up','in_transit') AND ${lastEvent} < ${stale5}) AS no_movement,
+        count(*) FILTER (WHERE ${NO_MOVEMENT(stale5)}) AS no_movement,
         count(*) FILTER (WHERE ${NOT_SENT}) AS to_send,
         count(*) FILTER (WHERE s."status" IN ('pending','sent','picked_up','in_transit','out_for_delivery')) AS in_transit,
         count(*) FILTER (WHERE s."status" = 'returned') AS returns,

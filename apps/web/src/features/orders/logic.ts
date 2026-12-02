@@ -99,6 +99,12 @@ export function sourceDetail(s: SourceBadge, o: { member: (u: { firstName: strin
   }
 }
 
+/**
+ * Row 104 (client list 29/11): the page an order comes from (« FB · Boutique Amel »), shown when the shop has several pages. The name
+ * keeps its own direction (isolate) in an Arabic line. Null: one page only, or an order without a page (manual, API, import).
+ */
+export const pageLabel = (channel: { platform: string; name: string } | null | undefined, pages: number | undefined, platform: (p: string) => string): string | null => (channel && (pages ?? 0) > 1 ? `${platform(channel.platform)} · \u2068${channel.name}\u2069` : null);
+
 /** "Sara K." */
 export const shortName = (u: { firstName: string; lastName: string } | null | undefined): string => (u ? `${u.firstName}${u.lastName ? ` ${u.lastName.slice(0, 1)}.` : ''}` : '');
 

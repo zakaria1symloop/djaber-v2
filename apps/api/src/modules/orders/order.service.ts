@@ -671,7 +671,7 @@ export class OrderService implements OnModuleInit {
     ];
     if (q.format === 'pdf') {
       // M8 (06 §7 "Orders XLSX/PDF"): A4 landscape — the columns that fit a printed page, totals at the bottom
-      const pick: string[] = [h.number, h.date, h.client, h.phone, h.wilaya, h.items, h.total, h.remaining, h.status, h.delivery];
+      const pick: string[] = [h.number, h.date, h.channel, h.client, h.phone, h.wilaya, h.items, h.total, h.remaining, h.status, h.delivery];
       const money = new Set<string>([h.total, h.remaining]);
       const cols = standard.filter((c) => pick.includes(c.header)).map((c) => ({ ...c, kind: money.has(c.header) ? ('money' as const) : ('text' as const), width: c.header === h.items ? 6 : c.header === h.client ? 3 : 2 }));
       const totalOf = (f: (o: (typeof rows)[number]) => number) => rows.reduce((sum, o) => sum + f(o), 0);

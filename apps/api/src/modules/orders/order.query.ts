@@ -86,7 +86,7 @@ export const orderStats = async (q: OrderFilters, now: Date = new Date()): Promi
     prisma.order.count({ where: scoped({ status: 'new' }) }),
     prisma.order.count({ where: scoped({ confirmationStatus: 'no_answer', status: { notIn: ['cancelled', 'returned', 'delivered'] } }) }),
     prisma.order.count({ where: scoped({ status: 'new', callAttempts: 0, orderedAt: { lt: new Date(now.getTime() - 2 * HOUR) } }) }),
-    prisma.order.count({ where: scoped({ status: { in: ['confirmed', 'preparing'] }, deliveryStatus: 'not_sent' }) }),
+    prisma.order.count({ where: scoped({ status: { in: ['confirmed', 'preparing'] }, deliveryStatus: 'not_sent', noDelivery: false }) }),
     prisma.order.count({ where: scoped({ status: 'shipped', deliveryStatus: { in: ['sent', 'pending', 'in_transit', 'out_for_delivery'] } }) }),
     prisma.order.count({
       where: scoped({ status: 'shipped', shipments: { some: { status: { in: ['sent', 'picked_up', 'in_transit'] }, OR: [{ lastEventAt: { lt: staleBefore } }, { lastEventAt: null, createdAt: { lt: staleBefore } }] } } }),

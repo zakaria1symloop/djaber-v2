@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseListState, serializeListState } from '@/lib/list-state';
 import type { BulkResponse, OrderListItem } from './contracts';
 import { activeChips, ORDERS_LIST, ordersQuery, periodOf, tabCountsQuery } from './list/spec';
-import { historyParams, algiersTime, isIsoInstant, draftChanged, orderAnchor, actorKind, addressMissing, algiersInstant, callbackPresets, confirmationPillParams, confirmChecks, courierShort, deliveryPill, effectiveDateError, historyReason, historyValue, isoToLocalInput, isReadOnly, itemsSummary, localInputToIso, mergeRetry, paymentError, shortName, sourceDetail, sourceSplit, unansweredCalls, shortStockNames, linesWithoutVariant, stockFigures, withVariant } from './logic';
+import { historyParams, algiersTime, isIsoInstant, draftChanged, orderAnchor, actorKind, addressMissing, algiersInstant, callbackPresets, confirmationPillParams, confirmChecks, courierShort, deliveryPill, effectiveDateError, historyReason, historyValue, isoToLocalInput, isReadOnly, itemsSummary, localInputToIso, mergeRetry, paymentError, shortName, sourceDetail, sourceSplit, unansweredCalls, shortStockNames, linesWithoutVariant, pageLabel, stockFigures, withVariant } from './logic';
 import { statusTargets } from './use-order-actions';
 
 const params = (qs: string) => new URLSearchParams(qs);
@@ -276,6 +276,14 @@ describe('client list 29/11', () => {
   it('row 106: the agreed price is kept when the line had no variant, the variant price otherwise', () => {
     expect(withVariant({ id: 'l1', variantId: null, unitPrice: 4000 }, { id: 'v2', price: 4500 })).toEqual({ id: 'l1', variantId: 'v2', unitPrice: 4000 });
     expect(withVariant({ id: 'l1', variantId: 'v1', unitPrice: 4000 }, { id: 'v2', price: 4500 })).toEqual({ id: 'l1', variantId: 'v2', unitPrice: 4500 });
+  });
+  it('row 104: the page of an order, only when the shop has several', () => {
+    const fb = { platform: 'facebook', name: 'Boutique Amel' };
+    const short = (p: string) => (p === 'facebook' ? 'FB' : 'IG');
+    expect(pageLabel(fb, 2, short)).toBe('FB · \u2068Boutique Amel\u2069');
+    expect(pageLabel(fb, 1, short)).toBeNull();
+    expect(pageLabel(fb, undefined, short)).toBeNull();
+    expect(pageLabel(null, 3, short)).toBeNull();
   });
   it('row 95: figures of a stock refusal', () => {
     expect(stockFigures({ physical: 14, reserved: 406, free: 0, productId: 'p' })).toEqual({ physical: 14, reserved: 406, free: 0 });

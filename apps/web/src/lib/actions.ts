@@ -61,7 +61,9 @@ export const forbiddenReason = (t: TFunction): string =>
  */
 export const reasonText = (t: TFunction, code: string | undefined, params?: ReasonParams, o: ReasonOptions = {}): string => {
   if (!code || code === 'FORBIDDEN') return forbiddenReason(t);
-  const key = `error.${code}`;
+  // row 107: the courier of the active parcel says it better (« livraison propre », not « Déjà envoyée » alone)
+  const byProvider = `actions.reason.${code}.${params?.provider ?? ''}`;
+  const key = params?.provider && t.has(byProvider) ? byProvider : `error.${code}`;
   // UX-059: an unknown code is never shown as such
   if (!t.has(key)) return t('actions.reason.unavailable');
   const all: ReasonParams = { ...params, ...o.params };

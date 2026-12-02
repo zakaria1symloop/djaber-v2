@@ -146,8 +146,9 @@ export const orderActions = (o: Pick<Order, 'status' | 'deliveryStatus' | 'confi
     act('confirm', 'orders.write', { reason: o.status === 'new' ? (confirm?.code === 'ORDER_ADDRESS_REQUIRED' ? null : confirm) : notAllowed('confirmed'), primary: primaryKey === 'confirm', shortcut: 'Enter' }),
     act('prepare', 'orders.write', { reason: t('preparing'), primary: primaryKey === 'prepare', shortcut: primaryKey === 'prepare' ? 'Enter' : undefined }),
     // M6: enabled from confirmed / preparing once an active courier account exists (DELIVERY_NO_COURIER otherwise)
+    // row 107 (client list 29/11): `provider` = who has the parcel (« manual »: the merchant's own delivery), said in the reason
     // UX-064: a delivered / cancelled / returned order is never sent again — the send item is not offered (DELIVERY_ORDER_<STATUS>)
-    act('send_courier', 'delivery.send', { reason: sendClosedCode(o.status) ?? (activeShipment && activeShipment.status !== 'delivered' ? 'DELIVERY_ORDER_ALREADY_SENT' : o.status === 'new' ? 'DELIVERY_ORDER_NOT_CONFIRMED' : !['confirmed', 'preparing'].includes(o.status) ? notAllowed('shipped') : ctx.hasCourier ? null : 'DELIVERY_NO_COURIER'), primary: primaryKey === 'send_courier' }),
+    act('send_courier', 'delivery.send', { reason: sendClosedCode(o.status) ?? (activeShipment && activeShipment.status !== 'delivered' ? { code: 'DELIVERY_ORDER_ALREADY_SENT', params: { provider: activeShipment.provider } } : o.status === 'new' ? 'DELIVERY_ORDER_NOT_CONFIRMED' : !['confirmed', 'preparing'].includes(o.status) ? notAllowed('shipped') : ctx.hasCourier ? null : 'DELIVERY_NO_COURIER'), primary: primaryKey === 'send_courier' }),
     act('ship_manual', 'orders.write', { reason: t('shipped'), primary: primaryKey === 'ship_manual', shortcut: primaryKey === 'ship_manual' ? 'Enter' : undefined }),
     act('deliver', 'orders.write', { reason: t('delivered'), primary: primaryKey === 'deliver', shortcut: primaryKey === 'deliver' ? 'Enter' : undefined }),
     act('return', o.status === 'delivered' ? 'orders.money' : 'orders.write', { reason: t('returned') }),

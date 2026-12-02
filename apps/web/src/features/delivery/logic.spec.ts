@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseListState } from '@/lib/list-state';
 import { foldGeo, geoFilter, timelineOrder } from './logic';
-import { bulkRowState, courierErrorField, courierRefusalText, credentialErrors, daysLabel, daysSince, deliveryBlockState,isHttpsUrl, parcelSteps, parseWeight, shipmentStatusKey, shipmentTone, syncUntil, syncWait, waitLabel, withCourierSetup, withSyncWait } from './logic';
+import { bulkRowState, courierErrorField, courierHint, courierRefusalText, credentialErrors, daysLabel, daysSince, deliveryBlockState,isHttpsUrl, parcelSteps, parseWeight, shipmentStatusKey, shipmentTone, syncUntil, syncWait, waitLabel, withCourierSetup, withSyncWait } from './logic';
 import { currentTab, DELIVERY_LIST, deliveryChips, panelFilterCount, shipmentsQuery, TAB_PRESETS } from './overview-spec';
 
 const params = (q: string) => new URLSearchParams(q);
@@ -167,6 +167,18 @@ describe('/delivery URL state', () => {
     expect(currentTab(parseListState(DELIVERY_LIST, params('')))).toBe('failed');
     expect(currentTab(parseListState(DELIVERY_LIST, params('tab=to_send')))).toBe('to_send');
     expect(currentTab(parseListState(DELIVERY_LIST, params('tab=nope')))).toBe('failed');
+  });
+  it('row 107 (client list 29/11): no tab and no failure ⇒ « Toutes » (the parcel just created is listed); a chosen tab is kept', () => {
+    const none = parseListState(DELIVERY_LIST, params(''));
+    expect(currentTab(none, { failed: 0, all: 3 })).toBe('all');
+    expect(currentTab(none, { failed: 2, all: 3 })).toBe('failed');
+    expect(currentTab(none, { failed: 0, all: 0 })).toBe('failed');
+    expect(currentTab(parseListState(DELIVERY_LIST, params('tab=failed')), { failed: 0, all: 3 })).toBe('failed');
+  });
+  it('row 109 (client list 29/11): several couriers — the hint names the default, or says there is none', () => {
+    const tr = (key: string, p?: Record<string, string | number>) => `${key}:${p?.count}:${p?.name}`;
+    expect(courierHint(tr, [{ displayName: 'ZR', isDefault: false }, { displayName: 'Yalidine', isDefault: true }])).toBe('send.couriersHint:2:Yalidine');
+    expect(courierHint(tr, [{ displayName: 'ZR', isDefault: false }, { displayName: 'Yalidine', isDefault: false }])).toBe('send.couriersHintNoDefault:2:');
   });
   it('the tab preset is merged into the panel filters (same keys of the shared DELIVERY_TABS)', () => {
     expect(shipmentsQuery({ q: 'amina', provider: ['zrexpress'] }, 'no_movement')).toEqual({ q: 'amina', provider: ['zrexpress'], lastEvent: 'gt5d_stale' });
