@@ -12,7 +12,7 @@ import { MetricsService } from '../../core/metrics/metrics.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { CreditService } from '../credits/credit.service';
-import { GUARD_RETRY_MIN_MS, MAX_STEPS, RUN_REAP_AFTER_MS } from './ai.constants';
+import { GUARD_RETRY_MIN_MS, MAX_STEPS, NEW_VISIT_NOTE, RESUMED_NOTE, RUN_REAP_AFTER_MS } from './ai.constants';
 import type { BuiltPrompt } from './prompt/prompt-builder';
 import { AI_GATEWAY, AiProviderError, type AiGateway, type AiMessage, type AiToolCallRequest, type AiToolDef, type AiUsage } from './provider/ai.gateway';
 import { RoutingService, type RoutedModel } from './routing.service';
@@ -30,6 +30,7 @@ import { asksAddress, fillerMessage, handoffKind, handoffReply, handoffSystemLin
 import { bareYes as bareYesWords, serverTextLanguage, systemLocale } from './language';
 import { orderLimitOf, quantityAbove, type OrderLimit, type QuantityContext, nameNumbersOf } from './order-limit';
 import { msaRegister, MSA_NOTE, withMsaWording } from './msa';
+import { ownOrderNote, withCourierNames, withoutLaterTalk, withoutServiceDelivery, withOwnOrderMax, type OwnOrderLimit } from './client-rules';
 import { foldText } from './tools/wilaya-aliases';
 import { foldGuard, splitSentences } from './reply-guard';
 
@@ -75,7 +76,7 @@ export const GREETING_ONLY_NOTE =
  * delivered, so the notes about a missing wilaya / address do not apply and create_order stays offered.
  */
 export const SERVICE_ORDER_NOTE =
-  'SERVICE ORDER: the product the customer takes is a service — it is not delivered. Its order needs only their name and phone: never ask a wilaya, a commune, an address or a delivery mode, never give a delivery fee or delay. Once the name and the phone are known, call create_order with them and the item (no wilayaId): the platform sends the recap.';
+  'SERVICE ORDER: the product the customer takes is a service — it is not delivered. Its order needs only their name and phone: never ask a wilaya, a commune, an address or a delivery mode, never give a delivery fee or delay, and never write a word about delivery or an address — not even to say there is none (« ولا يتم توصيلها », « sans livraison »). Once the name and the phone are known, call create_order with them and the item (no wilayaId): the platform sends the recap.';
 /** UX-082: the product the customer takes (the latest CATALOGUE product their messages name) is a service (no stock tracking). */
 export const takesService = (history: string, catalogue: readonly CataloguePrice[], stock: readonly CatalogueStock[] | undefined, takenIds: readonly string[] = []): boolean => {
   const service = (id: string | undefined) => !!id && stock?.find((x) => x.id === id)?.stock === null;
@@ -163,6 +164,29 @@ export const takenName = (history: string, catalogue: readonly CataloguePrice[])
  */
 export const takesUnavailableNote = (name: string): string =>
   `THE PRODUCT THE CUSTOMER TAKES IS OUT OF STOCK: « ${name} » cannot be ordered, so create_order is not available in this turn and no tool is needed (the CATALOGUE gives the stock and the prices). Say in one short sentence that it is not available, then ask whether they want instead the in-stock product you offered, or one in stock of the same CATEGORY (or an ALSO product of it) — « Voulez-vous le … à la place ? »; none ⇒ propose no product and only ask whether they would like to see other products — never « je vous confirme », never offer to reserve or book it. Their details are kept for the recap.`;
+/** remark R2 (02/12): a message that may ask for another quantity (a number, « zid », « دير », « more »), folded. */
+const QUANTITY_HINT = /\d|(?<![\p{L}])(?:zid\p{L}*|dir\p{L}*|khall\p{L}*|augment\p{L}*|ajout\p{L}*|plus|more|add|زيد\p{L}*|دير\p{L}*|خلي\p{L}*|نزيد\p{L}*)(?![\p{L}])/u;
+/**
+ * 30/11 live (the « replaced by » note of an older exchange in two recaps): the customer's messages of this exchange — the current one and the
+ * ones before it, back to an earlier recap or order confirmation of the page, or a new visit. Null with no earlier message in the prompt.
+ */
+export const exchangeText = (messages: readonly AiMessage[]): string | null => {
+  if (messages.length < 2) return null;
+  const out: string[] = [];
+  for (const m of [...messages].reverse()) {
+    const text = m.role !== 'tool' && typeof m.content === 'string' ? m.content : '';
+    if (m.role === 'assistant') {
+      if (serverRecapAsked(text) || ORDER_PLACED_TEXT.test(text)) break;
+      continue;
+    }
+    if (m.role !== 'user') continue;
+    out.unshift(text);
+    if (text.startsWith(NEW_VISIT_NOTE) || text.startsWith(RESUMED_NOTE)) break;
+  }
+  return out.join('\n') || null;
+};
+/** The server's order confirmation (its first line, every language). */
+const ORDER_PLACED_TEXT = /Votre commande \S+ est (?:bien|déjà) enregistrée|تم تسجيل (?:طلبيتك|طلبك)|طلبيتك \S+ مسجلة|Commande ta3ek \S+ (?:tsajlet|déjà msajla)|Your order \S+ is (?:confirmed|already registered)/u;
 /** journey retest R20-1: the tools that only read the catalogue (a product, its stock). */
 const INFO_TOOLS = new Set(['search_products', 'get_product', 'check_availability']);
 /** journey retest R20-1 (18/11): a search whose query is a placeholder, no words of a customer (A3 T1 `search_products {«noop», limit 1}`, run). */
@@ -903,6 +927,9 @@ export class AiRunService implements OnModuleInit {
     // Eulma » ⇒ `create_order` without an address, refused)
     // UX-082: an order of a service has no delivery — nothing about an address or a wilaya is withheld or asked for it
     const serviceTaken = takesService(req.toolCtx.customerHistory ?? req.toolCtx.customerText ?? '', req.guard?.cataloguePrices ?? [], req.guard?.catalogueStock, req.toolCtx.takenIds);
+    // client row 51 (02/12): only services in this exchange (a delivered product named next to one keeps its address)
+    const delivered = (req.guard?.cataloguePrices ?? []).filter((p) => req.guard?.catalogueStock?.find((x) => x.id === p.id)?.stock !== null);
+    const serviceOnly = serviceTaken && !productsNamedIn(exchangeText(req.prompt.messages) ?? req.toolCtx.customerHistory ?? req.toolCtx.customerText ?? '', delivered).length;
     const noAddress = !noPhone && !serviceTaken && noAddressYet(req.toolCtx);
     // journey retest R7-4: and with no wilaya either (none named, no commune of one, none known of the customer) it is not
     // offered at all — such a call can only be refused (F1b T1 `wilayaId 1`)
@@ -1079,7 +1106,10 @@ export class AiRunService implements OnModuleInit {
     };
     // journey re-run J04r-4 (18/11): the customer writes Modern Standard Arabic (no darija word in their Arabic-script messages)
     const msa = req.guard?.lang === 'ar' && msaRegister(req.toolCtx.customerHistory ?? req.toolCtx.customerText);
-    const system = [req.prompt.system, ...(msa ? [MSA_NOTE] : []), ...(fieldOnly ? [FIELD_ONLY_NOTE] : []), ...(orderDetails ? [ORDER_DETAILS_NOTE] : []), ...(noPhone ? [NO_PHONE_NOTE] : []), ...(greetOnly ? [GREETING_ONLY_NOTE] : []), ...(priceOnly ? [PRICE_QUESTION_NOTE] : []), ...(serviceTaken && !greetOnly ? [SERVICE_ORDER_NOTE] : []), ...(noPlace ? [NO_PLACE_NOTE] : noStreet ? [NO_STREET_NOTE] : noAddress ? [NO_ADDRESS_NOTE] : []), ...(knownNote ? [knownNote] : []), ...(recapReady ? [RECAP_READY_NOTE] : []), ...(takesGone ? [takesUnavailableNote(takesGone)] : []), ...(substituteTaken ? [takesSubstituteNote(substituteTaken)] : [])].join('\n\n');
+    // remark R2 (02/12): what the customer's own changeable order holds — its units are not « out of stock » for a change of that order
+    const ownLimits: OwnOrderLimit[] = said !== undefined && QUANTITY_HINT.test(foldGuard(said)) && typeof this.tools.ownOrderLimits === 'function' ? await this.tools.ownOrderLimits(req.toolCtx, req.guard?.catalogueStock ?? []).catch(() => []) : [];
+    const ownNote = ownOrderNote(ownLimits);
+    const system = [req.prompt.system, ...(ownNote ? [ownNote] : []), ...(msa ? [MSA_NOTE] : []), ...(fieldOnly ? [FIELD_ONLY_NOTE] : []), ...(orderDetails ? [ORDER_DETAILS_NOTE] : []), ...(noPhone ? [NO_PHONE_NOTE] : []), ...(greetOnly ? [GREETING_ONLY_NOTE] : []), ...(priceOnly ? [PRICE_QUESTION_NOTE] : []), ...(serviceTaken && !greetOnly ? [SERVICE_ORDER_NOTE] : []), ...(noPlace ? [NO_PLACE_NOTE] : noStreet ? [NO_STREET_NOTE] : noAddress ? [NO_ADDRESS_NOTE] : []), ...(knownNote ? [knownNote] : []), ...(recapReady ? [RECAP_READY_NOTE] : []), ...(takesGone ? [takesUnavailableNote(takesGone)] : []), ...(substituteTaken ? [takesSubstituteNote(substituteTaken)] : [])].join('\n\n');
     // journey retest R7-5: run once, when the answer to a delivery question comes without any quote_delivery of the turn
     let serverQuoted = false;
     // journey retest R14-2: the server's quote for the fees of a « home or stop-desk? » question (not a delivery question)
@@ -1256,6 +1286,12 @@ export class AiRunService implements OnModuleInit {
         const saidNow = req.toolCtx.customerText ?? '';
         const deliveryOnly = asksDelivery(saidNow) && !productWanted(saidNow) && !productNamedIn(saidNow, req.guard?.cataloguePrices ?? []);
         text = withoutUnrelatedOffer(text, req.toolCtx.customerText, { deliveryOnly, nothingServed: quoteResults.length > 0 && quoteResults.every((r) => r?.ok !== true) });
+        // client row 45 (02/12): the longer delay of a product sold beyond its stock — said by the recap and the confirmation only
+        if ((req.guard?.catalogueStock?.some((x) => x.sell) || executed.some((t) => (t.result as { beyondStock?: unknown } | null)?.beyondStock)) && !executed.some((t) => canonicalTool(t.name) === 'lookup_order')) text = withoutLaterTalk(text, said, textLang);
+        // client row 51 (02/12): no word of delivery or address about a service
+        text = withoutServiceDelivery(text, { customerText: said, services: (req.guard?.cataloguePrices ?? []).filter((p) => !delivered.includes(p)), delivered, current: serviceOnly, next: output.customer?.name ? (noPhone ? 'clientPhone' : null) : 'clientName' }, textLang);
+        // remark R2 (02/12)
+        text = withOwnOrderMax(text, said, ownLimits, textLang);
         return { ...plain, reply: withPhotoAnswer(output, text) };
       }
       // journey retest R12-4: the lead-in kept before the server recap gets the same narrow wording fixes (N3 T2 « Livraison à domicile »)
@@ -1265,7 +1301,7 @@ export class AiRunService implements OnModuleInit {
       const answer = r.kept === 'server' ? deliveryAnswer([...reused.map((t) => ({ name: canonicalTool(t.name), result: t.result })), ...calls], req.toolCtx.customerText ?? '', textLang) : null;
       // journey retest R13-5 (18/11): a recap of another product than the out-of-stock one the customer asked for says so first (N5 T2
       // « je le prends » ⇒ the Coffret's recap, the Parfum Oud out of stock)
-      const swap = substitutionLine(recap.items, req.toolCtx.customerHistory ?? req.toolCtx.customerText ?? '', req.guard?.unavailableNames ?? [], r.text, textLang, (req.guard?.cataloguePrices ?? []).map((p) => p.name));
+      const swap = substitutionLine(recap.items, exchangeText(req.prompt.messages) ?? req.toolCtx.customerHistory ?? req.toolCtx.customerText ?? '', req.guard?.unavailableNames ?? [], r.text, textLang, (req.guard?.cataloguePrices ?? []).map((p) => p.name));
       return { ...plain, reply: withPhotoAnswer(output, [swap, answer, r.text].filter(Boolean).join('\n\n')) };
     };
     // journey retest R16-4 (18/11): one space between words, whatever wrote the text (C2 « smahli 3lik  3la had lmochkil »)
@@ -1273,7 +1309,8 @@ export class AiRunService implements OnModuleInit {
     const confirmed = (output: AiReplyOutput): AiReplyOutput => {
       const done = confirmedText(output);
       // journey re-run J04r-4 (18/11): an MSA customer gets MSA wording — the server's sentences and the darija words left in the reply
-      const reply = withSpacedAmounts(withSingleSpaces(done.reply));
+      // remark D9 (02/12): « ZR Express », never « zrexpress »
+      const reply = withCourierNames(withSpacedAmounts(withSingleSpaces(done.reply)));
       return { ...done, reply: msa && textLang === 'ar' ? withMsaWording(reply) : reply };
     };
     /**
@@ -1326,7 +1363,11 @@ export class AiRunService implements OnModuleInit {
     };
     // journey 16/11 J03-2: this turn's quote_delivery answers — the reply must give the fee (not checked on a handoff answer)
     const factsNow = (answer?: Pick<AiReplyOutput, 'status' | 'customer'> & Partial<Pick<AiReplyOutput, 'productCards' | 'productPhotos'>>) => {
-      const f = withToolResults(req.guard!, executed.map((t) => t.result));
+      const all = withToolResults(req.guard!, executed.map((t) => t.result));
+      // remark R2 (02/12): a product the customer's own open order holds is no out-of-stock product for them
+      const mine = new Set(ownLimits.map((l) => l.productId));
+      const mineKeys = new Set((all.shelf ?? []).filter((p) => mine.has(p.id)).flatMap((p) => p.keys));
+      const f = mineKeys.size ? { ...all, shelf: (all.shelf ?? []).map((p) => (mine.has(p.id) ? { ...p, out: false } : p)), unavailable: (all.unavailable ?? []).filter((k) => !mineKeys.has(k)), unavailableNames: (all.unavailableNames ?? []).filter((n) => !(all.shelf ?? []).some((p) => mine.has(p.id) && p.name === n)) } : all;
       // journey retest R16-3: a quote of an earlier turn reused this turn owes its fee only when the customer asks about delivery (or names
       // that wilaya: `owedQuotes`) — the model re-quoting a wilaya on its own (PF1 T2) asks the reply for nothing new
       const saidFolded = foldGuard(said ?? '');
@@ -1822,7 +1863,8 @@ export class AiRunService implements OnModuleInit {
           // a field answer, whatever the reply asks (PF1 / PG1 / PG2 T1 « Bonjour, j'habite à Sétif, El Eulma » ⇒ « … Qu'est-ce qui vous
           // intéresse aujourd'hui ? », no fee: the R15-1 step needed a product named or an address question) — not on a question about an
           // order already made; a wilaya that is not served gets « not delivered there »
-          if (![...executed, ...reused].some((t) => canonicalTool(t.name) === 'quote_delivery')) {
+          // (client row 51 (02/12): never on an order of a service — it is not delivered)
+          if (!(serviceOnly && !asksDelivery(said ?? '')) && ![...executed, ...reused].some((t) => canonicalTool(t.name) === 'quote_delivery')) {
             const product = this.placeProductOf(req, parsed.value);
             // (nor on a wish for a product the CATALOGUE does not name, with no card shown — N7 T1 « vous avez des lunettes de soleil ? Je suis
             // Yacine …, Blida, Boufarik, … »: nothing can be ordered yet)

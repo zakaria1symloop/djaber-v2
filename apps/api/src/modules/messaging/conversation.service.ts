@@ -34,6 +34,7 @@ import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { can } from '../../core/rbac/permission-matrix';
 import { algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
+import { providerName } from '../delivery/adapters/courier-adapter';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { contextOf, conversationHead, conversationInclude, messageInclude, presentConversation, presentMessage, userRef, type ConversationContext, type ConversationRow, type StoredAttachment } from './messaging.presenter';
 import { OutboundSendService } from './outbound-send.service';
@@ -493,7 +494,7 @@ export class ConversationService implements OnModuleInit {
     const locale = isAppLocale(lang) ? lang : ws.locale;
     const time = order.callbackAt ? new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Algiers', hour: '2-digit', minute: '2-digit', hour12: false }).format(order.callbackAt) : '';
     if (key === 'reminderScheduled' && !time) throw validationError({ templateKey: 'validation.invalid' });
-    const params = { number: order.number.replace(/^#/, ''), tracking: shipment?.trackingNumber ?? '', courier: shipment?.provider ?? '', reason: shipment?.failureReason ?? '', time };
+    const params = { number: order.number.replace(/^#/, ''), tracking: shipment?.trackingNumber ?? '', courier: shipment ? providerName(shipment.provider, locale) : '', reason: shipment?.failureReason ?? '', time };
     return formatMessage(getMessages(locale)[`customer.${key}`] ?? '', params, locale);
   }
 
