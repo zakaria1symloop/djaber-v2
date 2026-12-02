@@ -113,6 +113,17 @@ const refusal = (res: HttpResponse): { message: string; field: CourierField } =>
   return { message, field };
 };
 
+/**
+ * Client row 108 (02/12): CMD-1009 was refused three times — « ProductName cannot contains /. » — for « Smartphone X (Variante B : Capacité:
+ * 256 Go | Couleur: Noir) ×2 ». ZR does not document the characters it refuses: only letters, digits, spaces and . , ' ( ) × - are kept.
+ */
+export const zrText = (text: string): string =>
+  text
+    .replace(/[^\p{L}\p{M}\p{N}\s.,'’()×-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/ ([,)])/g, '$1')
+    .trim();
+
 export class ZrExpressAppAdapter implements CourierAdapter {
   readonly provider = 'zrexpress' as const;
   readonly driver = 'live' as const;
@@ -252,7 +263,7 @@ export class ZrExpressAppAdapter implements CourierAdapter {
     // checked against ZR's public contract and a reference client (tester report 25/10 UX-009: no order reached ZR):
     // `stockType: none` (local / warehouse need a ZR product id + SKU), a description of ≥ 2 characters, phones in the
     // international form, a customer id
-    const summary = input.productSummary.trim() || input.orderNumber;
+    const summary = zrText(input.productSummary) || input.orderNumber;
     const body = {
       customer: { customerId: randomUUID(), name: input.recipient.name, phone: { number1: zrPhone(input.recipient.phone), ...(input.recipient.phone2 ? { number2: zrPhone(input.recipient.phone2) } : {}) } },
       deliveryAddress: { cityTerritoryId: place.city.id, districtTerritoryId: place.district.id, street: input.address },

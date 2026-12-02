@@ -22,6 +22,8 @@ export const ConfigSchema = z.object({
   REFRESH_REUSE_GRACE_S: z.coerce.number().int().min(0).default(60), // PV 28/10: a token rotated < 60 s ago (two tabs, lost response) is not a theft
   // web and API on two different sites (Vercel + VPS host): refresh cookie SameSite=None; Secure; Partitioned
   REFRESH_COOKIE_CROSS_SITE: bool.default(false),
+  /** shared with the web's auth handler (client row 3): lets the API trust the visitor's IP it forwards; empty = not trusted */
+  AUTH_PROXY_SECRET: z.string().min(32).optional().or(z.literal('')),
   // AES-256-GCM key ring: `v1:<base64 32 bytes>,v2:...` (last = current).
   ENCRYPTION_KEYS: z.string().default(''),
 

@@ -5,6 +5,31 @@ import { uuid } from './uuid';
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4010';
 
+/**
+ * Client row 3 (Safari): `/auth/*` goes through the web's own origin (app/api/v1/auth/[...path]) so the refresh cookie is first-party.
+ * A browser that still holds only the old cookie (on the API's site) keeps its session: see `refreshSession`.
+ */
+const baseOf = (path: string) => (typeof window !== 'undefined' && path.startsWith('/auth/') ? '' : API_URL);
+const FIRST_PARTY_KEY = 'djaber.auth.firstParty';
+const firstParty = {
+  get: () => {
+    try {
+      return window.localStorage.getItem(FIRST_PARTY_KEY) === '1';
+    } catch {
+      return true;
+    }
+  },
+  set: () => {
+    try {
+      window.localStorage.setItem(FIRST_PARTY_KEY, '1');
+    } catch {
+      /* private window: the cookie itself is enough */
+    }
+  },
+};
+/** Sign-in routes whose answer carries the refresh cookie: from then on the old cookie is never used again. */
+const SIGN_IN = /^\/auth\/(login|register|2fa\/verify|reset-password)$/;
+
 export type ApiErrorBody = {
   code: string;
   message: string;
@@ -68,6 +93,13 @@ const authHeaders = (asAdmin?: boolean): Record<string, string> => {
   return headers;
 };
 
+/** Sign-out of a session opened before the first-party cookie (client row 3): its cookie on the API's site is ended too. */
+export const endOldCookie = async () => {
+  if (firstParty.get()) return;
+  firstParty.set();
+  await fetch(`${API_URL}/api/v1/auth/logout`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => undefined);
+};
+
 let lastWriteAt = 0;
 /** Called for every non-GET request of this tab (uploads included). */
 export const markOwnWrite = () => {
@@ -88,14 +120,20 @@ const oneTabAtATime = <T>(fn: () => Promise<T>): Promise<T> => {
 };
 /** Exchanges the refresh cookie for a new access token. Shared by concurrent 401s. */
 export const refreshSession = (): Promise<boolean> => {
-  refreshing ??= oneTabAtATime(() =>
-    fetch(`${API_URL}/api/v1/auth/refresh`, {
+  const exchange = (base: string) =>
+    fetch(`${base}/api/v1/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json', 'Accept-Language': session.locale },
       body: '{}',
-    }),
-  )
+    });
+  refreshing ??= oneTabAtATime(async () => {
+    const own = await exchange(baseOf('/auth/refresh'));
+    if (own.ok && own.status !== 204) firstParty.set();
+    // a session opened before this change holds its cookie on the API's site: it is used until the next sign-in or sign-out
+    const none = own.status === 204 || own.status === 401;
+    return none && !firstParty.get() ? exchange(API_URL) : own;
+  })
     .then(async (r) => {
       lastRefreshStatus = r.status;
       // 204: this browser holds no session (journey J12 PUBLIC-12 — it was a 401 in a visitor's console)
@@ -196,7 +234,7 @@ export async function apiRaw<T>(path: string, o: RequestOptions = {}): Promise<E
   const stamp = lastWriteAt;
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/api/v1${path}${toQuery(o.query)}`, {
+    res = await fetch(`${baseOf(path)}/api/v1${path}${toQuery(o.query)}`, {
       method: o.method ?? 'GET',
       headers,
       body,
@@ -204,6 +242,7 @@ export async function apiRaw<T>(path: string, o: RequestOptions = {}): Promise<E
       signal: o.signal,
     });
     emit('online');
+    if (res.ok && SIGN_IN.test(path)) firstParty.set();
   } catch (e) {
     if ((e as Error).name !== 'AbortError') emit('offline');
     throw e;

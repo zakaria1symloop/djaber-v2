@@ -27,6 +27,10 @@ describe('cart reminder (CDC §6.3.1 « rappel si > 1h »)', () => {
   it('the customer wrote last (no answer of the page) ⇒ not due', () => {
     expect(cartReminderDue(row({ customerMin: 75, lastMin: 75 }), now)).toBe(false);
   });
+  it('client row 101: the customer wrote again after the recap (other products) ⇒ not due; the recap answered their last message ⇒ due', () => {
+    expect(cartReminderDue(row({ customerMin: 63, lastMin: 62, cart: { items: 1, recapShownAt: ago(81).toISOString(), orderId: null } }), now)).toBe(false);
+    expect(cartReminderDue(row({ customerMin: 61, lastMin: 40, cart: { items: 1, recapShownAt: ago(60.5).toISOString(), orderId: null } }), now)).toBe(true);
+  });
   it('a recap of an older exchange ⇒ not due; already reminded since the last message ⇒ not again', () => {
     expect(cartReminderDue(row({ cart: { items: 1, recapShownAt: ago(400).toISOString() } }), now)).toBe(false);
     expect(cartReminderDue(row({ reminded: ago(5) }), now)).toBe(false);

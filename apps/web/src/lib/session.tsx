@@ -4,7 +4,7 @@
 import { memberCan, type MemberRole, type MerchantPermission } from '@djaber/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, ApiError, apiSession, refreshRefused, refreshSession } from './api';
+import { endOldCookie, api, ApiError, apiSession, refreshRefused, refreshSession } from './api';
 import type { AuthTokens, MeDto, Membership, ViewerDto, WorkspaceDto } from './contracts';
 import type { SessionStatus } from './guards';
 import { useImpersonation } from './impersonation';
@@ -181,6 +181,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       } catch {
         // the local session is dropped even when the server cannot be reached
       }
+      await endOldCookie();
       clear();
     },
     [clear],

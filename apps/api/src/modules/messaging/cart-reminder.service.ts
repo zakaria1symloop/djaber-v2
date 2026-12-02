@@ -24,8 +24,9 @@ export const cartReminderDue = (c: Row, now: Date): boolean => {
   const silence = now.getTime() - lastCustomer;
   // 1 h of silence, and only up to 3 h (a cart older than that is not chased — and a deploy never sends a wave of old reminders)
   if (silence < HOUR || silence > 3 * HOUR) return false;
-  // the recap belongs to this exchange (shown after the customer's last message or at most 1 h before it)
-  if (shown < lastCustomer - HOUR) return false;
+  // client row 101 (30/11): the recap must be the last step — it answered the customer's last message. Lella Seba's recap of 14:09 was
+  // reminded at 15:30 although she had moved on to other products until 14:27.
+  if (shown < lastCustomer) return false;
   // the page spoke last (the customer is the one who did not answer)
   if (!c.lastMessageAt || c.lastMessageAt.getTime() <= lastCustomer) return false;
   const reminded = ctx.lastSystemTextAt?.[CART_REMINDER_KEY];
@@ -61,7 +62,9 @@ export class CartReminderService implements OnModuleInit {
     let sent = 0;
     for (const c of rows) {
       if (!cartReminderDue(c, now)) continue;
-      const placed = await TenantContext.runSystem(() => prisma.order.count({ where: { conversationId: c.id, orderedAt: { gte: new Date((c.lastCustomerMessageAt as Date).getTime() - HOUR) } } }));
+      // client row 101: only an order placed AFTER the recap ends the cart — her order of 10:43 silenced the reminder of her recap of 10:46
+      const recapAt = new Date(((c.context as Ctx).cart as { recapShownAt: string }).recapShownAt);
+      const placed = await TenantContext.runSystem(() => prisma.order.count({ where: { conversationId: c.id, orderedAt: { gte: recapAt } } }));
       if (placed) continue;
       const msg = await TenantContext.runAs(c.workspaceId, () => this.outbound.sendSystemText(c.id, CART_REMINDER_KEY, {}, { kind: 'system' }));
       if (msg) sent += 1;
