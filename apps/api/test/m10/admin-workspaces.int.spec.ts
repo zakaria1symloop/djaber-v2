@@ -144,6 +144,17 @@ describe('ADM-02 workspaces list & detail', () => {
     expect(Math.round((sub.trialEndsAt!.getTime() - sub.currentPeriodStart.getTime()) / 86_400_000)).toBe(60);
     expect(await db.creditLedger.count({ where: { workspaceId: d.id, action: 'grant', credits: 500 } })).toBe(1);
     expect((await mailsTo(email)).length).toBeGreaterThanOrEqual(1);
+    // UX-119 (02/12): an invitation with a 7-day link, never the « mot de passe oublié » e-mail
+    const mail: any = (await mailsTo(email)).find((m: any) => m.template === 'workspace/created-for-you');
+    expect(mail?.params).toMatchObject({ workspaceName: 'Boutique Client' });
+    expect((await mailsTo(email)).some((m: any) => m.template === 'auth/reset')).toBe(false);
+    const link = await db.emailToken.findFirstOrThrow({ where: { kind: 'reset', user: { email } } });
+    expect(Math.round((link.expiresAt.getTime() - Date.now()) / 86_400_000)).toBe(7);
+    const account = await createUser();
+    await sa.post('/admin/workspaces', { ...body, name: 'Compte existant', ownerEmail: account.email }).expect(201);
+    const known = await mailsTo(account.email);
+    expect(known.some((m: any) => m.template === 'workspace/created-for-account')).toBe(true);
+    expect(await db.emailToken.count({ where: { kind: 'reset', user: { email: account.email } } })).toBe(0);
     expect((await lastAudit('workspace.create', d.id))!.reason).toBe(REASON);
     const replay = await sa.post('/admin/workspaces', body).set('Idempotency-Key', key).expect(201);
     expect(replay.body.data.id).toBe(d.id);

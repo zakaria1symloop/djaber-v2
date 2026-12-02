@@ -12,6 +12,10 @@ export type MailTemplateName =
   /** PUB-06 / FL-22 1b (M11): confirmation link of the public deletion page, 24 h */
   | 'auth/account-deletion-request'
   | 'workspace/invitation'
+  /** UX-119: a shop the Djaber team opened for a client (Owner), a colleague added to the platform team */
+  | 'workspace/created-for-you'
+  | 'workspace/created-for-account'
+  | 'platform/invitation'
   | 'workspace/ownership-transferred'
   | 'workspace/deletion-scheduled'
   | 'workspace/deleted'
@@ -92,6 +96,38 @@ const COPY: Record<MailTemplateName, Copy> = {
       'Click the button to choose a new password. This link is valid for 60 minutes and can be used once. If you did not ask for it, ignore this e-mail.',
     ),
     cta: l('Choisir un nouveau mot de passe', 'اختيار كلمة مرور جديدة', 'Choose a new password'),
+  },
+  // tester log 02/12 UX-119: « Mot de passe oublié ? … ignorez cet e-mail » was sent as the invitation
+  'workspace/created-for-you': {
+    subject: l('Votre boutique {workspaceName} est prête sur Djaber', 'متجرك {workspaceName} جاهز على جابر', 'Your shop {workspaceName} is ready on Djaber'),
+    title: l('Bienvenue sur Djaber', 'مرحبًا بك في جابر', 'Welcome to Djaber'),
+    body: l(
+      'L’équipe Djaber a créé l’espace {workspaceName} pour vous. Choisissez votre mot de passe pour l’ouvrir. Ce lien est valable 7 jours et ne peut servir qu’une fois. Passé ce délai, utilisez « Mot de passe oublié » sur la page de connexion.',
+      'أنشأ فريق جابر المساحة {workspaceName} لك. اختر كلمة المرور لفتحها. هذا الرابط صالح لمدة 7 أيام ويُستعمل مرة واحدة. بعد ذلك استعمل «نسيت كلمة المرور» في صفحة الدخول.',
+      'The Djaber team created the workspace {workspaceName} for you. Choose your password to open it. This link is valid for 7 days and can be used once. After that, use “Forgot password” on the sign-in page.',
+    ),
+    cta: l('Choisir mon mot de passe', 'اختيار كلمة المرور', 'Choose my password'),
+  },
+  // the owner already has an account: their password is not touched, the link is the sign-in page
+  'workspace/created-for-account': {
+    subject: l('Votre boutique {workspaceName} est prête sur Djaber', 'متجرك {workspaceName} جاهز على جابر', 'Your shop {workspaceName} is ready on Djaber'),
+    title: l('Votre nouvelle boutique est prête', 'متجرك الجديد جاهز', 'Your new shop is ready'),
+    body: l(
+      'L’équipe Djaber a créé l’espace {workspaceName} pour vous. Connectez-vous avec votre compte habituel pour l’ouvrir.',
+      'أنشأ فريق جابر المساحة {workspaceName} لك. سجّل الدخول بحسابك المعتاد لفتحها.',
+      'The Djaber team created the workspace {workspaceName} for you. Sign in with your usual account to open it.',
+    ),
+    cta: l('Me connecter', 'تسجيل الدخول', 'Sign in'),
+  },
+  'platform/invitation': {
+    subject: l('Vous êtes invité dans l’équipe Djaber', 'تمت دعوتك إلى فريق جابر', 'You are invited to the Djaber team'),
+    title: l('Invitation à l’équipe Djaber', 'دعوة إلى فريق جابر', 'Invitation to the Djaber team'),
+    body: l(
+      'Un administrateur vous a ajouté à l’équipe Djaber. Choisissez votre mot de passe pour vous connecter. Ce lien est valable 60 minutes et ne peut servir qu’une fois. Passé ce délai, utilisez « Mot de passe oublié » sur la page de connexion.',
+      'أضافك أحد المسؤولين إلى فريق جابر. اختر كلمة المرور لتسجيل الدخول. هذا الرابط صالح لمدة 60 دقيقة ويُستعمل مرة واحدة. بعد ذلك استعمل «نسيت كلمة المرور» في صفحة الدخول.',
+      'An administrator added you to the Djaber team. Choose your password to sign in. This link is valid for 60 minutes and can be used once. After that, use “Forgot password” on the sign-in page.',
+    ),
+    cta: l('Choisir mon mot de passe', 'اختيار كلمة المرور', 'Choose my password'),
   },
   'auth/email-change': {
     subject: l('Confirmez votre nouvelle adresse e-mail', 'أكّد بريدك الإلكتروني الجديد', 'Confirm your new e-mail address'),

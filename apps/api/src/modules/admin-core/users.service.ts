@@ -288,7 +288,7 @@ export class AdminUsersService {
         : await tx.user.create({ data: { email: input.email, passwordHash: `!platform-invite:${randomBytes(24).toString('hex')}`, firstName: input.email.split('@')[0]!, lastName: '', platformRole: input.platformRole, emailVerifiedAt: new Date() } });
       const row = await tx.platformInvitation.create({ data: { email: input.email, platformRole: input.platformRole, tokenHash: createHash('sha256').update(raw).digest('hex'), invitedById: actor.userId, expiresAt: new Date(Date.now() + 7 * DAY), ...(user.lastLoginAt ? { acceptedAt: new Date() } : {}) } });
       const token = await this.emailTokens.create(user.id, 'reset', undefined, tx);
-      await this.mail.send({ to: user.email, template: 'auth/reset', locale: user.locale, secret: { url: this.web(`/reset-password?token=${token}`) }, key: `platform-invite:${row.id}` }, tx);
+      await this.mail.send({ to: user.email, template: 'platform/invitation', locale: user.locale, secret: { url: this.web(`/reset-password?token=${token}`) }, key: `platform-invite:${row.id}` }, tx);
       return row;
     });
     await this.log(actor, 'platform_member.invite', 'PlatformInvitation', inv.id, null, { email: input.email, platformRole: input.platformRole }, null);

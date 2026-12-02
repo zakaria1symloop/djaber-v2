@@ -339,8 +339,11 @@ export class AdminWorkspacesService {
         await tx.creditLedger.create({ data: { workspaceId: ws.id, periodStart: sub.currentPeriodStart, bucket: 'plan', action: 'grant', kind: 'credit', credits: input.initialCredits, balanceAfter: input.initialCredits + 300, reason, grantedById: actor.userId, idempotencyKey: `admin-create:${ws.id}` } });
       }
       if (input.sendInvite) {
-        const token = await this.emailTokens.create(user.id, 'reset', undefined, tx);
-        await this.mail.send({ to: user.email, template: 'auth/reset', locale: user.locale, secret: { url: `${this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '')}/reset-password?token=${token}` }, key: `admin-invite:${ws.id}`, workspaceId: ws.id }, tx);
+        // UX-119: an invitation, not « mot de passe oublié ». A new owner chooses their password (link 7 days, as the member
+        // invitations); an owner who has an account keeps their password and gets the sign-in page.
+        const web = this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '');
+        const link = created ? `${web}/reset-password?token=${await this.emailTokens.create(user.id, 'reset', undefined, tx, 7 * DAY)}` : `${web}/login`;
+        await this.mail.send({ to: user.email, template: created ? 'workspace/created-for-you' : 'workspace/created-for-account', locale: user.locale, params: { workspaceName: ws.name }, secret: { url: link }, key: `admin-invite:${ws.id}`, workspaceId: ws.id }, tx);
       }
       return { ws, created };
     });

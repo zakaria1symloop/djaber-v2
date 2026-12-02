@@ -27,13 +27,13 @@ export class EmailTokenService {
   constructor(private readonly crypto: CryptoService) {}
 
   /** Creates a token and voids the previous unused ones of the same kind (only the latest link works). */
-  async create(userId: string, kind: EmailTokenKind, payload?: Prisma.InputJsonValue, tx?: Tx): Promise<string> {
+  async create(userId: string, kind: EmailTokenKind, payload?: Prisma.InputJsonValue, tx?: Tx, ttlMs = TOKEN_TTL_MS[kind]): Promise<string> {
     const raw = this.crypto.randomToken(32);
     await TenantContext.runSystem(async () => {
       const db = dbOf(tx);
       await db.emailToken.updateMany({ where: { userId, kind, usedAt: null }, data: { usedAt: new Date() } });
       await db.emailToken.create({
-        data: { userId, kind, tokenHash: this.crypto.sha256(raw), payload, expiresAt: new Date(Date.now() + TOKEN_TTL_MS[kind]) },
+        data: { userId, kind, tokenHash: this.crypto.sha256(raw), payload, expiresAt: new Date(Date.now() + ttlMs) },
       });
     });
     return raw;
