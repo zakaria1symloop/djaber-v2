@@ -7,6 +7,7 @@ import { PaymentLinkDialog, RefundDialog } from './dialogs/payment-dialogs';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useRouter } from '@/i18n/navigation';
 import { toMenuActions, type ActionHandler } from '@/lib/actions';
+import { ApiError } from '@/lib/api';
 import { useT, type TFunction } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { uuid } from '@/lib/uuid';
@@ -64,7 +65,7 @@ export function orderMenuActions(o: OrderLike, run: (kind: OrderDialogKind | 'co
  * Dialog host + quick actions of the order screens. `open(kind, order)` loads the full order (cache first) and shows
  * the dialog; `confirmDirect` / `prepare` post the status at once (Idempotency-Key, version of the row).
  */
-export function useOrderActions(o: { onDeleted?: () => void; onChanged?: (orderId?: string) => unknown } = {}) {
+export function useOrderActions(o: { onDeleted?: () => void; onChanged?: (orderId?: string) => unknown; /** the order page opens its items editor in place (row 106) */ onEditItems?: () => void } = {}) {
   const t = useT();
   const router = useRouter();
   const { can } = useSession();
@@ -74,6 +75,16 @@ export function useOrderActions(o: { onDeleted?: () => void; onChanged?: (orderI
   const q = useOrder(state?.id);
   const order = q.data && state && q.data.id === state.id ? q.data : null;
 
+  const { onEditItems } = o;
+  /** « Choisir la variante » (row 106): the items of the order, in edition. */
+  const chooseVariant = useCallback(
+    (orderId: string) => {
+      setState(null);
+      if (onEditItems) onEditItems();
+      else router.push(`/orders/${orderId}#items`);
+    },
+    [onEditItems, router],
+  );
   const quickStatus = useCallback(
     async (row: OrderLike, to: OrderStatus) => {
       try {
@@ -81,11 +92,11 @@ export function useOrderActions(o: { onDeleted?: () => void; onChanged?: (orderI
         await refresh({ order: r });
         toast(to === 'confirmed' ? t('toast.order.confirmed', { number: row.number }) : t('orders.status.done', { number: row.number, status: t(`enum.Order.status.${to}`) }));
       } catch (e) {
-        toast({ tone: 'danger', message: refusal(e, t) });
+        toast({ tone: 'danger', message: refusal(e, t), ...(e instanceof ApiError && e.code === 'ORDER_LINE_VARIANT_MISSING' ? { action: { label: t('orders.variant.choose'), onClick: () => chooseVariant(row.id) } } : {}) });
         void refresh({ orderId: row.id });
       }
     },
-    [refresh, t],
+    [refresh, t, chooseVariant],
   );
 
   const run = useCallback(
@@ -123,6 +134,7 @@ export function useOrderActions(o: { onDeleted?: () => void; onChanged?: (orderI
             {...base}
             open={is('confirm') || is('log_call')}
             mode={state?.kind === 'log_call' ? 'log' : 'confirm'}
+            onChooseVariant={() => chooseVariant(base.order.id)}
             onAddress={() => setState({ kind: 'address', id: base.order.id, after: 'confirm' })}
             onPrepare={(fresh) => {
               setState(null);
@@ -132,7 +144,7 @@ export function useOrderActions(o: { onDeleted?: () => void; onChanged?: (orderI
           />
           <CallbackDialog {...base} open={is('callback')} />
           <CancelOrderDialog {...base} open={is('cancel')} />
-          <ChangeStatusDialog {...base} open={is('status')} targets={statusTargets(base.order.status)} onReload={() => void q.refetch()} />
+          <ChangeStatusDialog {...base} open={is('status')} targets={statusTargets(base.order.status)} onReload={() => void q.refetch()} onChooseVariant={() => chooseVariant(base.order.id)} />
           <DeliverDialog {...base} open={is('deliver')} />
           <ReturnDialog {...base} open={is('return')} />
           <DeleteOrderDialog {...base} open={is('delete')} />

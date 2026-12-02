@@ -63,6 +63,8 @@ export class OrderEffects implements OnModuleInit {
         const p = await tx.product.findFirst({ where: { id: d.productId }, select: { name: true, hasVariants: true, trackStock: true } });
         if (p?.trackStock && p.hasVariants) throw new AppException('ORDER_LINE_VARIANT_MISSING', { product: p.name }, {}, { productId: d.productId });
       }
+      // row 95 (client list 29/11): the refusal gives the figures — in stock, held by the other unconfirmed orders, free
+      const held = d.delta < 0 ? ((await this.stock.reservedQty(tx, [d.productId], [order.id])).get(stockKey(d.productId, d.variantId)) ?? 0) : 0;
       await this.stock.move(tx, {
         productId: d.productId,
         variantId: d.variantId,
@@ -73,7 +75,7 @@ export class OrderEffects implements OnModuleInit {
         refType: 'order',
         refId: order.id,
         actorId,
-        insufficient: (available, p) => new AppException('ORDER_INSUFFICIENT_STOCK', { product: p.name, available }, {}, { productId: d.productId, variantId: d.variantId, available }),
+        insufficient: (available, p) => new AppException('ORDER_INSUFFICIENT_STOCK', { product: p.name, available }, {}, { productId: d.productId, variantId: d.variantId, available, physical: available, reserved: held, free: Math.max(0, available - held) }),
       });
     }
   }
@@ -89,7 +91,7 @@ export class OrderEffects implements OnModuleInit {
       tx,
       order.id,
       lines.filter((l) => l.trackStock),
-      (available, p) => new AppException('ORDER_INSUFFICIENT_STOCK', { product: p.name, available }, {}, { productId: p.productId, variantId: p.variantId, available }),
+      (available, p) => new AppException('ORDER_INSUFFICIENT_STOCK', { product: p.name, available }, {}, { productId: p.productId, variantId: p.variantId, available, physical: p.physical, reserved: p.reserved, free: available }),
       releasing,
     );
   }

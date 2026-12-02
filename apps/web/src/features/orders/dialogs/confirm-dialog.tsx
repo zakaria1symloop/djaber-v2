@@ -13,9 +13,9 @@ import { useSession } from '@/lib/session';
 import { ORDER_ACTION } from '../action-keys';
 import { ordersApi } from '../api';
 import { ORDER_NO_ANSWER_PROPOSAL_AT, type Order } from '../contracts';
-import { addressMissing, algiersTime, confirmChecks, newestFirst, shortStockNames, unansweredCalls } from '../logic';
+import { addressMissing, algiersTime, confirmChecks, linesWithoutVariant, newestFirst, shortStockNames, unansweredCalls } from '../logic';
 import { CallResultPill } from '../ui';
-import { useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
+import { ChooseVariantButton, useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
 import { emptyOutcome, OutcomeFields, outcomeErrors, type OutcomeValue } from './outcome';
 import { docRef } from '@/lib/format-message';
 
@@ -49,7 +49,7 @@ function ContactCard({ order }: { order: Order }) {
   );
 }
 
-export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, onPrepare, onSendToCourier, mode = 'confirm' }: DialogBaseProps & { open: boolean; onAddress: () => void; onPrepare: (o: Order) => void; onSendToCourier: (o: Order) => void; mode?: 'confirm' | 'log' }) {
+export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, onPrepare, onSendToCourier, onChooseVariant, mode = 'confirm' }: DialogBaseProps & { open: boolean; onAddress: () => void; /** opens the items of the order (row 106) */ onChooseVariant: () => void; onPrepare: (o: Order) => void; onSendToCourier: (o: Order) => void; mode?: 'confirm' | 'log' }) {
   const t = useT();
   const [step, setStep] = useState<Step>(mode === 'log' ? 'call' : 'review');
   const [outcome, setOutcome] = useState<OutcomeValue>(emptyOutcome());
@@ -68,6 +68,8 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
   // client list L95 (Houssem live 24/11): « la commande peut être confirmée. Le stock est déjà réservé. » above the refusal « Stock
   // insuffisant pour … » — a line the stock no longer covers is said before the confirmation, with the way out
   const short = order.status === 'new' ? shortStockNames(order.items) : [];
+  // row 106 (client list 29/11): a line without variant of a product that now has some — said before the call, with the way out
+  const noVariant = order.status === 'new' ? linesWithoutVariant(order.items) : [];
   const errors = touched ? outcomeErrors(outcome) : {};
   const s = useDialogSubmit(async () => {
     await ordersApi.logCall(order.id, { result: outcome.result!, callbackAt: outcome.callbackAt ?? undefined, notes: outcome.notes.trim() || undefined });
@@ -176,6 +178,14 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
                 </span>
               </FormAlert>
             ) : null}
+            {noVariant.length ? (
+              <FormAlert>
+                <span className="flex flex-wrap items-center justify-between gap-2" data-testid="confirm-variant-missing">
+                  <span>{t('error.ORDER_LINE_VARIANT_MISSING', { product: noVariant.map((i) => i.productName).join(', ') })}</span>
+                  <ChooseVariantButton onClick={onChooseVariant} />
+                </span>
+              </FormAlert>
+            ) : null}
             <ul className="divide-y divide-line-hairline rounded-card border border-line-edge" aria-label={t('common.items')}>
               {order.items.map((i) => (
                 <li key={i.id} className="flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
@@ -189,6 +199,11 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
                       </span>
                     ) : null}{' '}
                     <Ltr className="text-text-muted">{`×${i.quantity}`}</Ltr>
+                    {i.stockWarning === 'insufficient' && i.stock ? (
+                      <span className="block text-[12px] text-accent-alert" data-testid="confirm-stock-figures">
+                        {t('orders.stock.figures', i.stock)}
+                      </span>
+                    ) : null}
                   </span>
                   <Ltr className="tabular-nums">{formatMoney(i.total)}</Ltr>
                 </li>
@@ -218,18 +233,30 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
             <OutcomeFields value={outcome} onChange={setOutcome} disabled={s.busy} errors={{ result: errors.result && t(errors.result), callbackAt: errors.callbackAt && t(errors.callbackAt, { min: '', max: '' }) }} />
             {outcome.result === 'picked_up' ? (
               <ChecksNote
-                tone={missing || short.length ? 'danger' : 'success'}
+                tone={missing || short.length || noVariant.length ? 'danger' : 'success'}
                 items={[
                   { label: t('orders.confirm.check.address'), ok: checks.address },
                   { label: t('orders.confirm.check.wilaya'), ok: checks.wilaya },
                   { label: t('orders.confirm.check.phone'), ok: checks.phone },
                   { label: t('orders.confirm.check.stock'), ok: short.length === 0 },
+                  ...(noVariant.length ? [{ label: t('orders.confirm.check.variant'), ok: false }] : []),
                 ]}
-                text={missing ? t('orders.confirm.checksMissing') : short.length ? t('orders.confirm.checksStock', { products: short.join(', ') }) : t('orders.confirm.checksOk')}
+                text={missing ? t('orders.confirm.checksMissing') : noVariant.length ? t('error.ORDER_LINE_VARIANT_MISSING', { product: noVariant.map((i) => i.productName).join(', ') }) : short.length ? t('orders.confirm.checksStock', { products: short.join(', ') }) : t('orders.confirm.checksOk')}
               />
             ) : null}
             {outcome.result === 'no_answer' && order.callAttempts + 1 >= ORDER_NO_ANSWER_PROPOSAL_AT ? <FormAlert tone="warning">{t('orders.call.thirdNoAnswer')}</FormAlert> : null}
-            {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+            {s.error ? (
+              <FormAlert>
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{s.error}</span>
+                  {s.code === 'ORDER_LINE_VARIANT_MISSING' ? <ChooseVariantButton onClick={onChooseVariant} /> : null}
+                </span>
+              </FormAlert>
+            ) : noVariant.length && outcome.result === 'picked_up' ? (
+              <div>
+                <ChooseVariantButton onClick={onChooseVariant} />
+              </div>
+            ) : null}
           </>
         ) : null}
         {step === 'result' ? (

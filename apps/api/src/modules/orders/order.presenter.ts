@@ -264,6 +264,8 @@ export type DetailExtras = {
   feeExplanation: string;
   /** UX-049: name (+ address) of the order's relay point */
   stopdeskName?: string | null;
+  /** row 95: units held by the other unconfirmed orders, per `productId:variantId` (a `new` order only) */
+  held?: Map<string, number>;
   /** UX-046: readable « Adresse » history values (history row id → from / to), in the request's language */
   historyText?: Map<string, { from: string | null; to: string | null }>;
 };
@@ -279,6 +281,9 @@ export const lineStockWarning = (status: string, stock: number | null, quantity:
   if (left < 0) return sellOutOfStock ? 'backorder' : 'insufficient';
   return left === 0 ? 'last_unit' : null;
 };
+
+/** The figures of a line of a `new` order: physical stock, what the other unconfirmed orders hold, what is left (row 95). */
+const lineStock = (physical: number | null, reserved: number | null, known: boolean) => (known && physical !== null && reserved !== null ? { physical, reserved, free: Math.max(0, physical - reserved) } : null);
 
 export const presentOrder = (o: OrderDetailRow, extras: DetailExtras, ctx: PresentCtx): OrderView => {
   const active = o.shipments.find((s) => (ACTIVE_SHIPMENT as readonly string[]).includes(s.status));
@@ -307,6 +312,7 @@ export const presentOrder = (o: OrderDetailRow, extras: DetailExtras, ctx: Prese
         discount: i.discount,
         total: i.total,
         stockWarning: lineStockWarning(o.status, stock, i.quantity, i.product.sellOutOfStock),
+        stock: lineStock(stock, i.variantId || !i.product.hasVariants ? extras.held?.get(`${i.product.id}:${i.variantId ?? ''}`) ?? 0 : null, !!extras.held),
       };
     }),
     subtotal: o.subtotal,

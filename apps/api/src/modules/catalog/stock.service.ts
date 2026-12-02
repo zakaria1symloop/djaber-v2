@@ -169,7 +169,7 @@ export class StockService implements OnModuleInit {
    * Checks that an order still `new` can hold `lines` (quantity ≤ stock − what the other unconfirmed orders hold), the
    * product / variant rows locked in a stable order so two orders cannot take the same last unit. Nothing is written.
    */
-  async reserve(tx: Tx, orderId: string, lines: { productId: string; variantId: string | null; quantity: number }[], insufficient: (available: number, p: { name: string; productId: string; variantId: string | null }) => Error, releasing: string[] = []) {
+  async reserve(tx: Tx, orderId: string, lines: { productId: string; variantId: string | null; quantity: number }[], insufficient: (available: number, p: { name: string; productId: string; variantId: string | null; physical: number; reserved: number }) => Error, releasing: string[] = []) {
     const want = new Map<string, { productId: string; variantId: string | null; qty: number }>();
     for (const l of lines) {
       const k = `${l.productId}:${l.variantId ?? ''}`;
@@ -201,7 +201,7 @@ export class StockService implements OnModuleInit {
       const key = `${k.productId}:${k.variantId ?? ''}`;
       const need = k.qty - (own.get(key) ?? 0);
       const available = stock - (held.get(key) ?? 0);
-      if (need > 0 && need > available) throw insufficient(Math.max(0, available), { name, productId: k.productId, variantId: k.variantId });
+      if (need > 0 && need > available) throw insufficient(Math.max(0, available), { name, productId: k.productId, variantId: k.variantId, physical: stock, reserved: held.get(key) ?? 0 });
     }
   }
 

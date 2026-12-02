@@ -13,11 +13,27 @@ import { useT, type TFunction } from '@/lib/i18n';
 import { docRef, iso, ltr } from '@/lib/format-message';
 import { uuid } from '@/lib/uuid';
 import type { Order } from '../contracts';
+import { stockFigures } from '../logic';
 
 export type DialogBaseProps = { order: Order; onClose: () => void; onDone: (order?: Order | null) => void | Promise<void> };
 
 /** Message of a refused write: the localized server message + its code ("… (ORDER_PAYMENT_LOCKED)"). */
-export const refusal = (e: unknown, t: TFunction): string => errorMessage(e, t);
+export const refusal = (e: unknown, t: TFunction): string => {
+  const message = errorMessage(e, t);
+  // row 95 (client list 29/11): « Stock insuffisant pour X » with the figures — in stock, held by the other orders, free
+  const f = e instanceof ApiError && e.code === 'ORDER_INSUFFICIENT_STOCK' ? stockFigures(e.body.details) : null;
+  return f ? `${message} ${t('orders.stock.figures', f)}` : message;
+};
+
+/** Row 106: the refusal says to choose the variant of a line — with the action that opens the items of the order. */
+export function ChooseVariantButton({ onClick }: { onClick: () => void }) {
+  const t = useT();
+  return (
+    <Button size="sm" onClick={onClick} data-testid="choose-variant">
+      {t('orders.variant.choose')}
+    </Button>
+  );
+}
 
 /**
  * One submit of a dialog: busy flag, inline error, field errors of the envelope, conflict (409 CONFLICT) and the
@@ -27,7 +43,12 @@ export function useDialogSubmit<T>(run: (key: string) => Promise<T>) {
   const t = useT();
   const key = useRef(uuid());
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorText] = useState<string | null>(null);
+  const [code, setCode] = useState<string | null>(null);
+  const setError = (text: string | null) => {
+    setErrorText(text);
+    setCode(null);
+  };
   const [fields, setFields] = useState<Record<string, string>>({});
   const [conflict, setConflict] = useState<ReturnType<typeof conflictOf<Order>>>(null);
   // journey J06r-3: the day of a `CASH_DAY_CLOSED` refusal — the dialog shows how to reopen it (`<ClosedDayHint>`)
@@ -47,7 +68,10 @@ export function useDialogSubmit<T>(run: (key: string) => Promise<T>) {
       else {
         setError(refusal(e, t));
         setClosedDay(closedDayOf(e));
-        if (e instanceof ApiError) setFields(e.body.fields ?? {});
+        if (e instanceof ApiError) {
+          setCode(e.code);
+          setFields(e.body.fields ?? {});
+        }
       }
       return undefined;
     } finally {
@@ -55,7 +79,7 @@ export function useDialogSubmit<T>(run: (key: string) => Promise<T>) {
     }
   };
   const fieldError = (name: string, limits?: Record<string, string | number>) => (fields[name] ? (t.has(fields[name]!) ? t(fields[name]!, { max: '', min: '', ...limits }) : fields[name]) : undefined);
-  return { submit, busy, error, setError, closedDay, fieldError, conflict, clearConflict: () => setConflict(null) };
+  return { submit, busy, error, code, setError, closedDay, fieldError, conflict, clearConflict: () => setConflict(null) };
 }
 
 /** Resets a dialog's local state each time it opens on an order. */

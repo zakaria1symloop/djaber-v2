@@ -1,10 +1,11 @@
 'use client';
 // Blocks of the order page (Figma "ORD-06 — Order page — new"): CLIENTE (inline contact edit), ARTICLES (+ totals,
 // quantity edit while editable), PAIEMENT, HISTORIQUE, APPELS, NOTES INTERNES (LIVRAISON: features/delivery/order-block).
-import { formatDate, formatDateTime, formatMoney, formatPhoneDz, isWilayaSeat, orderRemaining, parcelProviderAt, type AppLocale } from '@djaber/shared';
-import { Button, DetailRows, Field, FormAlert, IconButton, Input, Ltr, MoneyInput, MonoChip, OrderBlock, OrderTimeline, PhoneInput, QtyStepper, StatusPill, Textarea, TotalsRows, Tooltip, type TimelineItem } from '@djaber/ui';
+import { formatDate, formatDateTime, formatMoney, formatNumber, formatPhoneDz, isWilayaSeat, orderRemaining, parcelProviderAt, type AppLocale } from '@djaber/shared';
+import { Button, DetailRows, Field, FormAlert, IconButton, Input, Ltr, MoneyInput, MonoChip, OrderBlock, OrderTimeline, PhoneInput, QtyStepper, Select, StatusPill, Textarea, TotalsRows, Tooltip, type TimelineItem } from '@djaber/ui';
 import { ExternalLink, Trash2 } from 'lucide-react';
 import { Fragment, useState } from 'react';
+import { useProduct } from '@/features/catalog/api';
 import { ProductThumb } from '@/features/catalog/ui';
 import { Link } from '@/i18n/navigation';
 import { actionState } from '@/lib/actions';
@@ -15,7 +16,7 @@ import { relativeTime } from '@/lib/time';
 import { ORDER_ACTION } from '../action-keys';
 import type { Order, OrderItem } from '../contracts';
 import { useFeeQuote } from '@/features/delivery/api';
-import { actorKind, algiersTime, historyParams, historyReason, historyValue, isIsoInstant, isReadOnly, itemsEditorFee, newestFirst, shortName } from '../logic';
+import { actorKind, algiersTime, historyParams, historyReason, historyValue, isIsoInstant, isReadOnly, itemsEditorFee, linesWithoutVariant, newestFirst, shortName, withVariant } from '../logic';
 import { CallResultPill, PaymentPill, RiskPill } from '../ui';
 
 const linkClass = 'text-[13px] text-text-secondary hover:text-text-primary disabled:opacity-45';
@@ -178,6 +179,34 @@ export const itemsPatch = (d: ItemsDraft, o: Pick<Order, 'discount' | 'deliveryF
 });
 const amountOf = (digits: string) => (/^\d+$/.test(digits) ? Number(digits) : 0);
 
+/** Variant of a line in the items editor (row 106: a line taken before its product had variants could never get one). */
+function LineVariantSelect({ productId, name, value, disabled, onPick }: { productId: string; name: string; value: string | null; disabled: boolean; onPick: (v: { id: string; price: number }) => void }) {
+  const t = useT();
+  const q = useProduct(productId);
+  const variants = (q.data?.variants ?? []).filter((v) => v.isActive || v.id === value);
+  return (
+    <Select
+      aria-label={t('orderForm.items.variant', { name })}
+      aria-invalid={!value || undefined}
+      disabled={disabled || q.isPending}
+      value={value ?? ''}
+      onChange={(e) => {
+        const v = variants.find((x) => x.id === e.target.value);
+        if (v) onPick(v);
+      }}
+      className="mt-1 !h-8 w-auto min-w-36 max-w-full text-[12.5px]"
+      data-testid="edit-variant"
+    >
+      {value ? null : <option value="">{t('orderForm.items.pickVariant')}</option>}
+      {variants.map((v) => (
+        <option key={v.id} value={v.id}>
+          {`${v.name} (${t('orderForm.items.stock', { count: formatNumber(v.stock) })})`}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
 export function ItemsBlock({
   order,
   canEdit,
@@ -208,7 +237,7 @@ export function ItemsBlock({
 }) {
   const t = useT();
   const byId = new Map(order.items.map((i) => [i.id, i]));
-  const lines: (OrderItem & { qty: number })[] = editing ? draft.lines.map((d) => ({ ...byId.get(d.id)!, qty: d.quantity, unitPrice: d.unitPrice })).filter((l) => l.id) : order.items.map((i) => ({ ...i, qty: i.quantity }));
+  const lines: (OrderItem & { qty: number })[] = editing ? draft.lines.map((d) => ({ ...byId.get(d.id)!, qty: d.quantity, unitPrice: d.unitPrice, variantId: d.variantId })).filter((l) => l.id) : order.items.map((i) => ({ ...i, qty: i.quantity }));
   const subtotal = editing ? lines.reduce((s, l) => s + l.unitPrice * l.qty - l.discount, 0) : order.subtotal;
   const discount = editing ? draft.discount : order.discount;
   // journey J08r-5: the grid fee follows the edited subtotal (after the discount), as the server does when it saves
@@ -260,14 +289,26 @@ export function ItemsBlock({
                       {l.productName}
                     </Link>
                     {/* client list L44 (Boutique de Lalla 22/11): the ordered variant was an 8 px grey line nobody saw — its own line now */}
-                    {l.variantName ? (
+                    {editing && l.product.hasVariants ? (
+                      <LineVariantSelect productId={l.product.id} name={l.productName} value={l.variantId} disabled={saving} onPick={(v) => onDraft({ ...draft, lines: draft.lines.map((d) => (d.id === l.id ? withVariant(d, v) : d)) })} />
+                    ) : l.variantName ? (
                       <div dir="auto" className="text-[12.5px] text-text-secondary [text-align:match-parent] max-md:break-words md:truncate" data-testid="order-line-variant">
                         {l.variantName}
                       </div>
                     ) : null}
+                    {!editing && linesWithoutVariant([l]).length && order.status === 'new' ? (
+                      <div className="text-[12.5px] text-accent-alert" data-testid="order-line-no-variant">
+                        {t('orders.variant.missing')}
+                        {canEdit ? (
+                          <button type="button" className="ms-2 text-accent-inbound hover:underline" onClick={onEdit}>
+                            {t('orders.variant.choose')}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
                     {l.sku ? <div className="ts-label-micro text-text-muted max-md:break-all md:truncate">{t('orders.page.sku', { sku: iso(l.sku) })}</div> : null}
                     {/* journey J02-6: « variante » only for a variant line; a product sold beyond its stock is « to restock » */}
-                    {l.stockWarning ? <div className="ts-label-micro text-accent-starred">⚠ {t(`orders.page.stock.${l.stockWarning === 'last_unit' && !l.variantId ? 'last_unit_product' : l.stockWarning}`)}</div> : null}
+                    {l.stockWarning ? <div className="ts-label-micro text-accent-starred">⚠ {t(`orders.page.stock.${l.stockWarning === 'last_unit' && !l.variantId ? 'last_unit_product' : l.stockWarning}`)}{l.stockWarning === 'insufficient' && l.stock ? ` · ${t('orders.stock.figures', l.stock)}` : ''}</div> : null}
                   </div>
                 </div>
               );

@@ -467,6 +467,8 @@ export type OrderListItemView = {
   version: number;
   actions: ActionDescriptor[];
 };
+/** `details` of `ORDER_INSUFFICIENT_STOCK` carry the same three figures. */
+export type OrderLineStock = { physical: number; reserved: number; free: number };
 export type OrderItemView = {
   id: string;
   product: { id: string; name: string; sku: string; price: number; primaryImageUrl: string | null; hasVariants: boolean; trackStock: boolean };
@@ -482,6 +484,8 @@ export type OrderItemView = {
   /** `last_unit` when this line takes the last unit, `insufficient` when the current stock no longer covers it, `backorder`
    *  when the product is sold beyond its stock (« Accepter les commandes en rupture » — journey J02-6) */
   stockWarning: 'last_unit' | 'insufficient' | 'backorder' | null;
+  /** `new` order, tracked line: units in stock, held by the OTHER unconfirmed orders, and free (row 95) — null otherwise */
+  stock: OrderLineStock | null;
 };
 /** `collectedAtDelivery` (order payments, journey J05r-2): the cash collected at the door when the order was delivered — shown
  * « COD » as in the Caisse and the reports (`cashDisplayMethod`); a deposit stays « Espèces ». */

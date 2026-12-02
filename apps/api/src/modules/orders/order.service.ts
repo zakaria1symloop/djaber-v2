@@ -16,6 +16,7 @@ import { can } from '../../core/rbac/permission-matrix';
 import { algiersDay, algiersTime } from '../../core/time/algiers';
 import { customerBlockedResult, type CreateOrderRequest, type OrderToolContext, type ToolResult } from '../ai/tools/order-tools';
 import { fold } from '../ai/tools/wilaya-aliases';
+import { reservedQuantities } from '../catalog/stock.service';
 import { ClientService } from '../clients/client.service';
 import { feeExplanation, FeeService, quoteFee } from '../delivery/fee.service';
 import { GeoService } from '../delivery/geo.service';
@@ -132,13 +133,14 @@ export class OrderService implements OnModuleInit {
     const assigned = o.history.filter((h) => h.field === 'assigneeId').flatMap((h) => [h.from, h.to]).filter((x): x is string => !!x && /^[0-9a-f-]{36}$/.test(x));
     const userIds = [...new Set([...o.history.filter((h) => h.actorType === 'user' && h.actorId).map((h) => h.actorId!), ...assigned])];
     const agentIds = [...new Set(o.history.filter((h) => h.actorType === 'ai' && h.actorId).map((h) => h.actorId!))];
-    const [payments, users, agents, ctx, rule, ws] = await Promise.all([
+    const [payments, users, agents, ctx, rule, ws, held] = await Promise.all([
       prisma.paymentEntry.findMany({ where: { sourceType: 'order', sourceId: id }, orderBy: [{ paidAt: 'desc' }, { id: 'desc' }], include: { createdBy: { select: { id: true, firstName: true, lastName: true, avatarUrl: true } }, cashTransaction: { select: { category: true, method: true, description: true } } } }),
       userIds.length ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, firstName: true, lastName: true } }) : [],
       agentIds.length ? prisma.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, name: true } }) : [],
       this.presentCtx(locale),
       o.wilayaId ? prisma.deliveryFeeRule.findFirst({ where: { wilayaId: o.wilayaId } }) : null,
       prisma.workspace.findUniqueOrThrow({ where: { id: o.workspaceId }, select: { freeDeliveryThreshold: true } }),
+      o.status === 'new' ? reservedQuantities(prisma, o.items.filter((i) => i.product.trackStock).map((i) => i.product.id), [o.id]) : undefined,
     ]);
     const actorNames = new Map<string, string>([...users.map((u) => [u.id, `${u.firstName} ${u.lastName}`.trim()] as [string, string]), ...agents.map((a) => [a.id, a.name] as [string, string])]);
     let explanation = '';
@@ -163,7 +165,7 @@ export class OrderService implements OnModuleInit {
     const lineWord = (side: 'from' | 'to', name: string) => formatMessage(m[side === 'to' ? 'orders.history.itemRemoved' : 'orders.history.itemAdded'] ?? '{name}', { name });
     for (const h of o.history) if (h.field === 'items') historyText.set(h.id, { from: itemsHistoryText(h.from, 'from', lineWord), to: itemsHistoryText(h.to, 'to', lineWord) });
     const stopdeskName = o.isStopdesk && o.stopdeskId ? stopdeskText(desks.get(o.stopdeskId)) : null;
-    return presentOrder(o, { payments, actorNames, feeExplanation: explanation, stopdeskName, historyText }, ctx);
+    return presentOrder(o, { payments, actorNames, feeExplanation: explanation, stopdeskName, historyText, held }, ctx);
   }
 
   /**
@@ -209,6 +211,7 @@ export class OrderService implements OnModuleInit {
   /**
    * `priceLock` (a member without `orders.money`, full-test 15/11 ROLES-01: an operator sold a 2 500 DA product at 1 DA): a
    * line price must be the catalogue price, or the price that line already had in this order (an Admin set it) — else 403.
+   * Row 106: a line taken before the product had variants keeps its price when its variant is chosen.
    */
   async resolveLines(tx: Tx, items: CreateOrderInput['items'], priceLock?: { kept: Map<string, Set<number>> }): Promise<Line[]> {
     const ids = [...new Set(items.map((i) => i.productId))];
@@ -221,7 +224,7 @@ export class OrderService implements OnModuleInit {
       const v = i.variantId ? p.variants.find((x) => x.id === i.variantId) : null;
       if (i.variantId && !v) throw new AppException('VARIANT_NOT_FOUND', {}, { [`items.${n}.variantId`]: 'validation.invalid' });
       const catalogue = v?.price ?? p.price;
-      if (priceLock && i.unitPrice !== undefined && i.unitPrice !== catalogue && !priceLock.kept.get(`${p.id}:${v?.id ?? ''}`)?.has(i.unitPrice)) throw forbidden();
+      if (priceLock && i.unitPrice !== undefined && i.unitPrice !== catalogue && !priceLock.kept.get(`${p.id}:${v?.id ?? ''}`)?.has(i.unitPrice) && !(v && priceLock.kept.get(`${p.id}:`)?.has(i.unitPrice))) throw forbidden();
       return {
         productId: p.id,
         variantId: v?.id ?? null,

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseListState, serializeListState } from '@/lib/list-state';
 import type { BulkResponse, OrderListItem } from './contracts';
 import { activeChips, ORDERS_LIST, ordersQuery, periodOf, tabCountsQuery } from './list/spec';
-import { historyParams, algiersTime, isIsoInstant, draftChanged, orderAnchor, actorKind, addressMissing, algiersInstant, callbackPresets, confirmationPillParams, confirmChecks, courierShort, deliveryPill, effectiveDateError, historyReason, historyValue, isoToLocalInput, isReadOnly, itemsSummary, localInputToIso, mergeRetry, paymentError, shortName, sourceDetail, sourceSplit, unansweredCalls, shortStockNames } from './logic';
+import { historyParams, algiersTime, isIsoInstant, draftChanged, orderAnchor, actorKind, addressMissing, algiersInstant, callbackPresets, confirmationPillParams, confirmChecks, courierShort, deliveryPill, effectiveDateError, historyReason, historyValue, isoToLocalInput, isReadOnly, itemsSummary, localInputToIso, mergeRetry, paymentError, shortName, sourceDetail, sourceSplit, unansweredCalls, shortStockNames, linesWithoutVariant, stockFigures, withVariant } from './logic';
 import { statusTargets } from './use-order-actions';
 
 const params = (qs: string) => new URLSearchParams(qs);
@@ -211,7 +211,8 @@ describe('order page: inline edits and anchors', () => {
     expect(orderAnchor('#delivery')).toBe('delivery');
     expect(orderAnchor('#payment')).toBe('payment');
     expect(orderAnchor('calls')).toBe('calls');
-    expect(orderAnchor('#items')).toBeNull();
+    expect(orderAnchor('#items')).toBe('items'); // row 106: opens the items editor
+    expect(orderAnchor('#history')).toBeNull();
     expect(orderAnchor('')).toBeNull();
   });
 });
@@ -267,6 +268,22 @@ describe('journey J08r-5 — items editor fee follows the grid like the server',
 });
 
 // client list L95 (Houssem live 24/11): the confirm dialog said « le stock est déjà réservé » above « Stock insuffisant »
+describe('client list 29/11', () => {
+  const line = (variantId: string | null, hasVariants = true) => ({ variantId, product: { hasVariants, trackStock: true } });
+  it('row 106: lines without variant of a product that now has variants', () => {
+    expect(linesWithoutVariant([line(null), line('v1'), line(null, false), { variantId: null, product: { hasVariants: true, trackStock: false } }])).toEqual([line(null)]);
+  });
+  it('row 106: the agreed price is kept when the line had no variant, the variant price otherwise', () => {
+    expect(withVariant({ id: 'l1', variantId: null, unitPrice: 4000 }, { id: 'v2', price: 4500 })).toEqual({ id: 'l1', variantId: 'v2', unitPrice: 4000 });
+    expect(withVariant({ id: 'l1', variantId: 'v1', unitPrice: 4000 }, { id: 'v2', price: 4500 })).toEqual({ id: 'l1', variantId: 'v2', unitPrice: 4500 });
+  });
+  it('row 95: figures of a stock refusal', () => {
+    expect(stockFigures({ physical: 14, reserved: 406, free: 0, productId: 'p' })).toEqual({ physical: 14, reserved: 406, free: 0 });
+    expect(stockFigures({ available: 3 })).toBeNull();
+    expect(stockFigures(undefined)).toBeNull();
+  });
+});
+
 describe('shortStockNames', () => {
   it('names the lines the stock no longer covers, with their variant', () => {
     const items = [
