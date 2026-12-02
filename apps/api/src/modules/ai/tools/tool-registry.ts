@@ -636,7 +636,7 @@ export class ToolRegistry {
     const known = (HANDOFF_REASONS as readonly string[]).includes(reason) && reason !== 'other';
     if (known || (ctx.agent.humanHandoffRules ?? '').trim()) return { ok: true };
     return refuse(
-      'No handoff rule applies: keep the conversation and answer now. A question you have no answer to ⇒ status=UNKNOWN, call add_faq_candidate and say briefly you will check with the team. A stock problem (ORDER_INSUFFICIENT_STOCK, out of stock) ⇒ offer the quantity available, the other variants or a similar product (an order above the shop order limit is not a stock problem: it goes to the team). Hand off only for a listed rule (customer_request, refund, complaint, angry, unclear_streak, off_catalogue, order_limits, risky_client, keyword).',
+      'No handoff rule applies: keep the conversation and answer now. A question you have no answer to ⇒ status=UNKNOWN, call add_faq_candidate and say briefly you will check with the team. A stock problem (ORDER_INSUFFICIENT_STOCK, out of stock) ⇒ offer the quantity available, the other variants or an in-stock product of the same category (an order above the shop order limit is not a stock problem: it goes to the team). Hand off only for a listed rule (customer_request, refund, complaint, angry, unclear_streak, off_catalogue, order_limits, risky_client, keyword).',
     );
   }
 
@@ -734,7 +734,7 @@ export class ToolRegistry {
     // the shop takes orders beyond the stock (PV 22/10): orderable, the extra units may take longer
     if (sell) return { ...base, available: true, beyondStock: true, say: 'orderable: say that part of it may take a little longer to deliver' };
     const others = v ? p.variants.filter((x) => x.id !== v.id && x.stock > 0).map((x) => ({ variantId: x.id, name: x.name, price: x.price })) : [];
-    return { ...base, available: false, ...(stock > 0 ? { availableQuantity: stock } : {}), ...(others.length ? { otherVariants: others } : {}), say: stock > 0 ? 'offer availableQuantity (and the other variants); never more' : 'say it is out of stock (OUT_OF_STOCK) and offer the other variants or a similar product' };
+    return { ...base, available: false, ...(stock > 0 ? { availableQuantity: stock } : {}), ...(others.length ? { otherVariants: others } : {}), say: stock > 0 ? 'offer availableQuantity (and the other variants); never more' : 'say it is out of stock (OUT_OF_STOCK) and offer the other variants, else an in-stock product of the same CATEGORY (or an ALSO product); none ⇒ only ask whether they would like to see other products' };
   }
 
   private async wilaya(a: { wilayaId?: number; wilayaName?: string }) {
@@ -1148,7 +1148,7 @@ export class ToolRegistry {
             // journey retest R7-4: `available` 0 is « out of stock », not a quantity to offer (N5c: create_order on the Parfum Oud)
             // journey retest R10-2 (17/11): « Je vous ai bien noté … le Coffret est disponible si vous voulez autre chose » (no
             // refusal said, no question) — the « oui » that followed had nothing to answer
-            say: free <= 0 && !others.length ? `Out of stock: nothing is ordered and nothing is noted. Say plainly in one sentence that ${p.name} cannot be ordered now (out of stock) — never « noté », « enregistré » or a request to confirm — then ask in one question whether they want an in-stock product (or variant) instead, naming it. Never order this one.` : v ? 'offer `available` of this variant; when the customer wants more, offer to complete with otherVariants (their available quantities), never more than availableAllVariants in total' : 'offer `available`',
+            say: free <= 0 && !others.length ? `Out of stock: nothing is ordered and nothing is noted. Say plainly in one sentence that ${p.name} cannot be ordered now (out of stock) — never « noté », « enregistré » or a request to confirm — then ask in one question whether they want instead an in-stock product of the same CATEGORY (or one of its ALSO products), naming it — none ⇒ name no product and ask whether they would like to see other products. Never order this one.` : v ? 'offer `available` of this variant; when the customer wants more, offer to complete with otherVariants (their available quantities), never more than availableAllVariants in total' : 'offer `available`',
           },
         });
       }

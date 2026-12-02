@@ -20,7 +20,7 @@ import { FORMAT_REMINDER, parseReplyOutput, salvageReply, type AiReplyOutput } f
 import { absentFields, canonicalTool, TOOL_DEFS, ToolRegistry, type ToolRunContext } from './tools/tool-registry';
 import { allowedHandoffReasons, complaintIn, establishedReasons, HANDOFF_REFUSED_MARK, productAsk, fieldOnlyMessage, handoffReason, handoffRefusedInstruction, judgeHandoff, messageHandoffReasons, orderDetailsMessage, orderStatusAsk, placeCandidate, type HandoffRefusal, asksTeam } from './handoff-judge';
 import { offCatalogueWords, productNamedIn, productsNamedIn, productWanted, productWords } from './product-named';
-import { AUTO_FIX_RULES, checkReply, enforceReply, feeSentence, FIELD_QUESTIONS, greetingOnly, guardInstruction, priceQuestionOnly, numbersIn, orderClaimsIn, owedQuotes, quoteFacts, stripMarkdown, withToolResults, type CataloguePrice, type CatalogueStock, type GuardFacts, type GuardOutcome, type GuardViolation } from './reply-guard';
+import { AUTO_FIX_RULES, checkReply, enforceReply, feeSentence, FIELD_QUESTIONS, greetingOnly, guardInstruction, priceQuestionOnly, numbersIn, orderClaimsIn, owedQuotes, quoteFacts, stripMarkdown, withoutUnrelatedCards, withToolResults, type CataloguePrice, type CatalogueStock, type GuardFacts, type GuardOutcome, type GuardViolation } from './reply-guard';
 import { recapDroppedText, asksDelivery, asksSomething, blockedOrderText, confirmRequest, deliveryAnswer, orderConfirmationText, pendingRecap, recapReply, serverRecapAsked, withoutRecapClaims } from './tools/order-confirmation-text';
 import { recapDroppedBy, recapRefused, asksCancel, cancelAsked, cancelledAsked, cancelledNumber, confirmation, lastCancelled, phonesIn, placedNumbers, recapPending, recapYesArgs } from './tools/order-confirmation';
 import { matchWilaya, namedVariant } from './tools/tool-registry';
@@ -162,7 +162,7 @@ export const takenName = (history: string, catalogue: readonly CataloguePrice[])
  * The wording asks for the in-stock product, never as an order step (R19-3: « je vous confirme : c'est bien … ? »).
  */
 export const takesUnavailableNote = (name: string): string =>
-  `THE PRODUCT THE CUSTOMER TAKES IS OUT OF STOCK: « ${name} » cannot be ordered, so create_order is not available in this turn and no tool is needed (the CATALOGUE gives the stock and the prices). Say in one short sentence that it is not available, then ask whether they want the in-stock product you offered (or one in stock from the CATALOGUE) instead — « Voulez-vous le … à la place ? » — never « je vous confirme », never offer to reserve or book it. Their details are kept for the recap.`;
+  `THE PRODUCT THE CUSTOMER TAKES IS OUT OF STOCK: « ${name} » cannot be ordered, so create_order is not available in this turn and no tool is needed (the CATALOGUE gives the stock and the prices). Say in one short sentence that it is not available, then ask whether they want instead the in-stock product you offered, or one in stock of the same CATEGORY (or an ALSO product of it) — « Voulez-vous le … à la place ? »; none ⇒ propose no product and only ask whether they would like to see other products — never « je vous confirme », never offer to reserve or book it. Their details are kept for the recap.`;
 /** journey retest R20-1: the tools that only read the catalogue (a product, its stock). */
 const INFO_TOOLS = new Set(['search_products', 'get_product', 'check_availability']);
 /** journey retest R20-1 (18/11): a search whose query is a placeholder, no words of a customer (A3 T1 `search_products {«noop», limit 1}`, run). */
@@ -1320,6 +1320,8 @@ export class AiRunService implements OnModuleInit {
         output = { ...kept, status: 'OK' };
         handoffRefused ??= 'in_catalogue';
       }
+      // client row 94 (02/12): no card of a product that may not be offered instead of the out-of-stock one
+      if (req.guard && output.productCards.length) output = { ...output, productCards: withoutUnrelatedCards(output.productCards, output.reply, factsNow(output)) };
       return { ok: true, output: confirmed(output), tools: executed, usage, model: model!, usedFallback, forcedHandoff, repaired, ...(handoffRefused ? { handoffRefused } : {}), ...extra };
     };
     // journey 16/11 J03-2: this turn's quote_delivery answers — the reply must give the fee (not checked on a handoff answer)
@@ -1355,7 +1357,7 @@ export class AiRunService implements OnModuleInit {
       // journey retest R12-2 (17/11): a recap waits (a bare « c'est noté » to the « oui » is an order claim); the customer's orders
       // were looked up this turn (their status may be told)
       const orderLookedUp = executed.some((t) => canonicalTool(t.name) === 'lookup_order' && ((t.result as { orders?: unknown[] } | null)?.orders?.length ?? 0) > 0);
-      return { ...f, ...(req.toolCtx.customerHistory ? { customerHistory: req.toolCtx.customerHistory } : {}), ...(notServed.length ? { notServed } : {}), ...(pendingBefore ? { recapWaiting: true } : {}), ...(orderLookedUp ? { orderLookedUp: true } : {}), ...(quotes.length ? { quotes } : {}), ...(fields ? { customerFields: fields } : {}), ...(photoSent !== undefined ? { photoSent } : {}), ...(systemFailure ? { systemFailure } : {}), ...(refusal ? { orderRefused: true, ...(refusal.field ? { missingField: refusal.field } : {}), ...(PRODUCT_REFUSALS.has(refusal.code) ? { productRefused: true } : {}) } : {}), ...(noRecapPending ? { noRecapPending } : {}) };
+      return { ...f, ...(req.toolCtx.customerHistory ? { customerHistory: req.toolCtx.customerHistory } : {}), ...(notServed.length ? { notServed } : {}), ...(pendingBefore ? { recapWaiting: true } : {}), ...(orderLookedUp ? { orderLookedUp: true } : {}), ...(quotes.length ? { quotes } : {}), ...(fields ? { customerFields: fields } : {}), ...(photoSent !== undefined ? { photoSent } : {}), ...(answer?.productCards?.length ? { shownIds: answer.productCards } : {}), ...(systemFailure ? { systemFailure } : {}), ...(refusal ? { orderRefused: true, ...(refusal.field ? { missingField: refusal.field } : {}), ...(PRODUCT_REFUSALS.has(refusal.code) ? { productRefused: true } : {}) } : {}), ...(noRecapPending ? { noRecapPending } : {}) };
     };
     /** The guard's last word: offending sentences dropped / greeting stripped / the safe sentence (never a handoff). */
     const enforce = (base: AiReplyOutput, text: string, violations: GuardViolation[], first: GuardViolation[], retried: boolean, extra: { salvaged?: boolean }): TurnResult => {
