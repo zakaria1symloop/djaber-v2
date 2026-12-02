@@ -7,6 +7,7 @@
 // read the conversations already stored by the history sync of M3 (no Meta call); page analysis reads the page posts
 // through the Meta port. Every AI call goes through the AI port.
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import sharp from 'sharp';
 import { z } from 'zod';
 import { ANALYSIS_RUNS_PER_DAY, ApplyGenerationSchema, type AgentDto, type AgentGenerationResult, type AnalysisDto, type AnalysisImportInput, type AnalysisImportResult, type AnalysisItem, type SetChannelAgentInput } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Channel, type Tx } from '@djaber/db';
@@ -35,6 +36,23 @@ import { AgentService } from './agent.service';
 import { KnowledgeService } from './knowledge.service';
 
 const POSTS_MAX = 100;
+/** the longest side sent to a vision model (larger pictures are refused or downscaled by the providers) */
+const POST_IMAGE_SIDE = 1568;
+/**
+ * client list L82 (02/12, AI_PROVIDER_ERROR again): a post picture went to the provider as Facebook served it (webp, a 6 MB
+ * photo, `application/octet-stream`) — one picture the provider refused stopped the whole analysis. Every picture is sent as a
+ * JPEG of at most 1568 px; one that cannot be read as an image is left out (the caption is still analysed).
+ */
+export const postImage = async (body: Buffer): Promise<{ body: Buffer; mime: 'image/jpeg' } | null> => {
+  try {
+    const out = await sharp(body, { failOn: 'none', limitInputPixels: 100_000_000 }).rotate().flatten({ background: '#ffffff' }).resize(POST_IMAGE_SIDE, POST_IMAGE_SIDE, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+    return { body: out, mime: 'image/jpeg' };
+  } catch {
+    return null;
+  }
+};
+/** A provider answer about THIS input (the picture or the text refused: 400 / 413 / 422), not an outage: the post is skipped. */
+export const postRefused = (e: AiProviderError): boolean => e.kind === 'provider_error' && (e.status === 400 || e.status === 413 || e.status === 422);
 const GENERATION_CONVERSATIONS = 25;
 const GENERATION_MESSAGES = 1000;
 /** ~20 k tokens per model call (04-ai-pipeline §14). */
@@ -146,6 +164,10 @@ export class PageService implements OnModuleInit {
       const parsed = parseJsonObject(r.value.text, PostSchema);
       return parsed.ok ? parsed.value : null;
     } catch (e) {
+      if (e instanceof AiProviderError && postRefused(e)) {
+        this.log.warn({ provider: e.provider, status: e.status, detail: e.detail }, 'page analysis: post refused by the provider, skipped');
+        return null;
+      }
       if (e instanceof AiProviderError) throw new AppException('AI_PROVIDER_ERROR');
       throw e;
     }
@@ -431,7 +453,8 @@ export class PageService implements OnModuleInit {
           for (const post of pageOfPosts.posts) {
             done++;
             if (!post.imageUrl) continue; // FL-15: only posts with a picture are candidates
-            const image = await this.meta.download(post.imageUrl).catch(() => null);
+            const raw = await this.meta.download(post.imageUrl).catch(() => null);
+            const image = raw ? await postImage(raw.body) : null;
             const parts: AiPart[] = [...(image ? [{ type: 'image' as const, image: image.body, mime: image.mime }] : []), { type: 'text', text: withInput('Analyse this post.', { caption: post.text }) }];
             // client list L82 (Boutique de Lalla 22/11): 400 tokens left no room for the model's thinking (no JSON → AI_PROVIDER_ERROR),
             // and one unreadable post stopped the whole analysis: a post the model cannot read is skipped, a provider outage still stops
@@ -455,6 +478,12 @@ export class PageService implements OnModuleInit {
           // partial results are kept ("retry remaining")
           if (e.needsReconnect) throw new AppException('PAGE_SYNC_TOKEN_EXPIRED');
           if (items.length) return { result: { channelId, cursor, items, postsDone: done, postsTotal: done }, status: 'partial' as const };
+        }
+        // L82 (02/12): a provider outage after some products were found keeps them (« retry remaining »), like a Meta failure
+        if (e instanceof AppException && e.code === 'AI_PROVIDER_ERROR' && items.length) {
+          this.log.warn({ channelId, found: items.length }, 'page analysis stopped by the AI provider, partial result kept');
+          await this.flagExisting(channelId, items);
+          return { result: { channelId, cursor, items, postsDone: done, postsTotal: done }, status: 'partial' as const };
         }
         throw e;
       }

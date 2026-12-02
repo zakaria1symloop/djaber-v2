@@ -6230,6 +6230,7 @@
  "stock.adjust.out": "Sortie",
  "stock.adjust.outHint": "− quantité",
  "stock.adjust.preview": "Résultat : {name} passe de {from} à {to}. Un mouvement « {type} » sera enregistré avec le motif et votre nom.",
+ "stock.adjust.previewBackorder": "Résultat : {name} passe de {from} à {to} — sous zéro, accepté car ce produit se vend en rupture de stock. Un mouvement « {type} » sera enregistré avec le motif et votre nom.",
  "stock.adjust.previewBlocked": "Résultat : {name} passe de {from} à {to} (bloqué). Un mouvement « {type} » sera enregistré avec le motif et votre nom.",
  "stock.adjust.product": "PRODUIT",
  "stock.adjust.productPlaceholder": "Choisir un produit…",

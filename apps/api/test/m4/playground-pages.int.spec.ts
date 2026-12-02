@@ -556,6 +556,16 @@ describe('generate from page, FAQ extraction, page analysis', () => {
     await owner.post(`/channels/${page.id}/analysis`).expect(202);
     await work(app, [owner.workspaceId]);
     expect((await owner.get(`/channels/${page.id}/analysis`).expect(200)).body.data).toMatchObject({ state: 'failed', error: 'PAGE_SYNC_TOKEN_EXPIRED' });
+    // client list L82 (02/12): the provider failing after a product was found keeps that product (partial ⇒ « done »), the run no
+    // longer ends on AI_PROVIDER_ERROR alone
+    await resetRuns(owner.workspaceId);
+    fakeAi(app).script('page_post', { text: JSON.stringify({ isProduct: true, name: 'Veste en jean', price: 5200 }) }, ...Array.from({ length: 6 }, () => ({ error: 'provider_error' as const })));
+    await owner.post(`/channels/${page.id}/analysis`).expect(202);
+    await work(app, [owner.workspaceId]);
+    const kept = (await owner.get(`/channels/${page.id}/analysis`).expect(200)).body.data;
+    expect(kept).toMatchObject({ state: 'done', error: null });
+    expect(kept.items.map((i: any) => [i.name, i.price])).toEqual([['Veste en jean', 5200]]);
+    fakeAi(app).reset();
   });
 });
 
