@@ -3,7 +3,7 @@
 // `/orders/import`): upload (CSV / XLSX ≤ 5 MB, ≤ 1 000 rows) → analysis job → column mapping when required columns are
 // missing (DLG GDS "Correspondance des colonnes") → preview with per-row errors (phone, wilaya, unknown SKU, stock) →
 // commit job (Idempotency-Key) → report (created / skipped / failed). The job id is URL state (`?job=`, `&step=import`).
-import { formatDateTime, formatNumber, ORDER_IMPORT_FIELDS, ORDER_IMPORT_MAX_ROWS, ORDER_IMPORT_REQUIRED_FIELDS, type AppLocale, type OrderImportField, type OrderImportPreviewResult, type OrderImportPreviewRow } from '@djaber/shared';
+import { formatDateTime, formatNumber, ORDER_IMPORT_DELIVERY_FIELDS, ORDER_IMPORT_FIELDS, ORDER_IMPORT_MAX_ROWS, ORDER_IMPORT_REQUIRED_FIELDS, type AppLocale, type OrderImportField, type OrderImportPreviewResult, type OrderImportPreviewRow } from '@djaber/shared';
 import { Button, buttonClass, Card, cn, FormAlert, KpiTile, Ltr, ProgressBar, SegmentedControl, Select, Steps, type StepItem } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, FileUp } from 'lucide-react';
@@ -36,6 +36,8 @@ export function orderImportPhase(jobId: string | null, job: Pick<Job, 'status' |
     return 'importFailed';
   }
   if (running) return 'analysing';
+  // required columns not found: the job fails with IMPORT_COLUMNS_MISSING but keeps the headers for the mapping step (as CAT-06)
+  if (job.status === 'failed' && job.result?.stage === 'mapping' && job.result.headers.length) return 'mapping';
   if (job.status === 'failed' || job.status === 'cancelled' || !job.result) return 'analysisFailed';
   if (job.result.stage === 'committed') return 'done';
   return job.result.stage === 'mapping' || job.result.missingColumns.length ? 'mapping' : 'preview';
@@ -52,6 +54,13 @@ export const describeOrderRowError = (t: TFunction, e: OrderImportPreviewRow['er
   const text = t.has(key) ? t(key, { product: '', available: '', ...e.params }) : e.code;
   return field ? `${field} : ${text}` : text;
 };
+
+/** « Robe : 406 unités au-delà du stock » — the row is imported all the same (product sold out of stock, row 80). */
+export const describeOrderRowWarning = (t: TFunction, w: NonNullable<OrderImportPreviewRow['warnings']>[number]): string =>
+  t('orderImport.warning.beyondStock', { product: String(w.params?.product ?? ''), count: Number(w.params?.beyond ?? 0) });
+
+/** The imported orders of this import only (row 103), not every import ever made. */
+export const importedOrdersHref = (jobId: string): string => `/orders?importJobId=${jobId}`;
 
 /**
  * Error report of an order import (02 route map « done … error report download », full-test ORDERS-21): one line per row
@@ -150,6 +159,7 @@ export function OrderImportWizard() {
     setError(null);
     setUrl({ job: null, step: null, from: null, tab: null });
   };
+  const beyondStock = result ? result.rows.filter((r) => r.ok && r.warnings?.length).length : 0;
   const errorCount = result ? result.rows.filter((r) => !r.ok).length + (result.report?.failed.length ?? 0) : 0;
   const downloadErrors = () => {
     if (!result) return;
@@ -213,6 +223,11 @@ export function OrderImportWizard() {
               { value: 'valid', label: t('orderImport.tab.valid', { count: result.totals.valid }) },
             ]}
           />
+          {beyondStock ? (
+            <p className="ts-label-meta text-accent-starred" data-testid="order-import-beyond">
+              {t('orderImport.warning.summary', { count: beyondStock })}
+            </p>
+          ) : null}
           <PreviewTable rows={result.rows.filter((r) => (tab === 'valid' ? r.ok : !r.ok))} />
           {error ? <FormAlert>{error}</FormAlert> : null}
           <div className="sticky -bottom-6 z-10 -mx-4 -mb-6 flex flex-wrap items-center justify-end gap-2 border-t border-line-hairline bg-ink-base px-4 py-3 md:-mx-8 md:px-8" data-testid="order-import-footer" data-sticky-footer>
@@ -262,7 +277,7 @@ export function OrderImportWizard() {
             </ul>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Link href="/orders?source=import" className={buttonClass({ variant: 'primary' })}>
+            <Link href={importedOrdersHref(jobId!)} data-testid="order-import-see" className={buttonClass({ variant: 'primary' })}>
               {t('orderImport.done.see')}
             </Link>
             {errorCount ? (
@@ -383,7 +398,7 @@ function MappingStep({ result, jobId, onSaved, onBack }: { result: OrderImportPr
           <li key={f} className="flex items-center gap-3 px-3 py-2 text-[13px]">
             <span className="w-40 shrink-0">
               {t(`orderImport.field.${f}`)}
-              {ORDER_IMPORT_REQUIRED_FIELDS.includes(f) ? <span className="text-accent-alert"> *</span> : null}
+              {ORDER_IMPORT_REQUIRED_FIELDS.includes(f) ? <span className="text-accent-alert"> *</span> : ORDER_IMPORT_DELIVERY_FIELDS.includes(f) ? <span className="ts-label-micro block text-text-muted">{t('orderImport.mapping.unlessServices')}</span> : null}
             </span>
             <span aria-hidden className="text-text-muted">
               ←
@@ -447,11 +462,18 @@ function PreviewTable({ rows }: { rows: OrderImportPreviewRow[] }) {
               <td className="px-3 py-2">
                 <Ltr>{r.values.phone ?? '—'}</Ltr>
               </td>
-              <td className="px-3 py-2">{r.values.wilaya ?? '—'}</td>
+              <td className="px-3 py-2">{r.noDelivery ? t('orders.page.noDelivery') : (r.values.wilaya ?? '—')}</td>
               <td className="px-3 py-2">
                 <Ltr>{r.values.items.map((i) => `${i.sku}×${i.quantity}`).join('; ') || '—'}</Ltr>
               </td>
-              <td className="px-3 py-2 text-accent-alert">{r.errors.map((e) => describeOrderRowError(t, e)).join(' · ')}</td>
+              <td className="px-3 py-2 text-accent-alert">
+                {r.errors.map((e) => describeOrderRowError(t, e)).join(' · ')}
+                {r.warnings?.length ? (
+                  <span className="block text-accent-starred" data-testid="order-import-warning">
+                    {r.warnings.map((w) => describeOrderRowWarning(t, w)).join(' · ')}
+                  </span>
+                ) : null}
+              </td>
             </tr>
           ))}
         </tbody>

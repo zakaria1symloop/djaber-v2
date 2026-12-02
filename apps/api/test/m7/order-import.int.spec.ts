@@ -124,6 +124,85 @@ describe('order import (carry-over M5, D69)', () => {
     expect(await db.order.count({ where: { workspaceId: owner.workspaceId } })).toBe(2);
   });
 
+  it('row 80 (client list 29/11): the units already held by unconfirmed orders are not free; a product sold out of stock is imported with a warning', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    const robe = await product(owner, { name: 'Robe', sku: 'ROBE-R', price: 4500, stock: 14 });
+    const sac = await product(owner, { name: 'Sac', sku: 'SAC-R', price: 2000, stock: 14, sellOutOfStock: true });
+    const kab = await product(owner, { name: 'Kabyle', sku: 'KAB-R', price: 5000, stock: undefined, variants: [{ name: 'M', sku: 'KAB-R-M', price: 5000, stock: 3 }] });
+    await owner.post('/orders', orderBody(robe.id, { items: [{ productId: robe.id, quantity: 12 }, { productId: sac.id, quantity: 10 }, { productId: kab.id, variantId: kab.variants[0].id, quantity: 2 }] })).set(idem()).expect(201);
+    const line = (n: number, items: string) => [`Client Essai ${'ABCDEFG'[n]}`, `05551234${10 + n}`, '16', 'Bab Ezzouar', 'Cité 200 logements Bt 4', items];
+    const res = await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Wilaya', 'Commune', 'Adresse', 'Articles'], line(0, 'ROBE-R×3'), line(1, 'ROBE-R×2'), line(2, 'SAC-R×30'), line(3, 'SAC-R×30'), line(4, 'KAB-R-M×2')])).expect(202);
+    const jobId = res.body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    const preview = await jobOf(owner, jobId);
+    expect(preview.result.rows.map((r: any) => [r.ok, r.errors.map((e: any) => e.params), (r.warnings ?? []).map((w: any) => [w.code, w.params])])).toEqual([
+      [false, [{ product: 'Robe', available: 2 }], []],
+      [true, [], []],
+      [true, [], [['ORDER_INSUFFICIENT_STOCK', { product: 'Sac', beyond: 26 }]]],
+      [true, [], [['ORDER_INSUFFICIENT_STOCK', { product: 'Sac', beyond: 30 }]]],
+      [false, [{ product: 'Kabyle · M', available: 1 }], []],
+    ]);
+    await owner.post(`/orders/import/${jobId}/commit`).set(idem()).expect(202);
+    await drain(app, owner.workspaceId, ['job']);
+    expect((await jobOf(owner, jobId)).result.report).toMatchObject({ created: 3, skipped: 2, failed: [] });
+    expect((await owner.get(`/products/${robe.id}`).expect(200)).body.data.stockDetail.reserved).toBe(14);
+  });
+
+  it('row 102 (client list 29/11): an order of services only is imported without wilaya, commune nor address — no delivery, no fee, confirmed without an address', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    const service = await product(owner, { name: 'Retouche', sku: 'RET-1', price: 1500, trackStock: false, stock: undefined });
+    await product(owner, { name: 'Robe', sku: 'ROBE-S', price: 4500, stock: 5 });
+    // a file of services has neither column
+    const only = (await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Articles'], ['Amine Benali', '0555123451', 'RET-1×2']])).expect(202)).body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    expect(await jobOf(owner, only)).toMatchObject({ status: 'done', result: { stage: 'preview', missingColumns: [], totals: { rows: 1, valid: 1 }, rows: [{ ok: true, noDelivery: true, total: 3000 }] } });
+    await owner.post(`/orders/import/${only}/commit`).set(idem()).expect(202);
+    await drain(app, owner.workspaceId, ['job']);
+    expect(await jobOf(owner, only)).toMatchObject({ status: 'done', result: { report: { created: 1, failed: [] } } });
+    const row = (await owner.get('/orders').expect(200)).body.data[0];
+    expect(row).toMatchObject({ noDelivery: true, total: 3000, source: { source: 'import' } });
+    const view = (await owner.get(`/orders/${row.id}`).expect(200)).body.data;
+    expect(view).toMatchObject({ noDelivery: true, deliveryFee: 0, address: null });
+    expect(view.actions.map((a: any) => a.key)).not.toContain('send_courier');
+    expect((await owner.post(`/orders/${row.id}/status`, { to: 'confirmed', version: view.version }).set(idem()).expect(200)).body.data.status).toBe('confirmed');
+    // a delivered order in the file: the columns are missing again; with them, a mixed row still needs the address
+    const mixed = (await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Articles'], ['Amine Benali', '0555123451', 'RET-1×1'], ['Sara Kaci', '0770112251', 'ROBE-S×1']])).expect(202)).body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    expect(await jobOf(owner, mixed)).toMatchObject({ status: 'failed', error: { code: 'IMPORT_COLUMNS_MISSING' }, result: { stage: 'mapping', missingColumns: ['wilaya', 'address'] } });
+    const rows = (await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Wilaya', 'Adresse', 'Articles'], ['Amine Benali', '0555123451', '', '', 'RET-1×1'], ['Sara Kaci', '0770112251', '', '', 'RET-1×1;ROBE-S×1']])).expect(202)).body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    expect((await jobOf(owner, rows)).result.rows.map((r: any) => [r.ok, !!r.noDelivery, r.errors.map((e: any) => e.field)])).toEqual([[true, true, []], [false, false, ['wilaya', 'address']]]);
+    // the product became tracked after the preview: the order is refused, not created without an address
+    await db.product.update({ where: { id: service.id }, data: { trackStock: true, stock: 5 } });
+    await owner.post(`/orders/import/${rows}/commit`).set(idem()).expect(202);
+    await drain(app, owner.workspaceId, ['job']);
+    expect((await jobOf(owner, rows)).result.report).toMatchObject({ created: 0, failed: [{ row: 2, code: 'ORDER_ADDRESS_REQUIRED' }] });
+  });
+
+  it('row 103 (client list 29/11): `importJobId` lists (and counts) the orders of one import only; not readable across workspaces', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    await product(owner, { name: 'Robe', sku: 'ROBE-I', price: 4500, stock: 50 });
+    const run = async (phones: string[]) => {
+      const jobId = (await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Wilaya', 'Adresse', 'Articles'], ...phones.map((p) => ['Amine Benali', p, '16', 'Cité 200 logements Bt 4', 'ROBE-I×1'])])).expect(202)).body.data.jobId;
+      await drain(app, owner.workspaceId, ['job']);
+      await owner.post(`/orders/import/${jobId}/commit`).set(idem()).expect(202);
+      await drain(app, owner.workspaceId, ['job']);
+      return jobId as string;
+    };
+    const first = await run(['0555123461', '0555123462']);
+    const second = await run(['0555123463']);
+    expect((await owner.get('/orders?source=import').expect(200)).body.meta.total).toBe(3);
+    const listed = (await owner.get(`/orders?importJobId=${second}`).expect(200)).body;
+    expect([listed.meta.total, listed.data[0].source.importFileName]).toEqual([1, 'commandes.csv']);
+    expect((await owner.get(`/orders/stats?importJobId=${first}`).expect(200)).body.data.total).toBe(2);
+    expect((await owner.get('/orders?importJobId=nope').expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    const other = await asOwner(app);
+    expect((await other.get(`/orders?importJobId=${first}`).expect(200)).body.meta.total).toBe(0);
+  });
+
   it('L80 (client list 22/11): the order date comes from the file (Algiers wall time, stored UTC); empty ⇒ import time; unreadable / future ⇒ row error; reports read the imported date', async () => {
     const owner = await asOwner(app);
     await seedFees(app, owner.workspaceId);

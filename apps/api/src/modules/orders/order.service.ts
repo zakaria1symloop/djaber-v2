@@ -248,7 +248,7 @@ export class OrderService implements OnModuleInit {
 
   // --- create (manual / mobile / API) -----------------------------------------------------------------------------------
   /** `POST /orders` (Idempotency-Key required). */
-  async create(input: CreateOrderInput, locale: string, source: 'manual' | 'mobile' | 'api' | 'import' = 'manual', o: { importJobId?: string } = {}): Promise<OrderView> {
+  async create(input: CreateOrderInput, locale: string, source: 'manual' | 'mobile' | 'api' | 'import' = 'manual', o: { importJobId?: string; noDelivery?: boolean } = {}): Promise<OrderView> {
     const t = TenantContext.get();
     const actor = this.actor();
     const orderedAt = input.orderedAt ? new Date(input.orderedAt) : new Date();
@@ -271,6 +271,8 @@ export class OrderService implements OnModuleInit {
         throw new AppException('CUSTOMER_BLOCKED', { clientName: client.name });
       }
       const lines = await this.resolveLines(tx, input.items, priceLock);
+      // an order that is not delivered holds services only (UX-082 / row 102); a product tracked since the preview needs an address
+      if (o.noDelivery && lines.some((l) => l.trackStock)) throw new AppException('ORDER_ADDRESS_REQUIRED');
       const d = input.delivery ?? null;
       if (d) await this.geo.checkAddress(d, tx, 'delivery.communeId');
       const { subtotal } = orderTotals(lines, { deliveryFee: 0 });
@@ -307,6 +309,7 @@ export class OrderService implements OnModuleInit {
           clientPhone: phone,
           clientPhone2: 'id' in input.client ? client.phone2 : (input.client.phone2 ?? null),
           ...address,
+          noDelivery: !!o.noDelivery && !d,
           subtotal: totals.subtotal,
           discount: input.discount ?? 0,
           deliveryFee,

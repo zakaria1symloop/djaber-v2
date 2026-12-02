@@ -97,7 +97,8 @@ export function OrdersFilterBar({ list, onOpenPanel }: { list: ListController; o
 }
 
 /* ---------- chips under the bar ---------- */
-export function OrdersActiveFilters({ list }: { list: ListController }) {
+/** `importFile`: the file name of the import the list is filtered on (from its rows). */
+export function OrdersActiveFilters({ list, importFile }: { list: ListController; importFile?: string | null }) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
   const s = list.state;
@@ -124,6 +125,7 @@ export function OrdersActiveFilters({ list }: { list: ListController }) {
     source: dict(SOURCES, (v) => t('orders.chip.source', { source: t(`orders.filter.source.${v}`) })),
     channel: (names) => t('orders.chip.channel', { names }),
     channelName: (id) => channels.data?.rows.find((c) => c.id === id)?.name ?? '…',
+    importJob: importFile ? t('orders.chip.import', { file: importFile }) : t('orders.filter.source.import'),
     agent: (names) => t('orders.chip.agent', { names }),
     agentName: (id) => agents.data?.rows.find((a) => a.id === id)?.name ?? '…',
     assignee: (name) => t('orders.chip.assignee', { name }),

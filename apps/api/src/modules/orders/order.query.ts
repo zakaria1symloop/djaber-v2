@@ -26,6 +26,7 @@ export const orderWhere = (q: OrderFilters, o: { omit?: (keyof OrderFilters)[]; 
   if (has('shipmentProvider') && q.shipmentProvider!.length) and.push({ shipments: { some: { provider: { in: q.shipmentProvider }, status: { notIn: ['cancelled'] } } } });
   if (has('source') && q.source!.length) and.push({ source: { in: q.source } });
   if (has('channelId') && q.channelId!.length) and.push({ channelId: { in: q.channelId } });
+  if (has('importJobId')) and.push({ importJobId: q.importJobId });
   if (has('agentId') && q.agentId!.length) and.push({ agentId: { in: q.agentId } });
   if (has('assigneeId')) {
     const a = q.assigneeId!;

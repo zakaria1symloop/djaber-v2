@@ -5,7 +5,7 @@
 // exported by Djaber itself (Commandes › Exporter, standard or ZR Express layout, in French or Arabic) is read back: its
 // articles name the products (« Robe · S × 2 × 4500 », « Robe S x2, Sac x1 »), its wilayas may be in Arabic, its
 // columns are « Tel 1 », « Produit »…
-import { fullName, isPhoneDz, normalizePhoneDz, ORDER_IMPORT_FIELDS, ORDER_IMPORT_REQUIRED_FIELDS, type OrderImportField, type OrderImportPreviewRow, type OrderImportRowError } from '@djaber/shared';
+import { fullName, isPhoneDz, normalizePhoneDz, ORDER_IMPORT_DELIVERY_FIELDS, ORDER_IMPORT_FIELDS, ORDER_IMPORT_REQUIRED_FIELDS, type OrderImportField, type OrderImportPreviewRow, type OrderImportRowError } from '@djaber/shared';
 import { fold, WILAYA_ALIASES } from '../ai/tools/wilaya-aliases';
 
 export type OrderImportMapping = Partial<Record<OrderImportField, string>>;
@@ -39,7 +39,12 @@ export const autoMapOrders = (headers: string[]): OrderImportMapping => {
   }
   return m;
 };
-export const missingOrderColumns = (m: OrderImportMapping) => ORDER_IMPORT_REQUIRED_FIELDS.filter((f) => !m[f]);
+/**
+ * Required columns without a column in the file, in the order of the wizard. Row 102 (client list 29/11): a file of service
+ * orders has no wilaya nor address — those two are only missing when an order of the file is delivered (`servicesFile`).
+ */
+export const missingOrderColumns = (m: OrderImportMapping, o: { servicesFile?: boolean } = {}) =>
+  ORDER_IMPORT_FIELDS.filter((f) => (ORDER_IMPORT_REQUIRED_FIELDS.includes(f) || (!o.servicesFile && ORDER_IMPORT_DELIVERY_FIELDS.includes(f))) && !m[f]);
 
 /**
  * "SKU×2;SKU2×1" (also `x`, `*` before the quantity; `;`, `|`, a line break or ", " between lines; a bare SKU = 1). The
@@ -72,7 +77,12 @@ export const lookupItem = (cat: ImportCatalog, it: { sku: string; raw: string })
   return whole ? { hit: whole, quantity: 1 } : { hit: by(it.sku), quantity: null };
 };
 
-export type ImportItem = { productId: string; variantId: string | null; name: string; hasVariants: boolean; trackStock: boolean; available: number | null; price: number };
+/**
+ * `available`: the units left once the unconfirmed orders are served (physical stock − reserved, as the AI catalogue — row 80;
+ * below 0 when more is reserved than there is); null = not checked. `backorder`: sold out of stock too (« Accepter les
+ * commandes en rupture ») — never refused, the units beyond the stock are a warning.
+ */
+export type ImportItem = { productId: string; variantId: string | null; name: string; hasVariants: boolean; trackStock: boolean; available: number | null; backorder?: boolean; price: number };
 export type ImportCatalog = {
   /** SKU → product (no variant) or variant of a product */
   skus: Map<string, ImportItem>;
@@ -143,30 +153,51 @@ export const resolveWilaya =(raw: string, wilayas: ImportCatalog['wilayas']): nu
   return null;
 };
 
+/** The AI's notion of an order that is not delivered (`servicesOnly`, UX-082): every line is a product without stock tracking. */
+const servicesOnly = (parsed: ReturnType<typeof parseItems>, cat: ImportCatalog): boolean => !!parsed && parsed.every((ref) => lookupItem(cat, ref).hit?.trackStock === false);
+
+/** Row 102: a file without delivery columns is accepted when every order whose articles are known is made of services only. */
+export function isServicesFile(rows: Record<string, string>[], mapping: OrderImportMapping, cat: ImportCatalog): boolean {
+  let services = 0;
+  for (const r of rows) {
+    const parsed = parseItems(mapping.items ? String(r[mapping.items] ?? '') : '');
+    if (!parsed || !parsed.some((ref) => lookupItem(cat, ref).hit)) continue; // an unreadable / unknown line is a row error anyway
+    if (!servicesOnly(parsed, cat)) return false;
+    services += 1;
+  }
+  return services > 0;
+}
+
 /** One row of the file → values + errors. Stock is checked per row against the stock left by the rows above it. */
 export function buildOrderRow(rowNo: number, raw: Record<string, string>, mapping: OrderImportMapping, cat: ImportCatalog, taken: Map<string, number>, now: Date = new Date()): OrderImportPreviewRow {
   const get = (f: OrderImportField) => (mapping[f] ? String(raw[mapping[f]!] ?? '').trim() : '');
   const errors: OrderImportRowError[] = [];
+  const warnings: OrderImportRowError[] = [];
   const name = get('clientName');
   if (!fullName.safeParse(name).success) errors.push({ field: 'clientName', code: 'VALIDATION_ERROR', params: { rule: 'validation.name' } });
   const phone = normalizePhoneDz(get('phone'));
   if (!isPhoneDz(phone)) errors.push({ field: 'phone', code: 'VALIDATION_ERROR', params: { rule: 'validation.phone' } });
-  const wilayaId = resolveWilaya(get('wilaya'), cat.wilayas);
+  const parsed = parseItems(get('items'));
+  const fileWilaya = resolveWilaya(get('wilaya'), cat.wilayas);
+  const address = get('address');
+  // row 102: services only and no complete address in the file ⇒ nothing to deliver (a complete one is kept: the shop asked for it)
+  const noDelivery = servicesOnly(parsed, cat) && !(fileWilaya && address.length >= 10);
+  const wilayaId = noDelivery ? null : fileWilaya;
   const wilaya = wilayaId ? cat.wilayas.get(wilayaId)! : null;
-  if (!wilaya) errors.push({ field: 'wilaya', code: 'VALIDATION_ERROR', params: { rule: 'validation.wilaya' } });
+  if (noDelivery) {
+    // no wilaya, commune or address to check
+  } else if (!wilaya) errors.push({ field: 'wilaya', code: 'VALIDATION_ERROR', params: { rule: 'validation.wilaya' } });
   else if (!wilaya.served) errors.push({ field: 'wilaya', code: 'WILAYA_NOT_SERVED' });
-  const communeRaw = get('commune');
+  const communeRaw = noDelivery ? '' : get('commune');
   const communeId = wilayaId && communeRaw ? (cat.communes.get(wilayaId)?.get(fold(communeRaw)) ?? null) : null;
   if (communeRaw.length > 100) errors.push({ field: 'commune', code: 'VALIDATION_ERROR', params: { rule: 'validation.commune' } });
-  const address = get('address');
-  if (address.length < 10) errors.push({ field: 'address', code: 'VALIDATION_ERROR', params: { rule: 'validation.address' } });
+  if (!noDelivery && address.length < 10) errors.push({ field: 'address', code: 'VALIDATION_ERROR', params: { rule: 'validation.address' } });
   const note = get('note') || null;
   // L80: the order date of the file (empty ⇒ dated at the import); unreadable or later than now ⇒ row error
   const dateRaw = get('orderedAt');
   const orderedAt = dateRaw ? parseOrderDate(dateRaw) : null;
   if (dateRaw && !orderedAt) errors.push({ field: 'orderedAt', code: 'VALIDATION_ERROR', params: { rule: 'validation.date', reason: 'format', value: dateRaw.slice(0, 40) } });
   else if (orderedAt && orderedAt.getTime() > now.getTime()) errors.push({ field: 'orderedAt', code: 'VALIDATION_ERROR', params: { rule: 'validation.date', reason: 'future', value: dateRaw.slice(0, 40) } });
-  const parsed = parseItems(get('items'));
   const items: OrderImportPreviewRow['values']['items'] = [];
   let subtotal = 0;
   if (!parsed) errors.push({ field: 'items', code: 'VALIDATION_ERROR', params: { rule: 'validation.quantity' } });
@@ -188,7 +219,13 @@ export function buildOrderRow(rowNo: number, raw: Record<string, string>, mappin
         const k = `${hit.productId}|${hit.variantId ?? ''}`;
         need.set(k, (need.get(k) ?? 0) + it.quantity);
         const left = hit.available - (taken.get(k) ?? 0);
-        if ((need.get(k) ?? 0) > left) errors.push({ field: 'items', code: 'ORDER_INSUFFICIENT_STOCK', params: { product: hit.name, available: Math.max(0, left) } });
+        const beyond = (need.get(k) ?? 0) - Math.max(0, left);
+        if (beyond > 0 && hit.backorder) {
+          // row 80: a product sold out of stock is imported, the merchant sees how many units are missing
+          const w = warnings.find((x) => x.params?.key === k);
+          if (w) w.params!.beyond = beyond;
+          else warnings.push({ field: 'items', code: 'ORDER_INSUFFICIENT_STOCK', params: { key: k, product: hit.name, beyond } });
+        } else if (beyond > 0) errors.push({ field: 'items', code: 'ORDER_INSUFFICIENT_STOCK', params: { product: hit.name, available: Math.max(0, left) } });
       }
     }
     // a valid row reserves its quantities for the rows below it (the commit takes them in file order)
@@ -197,9 +234,11 @@ export function buildOrderRow(rowNo: number, raw: Record<string, string>, mappin
   return {
     row: rowNo,
     ok: errors.length === 0,
-    values: { clientName: name || null, phone: isPhoneDz(phone) ? phone : get('phone') || null, wilayaId, wilaya: wilaya?.nameFr ?? (get('wilaya') || null), commune: communeRaw || null, communeId, address: address || null, note, orderedAt: orderedAt ? orderedAt.toISOString() : null, items },
-    total: wilaya && parsed ? subtotal + wilaya.homePrice : null,
+    values: { clientName: name || null, phone: isPhoneDz(phone) ? phone : get('phone') || null, wilayaId, wilaya: noDelivery ? null : (wilaya?.nameFr ?? (get('wilaya') || null)), commune: communeRaw || null, communeId, address: noDelivery ? null : address || null, note, orderedAt: orderedAt ? orderedAt.toISOString() : null, items },
+    total: noDelivery ? subtotal : wilaya && parsed ? subtotal + wilaya.homePrice : null,
+    ...(noDelivery ? { noDelivery: true } : {}),
     client: isPhoneDz(phone) ? (cat.existingPhones.has(phone) ? 'existing' : 'new') : null,
     errors,
+    ...(warnings.length ? { warnings: warnings.map((w) => ({ field: w.field, code: w.code, params: { product: w.params!.product!, beyond: w.params!.beyond! } })) } : {}),
   };
 }

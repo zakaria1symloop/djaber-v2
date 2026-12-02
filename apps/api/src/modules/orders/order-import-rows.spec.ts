@@ -1,5 +1,5 @@
 // 03 §37 ORD "Import orders" — column auto-mapping, "SKU×qty;SKU×qty" parsing and per-row validation.
-import { autoMapOrders, buildOrderRow, missingOrderColumns, parseItems, parseOrderDate, resolveWilaya, type ImportCatalog, type ImportItem } from './order-import-rows';
+import { autoMapOrders, buildOrderRow, isServicesFile, missingOrderColumns, parseItems, parseOrderDate, resolveWilaya, type ImportCatalog, type ImportItem } from './order-import-rows';
 
 const ROBE: ImportItem = { productId: 'p1', variantId: null, name: 'Robe', hasVariants: false, trackStock: true, available: 3, price: 4500 };
 const KAB: ImportItem = { productId: 'p2', variantId: null, name: 'Kabyle', hasVariants: true, trackStock: true, available: null, price: 5000 };
@@ -73,6 +73,56 @@ describe('order import rows', () => {
     expect(buildOrderRow(5, raw({ Wilaya: 'Sétif' }), mapping, c, taken).errors[0]).toMatchObject({ code: 'WILAYA_NOT_SERVED' });
     expect(buildOrderRow(6, raw({ Articles: 'ROBE-01×2' }), mapping, c, taken).ok).toBe(true);
     expect(buildOrderRow(7, raw({ Articles: 'ROBE-01×2' }), mapping, c, taken).errors[0]).toEqual({ field: 'items', code: 'ORDER_INSUFFICIENT_STOCK', params: { product: 'Robe', available: 1 } });
+  });
+
+  describe('row 80 (client list 29/11): stock left by the unconfirmed orders', () => {
+    const withItem = (over: Partial<ImportItem>): ImportCatalog => {
+      const c = cat();
+      c.skus.set('SAC', { productId: 'p9', variantId: null, name: 'Sac', hasVariants: false, trackStock: true, available: 14, price: 1000, ...over });
+      return c;
+    };
+    it('refused beyond the free stock (more reserved than in stock ⇒ 0 available)', () => {
+      expect(buildOrderRow(2, raw({ Articles: 'SAC×1' }), mapping, withItem({ available: -6 }), new Map()).errors).toEqual([{ field: 'items', code: 'ORDER_INSUFFICIENT_STOCK', params: { product: 'Sac', available: 0 } }]);
+    });
+    it('sold out of stock: imported, the units beyond the stock are a warning per row and the rows count together', () => {
+      const c = withItem({ backorder: true });
+      const taken = new Map<string, number>();
+      const row = (n: number, qty: string) => buildOrderRow(n, raw({ Articles: qty }), mapping, c, taken);
+      expect(row(2, 'SAC×10')).not.toHaveProperty('warnings');
+      expect(row(3, 'SAC×30')).toMatchObject({ ok: true, errors: [], warnings: [{ field: 'items', code: 'ORDER_INSUFFICIENT_STOCK', params: { product: 'Sac', beyond: 26 } }] });
+      expect(row(4, 'SAC×30').warnings).toEqual([{ field: 'items', code: 'ORDER_INSUFFICIENT_STOCK', params: { product: 'Sac', beyond: 30 } }]);
+      // two lines of the same product in a row: one warning, the whole excess
+      expect(row(5, 'SAC×2;SAC×3').warnings).toEqual([{ field: 'items', code: 'ORDER_INSUFFICIENT_STOCK', params: { product: 'Sac', beyond: 5 } }]);
+    });
+  });
+
+  describe('row 102 (client list 29/11): orders of services only', () => {
+    const c = cat();
+    c.skus.set('RET', { productId: 's1', variantId: null, name: 'Retouche', hasVariants: false, trackStock: false, available: null, price: 1500 });
+    const empty = { Wilaya: '', Commune: '', Adresse: '' };
+    it('no wilaya, commune nor address needed: no delivery, no fee', () => {
+      expect(buildOrderRow(2, raw({ ...empty, Articles: 'RET×2' }), mapping, c, new Map())).toMatchObject({ ok: true, noDelivery: true, total: 3000, values: { wilayaId: null, wilaya: null, communeId: null, address: null } });
+      // what cannot be a delivery address is left out
+      expect(buildOrderRow(2, raw({ Wilaya: '-', Adresse: '-', Articles: 'RET×1' }), mapping, c, new Map())).toMatchObject({ ok: true, noDelivery: true, total: 1500, values: { wilaya: null, commune: null } });
+    });
+    it('a complete address of the file is kept (delivered as before)', () => {
+      const r = buildOrderRow(2, raw({ Articles: 'RET×1' }), mapping, c, new Map());
+      expect(r).toMatchObject({ ok: true, total: 1900, values: { wilayaId: 16, communeId: 1601 } });
+      expect(r.noDelivery).toBeUndefined();
+    });
+    it('a mixed order still needs them', () => {
+      expect(buildOrderRow(2, raw({ ...empty, Articles: 'RET×1;ROBE-01×1' }), mapping, c, new Map()).errors.map((e) => e.field)).toEqual(['wilaya', 'address']);
+    });
+    it('the wilaya / address columns are only missing when an order of the file is delivered', () => {
+      const m = autoMapOrders(['Nom', 'Téléphone', 'Articles']);
+      const line = (Articles: string) => ({ Nom: 'A', Téléphone: '0555123456', Articles });
+      expect(missingOrderColumns(m)).toEqual(['wilaya', 'address']);
+      expect(missingOrderColumns(m, { servicesFile: true })).toEqual([]);
+      expect(isServicesFile([line('RET×1'), line('NOPE×1')], m, c)).toBe(true);
+      expect(isServicesFile([line('RET×1'), line('ROBE-01×1')], m, c)).toBe(false);
+      expect(isServicesFile([line('RET×1;ROBE-01×1')], m, c)).toBe(false);
+      expect(isServicesFile([line('NOPE×1')], m, c)).toBe(false);
+    });
   });
 
   describe('L80 (client list 22/11): the order date comes from the file', () => {

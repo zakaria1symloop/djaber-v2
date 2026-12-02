@@ -1,6 +1,6 @@
 // full-test 15/11 ORDERS-21: the « Import terminé » screen offers the error report of the skipped / refused rows.
 import { describe, expect, it } from 'vitest';
-import { describeOrderRowError, orderImportErrorsCsv } from './order-import';
+import { describeOrderRowError, describeOrderRowWarning, importedOrdersHref, orderImportErrorsCsv, orderImportPhase } from './order-import';
 
 const row = (n: number, ok: boolean, errors: { field: null | 'phone'; code: string }[] = []) => ({
   row: n,
@@ -23,6 +23,21 @@ describe('order import error report', () => {
     expect(lines[0]).toBe('Ligne;Client;Téléphone;Wilaya;Articles;Erreur;Code (support)');
     expect(lines[1]).toBe('3;Client 3;0550111222;Alger;RB-1 × 2;msg:VALIDATION_ERROR;VALIDATION_ERROR');
     expect(lines[2]).toBe('4;Client 4;0550111222;Alger;RB-1 × 2;msg:ORDER_INSUFFICIENT_STOCK;ORDER_INSUFFICIENT_STOCK');
+  });
+});
+
+describe('client list 29/11', () => {
+  const t = Object.assign((key: string, p?: Record<string, unknown>) => `${key}${p ? JSON.stringify(p) : ''}`, { has: () => true }) as unknown as Parameters<typeof describeOrderRowError>[0];
+  it('row 80: the units beyond the stock are a warning', () => {
+    expect(describeOrderRowWarning(t, { field: 'items', code: 'ORDER_INSUFFICIENT_STOCK', params: { product: 'Sac', beyond: 26 } })).toBe('orderImport.warning.beyondStock{"product":"Sac","count":26}');
+  });
+  it('row 102: a file whose columns are missing opens the mapping step (the job is failed but keeps its headers)', () => {
+    const result = { stage: 'mapping', fileName: 'a.csv', headers: ['Nom'], mapping: {}, missingColumns: ['phone'], totals: { rows: 1, valid: 0, invalid: 0, newClients: 0, units: 0 }, rows: [] };
+    expect(orderImportPhase('j', { status: 'failed', result } as never, false)).toBe('mapping');
+    expect(orderImportPhase('j', { status: 'failed', result: null } as never, false)).toBe('analysisFailed');
+  });
+  it('row 103: « Voir les commandes importées » opens the orders of this import', () => {
+    expect(importedOrdersHref('j1')).toBe('/orders?importJobId=j1');
   });
 });
 

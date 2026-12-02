@@ -232,7 +232,7 @@ export function OrdersList() {
           columnsLabel={t('common.columns')}
         />
       </div>
-      <OrdersActiveFilters list={list} />
+      <OrdersActiveFilters list={list} importFile={rows.find((r) => r.source.importFileName)?.source.importFileName} />
 
       {selected.size > 0 ? (
         <OrdersBulkBar rows={rows} selected={selected} total={total} offline={offline} onSelectAllPage={() => setSelected(new Set(rows.map((r) => r.id)))} onClear={() => setSelected(new Set())} onExport={() => setExporting(true)} />

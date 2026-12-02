@@ -45,14 +45,16 @@ describe('orders list spec (URL state)', () => {
     expect(periodOf(parseListState(ORDERS_LIST, params('')))).toBeNull();
   });
   it('one chip per active value, removable', () => {
-    const s = parseListState(ORDERS_LIST, params('q=x&confirmationStatus=no_answer,callback&minCalls=2&hasRemaining=1&paymentMethod=cash&period=7d'));
+    const s = parseListState(ORDERS_LIST, params('q=x&confirmationStatus=no_answer,callback&minCalls=2&hasRemaining=1&paymentMethod=cash&period=7d&importJobId=j1'));
     const dict = new Proxy({}, { get: (_t, k) => String(k).toUpperCase() }) as Record<string, string>;
     const chips = activeChips(s, {
       search: (q) => `«${q}»`, confirmation: dict, minCalls: (n) => `≥ ${n}`, neverCalled: 'NEVER', payment: dict, method: dict, hasRemaining: 'RESTE', delivery: dict, provider: dict, source: dict,
-      channel: (n) => n, channelName: (id) => id, agent: (n) => n, agentName: (id) => id, assignee: (n) => n, assigneeName: (id) => id, wilaya: (n) => n, wilayaName: (id) => id,
+      channel: (n) => n, channelName: (id) => id, importJob: 'IMPORT : a.csv', agent: (n) => n, agentName: (id) => id, assignee: (n) => n, assigneeName: (id) => id, wilaya: (n) => n, wilayaName: (id) => id,
       stopdesk: { true: 'SD', false: 'HOME' }, total: (r) => r, period: dict, range: (a, b) => `${a}→${b}`, product: 'P', client: 'C', risk: dict, callbackDue: 'CB', ids: (n) => `${n}`,
     });
-    expect(chips.map((c) => c.label)).toEqual(['«x»', 'NO_ANSWER', 'CALLBACK', '≥ 2', 'CASH', 'RESTE', '7D']);
+    expect(chips.map((c) => c.label)).toEqual(['«x»', 'NO_ANSWER', 'CALLBACK', '≥ 2', 'CASH', 'RESTE', 'IMPORT : a.csv', '7D']);
+    // row 103 (client list 29/11): the orders of one import
+    expect(chips.find((c) => c.key === 'importJobId')?.clear).toEqual({ importJobId: null });
     expect(chips.find((c) => c.key === 'period')?.clear).toEqual({ period: null });
   });
 });
