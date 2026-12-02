@@ -37,7 +37,7 @@ export function orderImportPhase(jobId: string | null, job: Pick<Job, 'status' |
   }
   if (running) return 'analysing';
   // required columns not found: the job fails with IMPORT_COLUMNS_MISSING but keeps the headers for the mapping step (as CAT-06)
-  if (job.status === 'failed' && job.result?.stage === 'mapping' && job.result.headers.length) return 'mapping';
+  if (job.status === 'failed' && job.result?.stage === 'mapping' && job.result.missingColumns.length) return 'mapping';
   if (job.status === 'failed' || job.status === 'cancelled' || !job.result) return 'analysisFailed';
   if (job.result.stage === 'committed') return 'done';
   return job.result.stage === 'mapping' || job.result.missingColumns.length ? 'mapping' : 'preview';

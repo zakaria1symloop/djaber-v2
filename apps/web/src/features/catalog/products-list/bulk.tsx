@@ -16,7 +16,7 @@ import { useSession } from '@/lib/session';
 import { catalogApi, useCatalogRefresh, useCategories } from '../api';
 import { flattenCategories, type BulkResponse, type ProductListItem } from '../contracts';
 import { aiExclusion } from '../ui';
-import { addToAgentOutcome } from './spec';
+import { addToAgentOutcome, agentCoverage, soldByScope } from './spec';
 import { ProductLabelsDialog } from '../product-labels-dialog';
 import { forbiddenReason } from '@/lib/actions';
 
@@ -96,7 +96,7 @@ export function ProductsBulkBar({ rows, selected, total, onSelectAllPage, onClea
       <BulkCategoryDialog open={dialog === 'category'} ids={ids} onClose={() => setDialog(null)} onDone={done} />
       <BulkMinStockDialog open={dialog === 'minStock'} ids={ids} onClose={() => setDialog(null)} onDone={done} />
       <BulkPriceDialog open={dialog === 'price'} ids={ids} rows={picked} advanced={advanced} onClose={() => setDialog(null)} onDone={done} />
-      <BulkAgentDialog open={dialog === 'agent'} ids={ids} onClose={() => setDialog(null)} onDone={done} />
+      <BulkAgentDialog open={dialog === 'agent'} products={picked} ids={ids} onClose={() => setDialog(null)} onDone={done} />
       <BulkArchiveDialog open={dialog === 'archive'} ids={ids} onClose={() => setDialog(null)} onDone={done} />
       <ProductLabelsDialog open={dialog === 'labels'} ids={ids} onClose={() => setDialog(null)} />
       <BulkResultDialog
@@ -324,9 +324,15 @@ function BulkPriceDialog(p: DialogProps & { rows: ProductListItem[]; advanced: b
 }
 
 /* ---------- Ajouter à un agent (bulk bar and row menu) ---------- */
-function BulkAgentDialog(p: DialogProps) {
+type AgentTarget = Pick<ProductListItem, 'id' | 'category'> & Partial<Pick<ProductListItem, 'aiState'>>;
+function BulkAgentDialog(p: DialogProps & { /** the products chosen (their category) — rows 69 / 60 */ products: readonly AgentTarget[] }) {
   const t = useT();
   const agents = useAgents(undefined, p.open);
+  // one product: the agents that already sell it, as the product page and the filter « Utilisé par un agent » read them (a product
+  // the AI does not offer yet is sold by none: the toast says why)
+  const one = p.products.length === 1 && p.products[0]!.aiState !== 'excluded' ? p.products[0]! : null;
+  const selling = useAgents(one ? { productId: one.id } : {}, p.open && !!one);
+  const sellers = one && selling.data && !selling.isPlaceholderData ? selling.data.rows : [];
   const [agentId, setAgentId] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   useEffect(() => {
@@ -340,6 +346,18 @@ function BulkAgentDialog(p: DialogProps) {
   const rows = agents.data?.rows ?? [];
   const options = rows.map((a) => ({ value: a.id, label: a.name, hint: t(`enum.Agent.status.${a.status}`) }));
   const picked = rows.find((a) => a.id === agentId);
+  // a product the AI does not offer yet is sold by none, as in the filter
+  const cover = picked ? agentCoverage(picked, p.products.filter((x) => x.aiState !== 'excluded')) : null;
+  const linked = !!picked && !cover?.via && sellers.some((a) => a.id === picked.id);
+  const hint = !picked
+    ? t('products.bulk.agent.hint')
+    : cover?.via === 'all'
+      ? t('products.bulk.agent.sellsAll', { name: picked.name })
+      : cover?.via === 'category'
+        ? t(cover.count === p.products.length ? 'products.bulk.agent.sellsCategory' : 'products.bulk.agent.sellsCategorySome', { name: picked.name, count: cover.count, total: p.products.length })
+        : linked
+          ? t('products.bulk.agent.sellsLinked', { name: picked.name })
+          : t('products.bulk.agent.hint');
   const none = agents.isSuccess && rows.length === 0;
   return (
     <Dialog
@@ -352,6 +370,21 @@ function BulkAgentDialog(p: DialogProps) {
       footer={<Footer onClose={p.onClose} busy={b.busy} disabled={none} label={t('products.bulk.agent.submit', { count: p.ids.length })} submit={() => (agentId ? void b.submit() : setTouched(true))} />}
     >
       <div data-testid="add-to-agent" className="flex flex-col gap-3">
+        {one && sellers.length ? (
+          <FormAlert tone="info">
+            <span data-testid="already-sold">
+              {t('products.bulk.agent.already')}
+              {sellers.map((a) => {
+                const via = soldByScope(a, one);
+                return (
+                  <span key={a.id} className="block" data-agent={a.id}>
+                    <bdi>{a.name}</bdi> : {via === 'category' ? t('products.bulk.agent.viaCategory', { category: one.category?.name ?? '' }) : t(via === 'all' ? 'products.bulk.agent.viaAll' : 'products.bulk.agent.viaLink')}
+                  </span>
+                );
+              })}
+            </span>
+          </FormAlert>
+        ) : null}
         {none ? (
           <FormAlert tone="info">
             {t('products.bulk.agent.none')}{' '}
@@ -360,7 +393,7 @@ function BulkAgentDialog(p: DialogProps) {
             </Link>
           </FormAlert>
         ) : (
-          <Field label={t('products.bulk.agent.label')} htmlFor="bulk-agent" error={touched && !agentId ? t('validation.required') : undefined} hint={picked?.sellAllProducts ? t('products.bulk.agent.sellsAll', { name: picked.name }) : t('products.bulk.agent.hint')}>
+          <Field label={t('products.bulk.agent.label')} htmlFor="bulk-agent" error={touched && !agentId ? t('validation.required') : undefined} hint={hint}>
             <Combobox
               id="bulk-agent"
               value={agentId}
@@ -387,7 +420,7 @@ function BulkAgentDialog(p: DialogProps) {
  * a product the AI does not propose yet (waiting for Djaber, refused, contested, switched off) is added, and the toast says why
  * the AI will not offer it yet.
  */
-export function AddToAgentDialog({ product, onClose }: { product: (Pick<ProductListItem, 'id' | 'name'> & Partial<Pick<ProductListItem, 'aiState' | 'archived' | 'isActive' | 'moderation'>>) | null; onClose: () => void }) {
+export function AddToAgentDialog({ product, onClose }: { product: (Pick<ProductListItem, 'id' | 'name' | 'category'> & Partial<Pick<ProductListItem, 'aiState' | 'archived' | 'isActive' | 'moderation'>>) | null; onClose: () => void }) {
   const t = useT();
   const refresh = useCatalogRefresh();
   const [last, setLast] = useState(product);
@@ -398,6 +431,7 @@ export function AddToAgentDialog({ product, onClose }: { product: (Pick<ProductL
   return (
     <BulkAgentDialog
       open={!!product}
+      products={target ? [target] : []}
       ids={target ? [target.id] : []}
       onClose={onClose}
       onDone={async (_title, response) => {
