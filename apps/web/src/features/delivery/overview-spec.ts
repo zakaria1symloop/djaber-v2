@@ -41,8 +41,12 @@ export const DELIVERY_LIST: ListSpec = {
   tabs: DELIVERY_TAB_LIST,
 };
 
-/** No tab in the URL = "Échecs" (first tab of DLV-08). */
-export const currentTab = (s: Pick<ListState, 'tab'>): DeliveryTab => ((DELIVERY_TAB_LIST as readonly string[]).includes(s.tab ?? '') ? (s.tab as DeliveryTab) : 'failed');
+/**
+ * No tab in the URL = "Échecs" (first tab of DLV-08) — row 107 (client list 29/11: « Expédition créée » on the order, nothing in
+ * « Livraison et suivi »): with no failure to handle the screen opens on « Toutes », never on an empty list.
+ */
+export const currentTab = (s: Pick<ListState, 'tab'>, counts?: Partial<Record<DeliveryTab, number>> | null): DeliveryTab =>
+  (DELIVERY_TAB_LIST as readonly string[]).includes(s.tab ?? '') ? (s.tab as DeliveryTab) : counts && !counts.failed && (counts.all ?? 0) > 0 ? 'all' : 'failed';
 
 /** Query of `GET /shipments`: the tab preset replaces the same keys of the panel filters. */
 export function shipmentsQuery(base: ApiQuery, tab: DeliveryTab): ApiQuery {

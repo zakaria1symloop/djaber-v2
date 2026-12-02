@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseListState, serializeListState } from '@/lib/list-state';
 import type { BulkResponse, OrderListItem } from './contracts';
 import { activeChips, ORDERS_LIST, ordersQuery, periodOf, tabCountsQuery } from './list/spec';
-import { historyParams, algiersTime, isIsoInstant, draftChanged, orderAnchor, actorKind, addressMissing, algiersInstant, callbackPresets, confirmationPillParams, confirmChecks, courierShort, deliveryPill, effectiveDateError, historyReason, historyValue, isoToLocalInput, isReadOnly, itemsSummary, localInputToIso, mergeRetry, paymentError, shortName, sourceDetail, sourceSplit, unansweredCalls, shortStockNames } from './logic';
+import { historyParams, algiersTime, isIsoInstant, draftChanged, orderAnchor, actorKind, addressMissing, algiersInstant, callbackPresets, confirmationPillParams, confirmChecks, courierShort, deliveryPill, effectiveDateError, historyReason, historyValue, isoToLocalInput, isReadOnly, itemsSummary, localInputToIso, mergeRetry, paymentError, shortName, sourceDetail, sourceSplit, unansweredCalls, shortStockNames, linesWithoutVariant, pageLabel, stockFigures, withVariant } from './logic';
 import { statusTargets } from './use-order-actions';
 
 const params = (qs: string) => new URLSearchParams(qs);
@@ -45,14 +45,16 @@ describe('orders list spec (URL state)', () => {
     expect(periodOf(parseListState(ORDERS_LIST, params('')))).toBeNull();
   });
   it('one chip per active value, removable', () => {
-    const s = parseListState(ORDERS_LIST, params('q=x&confirmationStatus=no_answer,callback&minCalls=2&hasRemaining=1&paymentMethod=cash&period=7d'));
+    const s = parseListState(ORDERS_LIST, params('q=x&confirmationStatus=no_answer,callback&minCalls=2&hasRemaining=1&paymentMethod=cash&period=7d&importJobId=j1'));
     const dict = new Proxy({}, { get: (_t, k) => String(k).toUpperCase() }) as Record<string, string>;
     const chips = activeChips(s, {
       search: (q) => `«${q}»`, confirmation: dict, minCalls: (n) => `≥ ${n}`, neverCalled: 'NEVER', payment: dict, method: dict, hasRemaining: 'RESTE', delivery: dict, provider: dict, source: dict,
-      channel: (n) => n, channelName: (id) => id, agent: (n) => n, agentName: (id) => id, assignee: (n) => n, assigneeName: (id) => id, wilaya: (n) => n, wilayaName: (id) => id,
+      channel: (n) => n, channelName: (id) => id, importJob: 'IMPORT : a.csv', agent: (n) => n, agentName: (id) => id, assignee: (n) => n, assigneeName: (id) => id, wilaya: (n) => n, wilayaName: (id) => id,
       stopdesk: { true: 'SD', false: 'HOME' }, total: (r) => r, period: dict, range: (a, b) => `${a}→${b}`, product: 'P', client: 'C', risk: dict, callbackDue: 'CB', ids: (n) => `${n}`,
     });
-    expect(chips.map((c) => c.label)).toEqual(['«x»', 'NO_ANSWER', 'CALLBACK', '≥ 2', 'CASH', 'RESTE', '7D']);
+    expect(chips.map((c) => c.label)).toEqual(['«x»', 'NO_ANSWER', 'CALLBACK', '≥ 2', 'CASH', 'RESTE', 'IMPORT : a.csv', '7D']);
+    // row 103 (client list 29/11): the orders of one import
+    expect(chips.find((c) => c.key === 'importJobId')?.clear).toEqual({ importJobId: null });
     expect(chips.find((c) => c.key === 'period')?.clear).toEqual({ period: null });
   });
 });
@@ -209,7 +211,8 @@ describe('order page: inline edits and anchors', () => {
     expect(orderAnchor('#delivery')).toBe('delivery');
     expect(orderAnchor('#payment')).toBe('payment');
     expect(orderAnchor('calls')).toBe('calls');
-    expect(orderAnchor('#items')).toBeNull();
+    expect(orderAnchor('#items')).toBe('items'); // row 106: opens the items editor
+    expect(orderAnchor('#history')).toBeNull();
     expect(orderAnchor('')).toBeNull();
   });
 });
@@ -265,6 +268,30 @@ describe('journey J08r-5 — items editor fee follows the grid like the server',
 });
 
 // client list L95 (Houssem live 24/11): the confirm dialog said « le stock est déjà réservé » above « Stock insuffisant »
+describe('client list 29/11', () => {
+  const line = (variantId: string | null, hasVariants = true) => ({ variantId, product: { hasVariants, trackStock: true } });
+  it('row 106: lines without variant of a product that now has variants', () => {
+    expect(linesWithoutVariant([line(null), line('v1'), line(null, false), { variantId: null, product: { hasVariants: true, trackStock: false } }])).toEqual([line(null)]);
+  });
+  it('row 106: the agreed price is kept when the line had no variant, the variant price otherwise', () => {
+    expect(withVariant({ id: 'l1', variantId: null, unitPrice: 4000 }, { id: 'v2', price: 4500 })).toEqual({ id: 'l1', variantId: 'v2', unitPrice: 4000 });
+    expect(withVariant({ id: 'l1', variantId: 'v1', unitPrice: 4000 }, { id: 'v2', price: 4500 })).toEqual({ id: 'l1', variantId: 'v2', unitPrice: 4500 });
+  });
+  it('row 104: the page of an order, only when the shop has several', () => {
+    const fb = { platform: 'facebook', name: 'Boutique Amel' };
+    const short = (p: string) => (p === 'facebook' ? 'FB' : 'IG');
+    expect(pageLabel(fb, 2, short)).toBe('FB · \u2068Boutique Amel\u2069');
+    expect(pageLabel(fb, 1, short)).toBeNull();
+    expect(pageLabel(fb, undefined, short)).toBeNull();
+    expect(pageLabel(null, 3, short)).toBeNull();
+  });
+  it('row 95: figures of a stock refusal', () => {
+    expect(stockFigures({ physical: 14, reserved: 406, free: 0, productId: 'p' })).toEqual({ physical: 14, reserved: 406, free: 0 });
+    expect(stockFigures({ available: 3 })).toBeNull();
+    expect(stockFigures(undefined)).toBeNull();
+  });
+});
+
 describe('shortStockNames', () => {
   it('names the lines the stock no longer covers, with their variant', () => {
     const items = [

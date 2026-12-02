@@ -437,7 +437,7 @@ export type AgentFaqDto = { id: string; question: string; answer: string; source
 /** A suggestion learnt from the team, still waiting for the shop's review. */
 export const isLearningSuggestion = (f: Pick<AgentFaqDto, 'source' | 'isActive'>): boolean => f.source === 'human_reply' && !f.isActive;
 /** journey 16/11 J03-11: the card the customer gets (messaging `productCards`): lowest variant price, `priceMax` of the range, promotion `oldPrice`. */
-export type PlaygroundCard = { productId: string; name: string; price: number; priceMax?: number; oldPrice?: number; imageUrl: string | null; variantLabel?: string | null };
+export type PlaygroundCard = { productId: string; name: string; price: number; priceMax?: number; oldPrice?: number; imageUrl: string | null; variantLabel?: string | null; /** every picture of the product (the customer asked for its photos): the carousel of Messenger */ gallery?: string[] };
 export type PlaygroundToolCall = { name: string; args: unknown; result: unknown; simulated: boolean };
 export type PlaygroundTurnDto = {
   turnId: string;

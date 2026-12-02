@@ -23,7 +23,7 @@ import { CourierDialog } from './couriers';
 import type { ShipmentErrorView } from '@djaber/shared';
 import type { CourierAccount, Shipment } from './contracts';
 import { CommuneCombobox, StopdeskCombobox, WilayaCombobox } from './geo';
-import { courierErrorField, courierRefusalText, daysLabel, parseWeight } from './logic';
+import { courierErrorField, courierHint, courierRefusalText, daysLabel, parseWeight } from './logic';
 
 type Draft = { courierId: string | null; wilayaId: number | null; communeId: number | null; communeText: string | null; isStopdesk: boolean; stopdeskId: string | null; address: string; cod: string; weight: string; content: string };
 type FieldKey = 'courier' | 'wilaya' | 'commune' | 'stopdesk' | 'address' | 'cod' | 'weight' | 'content' | 'phone';
@@ -280,7 +280,8 @@ export function SendToCourierDialog({
                 </>
               ) : null}
             </p>
-            <Field label={t('common.courier')} error={shown('courier')}>
+            {/* row 109 (client list 29/11): several couriers connected — which one is proposed, and that it can be changed here */}
+            <Field label={t('common.courier')} error={shown('courier')} hint={active.length > 1 ? courierHint(t, active) : undefined}>
               <RadioCards
                 label={t('common.courier')}
                 columns={2}

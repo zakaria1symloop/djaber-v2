@@ -19,7 +19,7 @@ import { useSession, useWorkspaceId } from '@/lib/session';
 import { catalogApi, catalogKeys, useCatalogRefresh, useCategories, useModerationSummary } from '../api';
 import { flattenCategories } from '../contracts';
 import { Num } from '../ui';
-import { buildErrorsCsv, checkImportFile, IMPORT_ACCEPT, IMPORT_TABS, importableCount, importPhase, importProductCount, type ImportTab, importTemplateCsv, invalidRows, stepOfPhase } from './logic';
+import { buildErrorsCsv, checkImportFile, IMPORT_ACCEPT, IMPORT_TABS, importableCount, importCountText, importPhase, importProductCount, type ImportTab, importTemplateCsv, invalidRows, stepOfPhase } from './logic';
 import { MappingDialog } from './mapping-dialog';
 import { describeRowError, FileCard, PreviewRows, PreviewTiles } from './preview';
 import { uuid } from '@/lib/uuid';
@@ -156,6 +156,7 @@ export function ImportWizard() {
   const plan = workspace?.plan ? { name: workspace.plan.name, current: workspace.plan.usage.products, limit: workspace.plan.limits.maxProducts } : null;
   const size = readSize(previewJobId);
   const usable = result ? importableCount(result.totals) : 0;
+  const commitText = importCountText('commit', result ? importProductCount(result.totals) : 0, result?.totals.variants);
 
   return (
     <AppPage back={{ href: '/products', label: t('nav.products') }} title={t('import.title')} description={t('import.subtitle', { rows: formatNumber(IMPORT_MAX_ROWS), rowsN: IMPORT_MAX_ROWS })} permission="catalog.write">
@@ -218,7 +219,7 @@ export function ImportWizard() {
               {t('action.back')}
             </Button>
             <Button variant="primary" onClick={onCommit} loading={commit.isPending} disabledReason={usable === 0 ? t('import.commit.none') : undefined} data-testid="import-commit">
-              {t('import.commit', { count: importProductCount(result.totals) })}
+              {t(commitText.key, commitText.params)}
             </Button>
           </div>
         </>
@@ -382,6 +383,7 @@ function DoneStep({ job, onDownload, onAnother }: { job: Job | undefined; onDown
   const pending = moderation.data?.pending ?? 0;
   // recette 09/11 UX-044: « 6 produits en attente » read as if the import created 6 — the banner gives this import's
   // products waiting for validation (report.pendingReview) and the shop's total apart
+  const doneText = report ? importCountText('done', (report.created ?? 0) + (report.updated ?? 0), report.variants) : null;
   const imported = Math.min(report?.pendingReview ?? 0, pending);
   return (
     <Card className="flex flex-col gap-4 px-5 py-6" data-testid="import-done" data-status={job?.status}>
@@ -389,6 +391,11 @@ function DoneStep({ job, onDownload, onAnother }: { job: Job | undefined; onDown
         <CircleCheck className="size-5 text-accent-money" aria-hidden />
         <h2 className="ts-title">{t('import.done.title')}</h2>
       </div>
+      {doneText && Object.values(doneText.params).some((n) => n > 0) ? (
+        <p className="text-[14px]" data-testid="import-done-text">
+          {t(doneText.key, doneText.params)}
+        </p>
+      ) : null}
       {report ? (
         <dl className="grid gap-3 sm:grid-cols-3">
           {(['created', 'updated', 'skipped'] as const).map((k) => (

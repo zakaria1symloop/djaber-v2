@@ -17,6 +17,7 @@ import {
   filterQuickReplies,
   imageError,
   inboxApiQuery,
+  galleryPhotos,
   inboxQueryString,
   isFiltered,
   isWithinWindow,
@@ -32,6 +33,15 @@ import {
   sortByLastMessage,
   threadBanner,
 } from './logic';
+
+describe('galleryPhotos (row 29, client list 29/11)', () => {
+  const card = (n: number, imageUrl: string | null) => ({ productId: 'p1', name: 'Robe', price: 4500, imageUrl, photo: { n, total: 3 } });
+  it('every picture of a gallery message (the cards share their product id), none for product cards', () => {
+    expect(galleryPhotos({ gallery: true, cards: [card(1, 'a'), card(2, 'b'), card(3, 'c')] })).toEqual(['a', 'b', 'c']);
+    expect(galleryPhotos({ cards: [card(1, 'a')] })).toEqual([]);
+    expect(galleryPhotos(null)).toEqual([]);
+  });
+});
 
 const NOW = Date.parse('2026-10-11T12:00:00.000Z');
 const ago = (h: number) => new Date(NOW - h * 3600_000).toISOString();

@@ -161,6 +161,10 @@ export const importProductCount = (totals: Pick<ImportPreviewResult['totals'], '
   return products > 0 ? products : importableCount(totals);
 };
 
+/** Row 23 (client list 29/11): « 1 produit et 3 variantes » — the text key and its counts, for the button and for the result. */
+export const importCountText = (where: 'commit' | 'done', products: number, variants: number | undefined): { key: string; params: Record<string, number> } =>
+  variants ? { key: `import.${where}.productsVariants`, params: { count: products, variants } } : { key: where === 'commit' ? 'import.commit' : 'import.done.products', params: { count: products } };
+
 /* ---------- error report (client side) ---------- */
 export const BOM = String.fromCharCode(0xfeff);
 export const csvCell = (v: unknown): string => {

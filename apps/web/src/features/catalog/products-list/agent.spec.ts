@@ -1,7 +1,7 @@
 // Products list × agents (carry-over M2 → M4): agent filter chips and the outcome of "Ajouter à un agent".
 import { describe, expect, it } from 'vitest';
 import { parseListState } from '@/lib/list-state';
-import { activeChips, addToAgentOutcome, agentFilterOptions, agentFilterPatch, NO_AGENT, PRODUCTS_LIST, type ChipLabels } from './spec';
+import { activeChips, addToAgentOutcome, agentCoverage, agentFilterOptions, agentFilterPatch, NO_AGENT, PRODUCTS_LIST, soldByScope, type ChipLabels } from './spec';
 
 describe('agent filter', () => {
   it('options: "Aucun agent" first, then the agents', () => {
@@ -25,6 +25,25 @@ describe('agent filter', () => {
     const labels = { agent: (n: string) => `Agent : ${n}`, agentName: (id: string) => ({ a1: 'Vendeur Pro', a2: 'Service Client' })[id] ?? '…' } as unknown as ChipLabels;
     const chips = activeChips(s, labels);
     expect(chips).toEqual([{ key: 'agentId', label: 'Agent : Vendeur Pro, Service Client', clear: { agentId: null } }]);
+  });
+});
+
+describe('already sold by an agent (rows 69 / 60, client list 29/11)', () => {
+  const all = { sellAllProducts: true, wizard: { catalogScope: 'all' as const, scopeCategoryIds: [] } };
+  const robes = { sellAllProducts: true, wizard: { catalogScope: 'categories' as const, scopeCategoryIds: ['c1'] } };
+  const list = { sellAllProducts: false, wizard: { catalogScope: 'all' as const, scopeCategoryIds: [] } };
+  const p = (id: string | null) => ({ category: id ? { id } : null });
+  it('by the whole catalogue, by its category, or not by the scope', () => {
+    expect(soldByScope(all, p(null))).toBe('all');
+    expect(soldByScope(robes, p('c1'))).toBe('category');
+    expect(soldByScope(robes, p('c2'))).toBeNull(); // a category agent does not sell the whole catalogue (the dialog said so)
+    expect(soldByScope(robes, p(null))).toBeNull();
+    expect(soldByScope(list, p('c1'))).toBeNull();
+    expect(soldByScope({ sellAllProducts: true, wizard: null }, p(null))).toBe('all');
+  });
+  it('several products: how many are already sold', () => {
+    expect(agentCoverage(robes, [p('c1'), p('c2')])).toEqual({ via: 'category', count: 1 });
+    expect(agentCoverage(list, [p('c1')])).toEqual({ via: null, count: 0 });
   });
 });
 

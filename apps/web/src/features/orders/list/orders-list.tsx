@@ -12,6 +12,7 @@ import { AppPage } from '@/components/app-page';
 import { ListFilteredEmpty, ListLoading, OfflineBanner, QueryError } from '@/components/global-states';
 import { JobParamBanner } from '@/components/job-param-banner';
 import { ListPagination, Money } from '@/features/catalog/ui';
+import { useChannels } from '@/features/channels/api';
 import { Link, useRouter } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { compactAmount } from '@/lib/money';
@@ -19,7 +20,7 @@ import { useSession } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 import { useOrders, useOrderStats } from '../api';
 import type { OrderListItem } from '../contracts';
-import { algiersDay, algiersTime, decimalLabel, itemsSummary, sourceSplit } from '../logic';
+import { algiersDay, algiersTime, decimalLabel, itemsSummary, pageLabel, sourceSplit } from '../logic';
 import { useOffline } from '../offline';
 import { ClientCell, ConfirmationPill, DeliveryPill, OrderStatusPill, RiskPill, SourceCell } from '../ui';
 import { useOrderActions } from '../use-order-actions';
@@ -71,6 +72,9 @@ export function OrdersList() {
   const view = JSON.stringify(query);
   useEffect(() => setSelected(new Set()), [view]);
 
+  const channels = useChannels();
+  const pageOf = (r: OrderListItem) => pageLabel(r.channel, channels.data?.rows.length, (p) => t(`orders.source.platform.${p}`));
+
   const menu = (row: OrderListItem) => (
     <ActionsMenu label={t('action.actions')} heading={[`${docRef(t, row.number)}`, t(`enum.Order.status.${row.status}`), t(`enum.Order.source.${row.source.source}`).replace(/^\S+\s/, '')].join(' · ')} actions={actions.menu(row)} />
   );
@@ -85,13 +89,15 @@ export function OrdersList() {
         <div className="whitespace-nowrap">
           <OrderNumber number={r.number} className="text-[14px] font-medium" />
           <div className="ts-label-micro text-text-muted">{orderedAt(r.orderedAt)}</div>
+          {/* row 104: the SOURCE column gives way below 1536 px — the page stays readable here */}
+          {pageOf(r) ? <div className="ts-label-micro max-w-[150px] truncate !normal-case text-text-secondary 2xl:hidden" title={pageOf(r)!}>{pageOf(r)}</div> : null}
         </div>
       ),
     },
     { key: 'client', header: t('common.client'), sortKey: 'clientName', hideable: false, className: 'max-w-[220px]', cell: (r) => <ClientCell client={r.client} onOpen={can('clients.read') ? () => router.push(`/clients?sheet=${r.client.id}`) : undefined} /> },
     // full-test ORDERS-17: below 1536 px the secondary columns (source, risk) give way so DELIVERY is never under the sticky
     // « Actions » column; the source detail is truncated inside its own box (no overlap with ARTICLES in Arabic)
-    { key: 'source', header: t('common.source'), hideBelow: '2xl', className: 'max-w-[160px]', cell: (r) => <div className="max-w-[160px] overflow-hidden"><SourceCell source={r.source} /></div> },
+    { key: 'source', header: t('common.source'), hideBelow: '2xl', className: 'max-w-[160px]', cell: (r) => <div className="max-w-[160px] overflow-hidden"><SourceCell source={r.source} page={pageOf(r)} /></div> },
     {
       key: 'items',
       header: t('common.items'),
@@ -232,7 +238,7 @@ export function OrdersList() {
           columnsLabel={t('common.columns')}
         />
       </div>
-      <OrdersActiveFilters list={list} />
+      <OrdersActiveFilters list={list} importFile={rows.find((r) => r.source.importFileName)?.source.importFileName} />
 
       {selected.size > 0 ? (
         <OrdersBulkBar rows={rows} selected={selected} total={total} offline={offline} onSelectAllPage={() => setSelected(new Set(rows.map((r) => r.id)))} onClear={() => setSelected(new Set())} onExport={() => setExporting(true)} />
@@ -280,6 +286,7 @@ export function OrdersList() {
                   <OrderNumber number={r.number} className="text-[14px] font-medium" />
                   <span className="truncate text-[13px]">{r.client.name}</span>
                 </div>
+                {pageOf(r) ? <div className="ts-label-micro mt-0.5 truncate !normal-case text-text-muted">{pageOf(r)}</div> : null}
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <Money value={r.total} className="ts-label-meta" />
                   <OrderStatusPill status={r.status} />

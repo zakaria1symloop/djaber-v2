@@ -99,6 +99,12 @@ export function sourceDetail(s: SourceBadge, o: { member: (u: { firstName: strin
   }
 }
 
+/**
+ * Row 104 (client list 29/11): the page an order comes from (« FB · Boutique Amel »), shown when the shop has several pages. The name
+ * keeps its own direction (isolate) in an Arabic line. Null: one page only, or an order without a page (manual, API, import).
+ */
+export const pageLabel = (channel: { platform: string; name: string } | null | undefined, pages: number | undefined, platform: (p: string) => string): string | null => (channel && (pages ?? 0) > 1 ? `${platform(channel.platform)} · \u2068${channel.name}\u2069` : null);
+
 /** "Sara K." */
 export const shortName = (u: { firstName: string; lastName: string } | null | undefined): string => (u ? `${u.firstName}${u.lastName ? ` ${u.lastName.slice(0, 1)}.` : ''}` : '');
 
@@ -257,7 +263,7 @@ export function effectiveDateError(iso: string | null, now = new Date(), maxDays
 export const draftChanged = <T>(draft: T | null, base: T | null | undefined): boolean => draft !== null && (base === null || base === undefined || JSON.stringify(draft) !== JSON.stringify(base));
 
 /** Blocks of the order page reachable from a link (`/orders/:id#delivery`, notifications and the Home queue). */
-export const ORDER_PAGE_ANCHORS = ['delivery', 'payment', 'calls'] as const;
+export const ORDER_PAGE_ANCHORS = ['items', 'delivery', 'payment', 'calls'] as const;
 export const orderAnchor = (hash: string): (typeof ORDER_PAGE_ANCHORS)[number] | null => {
   const id = hash.replace(/^#/, '');
   return (ORDER_PAGE_ANCHORS as readonly string[]).includes(id) ? (id as (typeof ORDER_PAGE_ANCHORS)[number]) : null;
@@ -276,6 +282,24 @@ export function itemsEditorFee(saved: number, draft: { deliveryFee: number; feeT
   if (!before || !after || !before.wilayaServed || !after.wilayaServed || before.fee !== saved) return { fee: saved, requoted: false };
   return { fee: after.fee, requoted: after.fee !== saved };
 }
+
+/**
+ * Row 106 (client list 29/11, Boutique de Lalla CMD-1006): lines that name no variant while their product now has some — the
+ * order cannot be confirmed until each one gets its variant (`ORDER_LINE_VARIANT_MISSING`).
+ */
+export const linesWithoutVariant = <T extends { variantId: string | null; product: { hasVariants: boolean; trackStock: boolean } }>(items: readonly T[]): T[] => items.filter((i) => i.product.hasVariants && i.product.trackStock && !i.variantId);
+
+/**
+ * Row 106: the line once a variant is chosen in the items editor. A line that had a variant takes the new one's price; a line
+ * taken before the product had variants keeps the price agreed with the customer.
+ */
+export const withVariant = <L extends { variantId: string | null; unitPrice: number }>(line: L, variant: { id: string; price: number }): L => ({ ...line, variantId: variant.id, unitPrice: line.variantId ? variant.price : line.unitPrice });
+
+/** Figures of a stock refusal (row 95): `details` of `ORDER_INSUFFICIENT_STOCK`; null when the server sent none. */
+export const stockFigures = (details: unknown): { physical: number; reserved: number; free: number } | null => {
+  const d = (details ?? {}) as Record<string, unknown>;
+  return typeof d.physical === 'number' && typeof d.reserved === 'number' && typeof d.free === 'number' ? { physical: d.physical, reserved: d.reserved, free: d.free } : null;
+};
 
 /** Names of the order lines the current stock no longer covers (« Robe · rouge ») — the confirmation will be refused for them (L95). */
 export const shortStockNames = (items: readonly { productName: string; variantName: string | null; stockWarning: string | null }[]): string[] =>

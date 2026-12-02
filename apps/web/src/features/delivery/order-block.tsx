@@ -11,6 +11,7 @@ import type { Order } from '@/features/orders/contracts';
 import { ORDER_ACTION } from '@/features/orders/action-keys';
 import { newestFirst, shortName } from '@/features/orders/logic';
 import { DeliveryPill } from '@/features/orders/ui';
+import { Link } from '@/i18n/navigation';
 import { actionState } from '@/lib/actions';
 import { useCountdown } from '@/lib/countdown';
 import { useLocaleCode, useT } from '@/lib/i18n';
@@ -163,6 +164,18 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
             </p>
           ) : null}
         </div>
+      ) : null}
+
+      {/* row 107 (client list 29/11): a self-delivered parcel says so, and the parcel is one click away in « Livraison & suivi » */}
+      {active && active.provider === 'manual' && !['returned', 'delivered', 'failed'].includes(active.status) ? (
+        <p className="text-[13px] text-text-secondary" data-testid="self-delivery-note">
+          {t('orders.page.selfDelivery')}
+        </p>
+      ) : null}
+      {active && can('delivery.send') ? (
+        <Link href={`/delivery?tab=all&ids=${order.id}`} className="text-[13px] text-accent-inbound hover:underline" data-testid="open-in-delivery">
+          {t('orders.page.openDelivery')}
+        </Link>
       ) : null}
 
       {/* sent: tracking line + quick buttons */}

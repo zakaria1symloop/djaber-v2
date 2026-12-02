@@ -415,6 +415,41 @@ describe('calls, callback, address, assignment, payments (04 §1.3, §1.4, §21)
     expect((await db.productVariant.findUniqueOrThrow({ where: { id: variant.id } })).stock).toBe(9);
   });
 
+  it('row 106 (client list 29/11): the call dialog (« Appeler et confirmer ») refuses with the same message; a member without orders.money gives the line its variant and keeps the agreed price', async () => {
+    const owner = await shop();
+    const { order, product } = await newOrder(owner);
+    const price = order.items[0].unitPrice;
+    await db.product.update({ where: { id: product.id }, data: { hasVariants: true } });
+    const variant = await db.productVariant.create({ data: { workspaceId: owner.workspaceId, productId: product.id, name: 'Taille M', price: price + 700, stock: 10 } });
+    const refused = await owner.post(`/orders/${order.id}/calls`, { result: 'picked_up' }).expect(422);
+    expect(refused.body.error).toMatchObject({ code: 'ORDER_LINE_VARIANT_MISSING', details: { productId: product.id } });
+    expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('new');
+    const op = await asOperator(app, owner.workspaceId);
+    await op.patch(`/orders/${order.id}`, { items: [{ productId: product.id, variantId: variant.id, quantity: 1, unitPrice: 1 }], version: order.version }).expect(403);
+    const edited = (await op.patch(`/orders/${order.id}`, { items: [{ productId: product.id, variantId: variant.id, quantity: 1, unitPrice: price }], version: order.version }).expect(200)).body.data;
+    expect(edited.items[0]).toMatchObject({ variantId: variant.id, unitPrice: price });
+    await op.post(`/orders/${order.id}/calls`, { result: 'picked_up' }).expect(200);
+    expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('confirmed');
+  });
+
+  it('row 95 (client list 29/11): the stock refusal of a confirmation gives the physical, reserved and free units; the order line shows them', async () => {
+    const owner = await shop();
+    const p = await createProduct(owner, { name: 'Sac', price: 2000, stock: 50 });
+    const other = (await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 6 }] })).expect(201)).body.data;
+    const mine = (await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 20 }] })).expect(201)).body.data;
+    expect(mine.items[0].stock).toEqual({ physical: 50, reserved: 6, free: 44 });
+    await db.product.update({ where: { id: p.id }, data: { stock: 14 } });
+    const view = (await owner.get(`/orders/${mine.id}`).expect(200)).body.data;
+    expect(view.items[0]).toMatchObject({ stockWarning: 'insufficient', stock: { physical: 14, reserved: 6, free: 8 } });
+    const refused = await status(owner, mine, 'confirmed').expect(422);
+    expect(refused.body.error).toMatchObject({ code: 'ORDER_INSUFFICIENT_STOCK', params: { product: 'Sac', available: 14 }, details: { productId: p.id, physical: 14, reserved: 6, free: 8 } });
+    // a new order is refused on what is free: the same figures
+    const held = await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 1 }] })).expect(422);
+    expect(held.body.error.details).toMatchObject({ physical: 14, reserved: 26, free: 0 });
+    // a confirmed order holds nothing any more: no figures
+    expect((await status(owner, other, 'confirmed').expect(200)).body.data.items[0].stock).toBeNull();
+  });
+
   it('AT-ORD-03 call "rejected" on new ⇒ cancelled + stock restored + cash removed; on shipped ⇒ logged, unchanged, warning', async () => {
     const owner = await shop();
     const { order, product } = await newOrder(owner, { amountPaid: 300 });

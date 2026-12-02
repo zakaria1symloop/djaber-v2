@@ -339,7 +339,7 @@ describe('catalogue import', () => {
     expect(preview.result.mapping).toMatchObject({ sku: 'SKU', variant: 'Variante', variantSku: 'SKU variante', trackStock: 'Suivi du stock', sellOutOfStock: 'Vente en rupture', minStock: 'Seuil', description: 'Description', weightGrams: 'Poids (g)', keywords: 'Mots-clés' });
     await commit(other, jobId).expect(202);
     await drain(app, other.workspaceId);
-    expect(await jobOf(other, jobId)).toMatchObject({ status: 'done', result: { report: { created: 3, updated: 0, skipped: 0, categoriesCreated: 1, variantsCreated: 2 } } });
+    expect(await jobOf(other, jobId)).toMatchObject({ status: 'done', result: { report: { created: 3, updated: 0, skipped: 0, categoriesCreated: 1, variantsCreated: 2, variants: 2 } } });
     expect(await snapshot(other.workspaceId)).toEqual(before);
     const robeCopy = await db.product.findFirstOrThrow({ where: { workspaceId: other.workspaceId, sku: 'ROBE' } });
     expect((await db.stockMovement.findMany({ where: { productId: robeCopy.id }, orderBy: { createdAt: 'asc' } })).map((m) => [m.type, m.reason, m.refType, m.quantity])).toEqual([

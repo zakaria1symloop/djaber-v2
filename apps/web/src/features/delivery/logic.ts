@@ -203,6 +203,12 @@ export function courierRefusalText(t: Translate, e: { code?: string | null; mess
   return { short, long: [short, fix, raw ? t('send.courierSaid', { message: raw }) : ''].filter(Boolean).join(' '), block: `${short} ${t(f === 'phone' ? 'send.refusedHintPhone' : 'send.refusedHint')}` };
 }
 
+/** Row 109: several couriers connected — the one proposed (the default of « Livraison › Transporteurs », else the first) and the choice. */
+export const courierHint = (t: Translate, active: readonly { displayName: string; isDefault: boolean }[]): string => {
+  const def = active.find((c) => c.isDefault);
+  return t(def ? 'send.couriersHint' : 'send.couriersHintNoDefault', { count: active.length, name: def?.displayName ?? '' });
+};
+
 /** Field of the dialog that a `COURIER_VALIDATION { field }` error points at (05-integrations §2.1 CourierError.field). */
 export function courierErrorField(field: unknown): 'commune' | 'address' | 'wilaya' | 'phone' | 'weight' | 'cod' | 'stopdesk' | null {
   const f = typeof field === 'string' ? field : '';

@@ -218,6 +218,8 @@ export const NOTIFICATION_VARIANTS: Partial<Record<NotificationType, { suffix: s
   // journey J05r-4: an ORDER import says « commandes importées » (it read « produits importés », the catalogue text)
   job_finished: [
     { suffix: 'orderImport', params: ['imported', 'skipped'], when: (d) => d.kind === 'import' && s(d.name).startsWith('order-import') && d.imported !== undefined && d.skipped !== undefined, example: { kind: 'import', name: 'order-import-commit', imported: 1, skipped: 1 } },
+    // row 23 (client list 29/11): « 4 produits importés » for one product and its 3 variants — they are counted apart
+    { suffix: 'importVariants', params: ['imported', 'variants', 'skipped'], when: (d) => d.kind === 'import' && d.imported !== undefined && d.skipped !== undefined && Number(d.variants ?? 0) > 0, example: { kind: 'import', imported: 1, variants: 3, skipped: 0 } },
     { suffix: 'import', params: ['imported', 'skipped'], when: (d) => d.kind === 'import' && d.imported !== undefined && d.skipped !== undefined },
   ],
   // full-test 15/11 HELP-08: a status change of a ticket says what happened (it read « Réponse du support » with no reply)

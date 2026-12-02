@@ -158,6 +158,10 @@ describe('"Agents qui le vendent" (GET /agents?productId=)', () => {
     const free = await createProduct(owner, { name: 'Bougie' });
     const cat = await linkedAgent(owner.workspaceId, [], { name: 'Robes', catalogScope: 'categories', scopeCategoryIds: [robes.id] } as never);
     const ids = async (q: string) => ((await owner.get(`/products?${q}&pageSize=50`).expect(200)).body.data as any[]).map((p) => p.name).sort();
+    // rows 69 / 60 (client list 29/11): what the dialog « Ajouter à un agent » reads (scope of the agents, agents of the product) agrees with the filter
+    expect(((await owner.get(`/agents?productId=${robe.id}`).expect(200)).body.data as any[]).map((a) => [a.id, a.sellAllProducts, a.wizard.catalogScope, a.wizard.scopeCategoryIds])).toEqual([[cat.id, true, 'categories', [robes.id]]]);
+    expect((await owner.get(`/products/${robe.id}`).expect(200)).body.data.category.id).toBe(robes.id);
+    expect((await owner.get(`/agents?productId=${sac.id}`).expect(200)).body.data).toEqual([]);
     // before: the category agent sells the dress only; the other two are « sans agent »
     expect(await ids(`agentId=${cat.id}`)).toEqual(['Robe lin']);
     expect(await ids('noAgent=1')).toEqual(['Bougie', 'Sac paille']);

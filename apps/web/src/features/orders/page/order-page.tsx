@@ -28,6 +28,9 @@ import { OrderDeliveryBlock } from '@/features/delivery/order-block';
 import { useParcelActions } from '@/features/delivery/use-parcel-actions';
 import { CallsBlock, ClientBlock, contactOf, HistoryBlock, ItemsBlock, itemsOf, itemsPatch, NotesBlock, PaymentBlock, type ContactDraft, type ItemsDraft } from './blocks';
 
+/** Same rule as the server (PATCH items): new / confirmed / preparing, not sent. */
+const itemsEditable = (o: Pick<Order, 'status' | 'deliveryStatus'>): boolean => ['new', 'confirmed', 'preparing'].includes(o.status) && o.deliveryStatus === 'not_sent';
+
 function PageSkeleton() {
   const t = useT();
   const block = (h: string, key: string) => (
@@ -51,10 +54,16 @@ export function OrderPage({ id }: { id: string }) {
   const { can } = useSession();
   const q = useOrder(id);
   const refresh = useOrdersRefresh();
-  const actions = useOrderActions({ onDeleted: () => router.push('/orders') });
+  const actions = useOrderActions({ onDeleted: () => router.push('/orders'), onEditItems: () => openItems(q.data) });
   const parcels = useParcelActions();
   const [contact, setContact] = useState<ContactDraft | null>(null);
   const [items, setItems] = useState<ItemsDraft | null>(null);
+  // « Choisir la variante » (row 106) and `/orders/:id#items`: the items in edition, brought into view
+  const openItems = (o: Order | undefined) => {
+    if (!o) return;
+    if (itemsEditable(o) && can('orders.write')) setItems((cur) => cur ?? itemsOf(o));
+    window.requestAnimationFrame(() => document.getElementById('items')?.scrollIntoView({ block: 'start' }));
+  };
   const [saving, setSaving] = useState<'contact' | 'items' | null>(null);
   const [error, setError] = useState<{ part: 'contact' | 'items'; message: string } | null>(null);
   const [conflict, setConflict] = useState<{ part: 'contact' | 'items'; c: NonNullable<ReturnType<typeof conflictOf<Order>>> } | null>(null);
@@ -67,7 +76,9 @@ export function OrderPage({ id }: { id: string }) {
   useEffect(() => {
     if (!loaded) return;
     const anchor = orderAnchor(window.location.hash);
-    if (anchor) window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }));
+    if (anchor === 'items') openItems(q.data);
+    else if (anchor) window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the order is loaded
   }, [loaded]);
 
   if (q.isPending) {
@@ -92,7 +103,7 @@ export function OrderPage({ id }: { id: string }) {
   const edit = actionState(order.actions, ORDER_ACTION.edit, t);
   // same rule as the server (PATCH items: new / confirmed / preparing, not sent): a cancelled parcel does not lock the items
   // any more, and the reason talks about items, not the address (full-test ORDERS-19)
-  const itemsOpen = ['new', 'confirmed', 'preparing'].includes(order.status) && order.deliveryStatus === 'not_sent';
+  const itemsOpen = itemsEditable(order);
   const editItems = edit.present && edit.enabled && !ro && itemsOpen;
   const misses = unansweredCalls(order);
   const creator = order.source.source === 'ai' ? t('orders.history.ai', { name: order.agent?.name ?? order.source.agent?.name ?? '' }) : shortName(order.createdBy ?? order.source.user ?? null) || t('orders.history.system');
@@ -191,6 +202,7 @@ export function OrderPage({ id }: { id: string }) {
             error={error?.part === 'contact' ? error.message : null}
             onAddress={() => actions.run('address', order)}
           />
+          <div id="items" className="min-w-0 scroll-mt-6">
           <ItemsBlock
             order={order}
             canEdit={editItems}
@@ -205,6 +217,7 @@ export function OrderPage({ id }: { id: string }) {
             saving={saving === 'items'}
             error={error?.part === 'items' ? error.message : null}
           />
+          </div>
           {/* tester log 24/11 UX-084: an order that is not delivered (services only) has no parcel block */}
           <div className={order.noDelivery ? 'grid gap-5' : 'grid gap-5 md:grid-cols-2'}>
             {order.noDelivery ? null : (

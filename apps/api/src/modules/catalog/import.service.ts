@@ -435,7 +435,9 @@ export class ImportService implements OnModuleInit {
     // showed the shop's total only, which read as if the import had created 6 products to review)
     const touched = [...created.map((p) => p.id), ...review];
     const pendingReview = touched.length ? await tx.product.count({ where: { id: { in: touched }, moderationStatus: 'pending' } }) : 0;
-    return { created: created.length, updated: updates.length, skipped: 0, categoriesCreated: wanted.size, pendingReview, ...(variantsCreated ? { variantsCreated } : {}) };
+    // row 23 (client list 29/11): products and variants are counted apart (« 1 produit et 3 variantes »)
+    const variants = rows.filter((r) => r.variantOf !== undefined).length;
+    return { created: created.length, updated: updates.length, skipped: 0, categoriesCreated: wanted.size, pendingReview, ...(variantsCreated ? { variantsCreated } : {}), ...(variants ? { variants } : {}) };
   }
 
   /**

@@ -429,6 +429,54 @@ export function ProductCards({ cards, label }: { cards: ProductCardItem[]; label
     </ul>
   );
 }
+export type ProductGalleryProps = {
+  name: string;
+  price?: string;
+  photos: readonly string[];
+  /** « 5 photos · Robe satin » */
+  label: string;
+  photoLabel: (n: number) => string;
+  onOpen?: (url: string) => void;
+};
+/**
+ * Every picture of one product (« Plus de photos »), as the carousel the customer gets on Messenger: a row that scrolls in the
+ * reading direction, each picture opens full screen.
+ */
+export function ProductGallery({ name, price, photos, label, photoLabel, onOpen }: ProductGalleryProps) {
+  return (
+    <div className="w-80 max-w-full" data-testid="product-gallery" data-photos={photos.length}>
+      <ul aria-label={label} tabIndex={0} className="flex snap-x snap-mandatory gap-2 overflow-x-auto rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-inbound">
+        {photos.map((src, i) => {
+          const img = <img src={src} alt={photoLabel(i + 1)} loading="lazy" className="size-44 object-cover" />;
+          return (
+            <li key={`${i}:${src}`} className="relative shrink-0 snap-start overflow-hidden rounded-card border border-line-edge bg-ink-raised">
+              {onOpen ? (
+                <button type="button" onClick={() => onOpen(src)} title={photoLabel(i + 1)} className="block focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-inbound">
+                  {img}
+                </button>
+              ) : (
+                img
+              )}
+              <bdi dir="ltr" aria-hidden className="pointer-events-none absolute bottom-1 end-1 rounded-[4px] bg-ink-base px-1.5 py-0.5 ts-label-micro text-text-secondary">
+                {i + 1}/{photos.length}
+              </bdi>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="mt-1.5 flex items-baseline gap-2">
+        <span className="min-w-0 truncate text-[13px] font-medium" dir="auto">
+          {name}
+        </span>
+        {price ? (
+          <bdi dir="ltr" className="shrink-0 ts-label-micro text-accent-money">
+            {price}
+          </bdi>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 /** Order created from the conversation: number, total and status pill (the full card arrives with the orders module). */
 export function OrderCard({ number, total, status, href, openLabel }: { number: string; total?: string; status?: React.ReactNode; href?: string; openLabel?: string }) {
   const body = (

@@ -296,6 +296,8 @@ describe('playground view models', () => {
     const v = turnView(turn);
     expect(v).toMatchObject({ intent: 'SALE', model: 'gpt-4o-mini', simulatedTools: 1, creditsInProd: 1, turnId: 't1', prompt: ['Personnalité · amical'] });
     expect(v.cards[0]).toEqual({ id: 'p1', name: 'La Robe satin', price: 4900, imageUrl: null, variants: 'Rouge · M' });
+    // row 29 (client list 29/11): every photo the customer asked for
+    expect(turnView({ ...turn, cards: [{ ...turn.cards[0]!, gallery: ['a', 'b'] }] }).cards[0]).toMatchObject({ gallery: ['a', 'b'] });
     expect(turnView({ ...turn, promptPreview: [], promptSections: [{ key: 'catalogue', chars: 1240 }] }).prompt).toEqual(['catalogue · 1240']);
   });
   it('formats confidence and latency per locale', () => {

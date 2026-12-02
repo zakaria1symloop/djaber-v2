@@ -442,7 +442,7 @@ export type TurnView = {
   latencyMs: number;
   tools: ToolCallView[];
   simulatedTools: number;
-  cards: { id: string; name: string; price: number; priceMax?: number; oldPrice?: number; imageUrl: string | null; variants: string | null }[];
+  cards: { id: string; name: string; price: number; priceMax?: number; oldPrice?: number; imageUrl: string | null; variants: string | null; /** every photo of the product, sent as a carousel (« Plus de photos ») */ gallery?: string[] }[];
   creditsInProd: number;
   language: string;
   prompt: string[];
@@ -454,7 +454,7 @@ export type TurnView = {
   hourlyUsed?: number;
 };
 // journey 16/11 J03-11: the price range and the promotion price of the customer's card
-const cardView = (c: TurnCard, i: number) => ({ id: c.productId ?? String(i), name: c.name, price: c.price, ...(c.priceMax ? { priceMax: c.priceMax } : {}), ...(c.oldPrice ? { oldPrice: c.oldPrice } : {}), imageUrl: c.imageUrl ?? null, variants: c.variantLabel ?? null });
+const cardView = (c: TurnCard, i: number) => ({ id: c.productId ?? String(i), name: c.name, price: c.price, ...(c.priceMax ? { priceMax: c.priceMax } : {}), ...(c.oldPrice ? { oldPrice: c.oldPrice } : {}), imageUrl: c.imageUrl ?? null, variants: c.variantLabel ?? null, ...(c.gallery?.length ? { gallery: c.gallery } : {}) });
 /** The price line of a product card, as the customer reads it on Messenger: « 4 900 – 5 200 DA », « 7 500 DA (9 000 DA) ». */
 export const cardPriceText = (c: { price: number; priceMax?: number; oldPrice?: number }, money: (n: number) => string): string =>
   `${money(c.price)}${c.priceMax && c.priceMax !== c.price ? ` – ${money(c.priceMax)}` : ''}${c.oldPrice && c.oldPrice > c.price ? ` (${money(c.oldPrice)})` : ''}`;

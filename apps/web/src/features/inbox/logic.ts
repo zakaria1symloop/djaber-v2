@@ -133,6 +133,12 @@ export const TMP_PREFIX = 'tmp:';
 export const isOptimistic = (m: Pick<Message, 'id'>) => m.id.startsWith(TMP_PREFIX);
 export const optimisticId = (key: string) => `${TMP_PREFIX}${key}`;
 
+/**
+ * The pictures of a gallery message (« Plus de photos »: `payload.gallery`, one card per picture of the same product) — row 29
+ * of the client list 29/11. Empty for product cards.
+ */
+export const galleryPhotos = (p: Message['payload'] | null | undefined): string[] => (p?.gallery ? (p.cards ?? []).map((c) => c.imageUrl).filter((u): u is string => !!u) : []);
+
 export const optimisticMessage = (o: { key: string; conversationId: string; text: string | null; imageUrl?: string | null; author: Message['authorUser']; now?: number }): Message => ({
   id: optimisticId(o.key),
   conversationId: o.conversationId,

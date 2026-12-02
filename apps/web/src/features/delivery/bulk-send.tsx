@@ -18,7 +18,7 @@ import { uuid } from '@/lib/uuid';
 import { deliveryApi, useCouriers, useDeliveryRefresh } from './api';
 import type { BulkSendResult } from './contracts';
 import { PrintLabelsDialog } from './labels';
-import { bulkRowState, courierErrorField } from './logic';
+import { bulkRowState, courierErrorField, courierHint } from './logic';
 import { docRef } from '@/lib/format-message';
 
 /** One order of the selection: `blocked` = the reason the server descriptor gives for `send_courier` (greyed). */
@@ -85,7 +85,10 @@ export function BulkSendDialog({ open, orders, onClose, onFinished }: { open: bo
           {couriers.isPending ? (
             <Skeleton className="h-14 w-full" />
           ) : active.length ? (
+            <div className="flex flex-col gap-2">
+            {active.length > 1 ? <p className="text-[12.5px] text-text-muted">{courierHint(t, active)}</p> : null}
             <RadioCards label={t('common.courier')} columns={2} value={courierId} onChange={setCourierId} options={active.map((c) => ({ value: c.id, label: c.isDefault ? `${c.displayName} · ${t('couriers.default').toUpperCase()}` : c.displayName, description: t(`couriers.provider.${c.provider}`) }))} />
+            </div>
           ) : (
             // full-test DELIVERY-04: the way out is offered (configure / activate a courier, or self-delivery)
             <div className="flex flex-col gap-2" data-testid="bulk-send-no-courier">

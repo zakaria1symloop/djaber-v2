@@ -3,7 +3,7 @@
 // variant required on a variant product (PRODUCT_HAS_VARIANTS), Entrée / Sortie / Définir, reason required, note,
 // result preview, STOCK_INSUFFICIENT inline with "Forcer (stock négatif)", zero quantity disabled (STOCK_QUANTITY_ZERO).
 // `POST /stock/adjustments` with an Idempotency-Key created when the dialog opens and reused on retry.
-import { formatNumber, STOCK_ADJUSTMENT_REASONS, type StockAdjustmentInput } from '@djaber/shared';
+import { formatNumber, stockAdjustmentReasons, type StockAdjustmentInput } from '@djaber/shared';
 import { Button, Checkbox, Combobox, Dialog, Field, FormAlert, Input, NumberInput, RadioCards, Select, Skeleton, toast, type ComboOption } from '@djaber/ui';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
@@ -192,6 +192,8 @@ export function AdjustStockDialog({
           onChange={(v) => {
             setType(v);
             setForce(false);
+            // row 105 (client list 29/11): a reason of the other direction is not kept (« Perte » then « Entrée »)
+            if (reason && !(stockAdjustmentReasons(v) as readonly string[]).includes(reason)) setReason('');
           }}
           options={[
             { value: 'in', label: t('stock.adjust.in'), description: t('stock.adjust.inHint') },
@@ -207,7 +209,7 @@ export function AdjustStockDialog({
           <Field label={t('common.reason')} htmlFor="adj-reason" required error={touched && !reason ? t('validation.required') : undefined}>
             <Select id="adj-reason" value={reason} disabled={busy || service} aria-invalid={touched && !reason} onChange={(e) => setReason(e.target.value)}>
               <option value="">{t('stock.adjust.reasonPlaceholder')}</option>
-              {STOCK_ADJUSTMENT_REASONS.map((r) => (
+              {stockAdjustmentReasons(type).map((r) => (
                 <option key={r} value={r}>
                   {t(`enum.StockMovement.reason.${r}`)}
                 </option>

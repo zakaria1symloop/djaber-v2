@@ -146,8 +146,9 @@ export const orderActions = (o: Pick<Order, 'status' | 'deliveryStatus' | 'confi
     act('confirm', 'orders.write', { reason: o.status === 'new' ? (confirm?.code === 'ORDER_ADDRESS_REQUIRED' ? null : confirm) : notAllowed('confirmed'), primary: primaryKey === 'confirm', shortcut: 'Enter' }),
     act('prepare', 'orders.write', { reason: t('preparing'), primary: primaryKey === 'prepare', shortcut: primaryKey === 'prepare' ? 'Enter' : undefined }),
     // M6: enabled from confirmed / preparing once an active courier account exists (DELIVERY_NO_COURIER otherwise)
+    // row 107 (client list 29/11): `provider` = who has the parcel (« manual »: the merchant's own delivery), said in the reason
     // UX-064: a delivered / cancelled / returned order is never sent again — the send item is not offered (DELIVERY_ORDER_<STATUS>)
-    act('send_courier', 'delivery.send', { reason: sendClosedCode(o.status) ?? (activeShipment && activeShipment.status !== 'delivered' ? 'DELIVERY_ORDER_ALREADY_SENT' : o.status === 'new' ? 'DELIVERY_ORDER_NOT_CONFIRMED' : !['confirmed', 'preparing'].includes(o.status) ? notAllowed('shipped') : ctx.hasCourier ? null : 'DELIVERY_NO_COURIER'), primary: primaryKey === 'send_courier' }),
+    act('send_courier', 'delivery.send', { reason: sendClosedCode(o.status) ?? (activeShipment && activeShipment.status !== 'delivered' ? { code: 'DELIVERY_ORDER_ALREADY_SENT', params: { provider: activeShipment.provider } } : o.status === 'new' ? 'DELIVERY_ORDER_NOT_CONFIRMED' : !['confirmed', 'preparing'].includes(o.status) ? notAllowed('shipped') : ctx.hasCourier ? null : 'DELIVERY_NO_COURIER'), primary: primaryKey === 'send_courier' }),
     act('ship_manual', 'orders.write', { reason: t('shipped'), primary: primaryKey === 'ship_manual', shortcut: primaryKey === 'ship_manual' ? 'Enter' : undefined }),
     act('deliver', 'orders.write', { reason: t('delivered'), primary: primaryKey === 'deliver', shortcut: primaryKey === 'deliver' ? 'Enter' : undefined }),
     act('return', o.status === 'delivered' ? 'orders.money' : 'orders.write', { reason: t('returned') }),
@@ -264,6 +265,8 @@ export type DetailExtras = {
   feeExplanation: string;
   /** UX-049: name (+ address) of the order's relay point */
   stopdeskName?: string | null;
+  /** row 95: units held by the other unconfirmed orders, per `productId:variantId` (a `new` order only) */
+  held?: Map<string, number>;
   /** UX-046: readable « Adresse » history values (history row id → from / to), in the request's language */
   historyText?: Map<string, { from: string | null; to: string | null }>;
 };
@@ -279,6 +282,9 @@ export const lineStockWarning = (status: string, stock: number | null, quantity:
   if (left < 0) return sellOutOfStock ? 'backorder' : 'insufficient';
   return left === 0 ? 'last_unit' : null;
 };
+
+/** The figures of a line of a `new` order: physical stock, what the other unconfirmed orders hold, what is left (row 95). */
+const lineStock = (physical: number | null, reserved: number | null, known: boolean) => (known && physical !== null && reserved !== null ? { physical, reserved, free: Math.max(0, physical - reserved) } : null);
 
 export const presentOrder = (o: OrderDetailRow, extras: DetailExtras, ctx: PresentCtx): OrderView => {
   const active = o.shipments.find((s) => (ACTIVE_SHIPMENT as readonly string[]).includes(s.status));
@@ -307,6 +313,7 @@ export const presentOrder = (o: OrderDetailRow, extras: DetailExtras, ctx: Prese
         discount: i.discount,
         total: i.total,
         stockWarning: lineStockWarning(o.status, stock, i.quantity, i.product.sellOutOfStock),
+        stock: lineStock(stock, i.variantId || !i.product.hasVariants ? extras.held?.get(`${i.product.id}:${i.variantId ?? ''}`) ?? 0 : null, !!extras.held),
       };
     }),
     subtotal: o.subtotal,

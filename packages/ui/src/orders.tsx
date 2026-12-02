@@ -56,11 +56,16 @@ const SOURCE_TONE: Record<string, string> = {
   api: 'text-accent-starred',
   import: 'text-text-secondary',
 };
-export function SourceTag({ source, label, detail, className }: { source: string; label: string; detail?: string; className?: string }) {
+export function SourceTag({ source, label, detail, page, className }: { source: string; label: string; detail?: string; /** the page (channel) the order comes from */ page?: string | null; className?: string }) {
   return (
     <span className={cn('inline-flex min-w-0 max-w-full flex-col', className)} data-source={source}>
       <span className={cn('ts-label-micro whitespace-nowrap', SOURCE_TONE[source] ?? 'text-text-secondary')}>{label}</span>
       {detail ? <span className="ts-label-micro truncate !normal-case text-text-muted">{detail}</span> : null}
+      {page ? (
+        <span className="ts-label-micro truncate !normal-case text-text-secondary" title={page} dir="auto" data-testid="order-page">
+          {page}
+        </span>
+      ) : null}
     </span>
   );
 }

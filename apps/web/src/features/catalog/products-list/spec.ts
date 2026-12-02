@@ -177,6 +177,18 @@ export const agentFilterPatch = (picked: string[], noAgentWasOn: boolean): { noA
 
 /* ---------- "Ajouter à un agent": outcome of `POST /products/bulk/agent` (per-item results) ---------- */
 export type AddToAgentOutcome = { kind: 'done'; count: number } | { kind: 'partial'; ok: number; failed: number } | { kind: 'failed'; code: string; message: string; count: number };
+/**
+ * Rows 69 / 60 (client list 29/11): how an agent already sells a product by its scope — the whole catalogue, or the product's
+ * category (same rule as the filter « Utilisé par un agent » and the server's `agentProductScope`). Null: only by a one-by-one link.
+ */
+type ScopedAgent = { sellAllProducts: boolean; wizard?: { catalogScope: 'all' | 'categories'; scopeCategoryIds: readonly string[] } | null };
+export const soldByScope = (a: ScopedAgent, product: { category: { id: string } | null }): 'all' | 'category' | null =>
+  !a.sellAllProducts ? null : a.wizard?.catalogScope !== 'categories' ? 'all' : product.category && a.wizard.scopeCategoryIds.includes(product.category.id) ? 'category' : null;
+/** What the dialog says of the agent chosen: every product is sold by its scope, some of them, or none. */
+export const agentCoverage = (a: ScopedAgent, products: readonly { category: { id: string } | null }[]): { via: 'all' | 'category' | null; count: number } => {
+  const vias = products.map((p) => soldByScope(a, p));
+  return { via: vias.find((v) => v !== null) ?? null, count: vias.filter((v) => v !== null).length };
+};
 export const addToAgentOutcome = (r: { ok: number; failed: number; results: { ok: boolean; error?: { code: string; message: string } }[] }): AddToAgentOutcome => {
   if (r.failed === 0) return { kind: 'done', count: r.ok };
   const first = r.results.find((x) => !x.ok)?.error;

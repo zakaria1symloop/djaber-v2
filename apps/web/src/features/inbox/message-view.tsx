@@ -15,6 +15,7 @@ import {
   MessageBubble,
   PostbackBubble,
   ProductCards,
+  ProductGallery,
   StickerAttachment,
   StoryContext,
   SystemEvent,
@@ -26,7 +27,7 @@ import { ThumbsDown, ThumbsUp } from 'lucide-react';
 import { memo, type ReactNode } from 'react';
 import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
 import type { Attachment, Message } from './contracts';
-import { clockOf, durationOf, fileSize, isOptimistic } from './logic';
+import { clockOf, durationOf, fileSize, galleryPhotos, isOptimistic } from './logic';
 import { isolate, shortUserName } from './ui';
 
 const param = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
@@ -163,6 +164,7 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
   }
 
   const cards = m.payload?.cards ?? [];
+  const photos = galleryPhotos(m.payload);
   const location = m.payload?.location;
   const hasText = !!m.text?.trim();
   const mediaOnly = !hasText && m.type !== 'postback' && (m.attachments.length > 0 || cards.length > 0) && m.type !== 'audio' && m.type !== 'file' && m.type !== 'location';
@@ -176,7 +178,17 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
     <MessageBubble id={m.id} author={author} grouped={grouped} bare={mediaOnly} pending={pending} flagged={m.containsBlockedWord || m.flags?.includes('blocked_word')} meta={meta} footer={footer} menu={menu}>
       <div className="flex flex-col gap-2">
         {m.payload?.story ? <StoryContext label={t(`inbox.story.${m.payload.story.kind}`)} thumbnailUrl={m.payload.story.url} /> : null}
-        {cards.length ? (
+        {photos.length && cards[0] ? (
+          // row 29 (client list 29/11): every picture the customer got as a carousel (one card per picture of the same product)
+          <ProductGallery
+            name={cards[0].name}
+            price={cards[0].priceMax && cards[0].priceMax !== cards[0].price ? `${formatMoney(cards[0].price)} – ${formatMoney(cards[0].priceMax)}` : formatMoney(cards[0].price)}
+            photos={photos}
+            label={t('inbox.gallery.label', { count: photos.length, name: cards[0].name })}
+            photoLabel={(n) => t('inbox.gallery.photo', { n, total: photos.length, name: cards[0]!.name })}
+            onOpen={onOpenImage}
+          />
+        ) : cards.length ? (
           <ProductCards
             label={t('inbox.cards.label')}
             cards={cards.map((c) => ({ id: c.productId, name: c.name, price: c.priceMax && c.priceMax !== c.price ? `${formatMoney(c.price)} – ${formatMoney(c.priceMax)}` : formatMoney(c.price), imageUrl: c.imageUrl, variants: c.variants }))}

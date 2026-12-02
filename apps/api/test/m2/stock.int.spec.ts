@@ -35,6 +35,11 @@ describe('POST /stock/adjustments', () => {
     const noReason = await adjust(owner, { productId: p.id, variantId: s.id, type: 'in', quantity: 1 }).expect(422);
     expect(noReason.body.error.fields).toEqual({ reason: 'validation.required' });
     expect((await adjust(owner, { productId: p.id, variantId: s.id, type: 'in', quantity: 1, reason: 'order_created' }).expect(422)).body.error.fields.reason).toBe('validation.required');
+    // row 105 (client list 29/11): the reason fits the direction — no loss on an entry, no restock on an exit
+    for (const [type, reason] of [['in', 'loss'], ['in', 'breakage'], ['out', 'restock'], ['out', 'initial']]) {
+      const refusedReason = (await adjust(owner, { productId: p.id, variantId: s.id, type, quantity: 1, reason }).expect(422)).body.error;
+      expect([refusedReason.code, refusedReason.fields.reason]).toEqual(['VALIDATION_ERROR', 'validation.invalid']);
+    }
     expect((await adjust(owner, { productId: p.id, variantId: s.id, type: 'in', quantity: 0, reason: 'other' }).expect(422)).body.error.code).toBe('STOCK_QUANTITY_ZERO');
     expect((await adjust(owner, { productId: p.id, variantId: s.id, type: 'set', quantity: 9, reason: 'other' }).expect(422)).body.error.code).toBe('STOCK_QUANTITY_ZERO');
     expect((await adjust(owner, { productId: p.id, variantId: s.id, type: 'in', quantity: -3, reason: 'other' }).expect(422)).body.error.fields.quantity).toBe('validation.quantity');

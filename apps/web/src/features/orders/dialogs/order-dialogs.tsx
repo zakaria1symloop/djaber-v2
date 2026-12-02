@@ -17,7 +17,7 @@ import { deliveryApi } from '@/features/delivery/api';
 import { ordersApi } from '../api';
 import { CANCEL_REASONS, FAILURE_REASONS, ORDER_BACKDATE_MAX_DAYS, PAYMENT_METHODS, type BulkResponse, type CancelReason, type FailureReason, type Order, type OrderStatus, type PaymentMethod } from '../contracts';
 import { algiersTime, effectiveDateError, isoToLocalInput, localInputToIso, paymentError } from '../logic';
-import { DialogFooter, orderContext, RadioList, useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
+import { ChooseVariantButton, DialogFooter, orderContext, RadioList, useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
 import { CallbackPicker } from './outcome';
 import { docRef } from '@/lib/format-message';
 
@@ -184,7 +184,7 @@ export function CancelOrderDialog({ order, open, onClose, onDone }: Props) {
 
 /* ---------- Changer le statut (targets of 04 §1.2, effective date ≤ 7 d) + "Échec de livraison" (parcel, 12 §20) ---------- */
 type StatusTarget = OrderStatus | 'delivery_failed';
-export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onReload }: Props & { targets: OrderStatus[]; onReload: () => void }) {
+export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onReload, onChooseVariant }: Props & { targets: OrderStatus[]; onReload: () => void; /** opens the items of the order (row 106) */ onChooseVariant: () => void }) {
   const t = useT();
   // "Échec de livraison": `POST /shipments/:id/mark-failed` on the active parcel when its descriptor allows it
   const parcel = order.shipments.find((x) => x.actions.some((a) => a.key === 'mark_failed' && a.enabled)) ?? null;
@@ -295,6 +295,11 @@ export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onRe
         {s.error ? (
           <FormAlert>
             {s.error}
+            {s.code === 'ORDER_LINE_VARIANT_MISSING' ? (
+              <span className="mt-2 block">
+                <ChooseVariantButton onClick={onChooseVariant} />
+              </span>
+            ) : null}
             <ClosedDayHint day={s.closedDay} />
           </FormAlert>
         ) : null}

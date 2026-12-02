@@ -320,6 +320,8 @@ const ordersFilters = {
   shipmentProvider: csv(z.enum(ShipmentProviderValues)).optional(),
   source: csv(z.enum(OrderSourceValues)).optional(),
   channelId: csv(id).optional(),
+  /** the orders of one import (« Voir les commandes importées »): the id of its job */
+  importJobId: id.optional(),
   agentId: csv(id).optional(),
   /** a member id, `me` or `none` */
   assigneeId: z.union([id, z.literal('me'), z.literal('none')]).optional(),
@@ -386,7 +388,10 @@ export type OrdersExportQuery = z.infer<typeof OrdersExportQuerySchema>;
  */
 export const ORDER_IMPORT_FIELDS = ['clientName', 'phone', 'wilaya', 'commune', 'address', 'items', 'note', 'orderedAt'] as const;
 export type OrderImportField = (typeof ORDER_IMPORT_FIELDS)[number];
-export const ORDER_IMPORT_REQUIRED_FIELDS: readonly OrderImportField[] = ['clientName', 'phone', 'wilaya', 'address', 'items'];
+/** Columns every order file needs. */
+export const ORDER_IMPORT_REQUIRED_FIELDS: readonly OrderImportField[] = ['clientName', 'phone', 'items'];
+/** Columns a file needs too, unless every order in it is made of services only (nothing to deliver — row 102). */
+export const ORDER_IMPORT_DELIVERY_FIELDS: readonly OrderImportField[] = ['wilaya', 'address'];
 export const ORDER_IMPORT_MAX_ROWS = 1000;
 /** `POST /orders/import/mapping { jobId, mapping }` → 202 (the preview is computed again with this column mapping). */
 export const OrderImportMappingSchema = z
@@ -404,9 +409,13 @@ export type OrderImportPreviewRow = {
   values: { clientName: string | null; phone: string | null; wilayaId: number | null; wilaya: string | null; commune: string | null; communeId: number | null; address: string | null; note: string | null; orderedAt?: string | null; items: { sku: string; quantity: number; productId: string | null; variantId: string | null; name: string | null; unitPrice: number | null }[] };
   /** subtotal of the lines at catalogue prices + the grid fee (informative) */
   total: number | null;
+  /** services only, no delivery address in the file: the order is created without delivery and without fee (absent in older previews) */
+  noDelivery?: boolean;
   /** an existing client with this phone (found) or a new one (created) */
   client: 'existing' | 'new' | null;
   errors: OrderImportRowError[];
+  /** the row is imported, but: `ORDER_INSUFFICIENT_STOCK { product, beyond }` = units ordered beyond the free stock of a product sold out of stock */
+  warnings?: OrderImportRowError[];
 };
 export type OrderImportPreviewResult = {
   stage: 'mapping' | 'preview' | 'committed';
@@ -458,6 +467,8 @@ export type OrderListItemView = {
   version: number;
   actions: ActionDescriptor[];
 };
+/** `details` of `ORDER_INSUFFICIENT_STOCK` carry the same three figures. */
+export type OrderLineStock = { physical: number; reserved: number; free: number };
 export type OrderItemView = {
   id: string;
   product: { id: string; name: string; sku: string; price: number; primaryImageUrl: string | null; hasVariants: boolean; trackStock: boolean };
@@ -473,6 +484,8 @@ export type OrderItemView = {
   /** `last_unit` when this line takes the last unit, `insufficient` when the current stock no longer covers it, `backorder`
    *  when the product is sold beyond its stock (« Accepter les commandes en rupture » — journey J02-6) */
   stockWarning: 'last_unit' | 'insufficient' | 'backorder' | null;
+  /** `new` order, tracked line: units in stock, held by the OTHER unconfirmed orders, and free (row 95) — null otherwise */
+  stock: OrderLineStock | null;
 };
 /** `collectedAtDelivery` (order payments, journey J05r-2): the cash collected at the door when the order was delivered — shown
  * « COD » as in the Caisse and the reports (`cashDisplayMethod`); a deposit stays « Espèces ». */

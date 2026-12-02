@@ -210,10 +210,10 @@ export class JobService {
   }
 
   /** An import that committed reports its counts: the notification uses the `job.finished.import` texts. */
-  private importCounts(kind: JobKind, result: unknown): { imported?: number; skipped?: number } {
-    const report = (result as { report?: { created?: unknown; updated?: unknown; skipped?: unknown } } | null | undefined)?.report;
+  private importCounts(kind: JobKind, result: unknown): { imported?: number; skipped?: number; variants?: number } {
+    const report = (result as { report?: { created?: unknown; updated?: unknown; skipped?: unknown; variants?: unknown } } | null | undefined)?.report;
     if (kind !== 'import' || !report || typeof report.created !== 'number') return {};
-    return { imported: report.created + (typeof report.updated === 'number' ? report.updated : 0), skipped: typeof report.skipped === 'number' ? report.skipped : 0 };
+    return { imported: report.created + (typeof report.updated === 'number' ? report.updated : 0), skipped: typeof report.skipped === 'number' ? report.skipped : 0, ...(typeof report.variants === 'number' && report.variants > 0 ? { variants: report.variants } : {}) };
   }
 
   async fail(id: string, error: JobError) {

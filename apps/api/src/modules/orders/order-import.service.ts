@@ -13,10 +13,11 @@ import { algiersDay } from '../../core/time/algiers';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { StorageService } from '../../core/storage/storage.service';
 import { fold } from '../ai/tools/wilaya-aliases';
+import { reservedQuantities } from '../catalog/stock.service';
 import { JobService } from '../jobs/job.service';
 import { detectFormat, readTable, TableFileError } from '../jobs/table-file';
 import type { UploadedFile } from '../uploads/image-upload.service';
-import { autoMapOrders, buildOrderRow, itemKey, missingOrderColumns, type ImportCatalog, type ImportItem, type OrderImportMapping } from './order-import-rows';
+import { autoMapOrders, buildOrderRow, isServicesFile, itemKey, missingOrderColumns, type ImportCatalog, type ImportItem, type OrderImportMapping } from './order-import-rows';
 import { OrderService } from './order.service';
 
 const PREVIEW = 'order-import-preview';
@@ -71,7 +72,8 @@ export class OrderImportService implements OnModuleInit {
     }
     const used = Object.values(mapping);
     if (new Set(used).size !== used.length) throw validationError({ mapping: 'validation.invalid' });
-    const missing = missingOrderColumns(mapping);
+    // the wilaya / address columns are checked by the preview: a file of service orders has none (row 102)
+    const missing = missingOrderColumns(mapping, { servicesFile: true });
     if (missing.length) throw new AppException('IMPORT_COLUMNS_MISSING', { columns: missing.join(', ') }, Object.fromEntries(missing.map((f) => [`mapping.${f}`, 'validation.required'])));
     const revision = (payload.revision ?? 0) + 1;
     await prisma.$transaction(async (db) => {
@@ -108,6 +110,9 @@ export class OrderImportService implements OnModuleInit {
       prisma.commune.findMany({ select: { id: true, wilayaId: true, nameFr: true, nameAr: true } }),
       prisma.client.findMany({ where: { deletedAt: null, phone: { not: null } }, select: { phone: true } }),
     ]);
+    // row 80 (client list 29/11: 14 in stock, 420 reserved by imported orders): what the unconfirmed orders hold is not free
+    const held = await reservedQuantities(prisma, products.filter((p) => p.trackStock).map((p) => p.id));
+    const free = (productId: string, variantId: string | null, stock: number) => stock - (held.get(`${productId}:${variantId ?? ''}`) ?? 0);
     const rule = new Map(rules.map((r) => [r.wilayaId, r]));
     const skus: ImportCatalog['skus'] = new Map();
     const names: ImportCatalog['names'] = new Map();
@@ -115,12 +120,12 @@ export class OrderImportService implements OnModuleInit {
       if (key && !names.has(key)) names.set(key, item);
     };
     for (const p of products) {
-      const item: ImportItem = { productId: p.id, variantId: null, name: p.name, hasVariants: p.hasVariants, trackStock: p.trackStock, available: p.trackStock && !p.hasVariants && !p.sellOutOfStock ? (p.stock ?? 0) : null, price: p.price };
+      const item: ImportItem = { productId: p.id, variantId: null, name: p.name, hasVariants: p.hasVariants, trackStock: p.trackStock, available: p.trackStock && !p.hasVariants ? free(p.id, null, p.stock ?? 0) : null, backorder: p.sellOutOfStock, price: p.price };
       skus.set(p.sku, item);
       named(itemKey(p.name), item);
     }
     for (const v of variants) {
-      const item: ImportItem = { productId: v.product.id, variantId: v.id, name: `${v.product.name} · ${v.name}`, hasVariants: true, trackStock: v.product.trackStock, available: v.product.trackStock && !v.product.sellOutOfStock ? v.stock : null, price: v.price };
+      const item: ImportItem = { productId: v.product.id, variantId: v.id, name: `${v.product.name} · ${v.name}`, hasVariants: true, trackStock: v.product.trackStock, available: v.product.trackStock ? free(v.product.id, v.id, v.stock) : null, backorder: v.product.sellOutOfStock, price: v.price };
       if (v.sku) skus.set(v.sku, item);
       // « Robe · S », « Robe S », « Robe (S) », « Robe - S » (the Djaber and ZR Express exports)
       named(itemKey(`${v.product.name} ${v.name}`), item);
@@ -156,15 +161,16 @@ export class OrderImportService implements OnModuleInit {
       if (table.rows.length > ORDER_IMPORT_MAX_ROWS) throw new AppException('IMPORT_TOO_LARGE');
       const headers = table.headers.filter(Boolean);
       const mapping = payload.mapping ?? autoMapOrders(headers);
-      const missing = missingOrderColumns(mapping);
+      const records = table.rows.map((r) => Object.fromEntries(table.headers.map((h, c) => [h, r[c] ?? ''])) as Record<string, string>);
+      const cat = await this.catalog();
+      const missing = missingOrderColumns(mapping, { servicesFile: isServicesFile(records, mapping, cat) });
       if (missing.length || !table.rows.length) {
         const result: OrderImportPreviewResult = { stage: 'mapping', fileName: payload.fileName, headers, mapping, missingColumns: missing, totals: { rows: table.rows.length, valid: 0, invalid: 0, newClients: 0, units: 0 }, rows: [] };
         await prisma.job.updateMany({ where: { id: job.id }, data: { result: result as unknown as Prisma.InputJsonValue } });
         throw new AppException('IMPORT_COLUMNS_MISSING', { columns: (missing.length ? missing : ['clientName', 'phone', 'wilaya', 'address', 'items']).join(', ') });
       }
-      const cat = await this.catalog();
       const taken = new Map<string, number>();
-      const rows: OrderImportPreviewRow[] = table.rows.map((r, i) => buildOrderRow(i + 2, Object.fromEntries(table.headers.map((h, c) => [h, r[c] ?? ''])), mapping, cat, taken));
+      const rows: OrderImportPreviewRow[] = records.map((r, i) => buildOrderRow(i + 2, r, mapping, cat, taken));
       const valid = rows.filter((r) => r.ok);
       const result: OrderImportPreviewResult = {
         stage: 'preview',
@@ -208,7 +214,7 @@ export class OrderImportService implements OnModuleInit {
             {
               client: { name: v.clientName!, phone: v.phone! },
               items: v.items.map((i) => ({ productId: i.productId!, variantId: i.variantId, quantity: i.quantity })),
-              delivery: { wilayaId: v.wilayaId!, communeId: v.communeId, communeText: v.communeId ? null : v.commune, isStopdesk: false, address: v.address },
+              delivery: r.noDelivery ? null : { wilayaId: v.wilayaId!, communeId: v.communeId, communeText: v.communeId ? null : v.commune, isStopdesk: false, address: v.address },
               paymentMethod: 'cash',
               status: 'new',
               notes: v.note,
@@ -217,7 +223,7 @@ export class OrderImportService implements OnModuleInit {
             },
             locale,
             'import',
-            { importJobId: job.id },
+            { importJobId: job.id, noDelivery: !!r.noDelivery },
           );
           orderIds.push(order.id);
         } catch (e) {

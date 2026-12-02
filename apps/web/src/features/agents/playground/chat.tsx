@@ -4,7 +4,7 @@
 // One hook, two transports: the merchant playground (`POST /agents/:id/test`, full turn with tools and inspector data)
 // and the public shared link (`POST /agent-test/:token/messages`, reply + cards only). Nothing is ever sent to a
 // customer and no order is written (tools run in dry-run on the API).
-import { BubbleText, Button, cn, FormAlert, IconButton, Ltr, MessageBubble, ProductCards, SystemEvent, ToolCallChip, TypingChip } from '@djaber/ui';
+import { BubbleText, Button, cn, FormAlert, IconButton, Lightbox, Ltr, MessageBubble, ProductCards, ProductGallery, SystemEvent, ToolCallChip, TypingChip } from '@djaber/ui';
 import { formatMoney, PLAYGROUND_TURNS_PER_HOUR, type TestScenarioKey } from '@djaber/shared';
 import { Camera, Mic, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -158,6 +158,7 @@ export function PlaygroundThread({ pg, agentName, empty, showTools = true, class
   // follow new messages inside the thread only (scrollIntoView also scrolled the page around it); a reader who
   // scrolled up to read an older turn is left where they are
   const stick = useRef(true);
+  const [large, setLarge] = useState<string | null>(null);
   useEffect(() => {
     const el = box.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
@@ -227,16 +228,23 @@ export function PlaygroundThread({ pg, agentName, empty, showTools = true, class
                 <BubbleText>{turn.reply}</BubbleText>
               </MessageBubble>
             ) : null}
-            {turn.cards.length ? (
+            {turn.cards.some((c) => !c.gallery?.length) ? (
               <div className="mt-2">
-                <ProductCards label={t('agents.playground.cards')} cards={turn.cards.map((c) => ({ id: c.id, name: c.name, price: cardPriceText(c, formatMoney), imageUrl: c.imageUrl, variants: [c.variants, showTools ? t('agents.playground.realCard') : null].filter(Boolean).join(' · ') || null }))} />
+                <ProductCards label={t('agents.playground.cards')} cards={turn.cards.filter((c) => !c.gallery?.length).map((c) => ({ id: c.id, name: c.name, price: cardPriceText(c, formatMoney), imageUrl: c.imageUrl, variants: [c.variants, showTools ? t('agents.playground.realCard') : null].filter(Boolean).join(' · ') || null }))} />
               </div>
             ) : null}
+            {/* row 29 (client list 29/11): every photo of a product, the carousel the customer gets on Messenger */}
+            {turn.cards.filter((c) => c.gallery?.length).map((c) => (
+              <div key={`gallery:${c.id}`} className="mt-2 self-end">
+                <ProductGallery name={c.name} price={cardPriceText(c, formatMoney)} photos={c.gallery!} label={t('inbox.gallery.label', { count: c.gallery!.length, name: c.name })} photoLabel={(n) => t('inbox.gallery.photo', { n, total: c.gallery!.length, name: c.name })} onOpen={setLarge} />
+              </div>
+            ))}
             {system(false)}
           </div>
         );
       })}
       {pg.typing ? <TypingChip className="mt-3 self-end" label={t('agents.playground.typing', { name: agentName })} /> : null}
+      <Lightbox src={large} alt={t('inbox.media.image')} onClose={() => setLarge(null)} closeLabel={t('action.close')} />
     </div>
   );
 }

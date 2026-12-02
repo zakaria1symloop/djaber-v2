@@ -67,12 +67,19 @@ export function OrdersFilterBar({ list, onOpenPanel }: { list: ListController; o
   const l = useLabels();
   const wilayas = useWilayaOptions(true);
   const period = periodOf(s);
+  // row 104 (client list 29/11): a shop with several pages filters by page from the bar (the panel keeps the same filter)
+  const pages = useChannels().data?.rows ?? [];
   return (
     <div className="flex flex-wrap items-center gap-2">
       <SearchInput value={s.q} onChange={(q) => list.set({ q })} label={t('action.search')} placeholder={t('orders.list.search')} clearLabel={t('list.clearSearch')} className="min-w-56" />
       <FilterDropdown label={t('orders.filter.sourceChip')} count={filterList(s, 'source').length || undefined}>
         <FilterChips label={t('orders.filter.sourceChip')} multiple options={l.source} value={filterList(s, 'source')} onChange={(v) => list.setFilter('source', v)} />
       </FilterDropdown>
+      {pages.length > 1 ? (
+        <FilterDropdown label={t('orders.filter.pageChip')} count={filterList(s, 'channelId').length || undefined}>
+          <FilterCheckList options={pages.map((c) => ({ value: c.id, label: `${c.name} (${t(`orders.source.platform.${c.platform}`)})` }))} value={filterList(s, 'channelId')} onChange={(v) => list.setFilter('channelId', v)} />
+        </FilterDropdown>
+      ) : null}
       <FilterDropdown label={t('orders.filter.confirmationChip')} count={filterList(s, 'confirmationStatus').length || undefined}>
         <FilterCheckList options={l.confirmation} value={filterList(s, 'confirmationStatus')} onChange={(v) => list.setFilter('confirmationStatus', v)} />
       </FilterDropdown>
@@ -97,7 +104,8 @@ export function OrdersFilterBar({ list, onOpenPanel }: { list: ListController; o
 }
 
 /* ---------- chips under the bar ---------- */
-export function OrdersActiveFilters({ list }: { list: ListController }) {
+/** `importFile`: the file name of the import the list is filtered on (from its rows). */
+export function OrdersActiveFilters({ list, importFile }: { list: ListController; importFile?: string | null }) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
   const s = list.state;
@@ -124,6 +132,7 @@ export function OrdersActiveFilters({ list }: { list: ListController }) {
     source: dict(SOURCES, (v) => t('orders.chip.source', { source: t(`orders.filter.source.${v}`) })),
     channel: (names) => t('orders.chip.channel', { names }),
     channelName: (id) => channels.data?.rows.find((c) => c.id === id)?.name ?? '…',
+    importJob: importFile ? t('orders.chip.import', { file: importFile }) : t('orders.filter.source.import'),
     agent: (names) => t('orders.chip.agent', { names }),
     agentName: (id) => agents.data?.rows.find((a) => a.id === id)?.name ?? '…',
     assignee: (name) => t('orders.chip.assignee', { name }),
