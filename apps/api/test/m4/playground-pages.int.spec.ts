@@ -7,7 +7,7 @@ import { CreditService } from '../../src/modules/credits/credit.service';
 import { HistorySyncService } from '../../src/modules/messaging/history-sync.service';
 import { anonymous, asOperator, asOwner, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
-import { createProduct, image, jobOf, upload } from '../support/m2';
+import { createProduct, drain, image, jobOf, upload } from '../support/m2';
 import { connectedPage, fakeMeta, forbidNetwork, work, wsOf } from '../support/m3';
 import { closeOutbox, balanceOf, db, fakeAi, feeRule, inTenant, ledger, linkedAgent, setCredits } from '../support/m4';
 
@@ -353,6 +353,26 @@ describe('playground (AGT-07)', () => {
     const photo = (await owner.get(`/agents/${agent.id}/test-scenarios`).expect(200)).body.data.find((r: any) => r.scenarioKey === 'photo');
     expect(photo).toMatchObject({ status: 'error', summary: 'not_tested:no_photo' });
     expect(fakeAi(app).callsOf('vision_describe')).toHaveLength(0);
+  });
+
+  it('row 29 (client list 29/11): the customer asks for all the photos — the test chat and the shared link show every photo of the product, once, as Messenger does', async () => {
+    const owner = await asOwner(app);
+    const agent = await linkedAgent(owner.workspaceId, []);
+    const robe = await createProduct(owner, { name: 'Robe satin bordeaux', price: 4500, stock: 5 });
+    for (const n of ['a', 'b', 'c']) await upload(owner, app, `/products/${robe.id}/images`, 'file', [{ buffer: await image(800, 800), name: `${n}.jpg`, type: 'image/jpeg' }]).expect(201);
+    await owner.post(`/products/${robe.id}/submit-changes`, {}).expect(200);
+    await drain(app, owner.workspaceId);
+    const answer = { object: { reply: 'Voici toutes les photos de la robe.', status: 'OK', intent: 'SALE', productCards: [robe.id], productPhotos: [robe.id], recommendations: [], confidence: 0.9 } };
+    fakeAi(app).script('reply', answer);
+    const turn = (await test(owner, agent.id, { sessionId: 's-photos', ...say('toutes les photos de la robe satin svp') }).expect(200)).body.data;
+    expect(turn.cards).toHaveLength(1);
+    expect(turn.cards[0]).toMatchObject({ productId: robe.id, price: 4500 });
+    expect(new Set(turn.cards[0].gallery).size).toBe(3);
+    fakeAi(app).reset();
+    fakeAi(app).script('reply', answer);
+    const link = (await owner.post(`/agents/${agent.id}/test-links`, {}).expect(201)).body.data;
+    const shared = (await anonymous(app).post(`/agent-test/${link.url.split('/agent-test/')[1]}/messages`, { text: 'toutes les photos de la robe satin svp' }).expect(200)).body.data;
+    expect(shared.cards[0].gallery).toHaveLength(3);
   });
 
   it('shared test link: public page for 24 h, only the reply, the cards and the system texts are exposed, the workspace 60 turns / h, expired ⇒ 410 AGENT_TEST_LINK_EXPIRED', async () => {

@@ -7,7 +7,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { QueueEvents } from 'bullmq';
 import { randomUUID } from 'node:crypto';
-import { PLAYGROUND_TURNS_PER_HOUR, type AgentTestScenarioDto, type PlaygroundCard, type PlaygroundTurnDto, type PlaygroundTurnInput } from '@djaber/shared';
+import { PLAYGROUND_TURNS_PER_HOUR, type AgentTestScenarioDto, type MessageCardView, type PlaygroundCard, type PlaygroundTurnDto, type PlaygroundTurnInput } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Agent, type TestScenarioKey } from '@djaber/db';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
@@ -314,7 +314,15 @@ export class PlaygroundService implements OnModuleInit, OnModuleDestroy {
       // journey 16/11 J03-11 (« CARTE RÉELLE »): the card the customer gets on Messenger (messaging `productCards`: price range,
       // promotion price, approved content), for the products of the agent's scope
       const scoped = (await this.catalogue.byIds(agent, out.productCards)).map((p) => p.id);
-      const cards: PlaygroundCard[] = (await productCards(prisma, scoped, { ai: true })).map((c) => ({ productId: c.productId, name: c.name, price: c.price, ...(c.priceMax ? { priceMax: c.priceMax } : {}), ...(c.oldPrice ? { oldPrice: c.oldPrice } : {}), imageUrl: c.imageUrl, variantLabel: c.variants ?? null }));
+      // row 29 (client list 29/11): the products whose every photo is sent (`productPhotos`, as the live replies) — one carousel each,
+      // not sent again as a single card
+      const galleryIds = (await this.catalogue.byIds(agent, [...new Set(out.productPhotos ?? [])])).map((p) => p.id).slice(0, 2);
+      const cardOf = (c: MessageCardView): PlaygroundCard => ({ productId: c.productId, name: c.name, price: c.price, ...(c.priceMax ? { priceMax: c.priceMax } : {}), ...(c.oldPrice ? { oldPrice: c.oldPrice } : {}), imageUrl: c.imageUrl, variantLabel: c.variants ?? null });
+      const cards: PlaygroundCard[] = (await productCards(prisma, scoped.filter((id) => !galleryIds.includes(id)), { ai: true })).map(cardOf);
+      for (const id of galleryIds) {
+        const pics = await productCards(prisma, [id], { ai: true, gallery: true });
+        if (pics[0]) cards.push({ ...cardOf(pics[0]), gallery: pics.map((p) => p.imageUrl).filter((u): u is string => !!u) });
+      }
       const texts = turnCtx.prompt.workspace.systemMessages;
       const locale = systemLocale(lang, turnCtx.prompt.locale, agent.defaultLanguage);
       const text = (key: string) => (texts[key]?.[locale] ?? texts[key]?.fr ?? '').replace('{shop}', turnCtx.prompt.workspace.name);

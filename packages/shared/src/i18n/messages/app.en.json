@@ -3482,6 +3482,8 @@
  "inbox.filters.sort.unreadFirst": "Unread first",
  "inbox.filters.status": "STATUS",
  "inbox.filters.summary": "{active, plural, one {# FILTER ON} other {# FILTERS ON}} · {count, plural, one {{shown} CONVERSATION} other {{shown} CONVERSATIONS}}",
+ "inbox.gallery.label": "{count, plural, one {# photo} other {# photos}} · {name}",
+ "inbox.gallery.photo": "{name} · photo {n}/{total}",
  "inbox.handoff.reason.abuse": "message burst",
  "inbox.handoff.reason.ai_error": "AI error",
  "inbox.handoff.reason.angry": "angry customer",

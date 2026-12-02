@@ -3482,6 +3482,8 @@
  "inbox.filters.sort.unreadFirst": "غير المقروءة أولًا",
  "inbox.filters.status": "الحالة",
  "inbox.filters.summary": "{active, plural, one {مرشح واحد نشط} two {مرشحان نشطان} few {# مرشحات نشطة} many {# مرشحًا نشطًا} other {# مرشح نشط}} · {count, plural, one {{shown} محادثة} two {{shown} محادثتان} few {{shown} محادثات} many {{shown} محادثةً} other {{shown} محادثة}}",
+ "inbox.gallery.label": "{count, plural, one {صورة واحدة} two {صورتان} few {# صور} many {# صورةً} other {# صورة}} · {name}",
+ "inbox.gallery.photo": "{name} · الصورة {n}/{total}",
  "inbox.handoff.reason.abuse": "رسائل متتالية بكثرة",
  "inbox.handoff.reason.ai_error": "خطأ في الذكاء الاصطناعي",
  "inbox.handoff.reason.angry": "زبون غاضب",
