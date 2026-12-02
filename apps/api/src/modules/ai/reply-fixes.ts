@@ -3,9 +3,10 @@
 // « Oui, je suis là ! » / « Vous êtes toujours là ? » (R7-3). Pure.
 import { formatMoney } from '@djaber/shared';
 import { serverTextLanguage, type AiLanguage } from './language';
-import { productNamedIn, productsNamedIn, productWanted } from './product-named';
+import { offCatalogueWords, productNamedIn, productsNamedIn, productWanted, productWords } from './product-named';
 import { FIELD_QUESTIONS, foldGuard, numbersIn, PHOTO_WORD, splitSentences, type CataloguePrice, type QuoteFact } from './reply-guard';
 import { customerOwnName } from './tools/tool-registry';
+import { phonesIn } from './tools/order-confirmation';
 
 const PHOTO = new RegExp(String.raw`(?<![\p{L}])${PHOTO_WORD}(?![\p{L}])`, 'u');
 /**
@@ -669,13 +670,19 @@ export const substitutionLine = (recapItems: readonly { name?: unknown }[], hist
   const known = new Set([...inRecap, ...gone].map((p) => foldGuard(p.name)));
   const others = catalogueNames.filter((n) => !known.has(foldGuard(n))).map((name, k) => ({ id: `c${k}`, name }));
   const all = [...inRecap, ...gone, ...others];
+  // 30/11 live: « Écouteurs Sans Fil ماهوش متوفر درك، هذا الملخص فيه Ensemble Jogging Fleece (copie) في بلاصتو » in two recaps, though the customer had asked
+  // for the jogging set itself in words the rule did not read (« jogging ») and the headphones in an older exchange — any word of the
+  // recap's product, or a wish for another product, says nothing was replaced
+  const goneWords = new Set(gone.flatMap((g) => productWords(g.name)));
+  const ownWords = new Set(inRecap.flatMap((p) => productWords(p.name)).filter((w) => w.length >= 4 && !goneWords.has(w)));
   for (const line of history.split(/\n+/).map((l) => l.trim()).filter(Boolean).reverse()) {
     if (productNamedIn(line, inRecap)) return null;
+    if (productWords(line).some((w) => ownWords.has(w))) return null;
     const named = productsNamedIn(line, all);
     const asked = named.find((p) => p.id.startsWith('u')) ?? (others.length ? null : productNamedIn(line, gone));
     if (asked) return productNamedIn(reply, [asked]) ? null : SUBSTITUTE[locOf(lang)](asked.name, items.join(', '), items.length > 1);
     // the latest product the customer named is another one that is on sale: nothing was replaced
-    if (named.length) return null;
+    if (named.length || (productWanted(line) && offCatalogueWords(line).length > 0 && !phonesIn(line).size)) return null;
   }
   return null;
 };

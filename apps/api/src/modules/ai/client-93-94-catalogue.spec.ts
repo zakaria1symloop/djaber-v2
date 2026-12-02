@@ -72,7 +72,7 @@ describe('client row 93 — the product list and a family question', () => {
     expect(names('vous faites des formations ?')).toEqual([]);
     expect(names('formations ?')).toEqual(['p3']);
     // a question about the product itself is no family question
-    for (const q of ['la veste c’est en coton ?', 'je veux la veste', 'ch7al la veste', 'bonjour']) expect([q, names(q)]).toEqual([q, []]);
+    for (const q of ['la veste c’est en coton ?', 'je veux la veste', 'ch7al la veste', 'bonjour', 'veste', 'la veste svp']) expect([q, names(q)]).toEqual([q, []]);
     expect(plain(fixed('Dites-moi si vous voulez commander.', facts('et les vestes ?', 'fr')).reply)).toBe('On a : Veste de Pluie Imperméable Noir à 6 500 DA. Dites-moi si vous voulez commander.');
     // an answer (or a card) that shows one needs nothing
     expect(checkReply('Oui, la Veste de Pluie est à 6500 DA.', facts('et les vestes ?', 'fr'))).toEqual([]);

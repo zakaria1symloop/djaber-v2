@@ -39,7 +39,7 @@
 // Pure: no I/O. Conservative by design — a false positive costs one corrective model turn and, at worst, a dropped sentence.
 import { formatMoney } from '@djaber/shared';
 import { GUARD_MARK } from './ai.constants';
-import { detectLanguage, fixMoroccan, frenchSentenceIn, languageSwitched, moroccanIn, replyLanguage, SCRIPT_GLUE, serverTextLanguage, withoutArabicValues, withoutFieldWords, withoutLatinValues, wrongDarijaIn, type AiLanguage } from './language';
+import { detectLanguage, fixGluedWords, gluedWordIn, fixMoroccan, frenchSentenceIn, languageSwitched, moroccanIn, replyLanguage, SCRIPT_GLUE, serverTextLanguage, withoutArabicValues, withoutFieldWords, withoutLatinValues, wrongDarijaIn, type AiLanguage } from './language';
 import type { CatalogueProduct } from './catalogue.service';
 import type { PromptContext } from './prompt/prompt.types';
 import { productNamedIn, productWanted } from './product-named';
@@ -607,7 +607,7 @@ export function checkReply(reply: string, facts: GuardFacts): GuardViolation[] {
   // with the wrong darija « ch7al smitek » (« how much » used for « what »)
   const darijaReply = facts.lang === 'arabizi' || facts.lang === 'ar' || facts.lang === 'mixed' || ['arabizi', 'ar'].includes(replyLanguage(reply) ?? '');
   if (darijaReply && (moroccanIn(reply) || wrongDarijaIn(reply))) out.push({ rule: 'moroccan_darija', sentence: 0 });
-  if (new RegExp(SCRIPT_GLUE.source, 'u').test(reply)) out.push({ rule: 'script_mix', sentence: 0 });
+  if (new RegExp(SCRIPT_GLUE.source, 'u').test(reply) || gluedWordIn(reply)) out.push({ rule: 'script_mix', sentence: 0 });
   // full-test 15/11 AI-CHAT-02 (proposal 3): a placed order is never « invented », « by mistake » or « nonexistent »
   if (facts.ordersPlaced?.length) parts.forEach((s, i) => {
     if (FALSE_CONFESSION.test(foldGuard(s))) out.push({ rule: 'false_confession', sentence: i });
@@ -757,13 +757,18 @@ const namesFamily = (tokens: readonly string[], p: Pick<ShelfProduct, 'family'>)
 const FAMILY_FILLER = new Set(
   ['et', 'w', 'wa', 'o', 'ou', 'aussi', 'les', 'le', 'la', 'des', 'du', 'de', 'd', 'un', 'une', 'l', 'el', 'vos', 'vous', 'tu', 'vous', 'il', 'y', 'a', 'est', 'ce', 'que', 'qu', 'comme', 'kima', 'men', 'mn', 'fi', 'f', 'en', 'ta3kom', 'ta3', 'svp', 'stp', 'please', 'merci', 'khouya', 'khoya', 'khti', 'saha', 'bonjour', 'bonsoir', 'salut', 'slt', 'salam', 'slm', 'hello', 'hi', 'ok', 'bon', 'alors', 'disponibles', 'disponible', 'dispo', 'montrez', 'montre', 'moi', 'voir', 'nchouf', 'nchoufou', 'warrini', 'warili', 'werrini', 'chouf', 'modele', 'modeles', 'categorie', 'rayon', 'and', 'the', 'about', 'any', 'do', 'you', 'have', 'show', 'me', 'your', 'how', 'is', 'are', 'there', 'و', 'من', 'في', 'تاع', 'تاعكم', 'وريني', 'نشوف', 'شوف', 'الا', 'ثاني', 'خويا', 'اختي', 'فضلك', 'عليكم', 'سلام'].map((w) => foldGuard(w)),
 );
+const FAMILY_CUE = new Set(['et', 'w', 'wa', 'o', 'and', 'aussi', 'kayen', 'kayn']);
+const FAMILY_SHOW = new Set(['montrez', 'montre', 'voir', 'nchouf', 'nchoufou', 'warrini', 'warili', 'werrini', 'show', 'وريني', 'نشوف', 'شوف'].map((w) => foldGuard(w)));
 /**
  * client row 93: the message only asks for a kind of product (« et les vest? », « kayen des sacs ? », « vous avez des t-shirts », « وعندكم
  * فيستات؟ ») — the products of that family (their first word, or a word of their category), out-of-stock ones included. Empty otherwise.
  */
 export const familyAsked = (text: string | undefined, shelf: readonly ShelfProduct[] | undefined): ShelfProduct[] => {
   if (!text?.trim() || !shelf?.length) return [];
-  const tokens = familyTokens(text).filter((t) => !FAMILY_FILLER.has(t) && !HAVE_WORD.test(t) && !WHAT_WORD.test(t) && !GOODS_WORD.test(t));
+  const all = familyTokens(text);
+  const tokens = all.filter((t) => !FAMILY_FILLER.has(t) && !HAVE_WORD.test(t) && !WHAT_WORD.test(t) && !GOODS_WORD.test(t));
+  // (a question, « et / w … », « vous avez … », « montrez-moi … » — « veste » alone answers « lequel voulez-vous ? »)
+  if (!/[?؟]/u.test(text) && !FAMILY_CUE.has(all[0] ?? '') && !/^\s*و/u.test(text) && !all.some((t) => HAVE_WORD.test(t) || WHAT_WORD.test(t) || FAMILY_SHOW.has(t))) return [];
   if (!tokens.length || tokens.length > 3) return [];
   const hits = shelf.filter((p) => namesFamily(tokens, p));
   return tokens.every((t) => hits.some((p) => namesFamily([t], p))) ? hits : [];
@@ -977,7 +982,7 @@ export function guardInstruction(violations: GuardViolation[], facts: GuardFacts
   if (rules.includes('self_name')) lines.push(facts.agentName ? `- YOUR NAME is "${facts.agentName}": never give yourself another name.` : "- YOU HAVE NO PERSONAL NAME: never give yourself one; if asked, you are the shop's assistant.");
   if (rules.includes('language_switch')) lines.push(`- LANGUAGE: the customer writes ${LANGUAGE_NAMES[facts.lang] ?? facts.lang}. Rewrite "reply" in that language and script, as they write it (never switch on your own)${facts.lang === 'arabizi' ? ' — every sentence, a list of sizes or prices too (product names stay as written)' : ''}.`);
   if (rules.includes('moroccan_darija'))
-    lines.push('- ALGERIAN DARIJA: the shop is Algerian. Replace the Moroccan / Tunisian words (chno, ach, dyal, walakin, daba, issa, nqdar / tanqdar / kanqdar / tandir, bghit / bghiti, chi / chi hadja, ma kaynch / ma kaynach, wakha, mezyan, barcha, taw / tawa, mta3 / mta3ek, شنو, ديال, دابا, بغيت, شي حاجة, ملي, فماش, برشا, تو / توا, متاع / متاعك, موش, صيفط / sifet / sift / sift-li) with Algerian ones (wach, ta3 / ta3ek / تاع / تاعك, bessah / بصح, dork / درك, nqder, t7ebb / تحب, hadja / حاجة, makach / ماكانش, mlih, ki / كي, bezzaf / بزاف, ab3at / ab3atli / ابعث); the street is « الشارع » / « rue » (never « نهار » / « nhar », « day »), show a product « nwarrik » (never « nchouf »). « chhal / ch7al / شحال » means « how much »: never for « what » or « which » (never « ch7al men wilaya ? ») — « wach smitek ? », « a3tini numéro ta3ek », « wach men wilaya ? », « a3tini l\'adresse (rue, cité…) », « t7ebb nwasslouha l dar wela l bureau ? ».');
+    lines.push('- ALGERIAN DARIJA: the shop is Algerian. Replace the Moroccan / Tunisian words (chno, ach, dyal, walakin, daba, issa, nqdar / tanqdar / kanqdar / tandir, bghit / bghiti, chi / chi hadja, ma kaynch / ma kaynach, wakha, mezyan, barcha, taw / tawa, mta3 / mta3ek, شنو, ديال, دابا, بغيت, شي حاجة, ملي, فماش, برشا, تو / توا, متاع / متاعك, موش, صيفط / sifet / sift / sift-li) and the Egyptian / Gulf / Levantine ones (أنهي, تسوي, عايز, إزاي, دلوقتي, مش, بتاع, عشان, كده, الحين, ليش, وايد, شلون, هيك, بدي) with Algerian ones (wach, ta3 / ta3ek / تاع / تاعك, bessah / بصح, dork / درك, شمن / أي, تدير, حاب, كيفاش, ماشي, باش, هكا, علاش, nqder, t7ebb / تحب, hadja / حاجة, makach / ماكانش, mlih, ki / كي, bezzaf / بزاف, ab3at / ab3atli / ابعث); the street is « الشارع » / « rue » (never « نهار » / « nhar », « day »), show a product « nwarrik » (never « nchouf »). « chhal / ch7al / شحال » means « how much »: never for « what » or « which » (never « ch7al men wilaya ? ») — « wach smitek ? », « a3tini numéro ta3ek », « wach men wilaya ? », « a3tini l\'adresse (rue, cité…) », « t7ebb nwasslouha l dar wela l bureau ? ».');
   if (rules.includes('false_confession'))
     lines.push(`- ORDER PLACED: order ${(facts.ordersPlaced ?? []).join(', ')} was placed with the details the customer gave in this conversation. Never say you invented them, that it was a mistake, that it does not exist or that nothing was ordered; never offer to cancel it unless the customer asks.`);
   if (rules.includes('contradicts_customer')) {
@@ -1077,8 +1082,27 @@ export const stripMarkdown = (text: string): string =>
     .replace(/^([ \t]*)[*•][ \t]+/gm, '$1- ')
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1 $2');
 /** « وnعاونك » → « وعاونك ». */
-export const fixScriptMix = (text: string): string => text.replace(SCRIPT_GLUE, '');
+export const fixScriptMix = (text: string): string => fixGluedWords(text.replace(SCRIPT_GLUE, ''));
 const wordCount = (s: string) => (s.match(/[\p{L}\p{N}]+/gu) ?? []).length;
+
+/** client row 41: the order's details asked in one message, in each language (the fields the reply asks). */
+const DETAILS: Record<'fr' | 'en' | 'ar' | 'arabizi', { lead: string; name: string; phone: string; place: string; and: string; sep: string }> = {
+  fr: { lead: 'Pour finaliser la commande, envoyez-moi ', name: 'votre nom', phone: 'votre numéro de téléphone', place: 'votre adresse (wilaya, commune, cité)', and: ' et ', sep: ', ' },
+  en: { lead: 'To finish your order, please send me ', name: 'your name', phone: 'your phone number', place: 'your address (wilaya, commune, street)', and: ' and ', sep: ', ' },
+  ar: { lead: 'باش نكملو الطلبية، ابعثلي ', name: 'سميتك', phone: 'رقم الهاتف', place: 'العنوان (الولاية، البلدية، الحي)', and: ' و', sep: '، ' },
+  arabizi: { lead: 'Bach nkemlou la commande, ab3atli ', name: 'smitek', phone: 'numéro ta3ek', place: "l'adresse (wilaya, commune, cité)", and: ' w ', sep: ', ' },
+};
+const ASKS_FOR = { name: /(?<![\p{L}])(?:nom|prenom|name|smitek|esmek)(?![\p{L}])|سميتك|اسمك|الاسم/u, phone: /telephone|numero|phone|number|ra9m|الهاتف|رقمك|رقم/u, place: /adresse|address|wilaya|commune|العنوان|عنوانك|الولايه|البلديه/u };
+const DETAILS_REQUEST = /envoyez|envoie|donnez|donne|besoin|il\s+me\s+faut|finaliser|confirmer|send|need|provide|ab3at|a3tini|عطيني|ابعث|[?؟]/u;
+/** The same request for the order's details in `loc`; null when the text is no such request (two fields or more, no amount). */
+export const detailsAskIn = (text: string, loc: 'fr' | 'en' | 'ar' | 'arabizi'): string | null => {
+  const f = foldGuard(text);
+  if (!DETAILS_REQUEST.test(f) || moneyAmounts(f).length) return null;
+  const t = DETAILS[loc];
+  const asked = (['name', 'phone', 'place'] as const).filter((k) => ASKS_FOR[k].test(f)).map((k) => t[k]);
+  if (asked.length < 2) return null;
+  return `${t.lead}${asked.slice(0, -1).join(t.sep)}${t.and}${asked.at(-1)!}.`;
+};
 
 /** Words that go with a greeting (« Bonjour Madame, », « Salam khouya ! », « Hello again, »). */
 const GREETING_COMPANIONS = new Set(
@@ -1165,6 +1189,9 @@ export function enforceReply(reply: string, violations: GuardViolation[], facts:
     const loc = safeLocale(facts.lang, facts.shopLocale);
     text = `${text} ${productWanted(facts.customerText ?? '') ? FIELD_QUESTIONS.clientName![loc] : WANT_QUESTION[loc]}`;
   }
+  // client row 41 (02/12, « ندي 10 » ⇒ « Pour finaliser, envoyez-moi votre nom … »): a request for the order's details that stayed in another
+  // language is written by the server in the customer's language and script
+  if (violations.some((v) => v.rule === 'language_switch')) text = detailsAskIn(text, safeLocale(facts.lang, facts.shopLocale)) ?? text;
   text = text.replace(/\n{3,}/g, '\n\n');
   // a language / dialect slip the corrective turn did not fix: the reply is sent as it is
   if (wordCount(text) >= 2) return { reply: text, action: text === reply.trim() && violations.every((v) => STYLE_RULES.includes(v.rule)) ? 'kept' : 'stripped' };

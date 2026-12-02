@@ -29,6 +29,10 @@ const NEUTRAL_WORDS = new Set([
 // journey retest R3-1: a typographic apostrophe (« l’adresse ») is a straight one — a lone « l » is a darija particle
 const words = (text: string) => text.toLowerCase().replace(/[’‘`]/g, "'").split(/[^a-z0-9à-ÿ']+/i).filter(Boolean);
 
+/** client row 41: the lines a tapped card button writes (« Commander · <product> », « Plus de photos · … », « اطلب الآن · … »), taken out. */
+const CARD_TAP = /^\s*(?:commander|plus de photos|order|more photos|اطلب الآن|صور أخرى)\s+·\s.*$/gimu;
+export const withoutCardTaps = (text: string): string => text.replace(CARD_TAP, ' ');
+
 /**
  * Arabic script ratio > 0.4 ⇒ `ar`; Latin text with ≥ 2 arabizi markers (digits 3/7/9 inside words, `kh`, `ch`, darija
  * words) ⇒ `arabizi`; French stop-words ⇒ `fr`; else `en`; both scripts in comparable amounts ⇒ `mixed`.
@@ -36,6 +40,9 @@ const words = (text: string) => text.toLowerCase().replace(/[’‘`]/g, "'").sp
  */
 export const detectLanguage = (text: string | null | undefined, previous?: AiLanguage, o: { neutral?: 'en' | 'previous' } = {}): AiLanguage | undefined => {
   if (!text) return previous;
+  // client row 41 (02/12): a tapped card button (« Commander · T-shirt coton Bio ») is the page's own text: it made an Arabic conversation French
+  if (previous) text = withoutCardTaps(text);
+  if (!text.trim()) return previous;
   // journey retest R4-2: inside a conversation, Arabic-script words that are only a value (« سمير بن علي », « smiti وليد بوزيد »)
   // say nothing of the language — the Latin rest (or nothing) decides
   if (previous && previous !== 'ar' && previous !== 'mixed') text = withoutArabicValues(text);
@@ -96,6 +103,8 @@ export const detectLanguage = (text: string | null | undefined, previous?: AiLan
  * question and request words (the darija / MSA markers below are added at use).
  */
 const ARABIC_COMMON = /(?<!\p{L})[وفب]?(?:ال)?(?:عليكم|شكرا|شكراً|مرسي|صحيت|صحا|بارك|نعم|ايه|إيه|أيه|ايوه|لا|ممكن|فضلك|اسمي|إسمي|سميتي|انا|أنا|عندي|عندكم|عندك|حاجة|مرحبا|صباح|مساء|هذا|هذه|اريد|أريد|ابغي|عطيني|اعطيني|أعطيني|ابعث|ابعثلي|سعر|ثمن|توصيل|طلبية|طلب|نطلب|نشري|شري|كيف|بلاصة|نتا|نتي|انتم|كم|حبيت|حبيتي|تحب|تحبي|نشوف|شوف|نشوفو|وريني|صور|صورة|صوره|تصاور|تصويرة|فيديو|منتجات|منتوج|منتوجات)(?!\p{L})|(?<!عبد\s*)(?<!\p{L})[وفب]?(?:ال)?سلام(?!\p{L})/u;
+/** client row 41: darija verbs of an order — « ندي », « ناخذ », « ديرلي », « زيدلي », « خليها », « بدل » (no name, no place). */
+const ARABIC_VERBS = /(?<!\p{L})[وف]?(?:ندي|نديها|نديه|نديو|نديهم|ناخذ|ناخد|ناخذها|ناخدها|ناخذو|دير|ديرلي|ديري|ديريلي|ندير|زيد|زيدلي|زيدي|نزيد|نزيدو|خلي|خليها|خليه|بدل|بدلي|بدلها|نبدل|نبدلها|نلغي|الغي|ألغي|بعتلي|بعثلي|نعطيك|كمل|نكمل|نكملو|اكد|أكد|نأكد|ناكد|نأكدو|نخلص|توصل|توصلو|توصلولي|وصلولي|جيبلي|جيبولي)(?!\p{L})/u;
 /** Arabic-script words of an address or a name that are no clue either (« حي 1000 مسكن عمارة 5 », « بن »). */
 const ARABIC_VALUE_WORDS = new Set(['حي', 'مسكن', 'مساكن', 'عمارة', 'عماره', 'رقم', 'شارع', 'نهج', 'طريق', 'بلدية', 'بلديه', 'ولاية', 'ولايه', 'دائرة', 'فيلا', 'قرب', 'بجانب', 'مقابل', 'في', 'و', 'بن', 'ابن', 'بنت', 'عبد', 'ستوب', 'ديسك', 'مكتب', 'المكتب', 'للمكتب']);
 /**
@@ -105,6 +114,11 @@ const ARABIC_VALUE_WORDS = new Set(['حي', 'مسكن', 'مساكن', 'عمار�
  */
 export const arabicValuesOnly = (text: string): boolean => {
   const tokens = text.match(/[؀-ۿ]+/g) ?? [];
+  // client row 41 (02/12): « ندي 10 » (« I take 10 ») was read as a name in Arabic letters, so it kept a French conversation in French — a
+  // darija verb, or Arabic words with a small number and no address word, is a message in Arabic
+  if (ARABIC_VERBS.test(text)) return false;
+  const short = text.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).match(/(?<!\d)\d{1,3}(?!\d)/g) ?? [];
+  if (short.length && !/[A-Za-z]/.test(text) && !/\d{4,}/.test(text) && !tokens.some((t) => ARABIC_VALUE_WORDS.has(t) && !['و', 'في'].includes(t))) return false;
   if (!tokens.length || ARABIC_COMMON.test(text) || MSA_MARKERS.test(text) || DARIJA_MARKERS.test(text)) return false;
   return tokens.filter((t) => !ARABIC_VALUE_WORDS.has(t)).length <= 4;
 };
@@ -342,13 +356,35 @@ export const MOROCCAN_WORDS =
  * sentence and before a comma: Issa is also a first name (« Merci Issa », « Saha Issa »).
  */
 const MOROCCAN_NOW = /(?:^|(?<=[.!?؟…\n]\s*))issa(?=\s*,)/iu;
+/**
+ * client row 26 (02/12: « أنهي », « تسوي » in Algerian answers): the Egyptian, Gulf and Levantine words an Algerian seller never writes, each with
+ * the Algerian word — flagged and replaced like the Moroccan ones. Left out: words that are also Algerian, Standard Arabic or a name (« إيه »,
+ * « ليه », « زي », « أبي », « بس », « دي », « سوي » = « soie ») and « نسوي » (kept as written, journey retest R5-3).
+ */
+const EASTERN_FOR: [string, string][] = [
+  ['أنهي', 'شمن'], ['انهي', 'شمن'], ['أنهى', 'شمن'], ['أنهو', 'شمن'], ['انهو', 'شمن'], ['أنهين', 'شمن'], ['تسويها', 'تديرها'], ['يسويها', 'يديرها'], ['تسوون', 'تديرو'],
+  ['تسوي', 'تدير'], ['يسوي', 'يدير'], ['أسوي', 'ندير'], ['اسوي', 'ندير'], ['عايزين', 'حابين'], ['عاوزين', 'حابين'], ['عايزة', 'حابة'], ['عاوزة', 'حابة'],
+  ['عايز', 'حاب'], ['عاوز', 'حاب'], ['إزاي', 'كيفاش'], ['ازاي', 'كيفاش'], ['إزيك', 'كيراك'], ['مش متوفرة', 'ماهيش متوفرة'], ['مش متوفر', 'ماهوش متوفر'], ['مش موجود', 'ماكانش'], ['مش', 'ماشي'],
+  ['دلوقتي', 'درك'], ['دلوقت', 'درك'], ['دا الوقتي', 'درك'], ['كويسة', 'مليحة'], ['كويس', 'مليح'], ['(?<!لاين )(?<!لاين ال)فين', 'وين'], ['إمتى', 'وقتاش'], ['امتى', 'وقتاش'], ['امتي', 'وقتاش'], ['بتاعتك', 'تاعك'],
+  ['بتاعك', 'تاعك'], ['بتاعتي', 'تاعي'], ['بتاعي', 'تاعي'], ['بتاعنا', 'تاعنا'], ['بتاعة', 'تاع'], ['بتاعت', 'تاع'], ['بتاع', 'تاع'], ['بتوع', 'تاع'], ['معلش', 'ماعليش'], ['أوي', 'بزاف'],
+  ['اوي', 'بزاف'], ['عشان', 'باش'], ['علشان', 'باش'], ['كده', 'هكا'], ['كدة', 'هكا'], ['كدا', 'هكا'], ['برضه', 'ثاني'], ['برضو', 'ثاني'], ['حضرتك', ''], ['يا فندم', ''], ['لسه', 'مازال'],
+  ['لسة', 'مازال'], ['لسا', 'مازال'], ['النهارده', 'اليوم'], ['النهاردة', 'اليوم'], ['بكره', 'غدوة'], ['بكرة', 'غدوة'], ['ده', 'هذا'], ['شلونك', 'كيراك'], ['شلون', 'كيفاش'], ['وايد', 'بزاف'],
+  ['الحين', 'درك'], ['هسه', 'درك'], ['هسا', 'درك'], ['إيش', 'واش'], ['ايش', 'واش'], ['ليش', 'علاش'], ['تبغون', 'تحبو'], ['تبي', 'تحب'], ['يبي', 'يحب'], ['أبغى', 'نحب'],
+  ['ابغى', 'نحب'], ['أبغي', 'نحب'], ['ابغي', 'نحب'], ['تبغى', 'تحب'], ['هيك', 'هكا'], ['منيحة', 'مليحة'], ['منيح', 'مليح'], ['قديش', 'شحال'], ['بدي', 'نحب'], ['بدها', 'تحب'], ['بدكم', 'تحبو'],
+  ['لهلق', 'لدرك'], ['رح', 'راح'], 
+  ['3ayzin', '7abin'], ['3ayza', '7aba'], ['3awza', '7aba'], ['3ayez', '7ab'], ['3awez', '7ab'], ['3ayz', '7ab'], ['3awz', '7ab'], ['ezzay', 'kifach'], ['ezay', 'kifach'], ['izay', 'kifach'],
+  ['delwa2ti', 'dork'], ['dilwa2ti', 'dork'], ['kwayesa', 'mliha'], ['kwayyes', 'mlih'], ['kwayes', 'mlih'], ['bta3tak', 'ta3ek'], ['bta3ak', 'ta3ek'], ['bta3ek', 'ta3ek'], ['bta3na', 'ta3na'],
+  ['bta3', 'ta3'], ['3ashan', 'bach'], ['3alashan', 'bach'], ['keda', 'haka'], ['kida', 'haka'], ['tsawi', 'tdir'], ['tsawwi', 'tdir'], ['nsawi', 'ndir'], ['ysawi', 'ydir'], ['el7in', 'dork'],
+  ['al7in', 'dork'], ['shlonak', 'kirak'], ['shlonek', 'kirak'], ['shlon', 'kifach'], ['tabghi', 't7ebb'], ['abgha', 'nheb'], ['hek', 'haka'], ['mni7a', 'mliha'], ['mni7', 'mlih'],
+];
+const EASTERN_WORDS = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${EASTERN_FOR.map(([w]) => w).sort((a, b) => b.length - a.length).join('|')})(?![\\p{L}\\p{N}_])`, 'iu');
 /** A hyphen or an apostrophe between two letters (« sift-li », « sift'li »): joined before the Moroccan words are matched. */
 const JOINER = /(?<=\p{L})[-‐‑'’](?=\p{L})/gu;
 /**
  * journey retest R2-1: a Moroccan / Tunisian word in the text, hyphenated forms included (« sift-li » was not caught). « ach »
  * (Moroccan « what ») only as a word of its own: « wach », « kifach », « 3lach », « bach » are Algerian and never match.
  */
-export const moroccanIn = (text: string): boolean => MOROCCAN_WORDS.test(text) || MOROCCAN_NOW.test(text) || MOROCCAN_WORDS.test(text.replace(JOINER, ''));
+export const moroccanIn = (text: string): boolean => MOROCCAN_WORDS.test(text) || EASTERN_WORDS.test(text) || MOROCCAN_NOW.test(text) || MOROCCAN_WORDS.test(text.replace(JOINER, ''));
 /**
  * journey 16/11 J04-3: « chhal / ch7al / شحال » means « how much / how many » — never « what » (« Ch7al smitek ? » = « how
  * much is your name? », « Ch7al numéro », « Ch7al wilaya »). Journey retest R3-2 (17/11): also with « men » (« Ch7al men wilaya
@@ -458,6 +494,8 @@ const ALGERIAN_FOR: [RegExp, string][] = (
     ['ديالنا', 'تاعنا'], ['ديالو', 'تاعو'], ['ديالها', 'تاعها'], ['مزيانة', 'مليحة'], ['مزيان', 'مليح'], ['آش', 'واش'], ['اش', 'واش'], ['عنجد', 'بصح'], ['ازيك', 'كيراك'], ['إزيك', 'كيراك'],
     ['كنقدر', 'نقدر'], ['تنقدر', 'نقدر'], ['كندير', 'ندير'], ['تندير', 'ندير'], ['كاتدير', 'تدير'], ['كنعرف', 'نعرف'], ['تنعرف', 'نعرف'], ['كنشوف', 'نشوف'], ['تنشوف', 'نشوف'], ['كاتبغي', 'تحب'],
     ['نصيفطلك', 'نبعثلك'], ['نصيفطو', 'نبعثو'], ['نصيفط', 'نبعث'], ['صيفطلي', 'ابعثلي'], ['صيفطلك', 'نبعثلك'], ['صيفط', 'ابعث'],
+    // client row 26 (02/12), longest first
+    ...[...EASTERN_FOR].sort((a, b) => b[0].length - a[0].length),
   ] as [string, string][]
   // a word with no Algerian equivalent (« chi ») is dropped with the space after it
 ).map(([from, to]) => [new RegExp(`(?<![\\p{L}\\p{N}_])${from}(?![\\p{L}\\p{N}_])${to ? '' : '[ \\t]*'}`, 'giu'), to]);
@@ -485,6 +523,32 @@ export const fixMoroccan = (text: string): string => {
 // R23 (22/11): Arabic LETTERS on both sides only — « للمقاسين S وM، » (و glued to the size, then an Arabic comma) lost its « M »:
 // the punctuation of the Arabic block (، ؛ ؟) and its digits are not letters
 export const SCRIPT_GLUE = /(?<=[ء-يٮ-ۓ])[A-Za-z]{1,3}(?=[ء-يٮ-ۓ])/gu;
+/**
+ * 30/11 live (« nعاونك »): Latin letters glued to the start or the end of an Arabic word — one or two small letters (with their arabizi digit:
+ * « n3اونك ») are the word's own sounds, a longer or capital run is another word. An Arabic one-letter particle before a Latin word or a size
+ * (« الT-shirt », « وM ») is no such mix.
+ */
+const AR = '[\\u0621-\\u064a\\u066e-\\u06d3]';
+const GLUE_START = new RegExp(`(?<![\\p{L}\\p{N}])([a-z][a-z3579]?|[A-Za-z][A-Za-z0-9'-]*)(?=${AR}{2,})`, 'gu');
+const GLUE_END = new RegExp(`(?<=(?<!${AR})${AR}{3,})(?<!(?<!${AR})[وفبكل]?(?:ال|لل))([A-Za-z][A-Za-z0-9'-]*)(?![\\p{L}\\p{N}])`, 'gu');
+const SOUND: Record<string, string> = { a: 'ا', b: 'ب', c: 'ك', d: 'د', e: '', f: 'ف', g: 'ڨ', h: 'ه', i: 'ي', j: 'ج', k: 'ك', l: 'ل', m: 'م', n: 'ن', o: 'و', p: 'ب', q: 'ق', r: 'ر', s: 'س', t: 'ت', u: 'و', v: 'ف', w: 'و', x: 'كس', y: 'ي', z: 'ز', '3': 'ع', '5': 'خ', '7': 'ح', '9': 'ق' };
+const LATIN_SOUND: Record<string, string> = { ا: 'a', أ: 'a', إ: 'i', آ: 'a', ب: 'b', ت: 't', ث: 'th', ج: 'dj', ح: '7', خ: 'kh', د: 'd', ذ: 'd', ر: 'r', ز: 'z', س: 's', ش: 'ch', ص: 's', ض: 'd', ط: 't', ظ: 'd', ع: '3', غ: 'gh', ف: 'f', ق: '9', ك: 'k', ل: 'l', م: 'm', ن: 'n', ه: 'h', و: 'ou', ي: 'i', ى: 'a', ة: 'a', ء: '', ئ: 'i', ؤ: 'ou' };
+const toArabic = (run: string) => [...run].map((c) => SOUND[c] ?? '').join('');
+const toLatin = (run: string) => [...run].map((c) => LATIN_SOUND[c] ?? '').join('');
+/** A word of both scripts (the glued letters of `SCRIPT_GLUE` apart). */
+export const gluedWordIn = (text: string): boolean => new RegExp(GLUE_START.source, 'u').test(text) || new RegExp(GLUE_END.source, 'u').test(text);
+/** « nعاونك » → « نعاونك » in an Arabic sentence, « n3awnk » in a Latin one; « Bessahعندنا » → « Bessah عندنا ». */
+export const fixGluedWords = (text: string): string =>
+  text
+    .split(/(?<=[.!?؟\n])/u)
+    .map((s) => {
+      const arabic = (s.match(/[\u0621-\u06d3]/gu) ?? []).length;
+      const latin = (s.match(/[A-Za-z]/gu) ?? []).length;
+      const short = (run: string) => /^[a-z][a-z3579]?$/u.test(run);
+      if (latin > arabic) return s.replace(new RegExp(`(?<![\\p{L}\\p{N}])([a-z][a-z3579]?)(${AR}{2,})`, 'gu'), (_m, run: string, word: string) => `${run}${toLatin(word)}`).replace(GLUE_START, (run) => `${run} `).replace(GLUE_END, (run) => ` ${run}`);
+      return s.replace(GLUE_START, (run) => (short(run) ? toArabic(run) : `${run} `)).replace(GLUE_END, (run) => (short(run) ? toArabic(run) : ` ${run}`));
+    })
+    .join('');
 
 /**
  * Locale of the workspace system messages (welcome, out of hours, handoff, out of stock — fr / ar / en only): `ar` for
