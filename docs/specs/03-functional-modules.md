@@ -241,7 +241,7 @@ One row per value of the Prisma enum `NotificationType` (56 values). The `type` 
 | `order.assigned` | Order assigned to me | ● | — | ● | — | `/orders/:id` |
 | `conversation.assigned` | Conversation assigned to me | ● | — | ● | — | `/inbox/:conversationId` |
 | `channel.approved` | Meta / Instagram approval received, channel `pending_review → active` | ● | ● | — | — | `/channels/:channelId` |
-| `product.approved` | Moderation approved (grouped: one in-app notification per day listing the products) | ● | — | — | — | `/products/:id` |
+| `product.approved` | Moderation approved (grouped: one in-app notification per day listing the products; a product added to it makes it unread and puts it back on top — UX-128) | ● | — | — | — | `/products/:id` |
 | `product.rejected` | Moderation rejected (MOD-07) | ● | ● | ● | — | `/products/:id` |
 | `product.changes_requested` | Moderation asks for changes | ● | ● | — | — | `/products/:id` |
 | `moderation.appeal_result` | Appeal decided (MOD-05) | ● | ● | — | — | `/products/:id` |

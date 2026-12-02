@@ -113,18 +113,21 @@ export class NotificationProducer implements OnModuleInit {
         if (n.group) {
           const grouped = await tx.notification.findMany({ where: { workspaceId: n.workspaceId, type: n.type, data: { path: ['group'], equals: n.group } } });
           if (grouped.length) {
-            // the group's rows are recounted in place (no second push / e-mail); running twice adds nothing
+            // the group's rows are recounted in place (no second push / e-mail); running twice adds nothing.
+            // UX-128: a row that grew is news again — unread, back on top, live in the bell (it stayed read, hours below)
+            const grown: Notification[] = [];
             for (const r of grouped) {
               const prev = (r.data ?? {}) as Record<string, unknown>;
               const productIds = mergeGroupIds(prev.productIds, n.data.productIds);
               const data = { ...prev, ...n.data, productIds: productIds.slice(0, 200), count: productIds.length, key: prev.key, group: n.group };
               const body = { ...((r.body ?? {}) as Record<string, unknown>), params: data };
-              await tx.notification.update({ where: { id: r.id }, data: { data: data as object, body: body as object } });
+              if (productIds.length === mergeGroupIds(prev.productIds, []).length) continue;
+              grown.push(await tx.notification.update({ where: { id: r.id }, data: { data: data as object, body: body as object, readAt: null, createdAt: new Date() } }));
             }
-            return null;
+            return grown.length ? { list: grown, regrouped: true } : null;
           }
         }
-        return tx.notification.createManyAndReturn({
+        const list = await tx.notification.createManyAndReturn({
           data: recipients.map((userId) => ({
             workspaceId: n.workspaceId,
             userId,
@@ -134,27 +137,29 @@ export class NotificationProducer implements OnModuleInit {
             data: { ...n.data, key: n.key, ...(n.group ? { group: n.group } : {}) } as object,
           })),
         });
+        return { list, regrouped: false };
       });
       if (!rows) return 0;
       const users = await prisma.user.findMany({ where: { id: { in: recipients } }, select: { id: true, email: true, locale: true } });
       const byId = new Map(users.map((u) => [u.id, u]));
       const unread = await prisma.notification.groupBy({ by: ['userId'], where: { userId: { in: recipients }, workspaceId: n.workspaceId, readAt: null }, _count: { _all: true } });
       const unreadBy = new Map(unread.map((u) => [u.userId, u._count._all]));
-      for (const r of rows) {
+      for (const r of rows.list) {
         const user = byId.get(r.userId!);
         const locale: AppLocale = isAppLocale(user?.locale) ? user!.locale : 'fr';
-        const rendered = renderNotification(r.type, n.data, locale);
-        const deepLink = notificationDeepLink(r.type, n.data);
+        const shown = rows.regrouped ? ((r.data ?? {}) as Record<string, unknown>) : n.data;
+        const rendered = renderNotification(r.type, shown, locale);
+        const deepLink = notificationDeepLink(r.type, shown);
         this.ws.emit(`user:${r.userId}`, 'notification.created', {
           notification: { id: r.id, type: r.type, group: notificationGroup(r.type), title: rendered.title, body: rendered.body, data: r.data, deepLink, readAt: null, createdAt: r.createdAt.toISOString() },
           unreadCount: unreadBy.get(r.userId) ?? 1,
         });
-        if (!user) continue;
+        if (!user || rows.regrouped) continue;
         for (const channel of this.channels) {
           await channel.deliver(r, { id: user.id, email: user.email, locale }, { ...rendered, path: deepLink.web }).catch((e) => this.log.error({ channel: channel.name, type: r.type, err: String(e) }, 'notification fan-out failed'));
         }
       }
-      return rows.length;
+      return rows.list.length;
     });
   }
 }
