@@ -32,7 +32,7 @@ const fixed = (reply: string, f: GuardFacts) => {
   const v = checkReply(reply, f);
   return { rules: v.map((x) => x.rule), reply: v.length ? enforceReply(reply, v, f, { hasCards: false }).reply : reply };
 };
-const plain = (s: string) => s.replace(/[  ]/gu, ' ');
+const plain = (s: string) => s.replace(/[\u00a0\u202f]/gu, ' ');
 
 describe('client row 93 — the product list and a family question', () => {
   it('« wash 3ankoum comme produits svp » is the list question, in every spelling', () => {
