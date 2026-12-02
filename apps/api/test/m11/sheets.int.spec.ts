@@ -177,6 +177,65 @@ describe('row upsert (GSH-04)', () => {
   });
 });
 
+describe('recovery and « en attente »', () => {
+  const health = () => app.app.get(require('../../src/core/queue/processor.registry').ProcessorRegistry).crons.find((x: any) => x.name === 'sched-sheets-health').handler();
+  const pending = async (owner: Owner) => (await owner.get('/integrations/google-sheets/status').expect(200)).body.data.pendingRows;
+
+  it('orders changed while in error are queued at the recovery (reconnection and hourly check); a reconnection that cannot read the sheet stays in error', async () => {
+    const owner = await shop();
+    const conn = await connectAndCreate(owner);
+    const { order: a } = await newOrder(owner);
+    const { order: b } = await newOrder(owner);
+    await syncSheets(app, owner.workspaceId);
+    expect(await pending(owner)).toBe(0);
+    const c = await db.sheetsConnection.findUniqueOrThrow({ where: { workspaceId: owner.workspaceId } });
+    // what happens while in error is not scheduled (the outbox rows are consumed without a job)
+    const breakIt = async (next: string) => {
+      await db.sheetsConnection.update({ where: { id: c.id }, data: { status: 'error', lastError: 'SHEETS_TOKEN_REVOKED' } });
+      await status(owner, (await owner.get(`/orders/${a.id}`).expect(200)).body.data, next).expect(200);
+      const { order } = await newOrder(owner);
+      await db.outbox.updateMany({ where: { workspaceId: owner.workspaceId, topic: 'sheets', processedAt: null }, data: { processedAt: new Date() } });
+      return order;
+    };
+    const n1 = await breakIt('confirmed');
+    expect(await pending(owner)).toBe(2);
+    await connectSheets(app, owner);
+    expect(await syncSheets(app, owner.workspaceId)).toEqual(expect.arrayContaining([{ outcome: 'updated' }, { outcome: 'appended' }]));
+    let rows = await sheetRows(app, conn.spreadsheetId);
+    expect(rows.find((r) => r[17] === a.id)![13]).toBe('CONFIRMÉE');
+    expect(rows.map((r) => r[17]).sort()).toEqual([a.id, b.id, n1.id].sort());
+    expect(await pending(owner)).toBe(0);
+
+    const n2 = await breakIt('preparing');
+    await health();
+    await syncSheets(app, owner.workspaceId);
+    rows = await sheetRows(app, conn.spreadsheetId);
+    expect(rows.map((r) => r[17])).toContain(n2.id);
+    expect(rows.find((r) => r[17] === a.id)![13]).not.toBe('CONFIRMÉE');
+    expect(await pending(owner)).toBe(0);
+
+    // the consent works, the sheet does not
+    await db.sheetsConnection.update({ where: { id: c.id }, data: { status: 'error', lastError: 'SHEETS_TOKEN_REVOKED' } });
+    await fakeGoogle(app).deleteSpreadsheet(conn.spreadsheetId);
+    await connectSheets(app, owner);
+    expect((await owner.get('/integrations/google-sheets/status').expect(200)).body.data).toMatchObject({ state: 'error', lastError: { code: 'SHEETS_SPREADSHEET_NOT_FOUND' } });
+  });
+
+  it('an order outside the filters is never « en attente » and never proves that the sheet answers', async () => {
+    const owner = await shop();
+    const conn = await connectAndCreate(owner);
+    await owner.put('/integrations/google-sheets', { filters: { sources: ['ai'] } }).expect(200);
+    await newOrder(owner);
+    expect(await syncSheets(app, owner.workspaceId)).toEqual([{ outcome: 'skipped' }]);
+    expect(await pending(owner)).toBe(0);
+    const c = await db.sheetsConnection.findUniqueOrThrow({ where: { workspaceId: owner.workspaceId } });
+    await fakeGoogle(app).deleteSpreadsheet(conn.spreadsheetId);
+    await db.sheetsConnection.update({ where: { id: c.id }, data: { status: 'error', lastError: 'SHEETS_SPREADSHEET_NOT_FOUND' } });
+    await health();
+    expect((await db.sheetsConnection.findUniqueOrThrow({ where: { id: c.id } })).status).toBe('error');
+  });
+});
+
 describe('debounce (GSH-04: 5 s after the last change)', () => {
   it('the `sheets` outbox row schedules one delayed `sheets-upsert` per order (job id sheets:<orderId>, 5 s); a newer change moves it; no connection ⇒ nothing', async () => {
     const owner = await shop();

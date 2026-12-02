@@ -52,7 +52,9 @@ function Body({ report: r, canWrite, refetch }: { report: ReportAdminDto; canWri
     if (!d) return setError(t('adminSafety.panel.choose'));
     try {
       await send.mutateAsync(d);
-      toast({ tone: 'success', message: t(`adminSafety.toast.${d}`) });
+      // « auteur notifié » only when someone was: a system report has no author, an anonymous customer no address
+      const told = d !== 'more_info' && (r.reporterKind === 'merchant_user' || (r.reporterKind === 'end_customer' && !!r.reporterEmail));
+      toast({ tone: 'success', message: [t(`adminSafety.toast.${d}`), told ? t('adminSafety.toast.authorNotified') : null].filter(Boolean).join(' · ') });
       setNote('');
       void refresh();
     } catch (e) {

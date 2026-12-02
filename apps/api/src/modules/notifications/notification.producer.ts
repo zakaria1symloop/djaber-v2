@@ -11,7 +11,7 @@ import { ConfigService } from '../../core/config/config.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { WsEmitter } from '../../core/ws/ws.emitter';
-import { missingNotificationParams, notificationDeepLink, notificationGroup, notificationSlug, renderNotification } from './notification.catalog';
+import { missingNotificationParams, notificationDeepLink, notificationGroup, notificationSections, notificationSlug, renderNotification } from './notification.catalog';
 
 export { notificationSlug };
 
@@ -101,7 +101,12 @@ export class NotificationProducer implements OnModuleInit {
       const members = await prisma.membership.findMany({ where: { workspaceId: n.workspaceId, ...(roles ? { role: { in: roles } } : {}) }, select: { userId: true } });
       ids = members.map((m) => m.userId);
     }
-    return [...new Set(ids)].filter((id) => id && id !== t.exceptUserId);
+    ids = [...new Set(ids)].filter((id) => id && id !== t.exceptUserId);
+    // a section the Owner hid from a member (owner decision 2026-10-21): what it holds is not notified to them either
+    const sections = notificationSections(n.type, n.data);
+    if (!ids.length || !sections.length) return ids;
+    const hidden = new Set((await prisma.membership.findMany({ where: { workspaceId: n.workspaceId, userId: { in: ids }, role: { not: 'owner' }, hiddenSections: { hasSome: sections } }, select: { userId: true } })).map((m) => m.userId));
+    return ids.filter((id) => !hidden.has(id));
   }
 
   /** Outbox handler (worker). Safe to run twice: rows are keyed by the outbox key stored in `data.key`. */
@@ -117,7 +122,7 @@ export class NotificationProducer implements OnModuleInit {
         const already = await tx.notification.count({ where: { workspaceId: n.workspaceId, type: n.type, data: { path: ['key'], equals: n.key } } });
         if (already) return null;
         if (n.group) {
-          const grouped = await tx.notification.findMany({ where: { workspaceId: n.workspaceId, type: n.type, data: { path: ['group'], equals: n.group } } });
+          const grouped = await tx.notification.findMany({ where: { workspaceId: n.workspaceId, type: n.type, userId: { in: recipients }, data: { path: ['group'], equals: n.group } } });
           if (grouped.length) {
             // the group's rows are recounted in place (no second push / e-mail); running twice adds nothing.
             // UX-128: a row that grew is news again — unread, back on top, live in the bell (it stayed read, hours below)

@@ -145,6 +145,12 @@ export class InvitationService {
       const waitMs = current.lastSentAt.getTime() + RESEND_COOLDOWN_S * 1000 - Date.now();
       if (waitMs > 0) throw new AppException('RATE_LIMITED', { retryAfter: Math.ceil(waitMs / 1000) });
       const now = new Date();
+      // an expired invitation takes a seat again: the same plan limit as a new one
+      const max = t.limits.maxMembers;
+      if (max !== -1 && current.expiresAt <= now) {
+        const [members, open] = await Promise.all([tx.membership.count({ where: { workspaceId: t.workspaceId } }), tx.invitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } })]);
+        if (members + open >= max) throw new AppException('PLAN_LIMIT', { resource: 'members', limit: max, current: members + open });
+      }
       const row = await tx.invitation.update({
         where: { id },
         data: { tokenHash: this.crypto.sha256(token), lastSentAt: now, expiresAt: new Date(now.getTime() + INVITE_TTL_MS) },

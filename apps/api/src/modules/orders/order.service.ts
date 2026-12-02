@@ -12,7 +12,7 @@ import { CounterService } from '../../core/counter/counter.service';
 import { RedisService } from '../../core/redis/redis.provider';
 import { AppException, conflict, forbidden, notFound } from '../../core/errors/app.exception';
 import { page, type Page } from '../../core/http/pagination';
-import { can } from '../../core/rbac/permission-matrix';
+import { memberRefusal } from '../../core/rbac/member-can';
 import { algiersDay, algiersTime } from '../../core/time/algiers';
 import { customerBlockedResult, type CreateOrderRequest, type OrderToolContext, type ToolResult } from '../ai/tools/order-tools';
 import { fold } from '../ai/tools/wilaya-aliases';
@@ -257,7 +257,7 @@ export class OrderService implements OnModuleInit {
     const orderedAt = input.orderedAt ? new Date(input.orderedAt) : new Date();
     const r = checkOrderedAt(orderedAt);
     if (r) throw refuse(r);
-    const money = can(t.role, 'orders.money') || !!t.apiKeyId;
+    const money = !memberRefusal('orders.money') || !!t.apiKeyId;
     // 04 §4: fee / discount overrides are Admin+ (`orders.money`)
     if (!money && (input.delivery?.deliveryFee !== undefined || (input.discount ?? 0) > 0 || input.items.some((i) => (i.discount ?? 0) > 0))) throw forbidden();
     if (input.status === 'confirmed' && !input.delivery) throw new AppException('ORDER_ADDRESS_REQUIRED');
@@ -467,7 +467,7 @@ export class OrderService implements OnModuleInit {
   async update(id: string, input: UpdateOrderInput, locale: string): Promise<OrderView> {
     const t = TenantContext.get();
     const actor = this.actor();
-    const money = can(t.role, 'orders.money') || !!t.apiKeyId;
+    const money = !memberRefusal('orders.money') || !!t.apiKeyId;
     if (!money && (input.deliveryFee !== undefined || input.discount !== undefined || input.tax !== undefined || input.items?.some((i) => (i.discount ?? 0) > 0))) throw forbidden();
     if (input.orderedAt) {
       const r = checkOrderedAt(new Date(input.orderedAt));

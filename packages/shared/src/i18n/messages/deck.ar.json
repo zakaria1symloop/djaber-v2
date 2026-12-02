@@ -734,5 +734,17 @@
  "notification.shipment.returned.done.title": "طلب مُرجَع #{number}",
  "notification.job.finished.orderImport.title": "انتهى الاستيراد · الطلبات المستوردة: {imported} · الأسطر المتجاهَلة: {skipped}",
  "notification.job.finished.orderImport.body": "نزّل تقرير الأخطاء لتصحيح الأسطر ({skipped}).",
- "customer.cartReminder": "مرحبًا 👋 طلبك عند {shop} لم يُؤكَّد بعد. هل تريد إتمامه؟ يكفي أن تردّ هنا."
+ "customer.cartReminder": "مرحبًا 👋 طلبك عند {shop} لم يُؤكَّد بعد. هل تريد إتمامه؟ يكفي أن تردّ هنا.",
+ "customer.cartReminderLast": "مرحبًا 👋 تذكير أخير: طلبك عند {shop} في انتظار تأكيدك. أجب بـ «نعم» لتأكيده، أو أخبرنا بما تريد تغييره.",
+ "notification.subscription.trial_extended.plan.title": "خطتك الآن هي {plan}",
+ "notification.subscription.trial_extended.plan.body": "غيّر Djaber خطتك. الفترة الحالية حتى {date}.",
+ "notification.subscription.trial_extended.planNext.title": "ستتغير خطتك إلى {plan} يوم {date}",
+ "notification.subscription.trial_extended.planNext.body": "برمج Djaber هذا التغيير. لا يتغير شيء قبل هذا التاريخ.",
+ "notification.subscription.trial_extended.planFree.title": "أصبحت مساحتك على خطة {plan}",
+ "notification.subscription.trial_extended.planFree.body": "غيّر Djaber خطتك. تعرض صفحة الخطة والفوترة ما تم إيقافه مؤقتًا.",
+ "notification.workspace.deletion_scheduled.cancelled.title": "أُلغي حذف مساحة العمل",
+ "notification.member.role_changed.readOnly.title": "أصبح وصولك للقراءة فقط: بلغت خطة المتجر حدّها من الأعضاء",
+ "notification.member.role_changed.restored.title": "استعدت وصولك الكامل إلى المتجر",
+ "notification.channel.needs_reconnect.released.title": "{page}: أزالت Djaber الصفحة من مساحتك",
+ "notification.channel.needs_reconnect.released.body": "لم يعد الذكاء الاصطناعي يرد على هذه الصفحة. راسل الدعم إن لم يكن ذلك متوقعًا."
 }

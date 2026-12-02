@@ -1,7 +1,7 @@
 // 03-events-and-jobs §5.1 / 03 §15 — per `NotificationType`: its family (filter chips of NTF-01) and its web deep link
 // (the mobile link is `djaber://` + the same path). Titles and bodies are i18n keys rendered in the reader's locale.
 import { Logger } from '@nestjs/common';
-import { ERROR_MESSAGES, expandPlurals as expandPluralsIn, getMessages, handoffReasonOf, type AppLocale, type NotificationGroup } from '@djaber/shared';
+import { ERROR_MESSAGES, expandPlurals as expandPluralsIn, getMessages, handoffReasonOf, type AppLocale, type MemberSection, type NotificationGroup } from '@djaber/shared';
 import type { NotificationType } from '@djaber/db';
 
 /** `stock_low` → `stock.low`, `conversation_needs_human_message` → `conversation.needs_human_message` (00-build-order §0). */
@@ -142,6 +142,19 @@ export const notificationDeepLink = (type: NotificationType, data: Data) => {
   return { web, mobile: `djaber://${web.replace(/^\//, '')}` };
 };
 
+/** Section (« Accès par section », `MEMBER_SECTIONS`) of the first segment of a web path — the section of the page's read key. */
+const PATH_SECTION: Record<string, MemberSection> = { orders: 'orders', inbox: 'inbox', queue: 'inbox', agents: 'agents', channels: 'channels', products: 'catalog', delivery: 'delivery', clients: 'clients', movements: 'stock', reports: 'reports' };
+/** Section of the page a web path opens; null for the pages no section can hide. */
+export const pathSection = (path: string): MemberSection | null => PATH_SECTION[path.split(/[/?#]/)[1] ?? ''] ?? null;
+/**
+ * Sections a notification belongs to: the one of the page it opens, plus `stock` for the stock alerts (they open the
+ * products). A member to whom the Owner hid one of them never gets it (no in-app row, e-mail or push).
+ */
+export const notificationSections = (type: NotificationType, data: Data): MemberSection[] => {
+  const page = pathSection(notificationDeepLink(type, data).web);
+  return [...new Set([...(page ? [page] : []), ...(notificationGroup(type) === 'stock' ? (['stock'] as const) : [])])];
+};
+
 /**
  * Text parameters every producer of a type puts in `data` — the placeholders of `notification.<slug>.title|body`
  * (deck.{fr,ar,en}.json). One entry per enum value (the compiler refuses a missing type); the catalogue spec renders
@@ -231,7 +244,21 @@ export const NOTIFICATION_VARIANTS: Partial<Record<NotificationType, { suffix: s
   product_changes_requested: [{ suffix: 'message', params: ['name', 'message'], when: (d) => typeof d.message === 'string' && d.message.trim() !== '', example: { name: 'Robe', message: 'Ajoutez une photo.' } }],
   product_rejected: [{ suffix: 'message', params: ['name', 'message'], when: (d) => typeof d.message === 'string' && d.message.trim() !== '', example: { name: 'Robe', message: 'Doublon.' } }],
   // UX-120: a paid period extended by the platform is not a trial
-  subscription_trial_extended: [{ suffix: 'corrected', params: ['date'], when: (d) => d.kind === 'correction', example: { kind: 'correction', date: '31/01/2027' } }, { suffix: 'period', params: ['date'], when: (d) => d.kind === 'period', example: { kind: 'period', date: '31/01/2027' } }],
+  // UX-133: a plan changed by the platform (now / at the next period / back to the free plan); the plan is named in the reader's language
+  subscription_trial_extended: [
+    { suffix: 'plan', params: ['plan', 'date'], when: (d) => d.kind === 'plan', example: { kind: 'plan', plan: 'Pro', date: '31/01/2027' } },
+    { suffix: 'planNext', params: ['plan', 'date'], when: (d) => d.kind === 'plan_next', example: { kind: 'plan_next', plan: 'Pro', date: '31/01/2027' } },
+    { suffix: 'planFree', params: ['plan'], when: (d) => d.kind === 'plan_free', example: { kind: 'plan_free', plan: 'Gratuit' } },
+    { suffix: 'corrected', params: ['date'], when: (d) => d.kind === 'correction', example: { kind: 'correction', date: '31/01/2027' } }, { suffix: 'period', params: ['date'], when: (d) => d.kind === 'period', example: { kind: 'period', date: '31/01/2027' } },
+  ],
+  channel_needs_reconnect: [{ suffix: 'released', params: ['page'], when: (d) => d.kind === 'released', example: { kind: 'released', page: 'Ma page' } }],
+  // tester 02/12 (S4): the « scheduled » notice stayed alone in the bell after the deletion was cancelled; a member made read-only by the
+  // plan (or free again) read nothing
+  workspace_deletion_scheduled: [{ suffix: 'cancelled', params: [], when: (d) => d.kind === 'cancelled', example: { kind: 'cancelled' } }],
+  member_role_changed: [
+    { suffix: 'readOnly', params: [], when: (d) => d.kind === 'read_only', example: { kind: 'read_only' } },
+    { suffix: 'restored', params: [], when: (d) => d.kind === 'restored', example: { kind: 'restored' } },
+  ],
   // journey J10-2: the order itself was marked returned (the return is done) — not a parcel on its way back
   shipment_returned: [{ suffix: 'done', params: ['number'], when: (d) => d.returned === true, example: { returned: true, number: 'CMD-1027' } }],
 };
@@ -276,6 +303,10 @@ const display = (type: string, key: string, value: string | number, messages: Re
   const v = String(value);
   const own = messages[`notification.value.${key}.${v}`];
   if (own) return own;
+  // UX-133: a plan named by the platform in the three languages
+  if (type === 'subscription_trial_extended' && key === 'plan' && typeof data[`plan_${locale}`] === 'string' && data[`plan_${locale}`]) return String(data[`plan_${locale}`]);
+  // an announcement's title in the reader's language (its producer sends the three; older rows hold the French one only)
+  if (type === 'platform_announcement' && key === 'title' && typeof data[`title_${locale}`] === 'string' && data[`title_${locale}`]) return String(data[`title_${locale}`]);
   if (type.startsWith('member_') && ROLE_PARAMS.has(key)) return messages[`enum.Membership.role.${v}`] ?? v;
   if (type === 'shipment_failed' && key === 'reason') return failureLabel(value, messages, locale);
   if (type === 'conversation_handoff' && key === 'reason') return handoffLabel(v, messages);
@@ -293,6 +324,8 @@ const display = (type: string, key: string, value: string | number, messages: Re
   if ((type === 'job_finished' || type === 'job_failed') && key === 'label' && data.kind === 'export' && typeof data.exportKind === 'string' && messages[`notification.value.exportKind.${data.exportKind}`])
     return `${messages[`notification.value.exportKind.${data.exportKind}`]}${typeof data.format === 'string' ? ` (${data.format.toUpperCase()})` : ''}`;
   if ((type === 'job_finished' || type === 'job_failed') && key === 'label' && /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(v)) return messages[`notification.value.jobKind.${String(data.kind ?? '')}`] ?? messages['notification.value.jobKind.other'] ?? v;
+  // a date is never read as « 2026-12-30 » (tester 02/12; the rows already stored too)
+  if (key === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v.split('-').reverse().join('/');
   return v;
 };
 

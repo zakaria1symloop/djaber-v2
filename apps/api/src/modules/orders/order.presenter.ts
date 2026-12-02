@@ -3,7 +3,8 @@
 // refuses is left out — UX-060; LST-01 shortcuts).
 import { cashDisplayMethod, communeNameOf, isNotOffered, isReliableClient, ORDER_READ_ONLY_STATUSES, renderStoredTextIn, sendClosedCode, SHIPMENT_STALE_AFTER_DAYS, textIn, type ActionDescriptor, type AddressView, type CashMethodName, type ClientRefView, type OrderListItemView, type OrderStatusName, type OrderSummary, type OrderUserRef, type OrderView, type SourceBadge } from '@djaber/shared';
 import { TenantContext, type Order, type Prisma } from '@djaber/db';
-import { can, type MerchantPermission } from '../../core/rbac/permission-matrix';
+import { memberRefusal } from '../../core/rbac/member-can';
+import type { MerchantPermission } from '../../core/rbac/permission-matrix';
 import { thumbUrlOf } from '../catalog/product-image.util';
 import { presentShipment, type ShipmentRow } from '../delivery/shipment.presenter';
 import { channelRef } from '../channels/channel.service';
@@ -110,7 +111,6 @@ export const stateOf = (o: Pick<Order, 'status' | 'deliveryStatus' | 'confirmati
 export const hasDeliveryAddress = (o: Pick<Order, 'wilayaId' | 'communeId' | 'communeText' | 'address' | 'isStopdesk' | 'stopdeskId'> & Partial<Pick<Order, 'noDelivery'>>) =>
   o.noDelivery === true || (!!o.wilayaId && (!!o.communeId || !!o.communeText?.trim()) && (o.isStopdesk ? true : (o.address ?? '').trim().length >= 10));
 
-const allowed = (permission: MerchantPermission) => can(TenantContext.get().role, permission);
 type Reason = string | Refusal | null | undefined;
 /**
  * One descriptor. `reason` = why it is refused in this state (a code, or a `Refusal` whose params become `reasonParams`).
@@ -120,8 +120,9 @@ type Reason = string | Refusal | null | undefined;
 const act = (key: string, permission: MerchantPermission, o: { reason?: Reason; primary?: boolean; shortcut?: string } = {}): ActionDescriptor | null => {
   const refusal = typeof o.reason === 'string' ? { code: o.reason } : (o.reason ?? null);
   if (refusal && isNotOffered({ enabled: false, reasonCode: refusal.code })) return null;
-  const forbidden = !allowed(permission);
-  const reasonCode = forbidden ? 'FORBIDDEN' : refusal?.code;
+  // role, hidden section and read-only member (memberRefusal), not the role alone
+  const forbidden = memberRefusal(permission);
+  const reasonCode = forbidden ?? refusal?.code;
   const params = !forbidden && refusal && 'params' in refusal && refusal.params && Object.keys(refusal.params).length ? refusal.params : undefined;
   return { key, enabled: !reasonCode, ...(reasonCode ? { reasonCode } : {}), ...(params ? { reasonParams: params } : {}), ...(o.primary ? { primary: true } : {}), ...(o.shortcut ? { shortcut: o.shortcut } : {}) };
 };

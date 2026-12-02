@@ -1337,5 +1337,16 @@
  "admin.presets.archiveConfirm.title": "Archive preset {name}?",
  "admin.presets.archiveConfirm.description": "Hidden from new agents; agents already created from this preset do not change.",
  "admin.presets.restoreConfirm.title": "Restore preset {name}?",
- "admin.presets.restoreConfirm.description": "The preset is offered again when an agent is created."
+ "admin.presets.restoreConfirm.description": "The preset is offered again when an agent is created.",
+ "admin.ws.ownerBlocked": "Owner's account blocked",
+ "admin.ws.ownerBlockedNote": "The account of this workspace's owner is blocked: they cannot sign in.",
+ "admin.ws.plan.preview.plan": "{from} → {to}",
+ "admin.ws.plan.preview.ends": "New period: from now until {date}",
+ "admin.ws.plan.preview.trial": "The trial goes on until {date}",
+ "admin.ws.plan.preview.later": "The change happens on {date}; nothing changes before.",
+ "admin.ws.plan.preview.noEnd": "From now, no end date",
+ "admin.ws.plan.preview.credits": "Plan credits: {from} → {to} (packs kept: {packs})",
+ "admin.ws.plan.preview.unlimited": "unlimited",
+ "admin.ws.plan.preview.lost": "The current period ran until {date}: it stops now. No automatic refund.",
+ "admin.ws.plan.preview.told": "The owner is told (app and e-mail)."
 }

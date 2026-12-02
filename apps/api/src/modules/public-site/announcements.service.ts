@@ -9,6 +9,7 @@ import type { AnnouncementView } from '@djaber/shared';
 import { prisma, TenantContext, type Prisma } from '@djaber/db';
 import { notFound } from '../../core/errors/app.exception';
 import { prefsOf } from '../auth/me.service';
+import { liveTexts } from './cms-live';
 
 type Locale = 'fr' | 'ar' | 'en';
 type Target = { scope?: string; planSlugs?: string[]; workspaceIds?: string[] };
@@ -44,8 +45,9 @@ const live = (now: Date, channel: 'banner' | 'web'): Prisma.CmsEntryWhereInput =
 @Injectable()
 export class AnnouncementsService {
   private present(e: Row, locale: Locale, now: Date, dismissed: Set<string>): AnnouncementView | null {
-    // a locale left out at publication ("replier sur FR") reads the French text; a withdrawn one keeps its French text
-    const published = e.locales.filter((l) => l.status === 'published');
+    // a locale left out at publication ("replier sur FR") reads the French text; a withdrawn one keeps its published
+    // text; a draft saved since the publication is never shown (cms-live)
+    const published = liveTexts(e);
     const loc = published.find((l) => l.locale === locale) ?? published.find((l) => l.locale === 'fr') ?? e.locales.find((l) => l.locale === 'fr' && l.title.trim());
     if (!loc) return null;
     const state: AnnouncementView['state'] =

@@ -5,6 +5,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Prisma, prisma, TenantContext, type Client, type Tx } from '@djaber/db';
 import {
   communeNameOf,
+  CLIENT_TAGS_MAX,
   CLIENT_TAGS_SUGGESTIONS_MAX,
   type ClientAddressInput,
   type ClientListItemView,
@@ -23,7 +24,8 @@ import { AppException, notFound } from '../../core/errors/app.exception';
 import { lockRowById } from '../../core/lock';
 import { page, type Page } from '../../core/http/pagination';
 import { OutboxService } from '../../core/outbox/outbox.service';
-import { can } from '../../core/rbac/permission-matrix';
+import { memberRefusal, sectionVisible } from '../../core/rbac/member-can';
+import type { MerchantPermission } from '../../core/rbac/permission-matrix';
 import { algiersDay, algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
 import { channelRef } from '../channels/channel.service';
 import { GeoService } from '../delivery/geo.service';
@@ -43,9 +45,8 @@ export const CLIENT_LIST_INCLUDE = {
 type ClientRow = Prisma.ClientGetPayload<{ include: typeof CLIENT_LIST_INCLUDE }>;
 
 const isPhoneConflict = (e: unknown) => (e as { code?: string } | null)?.code === 'P2002';
-const userAction = (key: string, permission: Parameters<typeof can>[1], reasonCode?: string | null, primary = false) => {
-  const allowed = can(TenantContext.get().role, permission);
-  const code = !allowed ? 'FORBIDDEN' : (reasonCode ?? undefined);
+const userAction = (key: string, permission: MerchantPermission, reasonCode?: string | null, primary = false) => {
+  const code = memberRefusal(permission) ?? reasonCode ?? undefined;
   return { key, enabled: !code, ...(code ? { reasonCode: code } : {}), ...(primary ? { primary: true } : {}) };
 };
 
@@ -148,13 +149,15 @@ export class ClientService implements OnModuleInit {
   private async listViews(rows: ClientRow[], index: BlockIndex): Promise<ClientListItemView[]> {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
-    const [delivered, withAddressOrders, dupes, anyOrders] = await Promise.all([
+    const [delivered, withAddressOrders, dupes, anyOrders, anySales] = await Promise.all([
       prisma.order.groupBy({ by: ['clientId'], where: { clientId: { in: ids }, status: 'delivered' }, _count: { _all: true } }),
       prisma.order.groupBy({ by: ['clientId'], where: { clientId: { in: ids }, wilayaId: { not: null } }, _count: { _all: true } }),
       this.duplicateIds(),
       prisma.order.groupBy({ by: ['clientId'], where: { clientId: { in: ids } }, _count: { _all: true } }),
+      prisma.sale.groupBy({ by: ['clientId'], where: { clientId: { in: ids } }, _count: { _all: true } }),
     ]);
-    const withOrders = new Set(anyOrders.map((d) => d.clientId));
+    // orders or counter sales: the card has a history to keep (the DELETE rule)
+    const withOrders = new Set([...anyOrders, ...anySales].map((d) => d.clientId));
     const deliveredBy = new Map(delivered.map((d) => [d.clientId, d._count._all]));
     const addressOrders = new Set(withAddressOrders.map((d) => d.clientId));
     const dupeSet = new Set(dupes);
@@ -207,7 +210,7 @@ export class ClientService implements OnModuleInit {
       userAction(c.riskLevel === 'high' ? 'unmark_risk' : 'mark_risk', 'clients.write'),
       userAction('merge', 'clients.delete'),
       blocked ? userAction('unblock', 'safety.manage') : userAction('block', 'safety.block', c.phone ? null : null),
-      // a client with orders (any status — the DELETE rule) is archived (soft) only after the explicit confirmation of the
+      // a client with orders or sales (any status — the DELETE rule) is archived (soft) only after the explicit confirmation of the
       // dialog, which opens in « Archiver » mode (full-test CLIENTS-02)
       userAction(hasOrders ? 'archive' : 'delete', 'clients.delete'),
     ];
@@ -316,9 +319,10 @@ export class ClientService implements OnModuleInit {
       ),
       metrics: { orders: totalOrders, delivered, spent: c.totalSpent, ordersSpent: ordersSum._sum.total ?? 0, sales: salesSum._count._all, salesSpent: salesSum._sum.total ?? 0, salesDue: Math.max(0, (salesSum._sum.total ?? 0) - (salesSum._sum.amountPaid ?? 0)), returns, returnPct: delivered + returns ? Math.round((returns * 1000) / (delivered + returns)) / 10 : 0, cancels: n('cancelled'), conversations: c._count.conversations, lastOrderAt: c.lastOrderAt?.toISOString() ?? null },
       mergedFrom: mergedFrom.map((m) => ({ id: m.id, name: m.name, at: (m.deletedAt ?? m.updatedAt).toISOString() })),
-      recentOrders: recent.map((o) => presentOrderListItem(o, ctx)),
-      recentSales: sales.map((s) => ({ id: s.id, number: s.number, soldAt: s.soldAt.toISOString(), total: s.total, status: s.status as 'completed' | 'cancelled', paymentStatus: s.paymentStatus })),
-      conversations: conversations.map((cv) => presentConversation(cv, index.has(cv, cv.client?.phone))),
+      // a section the Owner hid from the member is not read through the client card either
+      recentOrders: sectionVisible('orders.read') ? recent.map((o) => presentOrderListItem(o, ctx)) : [],
+      recentSales: (sectionVisible('gds.read') ? sales : []).map((s) => ({ id: s.id, number: s.number, soldAt: s.soldAt.toISOString(), total: s.total, status: s.status as 'completed' | 'cancelled', paymentStatus: s.paymentStatus })),
+      conversations: (sectionVisible('inbox.read') ? conversations : []).map((cv) => presentConversation(cv, index.has(cv, cv.client?.phone))),
       block: block ? { id: block.id, source: block.source, reason: block.reason, blockedAt: block.blockedAt.toISOString(), unblockable: block.source !== 'platform' } : null,
     };
   }
@@ -342,9 +346,9 @@ export class ClientService implements OnModuleInit {
     if (archived) throw new AppException('CLIENT_PHONE_EXISTS', { clientName: archived.name }, { phone: 'validation.phone_taken' }, { clientId: archived.id, archived: true });
   }
 
-  /** The archived card (soft-deleted WITH orders, not merged) holding this phone, if any — a card deleted without orders has no history to keep. */
+  /** The archived card (soft-deleted WITH orders or sales, not merged) holding this phone, if any — a card deleted without them has no history to keep. */
   private archivedOwner(db: Tx | typeof prisma, phone: string, exceptId?: string) {
-    return db.client.findFirst({ where: { phone, deletedAt: { not: null }, mergedIntoId: null, orders: { some: {} }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true, name: true } });
+    return db.client.findFirst({ where: { phone, deletedAt: { not: null }, mergedIntoId: null, OR: [{ orders: { some: {} } }, { sales: { some: {} } }], ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true, name: true } });
   }
 
   /** `POST /clients/:id/restore` (full-test CLIENTS-03): an archived card comes back to the lists; 409 when its phone was reused. */
@@ -450,13 +454,13 @@ export class ClientService implements OnModuleInit {
     return this.get(id);
   }
 
-  /** `DELETE /clients/:id[?archive=true]` (CLI-05: always soft; with orders only on explicit archive ⇒ else 409 CUSTOMER_HAS_ORDERS {count}). */
+  /** `DELETE /clients/:id[?archive=true]` (CLI-05: always soft; with orders or counter sales only on explicit archive ⇒ else 409 CUSTOMER_HAS_ORDERS {count}). */
   async remove(id: string, archive: boolean, tx?: Tx) {
     const run = async (db: Tx) => {
       await lockRowById(db, 'Client', id);
       const c = await db.client.findFirst({ where: { id, deletedAt: null } });
       if (!c) throw notFound();
-      const count = await db.order.count({ where: { clientId: id } });
+      const count = (await db.order.count({ where: { clientId: id } })) + (await db.sale.count({ where: { clientId: id } }));
       if (count > 0 && !archive) throw new AppException('CUSTOMER_HAS_ORDERS', { count });
       await db.client.update({ where: { id }, data: { deletedAt: new Date() } });
       return { id, archived: true, orders: count };
@@ -471,7 +475,9 @@ export class ClientService implements OnModuleInit {
   async bulkTags(id: string, add: string[], remove: string[], tx: Tx) {
     const c = await tx.client.findFirst({ where: { id, deletedAt: null }, select: { tags: true } });
     if (!c) throw notFound();
-    const tags = [...new Set([...c.tags.filter((x) => !remove.includes(x)), ...add])].slice(0, 20);
+    const tags = [...new Set([...c.tags.filter((x) => !remove.includes(x)), ...add])];
+    // the row is refused with the count — the tags over the limit were cut without a word (removing always works)
+    if (tags.length > CLIENT_TAGS_MAX && add.some((x) => !c.tags.includes(x))) throw new AppException('VALIDATION_ERROR', { max: CLIENT_TAGS_MAX, count: tags.length }, { tags: 'validation.tags_max' });
     await tx.client.update({ where: { id }, data: { tags } });
     return { tags };
   }
@@ -488,6 +494,12 @@ export class ClientService implements OnModuleInit {
     await tx.conversation.updateMany({ where: { clientId: merge.id }, data: { clientId: keep.id, version: { increment: 1 } } });
     await tx.order.updateMany({ where: { clientId: merge.id }, data: { clientId: keep.id } });
     await tx.sale.updateMany({ where: { clientId: merge.id }, data: { clientId: keep.id } });
+    // one active block per card: when both are blocked the platform one stays (it cannot be lifted), else the kept card's
+    const active = await tx.customerBlock.findMany({ where: { clientId: { in: [keep.id, merge.id] }, unblockedAt: null }, select: { id: true, clientId: true, source: true } });
+    if (active.length > 1) {
+      const stays = active.find((b) => b.source === 'platform') ?? active.find((b) => b.clientId === keep.id) ?? active[0]!;
+      await tx.customerBlock.updateMany({ where: { id: { in: active.filter((b) => b.id !== stays.id).map((b) => b.id) } }, data: { unblockedAt: new Date() } });
+    }
     await tx.customerBlock.updateMany({ where: { clientId: merge.id }, data: { clientId: keep.id } });
     await tx.report.updateMany({ where: { clientId: merge.id }, data: { clientId: keep.id } });
     const keepHasDefault = (await tx.clientAddress.count({ where: { clientId: keep.id, isDefault: true } })) > 0;
@@ -501,6 +513,8 @@ export class ClientService implements OnModuleInit {
         email: keep.email ?? merge.email,
         notes: [keep.notes, merge.notes].filter(Boolean).join('\n') || null,
         ...(keep.isPlaceholder && !merge.isPlaceholder ? { name: merge.name } : {}),
+        // a « risque élevé » set by a person follows the customer onto the kept card
+        ...(merge.riskSetManually && merge.riskLevel === 'high' ? { riskLevel: 'high' as const, riskSetManually: true } : {}),
       },
     });
     await this.aggregates.recompute(tx, keep.id);
@@ -594,7 +608,8 @@ export class ClientService implements OnModuleInit {
   // --- export (06 §7 clients columns) -----------------------------------------------------------------------------------
   private async exportTable(q: ClientsQuery & { ids?: string[] }, locale: 'fr' | 'ar' | 'en') {
     const index = await this.safety.index();
-    const where = q.ids?.length ? { id: { in: q.ids }, deletedAt: null } : await this.where({ ...q, page: 1, pageSize: 25 } as ClientsQuery, index);
+    // the selected rows, archived ones included (the list of archived clients exported an empty file); a merged card is no client
+    const where = q.ids?.length ? { id: { in: q.ids }, mergedIntoId: null } : await this.where({ ...q, page: 1, pageSize: 25 } as ClientsQuery, index);
     const rows = await prisma.client.findMany({ where, orderBy: this.orderBy(q.sort), take: 50_000 });
     const h = HEADERS[locale] ?? HEADERS.fr;
     type R = (typeof rows)[number];

@@ -138,6 +138,7 @@ export function ClientDetailBody({ client: c, pillInHeader = false }: { client: 
         </dl>
       </SheetSection>
 
+      {can('orders.read') ? (
       <SheetSection label={t('clients.sheet.ordersTitle')} note={c.metrics.orders > c.recentOrders.length ? <Link href={`/orders?clientId=${c.id}`} className="hover:text-text-primary">{t('clients.sheet.allOrders', { count: c.metrics.orders })}</Link> : undefined}>
         {c.recentOrders.length ? (
           <ul className="flex flex-col gap-2" data-testid="client-orders">
@@ -159,6 +160,7 @@ export function ClientDetailBody({ client: c, pillInHeader = false }: { client: 
           <p className="ts-label-meta text-text-muted">{t('clients.sheet.noOrders')}</p>
         )}
       </SheetSection>
+      ) : null}
 
       {c.recentSales.length ? (
         <SheetSection label={t('clients.sheet.salesTitle')} note={c.metrics.sales > c.recentSales.length && can('gds.read') ? <Link href={`/sales?clientId=${c.id}`} className="hover:text-text-primary">{t('clients.sheet.allSales', { count: c.metrics.sales })}</Link> : undefined}>
@@ -189,6 +191,7 @@ export function ClientDetailBody({ client: c, pillInHeader = false }: { client: 
         </SheetSection>
       ) : null}
 
+      {can('inbox.read') ? (
       <SheetSection label={t('clients.sheet.conversations')}>
         {c.conversations.length ? (
           <ul className="flex flex-col gap-2">
@@ -207,6 +210,7 @@ export function ClientDetailBody({ client: c, pillInHeader = false }: { client: 
           <p className="ts-label-meta text-text-muted">{t('clients.sheet.noConversations')}</p>
         )}
       </SheetSection>
+      ) : null}
     </div>
   );
 }

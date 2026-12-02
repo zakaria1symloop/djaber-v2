@@ -1337,5 +1337,16 @@
  "admin.presets.archiveConfirm.title": "Archiver le préréglage {name} ?",
  "admin.presets.archiveConfirm.description": "Masqué des nouveaux agents ; les agents déjà créés depuis ce préréglage ne changent pas.",
  "admin.presets.restoreConfirm.title": "Restaurer le préréglage {name} ?",
- "admin.presets.restoreConfirm.description": "Le préréglage est de nouveau proposé à la création d'un agent."
+ "admin.presets.restoreConfirm.description": "Le préréglage est de nouveau proposé à la création d'un agent.",
+ "admin.ws.ownerBlocked": "Compte du propriétaire bloqué",
+ "admin.ws.ownerBlockedNote": "Le compte du propriétaire de cet espace est bloqué : cette personne ne peut pas se connecter.",
+ "admin.ws.plan.preview.plan": "{from} → {to}",
+ "admin.ws.plan.preview.ends": "Nouvelle période : dès maintenant, jusqu'au {date}",
+ "admin.ws.plan.preview.trial": "L'essai continue jusqu'au {date}",
+ "admin.ws.plan.preview.later": "Le changement se fait le {date} ; rien ne change avant.",
+ "admin.ws.plan.preview.noEnd": "Dès maintenant, sans date de fin",
+ "admin.ws.plan.preview.credits": "Crédits du plan : {from} → {to} (packs gardés : {packs})",
+ "admin.ws.plan.preview.unlimited": "illimités",
+ "admin.ws.plan.preview.lost": "La période en cours allait jusqu'au {date} : elle s'arrête maintenant. Aucun remboursement automatique.",
+ "admin.ws.plan.preview.told": "Le propriétaire est prévenu (application et e-mail)."
 }

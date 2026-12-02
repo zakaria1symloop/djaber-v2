@@ -115,8 +115,11 @@ export class AccountDeletionService {
         if (ws && !ws.deletedAt && ws.status !== 'deletion_scheduled') {
           blocked = { reason: 'ACCOUNT_OWNS_WORKSPACE', error: new AppException('ACCOUNT_OWNS_WORKSPACE') };
         } else if (ws) {
-          const debt = await prisma.invoice.aggregate({ where: { workspaceId: ws.id, status: 'unpaid' }, _sum: { amount: true } });
-          if (debt._sum.amount) blocked = { reason: 'WORKSPACE_HAS_DEBT', error: new AppException('WORKSPACE_HAS_DEBT', { amount: debt._sum.amount }) };
+          // what is left to pay (a part already paid by transfer or CCP no longer counts)
+          const unpaid = await prisma.invoice.findMany({ where: { workspaceId: ws.id, status: 'unpaid' }, select: { id: true, amount: true } });
+          const part = unpaid.length ? await prisma.billingPayment.aggregate({ where: { invoiceId: { in: unpaid.map((i) => i.id) }, status: 'paid' }, _sum: { amount: true } }) : null;
+          const debt = unpaid.reduce((sum, i) => sum + i.amount, 0) - (part?._sum.amount ?? 0);
+          if (debt > 0) blocked = { reason: 'WORKSPACE_HAS_DEBT', error: new AppException('WORKSPACE_HAS_DEBT', { amount: debt }) };
         }
       }
       if (blocked) {

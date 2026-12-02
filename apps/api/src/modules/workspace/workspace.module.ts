@@ -5,6 +5,7 @@ import { InvitationService } from './invitation.service';
 import { LegalController } from './legal.controller';
 import { LegalService } from './legal.service';
 import { InvitationsController, MembersController } from './members.controller';
+import { LimitService } from '../billing/limit.service';
 import { MembershipService } from './membership.service';
 import { OwnershipTransferService } from './ownership-transfer.service';
 import { ProvisioningService } from './provisioning.service';
@@ -31,6 +32,7 @@ import { WorkspaceService } from './workspace.service';
   providers: [
     ProvisioningService,
     WorkspaceService,
+    LimitService,
     MembershipService,
     InvitationService,
     OwnershipTransferService,

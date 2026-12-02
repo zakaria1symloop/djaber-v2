@@ -47,6 +47,7 @@ import { SubscriptionService } from '../billing/subscription.service';
 import { CreditService } from '../credits/credit.service';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { DAY, STATE_REFUSED, assertUuid, fromLocalized, adminLocale, iso, offered, pickLocal, requireReason, toLocalized, userRef, userSelect, type AdminActor } from './admin.util';
+import { AdminWorkspacesService } from './workspaces.service';
 
 const LIMIT_KEYS = ['maxPages', 'maxAgents', 'maxProducts', 'maxConversationsPerMonth', 'maxMembers', 'maxApiKeys', 'maxWebhooks', 'monthlyCredits'] as const;
 const PLAN_SNAPSHOT_KEYS = ['name', 'description', 'priceMonthly', 'priceYearly', 'trialDays', ...LIMIT_KEYS, 'syncHistoryDays', 'features', 'isVisible', 'isFeatured', 'sortOrder'] as const;
@@ -62,6 +63,7 @@ export class AdminBillingCatalogService {
     private readonly packs: PackService,
     private readonly invoices: InvoiceService,
     private readonly subs: SubscriptionService,
+    private readonly workspaces: AdminWorkspacesService,
     private readonly limits: LimitService,
     private readonly credits: CreditService,
     private readonly notifications: NotificationProducer,
@@ -284,9 +286,13 @@ export class AdminBillingCatalogService {
             const row = await tx.subscription.update({ where: { id: s.id }, data: { nextPlanId: to.id, nextBillingCycle: s.billingCycle } });
             await this.subs.syncUpcoming(tx, row);
           } else {
-            await tx.subscription.update({ where: { id: s.id }, data: { planId: to.id, planVersion: to.version, ...(isPaid(s) ? { appliedPrice: priceOf(to, s.billingCycle) } : {}) } });
+            const row = await tx.subscription.update({ where: { id: s.id }, data: { planId: to.id, planVersion: to.version, ...(isPaid(s) ? { appliedPrice: priceOf(to, s.billingCycle) } : {}) } });
+            // the renewal invoice already issued (J−7) follows the new plan
+            if (isPaid(s)) await this.subs.syncUpcoming(tx, row);
             await this.limits.apply(tx, s.workspaceId, to, `plan-migrate:${s.id}:${to.id}`);
           }
+          // UX-133: the Owner is told, as for a single plan change
+          await this.workspaces.notifyPlanChange(tx, s.workspaceId, to, { later: input.when === 'next_period' && isPaid(s), key: `migrate:${to.id}` });
           await this.subs.emitWorkspace(tx, s.workspaceId);
         }),
       );
@@ -324,6 +330,8 @@ export class AdminBillingCatalogService {
         cycle: s.billingCycle,
         provider: s.provider,
         appliedPrice: s.appliedPrice,
+        // what the renewal will really cost (running code, booked change): « Prochain paiement » showed the last price paid
+        nextAmount: isPaid(s) ? (await this.subs.renewalTerms(prisma as unknown as Tx, s)).amount : s.appliedPrice,
         discountPct: s.discountPct,
         currentPeriodStart: s.currentPeriodStart.toISOString(),
         currentPeriodEnd: s.currentPeriodEnd.toISOString(),
@@ -337,6 +345,7 @@ export class AdminBillingCatalogService {
           this.act(actor, 'resend_dunning', s.status === 'dunning' && !!inv),
           this.act(actor, 'extend', live),
           this.act(actor, 'change_plan', live),
+          this.act(actor, 'edit', live && isPaid(s)),
           this.act(actor, 'discount', live && isPaid(s)),
           this.act(actor, 'cancel', live && isPaid(s) && !s.cancelAtPeriodEnd),
           this.act(actor, 'cancel_now', live && s.plan.slug !== 'free'),
@@ -360,7 +369,7 @@ export class AdminBillingCatalogService {
     if (q.renewal === 'overdue') and.push({ currentPeriodEnd: { lt: new Date() }, status: { in: ['active', 'dunning'] } });
     if (q.q) and.push({ OR: [{ workspace: { name: { contains: q.q, mode: 'insensitive' } } }, { workspace: { owner: { email: { contains: q.q, mode: 'insensitive' } } } }, { invoices: { some: { number: { contains: q.q, mode: 'insensitive' } } } }] });
     const where: Prisma.SubscriptionWhereInput = { AND: and };
-    const [total, rows] = await Promise.all([prisma.subscription.count({ where }), prisma.subscription.findMany({ where, include: this.subInclude, orderBy: [{ currentPeriodEnd: 'asc' }, { id: 'desc' }], ...toSkipTake(q) })]);
+    const [total, rows] = await Promise.all([prisma.subscription.count({ where }), prisma.subscription.findMany({ where, include: this.subInclude, orderBy: [{ currentPeriodEnd: q.sort === '-currentPeriodEnd' ? 'desc' : 'asc' }, { id: 'desc' }], ...toSkipTake(q) })]);
     return { ...page(await this.subRows(rows, actor), total, q), meta: { kpis: await this.subscriptionKpis() } };
   }
 
@@ -443,11 +452,9 @@ export class AdminBillingCatalogService {
     const s = await this.subOr404(id);
     if (!(CURRENT_STATUSES as readonly string[]).includes(s.status)) throw new AppException('CONFLICT', {}, {}, { status: s.status });
     const data: Prisma.SubscriptionUpdateInput = {};
-    if (input.extendDays) {
-      const end = new Date(s.currentPeriodEnd.getTime() + input.extendDays * DAY);
-      data.currentPeriodEnd = end;
-      if (s.status === 'trial') data.trialEndsAt = end;
-    }
+    // the same extension as the workspace's (Owner told, Free refused, reminders moved — UX-083 / 120 / 122 were fixed there only)
+    if (input.extendDays) await this.workspaces.extend(s.workspaceId, { days: input.extendDays, reason }, actor);
+    if (input.appliedPrice === undefined && !input.cycle) return this.subRow(id, actor);
     if (input.appliedPrice !== undefined) data.appliedPrice = input.appliedPrice;
     if (input.cycle && isPaid(s)) data.nextBillingCycle = input.cycle;
     await TenantContext.runAs(s.workspaceId, () =>
@@ -525,8 +532,9 @@ export class AdminBillingCatalogService {
     };
     const [total, rows] = await Promise.all([prisma.invoice.count({ where }), prisma.invoice.findMany({ where, include: { workspace: { select: { id: true, name: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) })]);
     const out: AdminInvoiceRowDto[] = [];
+    const reader = adminLocale(); // read before `runAs` replaces the context
     for (const inv of rows) {
-      const dto = await TenantContext.runAs(inv.workspaceId, () => this.invoices.toDto(inv, 'fr'));
+      const dto = await TenantContext.runAs(inv.workspaceId, () => this.invoices.toDto(inv, reader));
       out.push({ ...dto, workspace: inv.workspace, actions: offered([{ key: 'pdf', enabled: true }, { ...this.act(actor, 'mark_paid', inv.status === 'unpaid' || inv.status === 'upcoming'), primary: inv.status === 'unpaid' }]) });
     }
     return page(out, total, q);
@@ -729,6 +737,10 @@ export class AdminBillingCatalogService {
     const p = await prisma.promoCode.findUnique({ where: { id }, include: this.promoInclude });
     if (!p) throw notFound();
     if ((input.value !== undefined || input.periods !== undefined) && p._count.redemptions > 0) throw new AppException('CONFLICT', {}, { value: 'validation.invalid' }, { reason: 'USED' });
+    // the same rule as at creation: an end before the start made a code that was never valid
+    const from = input.validFrom !== undefined ? this.date(input.validFrom) : p.validFrom;
+    const to = input.validTo !== undefined ? this.date(input.validTo, true) : p.validTo;
+    if (from && to && to <= from) throw new AppException('VALIDATION_ERROR', {}, { validTo: 'validation.end_before_start' });
     const row = await prisma.promoCode.update({
       where: { id },
       data: {

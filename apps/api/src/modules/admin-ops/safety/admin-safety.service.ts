@@ -1,7 +1,7 @@
 // ADM-11 — abuse reports, platform blacklist, platform blocked words, platform auto-rules, monthly compliance export
 // (03 §24 SAFE-07/08, 04 §13, D37; 06 §8.11; 03-events §4 `sched-abuse-auto-rules`).
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { normalizePhoneDz, type AdminBlockedWordsInput, type AdminReportsQuery, type BlacklistCreateInput, type BlacklistRowDto, type MerchantBlockRowDto, type PlatformBlockedWordDto, type ReportAdminDto, type ReportDecideInput, type ReportStatsDto, type SafetyAutoRuleDto } from '@djaber/shared';
+import { isAppLocale, normalizePhoneDz, type AdminBlockedWordsInput, type AdminReportsQuery, type BlacklistCreateInput, type BlacklistRowDto, type MerchantBlockRowDto, type PlatformBlockedWordDto, type ReportAdminDto, type ReportDecideInput, type ReportStatsDto, type SafetyAutoRuleDto } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Report, type Tx } from '@djaber/db';
 import { AuditService } from '../../../core/audit/audit.service';
 import { AppException, notFound, validationError } from '../../../core/errors/app.exception';
@@ -303,7 +303,9 @@ export class AdminSafetyService implements OnModuleInit {
             this.notifications.emit(tx, { type: 'report_resolved', workspaceId: r.workspaceId!, userIds: [r.reporterUserId!], key: `report_resolved:${r.id}`, data: { reportId: r.id, decision: input.decision } }),
           );
         } else if (r.reporterKind === 'end_customer' && r.reporterEmail) {
-          await this.mail.send({ to: r.reporterEmail, template: 'reports/resolved', locale: 'fr', params: { decision: input.decision }, key: `reports-resolved:${r.id}` }, tx);
+          // the language of the tracking page the customer reported from (French when the report does not say)
+          const lang = (r.excerpt as { locale?: string } | null)?.locale;
+          await this.mail.send({ to: r.reporterEmail, template: 'reports/resolved', locale: isAppLocale(lang) ? lang : 'fr', params: { decision: input.decision }, key: `reports-resolved:${r.id}` }, tx);
         }
       }
       if (r.workspaceId) await this.outbox.ws(tx, `ws:${r.workspaceId}`, 'report.updated', { id: r.id, status: updated.status });
@@ -355,15 +357,16 @@ export class AdminSafetyService implements OnModuleInit {
     if (existing && !existing.revokedAt) throw new AppException('CONFLICT', {}, { phone: 'validation.taken' });
     const clients = await tx.client.findMany({ where: { phone, deletedAt: null }, select: { id: true, workspaceId: true } });
     const blocked = await tx.customerBlock.findMany({ where: { phone, unblockedAt: null }, select: { workspaceId: true, source: true } });
+    const at = new Date();
     const workspaces = [...new Set([...clients.map((c) => c.workspaceId), ...blocked.map((b) => b.workspaceId)])];
     for (const ws of workspaces) {
       if (blocked.some((b) => b.workspaceId === ws && b.source === 'platform')) continue;
       const clientId = clients.find((c) => c.workspaceId === ws)?.id ?? null;
-      // an active merchant block of the same customer becomes the platform row (one row, lock pill, not unblockable)
-      const existingBlock = await tx.customerBlock.findFirst({ where: { workspaceId: ws, unblockedAt: null, OR: [...(clientId ? [{ clientId }] : []), { phone }] } });
-      const block = existingBlock
-        ? await tx.customerBlock.update({ where: { id: existingBlock.id }, data: { source: 'platform', phone, reportId: input.reportId ?? existingBlock.reportId, note: input.reason } })
-        : await tx.customerBlock.create({ data: { workspaceId: ws, clientId, phone, reason: 'fraud', note: input.reason, source: 'platform', reportId: input.reportId ?? null, blockedById: null } });
+      // an active merchant block of the same customer gives way to the platform row (one active row, lock pill, not
+      // unblockable): it is closed at the very instant of the platform block, which is how the revocation finds it again
+      const own = await tx.customerBlock.findMany({ where: { workspaceId: ws, unblockedAt: null, OR: [...(clientId ? [{ clientId }] : []), { phone }] }, select: { id: true, clientId: true, reportId: true }, orderBy: { blockedAt: 'desc' } });
+      if (own.length) await tx.customerBlock.updateMany({ where: { id: { in: own.map((b) => b.id) } }, data: { unblockedAt: at, unblockedById: null } });
+      const block = await tx.customerBlock.create({ data: { workspaceId: ws, clientId: clientId ?? own.find((b) => b.clientId)?.clientId ?? null, phone, reason: 'fraud', note: input.reason, source: 'platform', reportId: input.reportId ?? own[0]?.reportId ?? null, blockedById: null, blockedAt: at } });
       await this.outbox.enqueue(tx, { topic: 'webhook', key: `customer.blocked:${block.id}:platform`, workspaceId: ws, payload: { event: 'customer.blocked', data: { blockId: block.id, clientId, phone, source: 'platform' } } });
       const convs = await tx.conversation.findMany({ where: { workspaceId: ws, deletedAt: null, OR: [...(clientId ? [{ clientId }] : []), { client: { phone } }] }, select: { id: true }, take: 50 });
       for (const c of convs) await this.outbox.ws(tx, `ws:${ws}`, 'conversation.updated', { id: c.id, conversation: { id: c.id, blocked: true } });
@@ -380,16 +383,31 @@ export class AdminSafetyService implements OnModuleInit {
     return sys(async () => this.presentBlacklist(await prisma.platformBlacklist.findUniqueOrThrow({ where: { id: row.id }, include: { createdBy: userRefSelect, revokedBy: userRefSelect } })));
   }
 
-  /** `DELETE /admin/blacklist/:id { reason }` — lifts every platform block of the phone (moderator, logged). */
+  /**
+   * `DELETE /admin/blacklist/:id { reason }` — lifts every platform block of the phone (moderator, logged). The block a
+   * merchant (or their rule) had put before the blacklisting is in force again: lifting it is their decision.
+   */
   async revokeBlacklist(id: string, reasonIn: string | undefined, actor: PlatformActor) {
     const reason = requireReason(reasonIn);
     const row = await sysTx(async (tx) => {
       const b = await tx.platformBlacklist.findUnique({ where: { id } });
       if (!b) throw notFound();
       if (b.revokedAt) throw new AppException('CONFLICT');
-      const blocks = await tx.customerBlock.findMany({ where: { phone: b.phone, source: 'platform', unblockedAt: null }, select: { id: true, workspaceId: true, clientId: true } });
-      await tx.customerBlock.updateMany({ where: { id: { in: blocks.map((x) => x.id) } }, data: { unblockedAt: new Date(), unblockedById: actor.userId } });
+      const blocks = await tx.customerBlock.findMany({ where: { phone: b.phone, source: 'platform', unblockedAt: null }, select: { id: true, workspaceId: true, clientId: true, reason: true, blockedAt: true, blockedById: true } });
       for (const blk of blocks) {
+        // rows converted in place before 02/12 kept their author / rule reason: they are the merchant's block again
+        if (blk.blockedById || blk.reason === 'uncollected') {
+          await tx.customerBlock.update({ where: { id: blk.id }, data: { source: blk.blockedById ? 'manual' : 'auto_rule', note: null } });
+          continue;
+        }
+        await tx.customerBlock.update({ where: { id: blk.id }, data: { unblockedAt: new Date(), unblockedById: actor.userId } });
+        const own = await tx.customerBlock.findMany({ where: { workspaceId: blk.workspaceId, source: { not: 'platform' }, unblockedAt: blk.blockedAt, unblockedById: null, OR: [...(blk.clientId ? [{ clientId: blk.clientId }] : []), { phone: b.phone }] }, select: { id: true, clientId: true } });
+        for (const o of own) {
+          // one active block per card (cards merged meanwhile)
+          if (o.clientId && (await tx.customerBlock.count({ where: { workspaceId: blk.workspaceId, clientId: o.clientId, unblockedAt: null } }))) continue;
+          await tx.customerBlock.update({ where: { id: o.id }, data: { unblockedAt: null } });
+        }
+        if (own.length) continue; // still blocked by the merchant
         const convs = await tx.conversation.findMany({ where: { workspaceId: blk.workspaceId, deletedAt: null, OR: [...(blk.clientId ? [{ clientId: blk.clientId }] : []), { client: { phone: b.phone } }] }, select: { id: true }, take: 50 });
         for (const c of convs) await this.outbox.ws(tx, `ws:${blk.workspaceId}`, 'conversation.updated', { id: c.id, conversation: { id: c.id, blocked: false } });
       }

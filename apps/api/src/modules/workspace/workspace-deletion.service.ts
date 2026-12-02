@@ -131,6 +131,7 @@ export class WorkspaceDeletionService implements OnModuleInit {
       const row = await tx.workspace.update({ where: { id: ws.id }, data: { status: still.suspendedAt ? 'suspended' : 'active', deletionScheduledAt: null } });
       await tx.subscription.updateMany({ where: { status: { in: ['active', 'dunning'] }, cancelReason: 'workspace_deletion' }, data: { cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
       await this.outbox.ws(tx, `ws:${ws.id}`, 'workspace.updated', { id: ws.id, workspace: { status: row.status, stockMode: row.stockMode, locale: row.locale } });
+      await this.notifications.emit(tx, { type: 'workspace_deletion_scheduled', workspaceId: ws.id, target: { owner: true }, key: `workspace_deletion_cancelled:${ws.id}:${ws.deletionScheduledAt?.getTime() ?? 0}`, data: { kind: 'cancelled', at: ws.deletionScheduledAt?.toISOString() ?? '', date: ws.deletionScheduledAt ? algiersDay(ws.deletionScheduledAt) : '' } });
       return row;
     });
     await this.tenants.invalidate(ws.id);

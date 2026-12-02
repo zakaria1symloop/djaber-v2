@@ -7,6 +7,8 @@ import { ADMIN_EXTEND_MAX_DAYS } from '@djaber/shared';
 import type {
   ActionDescriptor,
   AdminChangePlanInput,
+  AdminPlanPreviewDto,
+  AdminPlanPreviewQuery,
   AdminChannelRowDto,
   AdminCreateWorkspaceInput,
   AdminCreditRowDto,
@@ -21,7 +23,7 @@ import type {
   AdminWorkspaceRowDto,
   AdminWorkspacesQuery,
 } from '@djaber/shared';
-import { Prisma, prisma, TenantContext, type Tx } from '@djaber/db';
+import { Prisma, prisma, TenantContext, type Tx, type Plan } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
@@ -149,7 +151,7 @@ export class AdminWorkspacesService {
     const idSql = Prisma.join(ids.map((i) => Prisma.sql`${i}::uuid`));
     const [wss, owners, subs, lastSubs, chans, figs, orders, convs, activity] = await Promise.all([
       prisma.workspace.findMany({ where: { id: { in: ids } } }),
-      prisma.user.findMany({ where: { ownedWorkspaceId: { in: ids } }, select: { ...userSelect, ownedWorkspaceId: true, emailVerifiedAt: true, totpEnabled: true } }),
+      prisma.user.findMany({ where: { ownedWorkspaceId: { in: ids } }, select: { ...userSelect, ownedWorkspaceId: true, status: true, emailVerifiedAt: true, totpEnabled: true } }),
       prisma.subscription.findMany({ where: { workspaceId: { in: ids }, status: { in: [...CURRENT_STATUSES] } }, include: { plan: true }, orderBy: { createdAt: 'desc' } }),
       prisma.subscription.findMany({ where: { workspaceId: { in: ids }, NOT: { plan: { slug: 'free' } } }, orderBy: { createdAt: 'desc' }, select: { workspaceId: true, status: true } }),
       prisma.channel.findMany({ where: { workspaceId: { in: ids }, status: { not: 'disconnected' }, parentChannelId: null }, select: { workspaceId: true, platform: true } }),
@@ -178,7 +180,7 @@ export class AdminWorkspacesService {
         id,
         name: w.name,
         slug: w.slug,
-        owner: owner ? { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, email: owner.email, avatarUrl: owner.avatarUrl, emailVerified: !!owner.emailVerifiedAt, totpEnabled: owner.totpEnabled } : { id: '', firstName: '', lastName: '', email: '', avatarUrl: null, emailVerified: false, totpEnabled: false },
+        owner: owner ? { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, email: owner.email, avatarUrl: owner.avatarUrl, emailVerified: !!owner.emailVerifiedAt, totpEnabled: owner.totpEnabled, blocked: owner.status === 'blocked' } : { id: '', firstName: '', lastName: '', email: '', avatarUrl: null, emailVerified: false, totpEnabled: false },
         plan: { slug: plan?.slug ?? 'free', name: plan ? pickLocal(plan.name) : freePlanName() },
         subscriptionStatus,
         status: liveWorkspaceStatus(w.status),
@@ -433,13 +435,16 @@ export class AdminWorkspacesService {
           } else if (cur && cur.status === 'trial' && !free) {
             await tx.subscription.update({ where: { id: cur.id }, data: { planId: plan.id, planVersion: plan.version } });
           } else {
+            if (cur) await this.credits.closePlanPeriod(tx, id, cur.id, cur.plan.slug, cur.plan.monthlyCredits);
             if (cur) await tx.subscription.update({ where: { id: cur.id }, data: { status: 'cancelled', cancelledAt: now, cancelReason: 'admin_plan_change', nextPlanId: null, nextBillingCycle: null } });
-            await tx.invoice.updateMany({ where: { workspaceId: id, status: 'upcoming' }, data: { status: 'void' } });
+            await this.subs.voidOpenRenewals(tx, id);
             const cycle = free ? 'none' : input.cycle;
             await tx.subscription.create({ data: { workspaceId: id, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: cycle, provider: free ? 'none' : 'manual', appliedPrice: priceOf(plan, cycle), currentPeriodStart: now, currentPeriodEnd: free ? new Date(now.getTime() + 365 * DAY) : addCycle(now, cycle) } });
             await this.limits.apply(tx, id, plan, `admin-plan:${id}:${now.getTime()}`);
             await this.credits.ensurePeriod(tx, id, plan.monthlyCredits, now);
           }
+          // UX-133 (owner 02/12): the Owner is told (in-app + e-mail), with the date that counts
+          await this.notifyPlanChange(tx, id, plan, { later: input.when === 'next_period', key: String(now.getTime()) });
           await this.subs.emitWorkspace(tx, id);
         },
         { timeout: 30_000 },
@@ -448,6 +453,49 @@ export class AdminWorkspacesService {
     await this.tenants.invalidate(id);
     await this.log(actor, id, 'subscription.plan_change', 'Subscription', before?.id ?? null, { planSlug: before?.plan.slug ?? null, cycle: before?.billingCycle ?? null }, { planSlug: plan.slug, cycle: input.cycle, when: input.when }, reason);
     return this.detail(id, actor);
+  }
+
+  /** UX-133: the Owner is told of a plan changed by the platform, with the date that counts (one shop, or the migration of a plan). */
+  async notifyPlanChange(tx: Tx, workspaceId: string, plan: Pick<Plan, 'slug' | 'name' | 'priceMonthly' | 'priceYearly'>, o: { later: boolean; key: string }) {
+    const after = await tx.subscription.findFirst({ where: { workspaceId, status: { in: [...CURRENT_STATUSES] } } });
+    if (!after) return;
+    const later = !!after.nextPlanId && o.later;
+    const free = plan.priceMonthly === 0 && plan.priceYearly === 0;
+    const day = algiersDay(after.currentPeriodEnd);
+    const names = plan.name as { fr?: string; ar?: string; en?: string };
+    await this.notifications.emit(tx, { type: 'subscription_trial_extended', workspaceId, target: { owner: true }, key: `subscription_plan_changed:${after.id}:${o.key}`, data: { kind: later ? 'plan_next' : free ? 'plan_free' : 'plan', plan: names.fr ?? plan.slug, plan_fr: names.fr ?? plan.slug, plan_ar: names.ar ?? names.fr ?? plan.slug, plan_en: names.en ?? names.fr ?? plan.slug, date: `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}` } });
+  }
+
+  /** UX-133: what a plan change does, before it is saved (price, end of the period, credits). No refund is ever made automatically. */
+  async planPreview(id: string, input: AdminPlanPreviewQuery): Promise<AdminPlanPreviewDto> {
+    await this.wsOr404(id);
+    const plan = await prisma.plan.findUnique({ where: { id: input.planId } });
+    if (!plan || plan.archivedAt) throw new AppException('PLAN_NOT_FOUND');
+    const tenant = await this.tenants.forWorker(id);
+    return TenantContext.run(tenant, () =>
+      prisma.$transaction(async (db) => {
+        const tx = db as Tx;
+        const cur = await tx.subscription.findFirst({ where: { workspaceId: id, status: { in: [...CURRENT_STATUSES] } }, include: { plan: true } });
+        const now = new Date();
+        const free = plan.priceMonthly === 0 && plan.priceYearly === 0;
+        const cycle = free ? 'none' : input.cycle;
+        const b = await this.credits.balanceIn(tx, id, cur?.plan.monthlyCredits);
+        const before = cur ? { plan: pickLocal(cur.plan.name), cycle: cur.billingCycle as AdminPlanPreviewDto['after']['cycle'], price: cur.appliedPrice, endsAt: cur.currentPeriodEnd.toISOString(), credits: b.unlimited ? -1 : b.plan } : null;
+        const paidUntil = cur && cur.status === 'active' && cur.billingCycle !== 'none' && cur.currentPeriodEnd > now ? cur.currentPeriodEnd.toISOString() : null;
+        const later = input.when === 'next_period' && !!cur && cur.billingCycle !== 'none';
+        const trial = !later && !!cur && cur.status === 'trial' && !free;
+        const mode: AdminPlanPreviewDto['mode'] = later ? 'next_period' : trial ? 'trial' : 'now';
+        const after = {
+          plan: pickLocal(plan.name),
+          cycle,
+          price: priceOf(plan, cycle),
+          startsAt: (later ? cur!.currentPeriodEnd : now).toISOString(),
+          endsAt: free ? null : (later ? addCycle(cur!.currentPeriodEnd, input.cycle) : trial ? cur!.currentPeriodEnd : addCycle(now, input.cycle)).toISOString(),
+          credits: trial ? (before?.credits ?? 0) : plan.monthlyCredits,
+        } as AdminPlanPreviewDto['after'];
+        return { mode, before, after, packs: Math.max(0, b.pack), lostPaidUntil: mode === 'now' ? paidUntil : null };
+      }),
+    );
   }
 
   /** "Prolonger l'essai / la période": +3 / +7 / +30 days or until a date, on the current subscription. */
@@ -472,6 +520,7 @@ export class AdminWorkspacesService {
       const fresh = await tx.subscription.findUniqueOrThrow({ where: { id: sub.id } });
       if (fresh.currentPeriodEnd.getTime() !== sub.currentPeriodEnd.getTime() || fresh.status !== sub.status) throw new AppException('CONFLICT', {}, {}, { until: fresh.currentPeriodEnd.toISOString() });
       await tx.subscription.update({ where: { id: sub.id }, data: { currentPeriodEnd: until, ...(sub.status === 'trial' ? { trialEndsAt: until } : {}) } });
+      await this.subs.afterExtension(tx, id, sub.id);
       await TenantContext.runAs(id, () => this.subs.emitWorkspace(tx, id));
       // tester report 22/10 UX-020: the Owner is told (in-app + e-mail) that the trial now ends later; UX-120 (owner decision 02/12): a
       // paid period too
@@ -529,6 +578,7 @@ export class AdminWorkspacesService {
         // a shop suspended before its deletion was scheduled is suspended again: cancelling never lifts a suspension
         await tx.workspace.update({ where: { id }, data: { status: w.suspendedAt ? 'suspended' : 'active', deletionScheduledAt: null } });
         await tx.subscription.updateMany({ where: { workspaceId: id, cancelReason: 'workspace_deletion', status: { in: ['active', 'dunning'] } }, data: { cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
+        await this.notifications.emit(tx, { type: 'workspace_deletion_scheduled', workspaceId: id, target: { owner: true }, key: `workspace_deletion_cancelled:${id}:${w.deletionScheduledAt?.getTime() ?? 0}`, data: { kind: 'cancelled', at: iso(w.deletionScheduledAt) ?? '', date: w.deletionScheduledAt ? algiersDay(w.deletionScheduledAt) : '' } });
         await this.afterChange(tx, id);
       }),
     );
@@ -572,6 +622,8 @@ export class AdminWorkspacesService {
           if (!ch.externalId.includes('#')) await this.channels.releaseExternalId(tx, ch);
         }
         await this.outbox.ws(tx, `ws:${c.workspaceId}`, 'channel.updated', { id, channel: { id, status: 'disconnected' } }, `channel.updated:release:${id}`);
+        // the shop loses its page: its Owner reads it from us, not from silent customers
+        if (wasConnected) await this.notifications.emit(tx, { type: 'channel_needs_reconnect', workspaceId: c.workspaceId, target: { owner: true }, key: `channel_released:${id}:${Date.now()}`, data: { channelId: id, page: c.name, kind: 'released' } });
       }),
     );
     await this.log(actor, c.workspaceId, 'channel.force_release', 'Channel', id, { status: c.status, externalId: c.externalId }, { status: 'disconnected', released: true, wasConnected, proofTicketId: input.proofTicketId ?? null }, reason);

@@ -421,6 +421,15 @@ describe('PFS-04 legal documents', () => {
       await moderator.post('/admin/legal-documents/terms/publish', { version: current.version + 1, isMajor: true, cmsEntryId: current.cmsEntryId }).expect(403);
       expect((await sa.post('/admin/legal-documents/terms/publish', { version: current.version, isMajor: true, cmsEntryId: current.cmsEntryId }).expect(409)).body.error.code).toBe('CONFLICT');
       expect((await sa.post('/admin/legal-documents/terms/publish', { version: current.version + 1, isMajor: true, cmsEntryId: randomUUID() }).expect(422)).body.error.fields).toEqual({ cmsEntryId: 'validation.invalid' });
+      // a page that is not the document's own, or not online ⇒ refused: the users would be sent to a 404
+      const privacy = await db.cmsEntry.findUniqueOrThrow({ where: { key: 'privacy' } });
+      expect((await sa.post('/admin/legal-documents/terms/publish', { version: current.version + 1, isMajor: true, cmsEntryId: privacy.id }).expect(422)).body.error.fields).toEqual({ cmsEntryId: 'validation.invalid' });
+      await db.cmsEntry.update({ where: { id: current.cmsEntryId }, data: { status: 'draft' } });
+      try {
+        expect((await sa.post('/admin/legal-documents/terms/publish', { version: current.version + 1, isMajor: true, cmsEntryId: current.cmsEntryId }).expect(422)).body.error.fields).toEqual({ cmsEntryId: 'validation.invalid' });
+      } finally {
+        await db.cmsEntry.update({ where: { id: current.cmsEntryId }, data: { status: 'published' } });
+      }
       await sa.post('/admin/legal-documents/cookies/publish', { version: 9, isMajor: true, cmsEntryId: current.cmsEntryId }).expect(404);
 
       const major = await sa.post('/admin/legal-documents/terms/publish', { version: current.version + 1, isMajor: true, cmsEntryId: current.cmsEntryId, reason: REASON }).expect(201);

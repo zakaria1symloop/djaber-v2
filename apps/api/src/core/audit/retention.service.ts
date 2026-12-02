@@ -82,9 +82,11 @@ export class ComplianceRetentionService implements OnModuleInit {
           return prisma.report.deleteMany({ where: { id: { in: ids } } });
         },
       );
-      // a block still in force is kept whatever its age; a lifted one goes 2 years after it was lifted
+      // a block still in force is kept whatever its age; a lifted one goes 2 years after it was lifted — a merchant block set
+      // aside by the platform blacklist is not lifted: it comes back when the number leaves the list
+      const listed = (await prisma.platformBlacklist.findMany({ where: { revokedAt: null }, select: { phone: true } })).map((b) => b.phone);
       const blocks = await this.batched(
-        () => prisma.customerBlock.findMany({ where: { unblockedAt: { lt: safety } }, select: { id: true }, take: BATCH }),
+        () => prisma.customerBlock.findMany({ where: { unblockedAt: { lt: safety }, OR: [{ unblockedById: { not: null } }, { phone: null }, { phone: { notIn: listed } }] }, select: { id: true }, take: BATCH }),
         (ids) => prisma.customerBlock.deleteMany({ where: { id: { in: ids } } }),
       );
       const blacklist = await this.batched(

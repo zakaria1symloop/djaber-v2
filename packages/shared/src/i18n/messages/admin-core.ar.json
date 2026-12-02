@@ -1337,5 +1337,16 @@
  "admin.presets.archiveConfirm.title": "أرشفة الإعداد المسبق {name}؟",
  "admin.presets.archiveConfirm.description": "يُخفى عن الوكلاء الجدد؛ الوكلاء الذين أُنشئوا منه لا يتغيرون.",
  "admin.presets.restoreConfirm.title": "استعادة الإعداد المسبق {name}؟",
- "admin.presets.restoreConfirm.description": "يُقترح الإعداد المسبق من جديد عند إنشاء وكيل."
+ "admin.presets.restoreConfirm.description": "يُقترح الإعداد المسبق من جديد عند إنشاء وكيل.",
+ "admin.ws.ownerBlocked": "حساب المالك محظور",
+ "admin.ws.ownerBlockedNote": "حساب مالك هذه المساحة محظور: لا يمكنه تسجيل الدخول.",
+ "admin.ws.plan.preview.plan": "{from} ← {to}",
+ "admin.ws.plan.preview.ends": "فترة جديدة: من الآن حتى {date}",
+ "admin.ws.plan.preview.trial": "تستمر الفترة التجريبية حتى {date}",
+ "admin.ws.plan.preview.later": "يتم التغيير يوم {date}؛ لا يتغير شيء قبل ذلك.",
+ "admin.ws.plan.preview.noEnd": "من الآن، دون تاريخ انتهاء",
+ "admin.ws.plan.preview.credits": "أرصدة الخطة: {from} ← {to} (الباقات محفوظة: {packs})",
+ "admin.ws.plan.preview.unlimited": "غير محدودة",
+ "admin.ws.plan.preview.lost": "كانت الفترة الحالية تمتد حتى {date}: تتوقف الآن. لا يوجد استرداد تلقائي.",
+ "admin.ws.plan.preview.told": "يتم إعلام المالك (التطبيق والبريد الإلكتروني)."
 }

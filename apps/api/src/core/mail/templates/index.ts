@@ -1,6 +1,6 @@
 // 03-events-and-jobs §5.3 — transactional e-mails as plain TypeScript functions (fr / ar / en, RTL for ar).
 // Names follow the catalogue: `auth/verify`, `auth/reset`, `workspace/invitation`, …
-import { formatMessage, isAppLocale, type AppLocale } from '@djaber/shared';
+import { formatMessage, getMessages, isAppLocale, type AppLocale } from '@djaber/shared';
 
 export type MailTemplateName =
   | 'auth/verify'
@@ -273,7 +273,7 @@ export const isMailTemplate = (name: string): name is MailTemplateName => name i
 
 /**
  * `params.url` is the call-to-action link (`params.url2` the second one, for a template with `cta2`); `*At` params are ISO dates rendered in Africa/Algiers;
- * `role` is a MemberRole rendered with its label.
+ * `role` is a MemberRole and `decision` a ReportDecision, rendered with their label.
  */
 export const renderMail = (name: MailTemplateName, localeIn: string, paramsIn: Record<string, unknown>): RenderedMail => {
   const locale: AppLocale = isAppLocale(localeIn) ? localeIn : 'fr';
@@ -282,6 +282,7 @@ export const renderMail = (name: MailTemplateName, localeIn: string, paramsIn: R
   for (const [k, v] of Object.entries(paramsIn)) {
     if (v === null || v === undefined) continue;
     if (k === 'role' && typeof v === 'string') params[k] = ROLE_LABEL[v]?.[locale] ?? v;
+    else if (k === 'decision' && typeof v === 'string') params[k] = getMessages(locale)[`notification.value.decision.${v}`] ?? v;
     else if ((k === 'at' || k.endsWith('At')) && typeof v === 'string') params[k] = formatMailDate(v, locale);
     else params[k] = String(v);
   }

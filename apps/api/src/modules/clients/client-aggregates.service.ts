@@ -117,13 +117,13 @@ export class ClientAggregatesService implements OnModuleInit {
     });
   }
 
-  /** `sched-risk-recompute`: every client with at least one order, workspace by workspace. */
+  /** `sched-risk-recompute`: every client with at least one order (cancelled ones too: their risk expires), workspace by workspace. */
   async recomputeAll() {
     const workspaces = await TenantContext.runSystem(() => prisma.order.findMany({ distinct: ['workspaceId'], select: { workspaceId: true } }));
     let n = 0;
     for (const { workspaceId } of workspaces) {
       await TenantContext.runAs(workspaceId, async () => {
-        const clients = await prisma.client.findMany({ where: { deletedAt: null, orderCount: { gt: 0 } }, select: { id: true } });
+        const clients = await prisma.client.findMany({ where: { deletedAt: null, OR: [{ orders: { some: {} } }, { orderCount: { gt: 0 } }, { riskLevel: 'high', riskSetManually: false }] }, select: { id: true } });
         for (const c of clients) {
           try {
             await prisma.$transaction((tx) => this.recompute(tx as Tx, c.id));

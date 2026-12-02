@@ -3,7 +3,7 @@
 // validation / creation, Picker token), with 10 s timeouts — the exceptions of 03-events §7 (extended in M11).
 import { Inject, Injectable } from '@nestjs/common';
 import { SHEETS_DEFAULT_TAB, SPREADSHEET_URL_RE, SheetsFiltersSchema, type PutSheetsInput, type SheetsBackfillInput, type SheetsFilters, type SheetsIntegrationDto, type SheetsPickerTokenDto, type SheetsStatusDto } from '@djaber/shared';
-import { prisma, TenantContext, type SheetsConnection } from '@djaber/db';
+import { prisma, TenantContext, type SheetsConnection, type Tx } from '@djaber/db';
 import { AuditService } from '../../../core/audit/audit.service';
 import { TokenService } from '../../../core/auth/token.service';
 import { ConfigService } from '../../../core/config/config.service';
@@ -110,16 +110,7 @@ export class SheetsService {
   async status(locale: string): Promise<SheetsStatusDto> {
     const v = await this.view(locale);
     const c = await this.connection();
-    let pendingRows = 0;
-    if (c?.spreadsheetId && c.status !== 'disconnected') {
-      const [r] = await TenantContext.runSystem(() =>
-        prisma.$queryRaw<{ n: bigint }[]>`
-          SELECT count(*)::bigint AS n FROM "Order" o LEFT JOIN "SheetsRow" r ON r."orderId" = o."id"
-          WHERE o."workspaceId" = ${c.workspaceId}::uuid AND o."updatedAt" > ${c.createdAt}
-            AND (r."id" IS NULL OR o."updatedAt" > r."syncedAt")`,
-      );
-      pendingRows = Number(r?.n ?? 0);
-    }
+    const pendingRows = c?.spreadsheetId && c.status !== 'disconnected' ? await this.sync.pendingCount(c) : 0;
     return { state: v.state, status: v.status, lastSyncAt: v.lastSyncAt, lastError: v.lastError, rowsSynced: v.rowsSynced, pendingRows };
   }
 
@@ -160,6 +151,16 @@ export class SheetsService {
         create: { workspaceId: ws.id, googleEmail: grant.email, refreshToken: sealed, status: 'active' },
       }),
     );
+    // the consent alone does not say that the sheet works again: it is read before « actif » stays, then the missed orders are queued
+    if (previous?.status === 'error' && row.spreadsheetId) {
+      try {
+        await this.gateway.getSpreadsheet(grant.refreshToken, row.spreadsheetId);
+        await this.sync.catchUp(row);
+      } catch (e) {
+        if (!(e instanceof SheetsApiError)) throw e;
+        await this.sync.markError(row.id, SHEETS_ERROR_CODE[e.kind]);
+      }
+    }
     if (previous && previous.googleEmail !== grant.email) {
       await TenantContext.runSystem(() => prisma.sheetsRow.deleteMany({ where: { connectionId: row.id } }));
     }
@@ -201,6 +202,7 @@ export class SheetsService {
     if (!wantsSheet && !c.spreadsheetId) throw new AppException('VALIDATION_ERROR', {}, { spreadsheetId: 'validation.required' });
     const tab = input.sheetName || SHEETS_DEFAULT_TAB;
     let sheet: { id: string; title: string } | null = null;
+    let working = true;
     if (wantsSheet) {
       const ws = await TenantContext.runSystem(() => prisma.workspace.findUniqueOrThrow({ where: { id: c.workspaceId }, select: { name: true, locale: true } }));
       try {
@@ -217,14 +219,24 @@ export class SheetsService {
       } catch (e) {
         return this.fail(c, e);
       }
+    } else if (c.status === 'error') {
+      // filters only: they are saved, the card leaves « erreur » only when Google answers
+      try {
+        await this.gateway.readIdColumn(rt, c.spreadsheetId!, c.sheetName);
+      } catch (e) {
+        if (!(e instanceof SheetsApiError)) throw e;
+        working = false;
+      }
     }
     const changed = (sheet && sheet.id !== c.spreadsheetId) || tab !== c.sheetName;
     await prisma.$transaction(async (tx) => {
       await tx.sheetsConnection.update({
         where: { id: c.id },
-        data: { ...(sheet ? { spreadsheetId: sheet.id, spreadsheetTitle: sheet.title } : {}), sheetName: tab, filters, status: 'active', lastError: null },
+        data: { ...(sheet ? { spreadsheetId: sheet.id, spreadsheetTitle: sheet.title } : {}), sheetName: tab, filters, ...(working ? { status: 'active' as const, lastError: null } : {}) },
       });
       if (changed) await TenantContext.runSystem(() => tx.sheetsRow.deleteMany({ where: { connectionId: c.id } }));
+      // the same sheet works again: the orders changed meanwhile are queued (a new sheet is filled by the export GSH-05)
+      else if (working && c.status === 'error') await this.sync.catchUp({ ...c, filters }, tx as Tx);
     });
     await this.audit.write({ ...auditActor(), action: sheet ? 'sheets.choose_sheet' : 'sheets.update_filters', entity: 'SheetsConnection', entityId: c.id, before: { spreadsheetId: c.spreadsheetId, sheetName: c.sheetName, filters: c.filters }, after: { spreadsheetId: sheet?.id ?? c.spreadsheetId, sheetName: tab, filters } });
     return this.view(locale);

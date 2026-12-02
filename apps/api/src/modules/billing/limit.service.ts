@@ -29,11 +29,24 @@ export class LimitService {
     const out: PausedResourceView[] = [];
     const pages = await tx.channel.findMany({ where: { parentChannelId: null, status: { in: [...SLOT] } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, name: true } });
     for (const c of pages.slice(keep(plan.maxPages, pages.length))) out.push({ type: 'channel', id: c.id, name: c.name });
-    const agents = await tx.agent.findMany({ where: { deletedAt: null, status: { in: ['active', 'paused'] }, OR: [{ pausedReason: null }, { pausedReason: { not: 'plan' } }] }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, name: true, status: true } });
+    // the same order as `apply`, with the pages that stay
+    const agents = await this.agentsInOrder(tx, pages.slice(0, keep(plan.maxPages, pages.length)).map((c) => c.id));
     for (const a of agents.slice(keep(plan.maxAgents, agents.length)).filter((a) => a.status === 'active')) out.push({ type: 'agent', id: a.id, name: a.name });
     const members = await this.membersInOrder(tx);
     for (const m of members.slice(keep(plan.maxMembers, members.length)).filter((m) => !m.readOnly)) out.push({ type: 'member', id: m.id, name: m.name });
     return out;
+  }
+
+  /** The agents that count against the limit, in the order they keep their slot — shared by the warning (`preview`) and the pause (`apply`). */
+  private async agentsInOrder(tx: Tx, livePages: string[]) {
+    const byAge = await tx.agent.findMany({ where: { deletedAt: null, status: { in: ['active', 'paused'] }, OR: [{ pausedReason: null }, { pausedReason: { not: 'plan' } }] }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+    // Houssem live 24/11 (H-07, trial over ⇒ Free: 1 page, 1 agent): the oldest agent — active, on no page — kept the only slot and the agent
+    // answering on the page that stayed connected was paused: the shop's AI went silent although its plan allowed one page and one agent.
+    // The slots go first to the active agents that answer on a page still connected, then to the other active agents, then to the agents
+    // the shop paused itself; oldest first within each group.
+    const answering = new Set(livePages.length && byAge.length ? (await tx.agentChannel.findMany({ where: { agentId: { in: byAge.map((a) => a.id) }, channel: { OR: [{ id: { in: livePages } }, { parentChannelId: { in: livePages } }] } }, select: { agentId: true } })).map((l) => l.agentId) : []);
+    const rank = (a: (typeof byAge)[number]) => (a.status !== 'active' ? 2 : answering.has(a.id) ? 0 : 1);
+    return byAge.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i).map((x) => x.a);
   }
 
   private async membersInOrder(tx: Tx) {
@@ -64,7 +77,8 @@ export class LimitService {
       tx.agent.count({ where: { status: { in: ['active', 'paused'] }, deletedAt: null, OR: [{ pausedReason: null }, { pausedReason: { not: 'plan' } }] } }),
       tx.product.count({ where: { deletedAt: null } }),
       tx.conversation.count({ where: { lastCustomerMessageAt: { gte: periodStart } } }),
-      tx.membership.count({ where: { readOnly: false } }),
+      // every member holds a seat, the read-only one too (Membres said « 2 / 1 », Plan & facturation « 1 / 1 » — tester 02/12)
+      tx.membership.count(),
       tx.creditLedger.aggregate({ where: { kind: 'debit', action: { in: CONSUMPTION_ACTIONS }, bucket: 'plan', periodStart }, _sum: { credits: true } }),
     ]);
     return { pages, agents, products, conversationsThisMonth, members, creditsUsed: Math.abs(debits._sum.credits ?? 0) };
@@ -102,15 +116,8 @@ export class LimitService {
 
     // --- agents ------------------------------------------------------------------------------------------------------------
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceId} || ':agents-limit', 0))`;
-    const byAge = await tx.agent.findMany({ where: { deletedAt: null, status: { in: ['active', 'paused'] }, OR: [{ pausedReason: null }, { pausedReason: { not: 'plan' } }] }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
-    // Houssem live 24/11 (H-07, trial over ⇒ Free: 1 page, 1 agent): the oldest agent — active, on no page — kept the only slot and the agent
-    // answering on the page that stayed connected was paused: the shop's AI went silent although its plan allowed one page and one agent.
-    // The slots go first to the active agents that answer on a page still connected, then to the other active agents, then to the agents
-    // the shop paused itself; oldest first within each group.
     const livePages = (await tx.channel.findMany({ where: { parentChannelId: null, status: { in: [...SLOT] } }, select: { id: true } })).map((c) => c.id);
-    const answering = new Set(livePages.length && byAge.length ? (await tx.agentChannel.findMany({ where: { agentId: { in: byAge.map((a) => a.id) }, channel: { OR: [{ id: { in: livePages } }, { parentChannelId: { in: livePages } }] } }, select: { agentId: true } })).map((l) => l.agentId) : []);
-    const rank = (a: (typeof byAge)[number]) => (a.status !== 'active' ? 2 : answering.has(a.id) ? 0 : 1);
-    const counted = byAge.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i).map((x) => x.a);
+    const counted = await this.agentsInOrder(tx, livePages);
     const fitAgents = keep(plan.maxAgents, counted.length);
     for (const a of counted.slice(fitAgents).filter((x) => x.status === 'active')) {
       const row = await tx.agent.update({ where: { id: a.id }, data: { status: 'paused', pausedReason: 'plan', version: { increment: 1 } } });
@@ -138,6 +145,7 @@ export class LimitService {
       if (shouldRead === m.readOnly) continue;
       await tx.membership.update({ where: { id: m.id }, data: { readOnly: shouldRead } });
       await this.outbox.ws(tx, `ws:${workspaceId}`, 'member.updated', { id: m.id, membership: { userId: m.userId, role: m.role, readOnly: shouldRead } }, `member.updated:${m.id}:${key}:${shouldRead}`);
+      await this.notifications.emit(tx, { type: 'member_role_changed', workspaceId, userIds: [m.userId], key: `member_read_only:${m.id}:${key}:${shouldRead}`, data: { userId: m.userId, role: m.role, from: m.role, to: m.role, kind: shouldRead ? 'read_only' : 'restored' } });
       (shouldRead ? paused : restored).push({ type: 'member', id: m.id, name: m.name });
     }
     return { paused, restored };

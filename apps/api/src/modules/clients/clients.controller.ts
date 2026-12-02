@@ -19,8 +19,9 @@ import {
 } from '@djaber/shared';
 import { prisma } from '@djaber/db';
 import { RequirePermission, ApiScopes } from '../../core/auth/decorators';
-import { notFound } from '../../core/errors/app.exception';
+import { AppException, notFound } from '../../core/errors/app.exception';
 import { bulkCtx, runBulk } from '../../core/http/bulk';
+import { sectionVisible } from '../../core/rbac/member-can';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { ExportService } from '../jobs/export.service';
 import { conversationInclude, presentConversation } from '../messaging/messaging.presenter';
@@ -151,6 +152,7 @@ export class ClientsController {
   @Get(':id/orders')
   @RequirePermission('clients.read')
   async orders(@Id() id: string, @Req() req: any) {
+    if (!sectionVisible('orders.read')) throw new AppException('FORBIDDEN');
     const c = await prisma.client.findFirst({ where: { id }, select: { id: true } });
     if (!c) throw notFound();
     const index = await this.safety.index();
@@ -161,6 +163,7 @@ export class ClientsController {
   @Get(':id/conversations')
   @RequirePermission('clients.read')
   async conversations(@Id() id: string) {
+    if (!sectionVisible('inbox.read')) throw new AppException('FORBIDDEN');
     const c = await prisma.client.findFirst({ where: { id }, select: { id: true } });
     if (!c) throw notFound();
     const index = await this.safety.index();

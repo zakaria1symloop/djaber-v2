@@ -28,6 +28,15 @@ const kpis = (o: Partial<HomeView['kpis']> = {}): HomeView['kpis'] => ({
   ...o,
 });
 
+describe('home tiles of a member with a hidden section', () => {
+  it('a null figure has no tile, the others stay', () => {
+    const all = homeTiles(kpis());
+    const some = homeTiles(kpis({ revenue30d: null, aiRevenue30d: null, pipeline: null, orders30d: null, stockValue: null }));
+    expect(some.length).toBeLessThan(all.length);
+    expect(JSON.stringify(some)).not.toContain('NaN');
+  });
+});
+
 describe('home queue cards (12 §18)', () => {
   it('maps every kind to its label key and pill tone (task = TÂCHE = job colour)', () => {
     expect(queueLabelKey('parcel')).toBe('home.queue.kind.parcel');

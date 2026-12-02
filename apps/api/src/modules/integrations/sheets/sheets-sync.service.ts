@@ -6,7 +6,7 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Job as BullJob } from 'bullmq';
 import { SHEETS_DEBOUNCE_MS, SHEETS_HEADERS, type SheetsFilters } from '@djaber/shared';
-import { prisma, TenantContext, type SheetsConnection, type Tx } from '@djaber/db';
+import { Prisma, prisma, TenantContext, type SheetsConnection, type Tx } from '@djaber/db';
 import { CryptoService } from '../../../core/crypto/crypto.service';
 import { AppException } from '../../../core/errors/app.exception';
 import { I18nService } from '../../../core/i18n/i18n.service';
@@ -22,6 +22,8 @@ import { stopdeskLabels, type StopdeskLabel } from '../../delivery/stopdesk-name
 
 const UPSERT_ATTEMPTS = 5;
 const BATCH = 100;
+/** Catch-up after an error: one order every 1.2 s (Google: 60 writes a minute per user). */
+const CATCH_UP_STEP_MS = 1200;
 const orderInclude = {
   channel: { select: { name: true, platform: true } },
   wilaya: { select: { nameFr: true } },
@@ -65,10 +67,51 @@ export class SheetsSyncService implements OnModuleInit {
     if (!orderId || !row.workspaceId) return;
     const c = await TenantContext.runSystem(() => prisma.sheetsConnection.findFirst({ where: { workspaceId: row.workspaceId!, status: 'active', spreadsheetId: { not: null } }, select: { id: true } }));
     if (!c) return;
-    await this.queue.replaceDelayed('outbox', 'sheets-upsert', { connectionId: c.id, orderId, workspaceId: row.workspaceId }, `sheets:${orderId}`, SHEETS_DEBOUNCE_MS, {
+    const extra = Number(row.payload?.delayMs);
+    await this.queue.replaceDelayed('outbox', 'sheets-upsert', { connectionId: c.id, orderId, workspaceId: row.workspaceId }, `sheets:${orderId}`, SHEETS_DEBOUNCE_MS + (extra > 0 ? extra : 0), {
       attempts: UPSERT_ATTEMPTS,
       backoff: { type: 'exponential', delay: 30_000 },
     });
+  }
+
+  // --- orders waiting for the sheet ----------------------------------------------------------------------------------------------
+  /**
+   * Orders not in the sheet as they are now: matching the GSH-06 filters, changed since their last write — or never written
+   * and changed since the connection, the current sheet or its filters were chosen (older ones belong to the export GSH-05).
+   */
+  private async pendingSql(c: SheetsConnection, db: Tx | typeof prisma = prisma) {
+    const changes = await db.auditLog.findMany({ where: { workspaceId: c.workspaceId, entity: 'SheetsConnection', entityId: c.id, action: { in: ['sheets.choose_sheet', 'sheets.update_filters'] } }, orderBy: { at: 'desc' }, take: 50, select: { at: true, before: true, after: true } });
+    const target = (v: unknown) => {
+      const x = (v ?? {}) as Record<string, unknown>;
+      const f = (x.filters ?? {}) as Partial<SheetsFilters>;
+      return JSON.stringify([x.spreadsheetId ?? null, x.sheetName ?? null, f.channelIds ?? [], f.sources ?? []]);
+    };
+    const chosen = changes.find((a) => target(a.before) !== target(a.after))?.at;
+    const since = chosen && chosen > c.createdAt ? chosen : c.createdAt;
+    const f = (c.filters ?? {}) as Partial<SheetsFilters>;
+    const channels = f.channelIds?.length ? Prisma.sql`AND o."channelId" = ANY(${f.channelIds}::uuid[])` : Prisma.empty;
+    const sources = f.sources?.length ? Prisma.sql`AND o."source"::text = ANY(${f.sources}::text[])` : Prisma.empty;
+    return Prisma.sql`FROM "Order" o LEFT JOIN "SheetsRow" r ON r."orderId" = o."id"
+      WHERE o."workspaceId" = ${c.workspaceId}::uuid AND ((r."id" IS NULL AND o."updatedAt" > ${since}) OR o."updatedAt" > r."syncedAt") ${channels} ${sources}`;
+  }
+
+  async pendingCount(c: SheetsConnection): Promise<number> {
+    return TenantContext.runSystem(async () => {
+      const [r] = await prisma.$queryRaw<{ n: bigint }[]>`SELECT count(*)::bigint AS n ${await this.pendingSql(c)}`;
+      return Number(r?.n ?? 0);
+    });
+  }
+
+  /** The connection works again: every order changed while it did not is queued (outbox, one every `CATCH_UP_STEP_MS`). */
+  async catchUp(c: SheetsConnection, db: Tx | typeof prisma = prisma) {
+    await TenantContext.runSystem(
+      async () => db.$executeRaw`
+        INSERT INTO "Outbox" ("id","workspaceId","topic","key","payload","attempts","createdAt")
+        SELECT uuid_generate_v7(), o."workspaceId", 'sheets', 'sheets:' || o."id" || ':' || o."version" || ':catch-up:' || ${String(Date.now())}::text,
+               jsonb_build_object('orderId', o."id", 'jobId', 'sheets:' || o."id", 'delayMs', (row_number() OVER (ORDER BY o."updatedAt", o."id") - 1) * ${CATCH_UP_STEP_MS}::int), 0, now()
+        ${await this.pendingSql(c, db)}
+        ON CONFLICT ("topic","key") DO NOTHING`,
+    );
   }
 
   // --- one row ---------------------------------------------------------------------------------------------------------------------
@@ -112,12 +155,19 @@ export class SheetsSyncService implements OnModuleInit {
         outcome = 'appended';
       }
       const now = new Date();
-      await prisma.$transaction([
-        prisma.sheetsRow.upsert({ where: { orderId }, create: { connectionId: c.id, orderId, rowIndex: row ?? null, syncedAt: now }, update: { connectionId: c.id, rowIndex: row ?? null, syncedAt: now } }),
-        prisma.sheetsConnection.update({ where: { id: c.id }, data: { lastSyncAt: now, ...(c.status === 'error' ? { status: 'active', lastError: null } : {}) } }),
-      ]);
+      await prisma.$transaction(async (tx) => {
+        await tx.sheetsRow.upsert({ where: { orderId }, create: { connectionId: c.id, orderId, rowIndex: row ?? null, syncedAt: now }, update: { connectionId: c.id, rowIndex: row ?? null, syncedAt: now } });
+        await tx.sheetsConnection.update({ where: { id: c.id }, data: { lastSyncAt: now } });
+        if (c.status === 'error') await this.recover(c, tx as Tx);
+      });
       return outcome;
     });
+  }
+
+  /** `error` → `active` + the orders changed meanwhile (they were not queued while the sheet was in error). */
+  private async recover(c: SheetsConnection, tx: Tx) {
+    await tx.sheetsConnection.update({ where: { id: c.id }, data: { status: 'active', lastError: null } });
+    await this.catchUp(c, tx);
   }
 
   /** `outbox/sheets-upsert`: token / missing sheet ⇒ error at once (no retry); quota and others retried, error after the last attempt. */
@@ -208,16 +258,24 @@ export class SheetsSyncService implements OnModuleInit {
   }
 
   // --- health (GSH-07) -------------------------------------------------------------------------------------------------------------
-  /** Hourly: a connection in error retries one upsert (its latest order); success ⇒ `active`. */
+  /**
+   * Hourly: a connection in error retries one upsert (its latest order inside the filters, else it reads the sheet): Google
+   * answered ⇒ `active` + catch-up of the orders changed meanwhile.
+   */
   async health() {
     const broken = await TenantContext.runSystem(() => prisma.sheetsConnection.findMany({ where: { status: 'error', spreadsheetId: { not: null } }, take: 200 }));
     let healed = 0;
     for (const c of broken) {
-      const last = await TenantContext.runSystem(() => prisma.order.findFirst({ where: { workspaceId: c.workspaceId }, orderBy: { updatedAt: 'desc' }, select: { id: true } }));
+      const f = (c.filters ?? {}) as Partial<SheetsFilters>;
+      const last = await TenantContext.runSystem(() =>
+        prisma.order.findFirst({ where: { workspaceId: c.workspaceId, ...(f.channelIds?.length ? { channelId: { in: f.channelIds } } : {}), ...(f.sources?.length ? { source: { in: f.sources as never } } : {}) }, orderBy: { updatedAt: 'desc' }, select: { id: true } }),
+      );
       try {
-        if (last) await this.upsert(c.id, last.id);
-        else await this.gateway.getSpreadsheet(this.refreshToken(c), c.spreadsheetId!);
-        await TenantContext.runSystem(() => prisma.sheetsConnection.update({ where: { id: c.id }, data: { status: 'active', lastError: null } }));
+        // a skipped order never reached Google: the sheet itself is read before the card says « actif »
+        if (!last || (await this.upsert(c.id, last.id)) === 'skipped') {
+          await this.ids(c, this.refreshToken(c));
+          await TenantContext.runSystem(() => prisma.$transaction((tx) => this.recover(c, tx as Tx)));
+        }
         healed++;
       } catch (e) {
         this.log.debug({ connectionId: c.id, err: String(e) }, 'sheets still in error');

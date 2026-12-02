@@ -3,7 +3,7 @@
 // number). "Signaler ce vendeur": a `Report { type: merchant, reporterKind: end_customer }` (3 / h / IP ⇒ 429
 // ABUSE_REPORT_RATE_LIMITED); moderators handle it in M10.
 import { Injectable } from '@nestjs/common';
-import { parcelStatusKey, type PublicTrackingReportInput, type ShipmentStatusName, type TrackingPublicView } from '@djaber/shared';
+import { isAppLocale, parcelStatusKey, type PublicTrackingReportInput, type ShipmentStatusName, type TrackingPublicView } from '@djaber/shared';
 import { prisma, TenantContext, type Tx } from '@djaber/db';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
@@ -79,7 +79,7 @@ export class PublicTrackingService {
   }
 
   /** `POST /track/:publicToken/report` — "Signaler ce vendeur" (public). */
-  async report(token: string, input: PublicTrackingReportInput, ip: string) {
+  async report(token: string, input: PublicTrackingReportInput, ip: string, locale = 'fr') {
     const key = `rl:track-report:${ip}`;
     const n = await this.redis.client.incr(key);
     if (n === 1) await this.redis.client.expire(key, REPORT_WINDOW_S);
@@ -89,11 +89,11 @@ export class PublicTrackingService {
       prisma.$transaction(async (db) => {
         const tx = db as Tx;
         const row = await tx.report.create({
-          data: { type: 'merchant', reporterKind: 'end_customer', reporterEmail: input.email ?? null, targetWorkspaceId: s.workspace.id, reason: input.reason, details: input.details ?? null, excerpt: { orderNumber: s.order.number, trackingNumber: s.trackingNumber, source: 'public_tracking' } },
+          data: { type: 'merchant', reporterKind: 'end_customer', reporterEmail: input.email ?? null, targetWorkspaceId: s.workspace.id, reason: input.reason, details: input.details ?? null, excerpt: { orderNumber: s.order.number, trackingNumber: s.trackingNumber, source: 'public_tracking', locale } }, // `locale`: language of the customer's e-mails
           select: { id: true, status: true },
         });
         // 04 §13: acknowledged at once by e-mail when the customer left one; ADM-11 queue counter (M10)
-        if (input.email) await this.mail.send({ to: input.email, template: 'reports/acknowledged', locale: 'fr', key: `reports-ack:${row.id}` }, tx);
+        if (input.email) await this.mail.send({ to: input.email, template: 'reports/acknowledged', locale: isAppLocale(locale) ? locale : 'fr', key: `reports-ack:${row.id}` }, tx);
         const open = await tx.report.count({ where: { status: { in: ['open', 'reviewing'] } } });
         await this.outbox.ws(tx, 'admin:platform', 'reports.queue', { open }, `reports.queue:${row.id}`);
         await this.admins.notify(tx, { kind: 'report_opened', key: `report_opened:${row.id}`, params: { reason: input.reason, from: s.workspace.name }, ids: { workspaceId: s.workspace.id, reportId: row.id } });

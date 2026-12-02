@@ -39,44 +39,45 @@ export type HomeKpi = { value: number; previous: number | null; deltaPct: number
 export type HomePageCard = ChannelRefView & {
   pausedReason: 'manual' | 'plan' | 'moderation' | null;
   agent: { id: string; name: string; status: 'draft' | 'active' | 'paused' } | null;
-  needsHuman: number;
-  unread: number;
-  aiOrders30d: number;
+  /** null = the figure belongs to a section the Owner hid from the member (inbox / orders) */
+  needsHuman: number | null;
+  unread: number | null;
+  aiOrders30d: number | null;
   /** when the page was connected (`Channel.createdAt`) — "connectée le 12 août" */
   connectedAt: string;
   /** "CONV." tile: conversations of the page / of them not closed (active or needs_human) */
-  conversations: { total: number; active: number };
+  conversations: { total: number; active: number } | null;
   /** "MSG 7J" tile: messages of the last 7 days / of them received from customers ("entr.") */
-  messages7d: { total: number; inbound: number };
+  messages7d: { total: number; inbound: number } | null;
 };
 export type HomeView = {
   greeting: { firstName: string; workspaceName: string; partOfDay: 'morning' | 'afternoon' | 'evening' };
   /** "À traiter": the first `HOME_QUEUE_MAX` items + the total count of each kind */
   queue: { items: HomeQueueItem[]; total: number; counts: Record<HomeQueueKind, number> };
-  /** KPI tiles, period "30 j" (Africa/Algiers), previous = the 30 days before */
+  /** KPI tiles, period "30 j" (Africa/Algiers), previous = the 30 days before; null = a section the Owner hid from the member */
   kpis: {
-    channels: { active: number; total: number; needsReconnect: number };
-    products: { total: number; lowStock: number; outOfStock: number };
+    channels: { active: number; total: number; needsReconnect: number } | null;
+    products: { total: number; lowStock: number; outOfStock: number } | null;
     /** 04 §4 Revenue = Σ completed sales (soldAt) + Σ delivered orders (deliveredAt), 30 d */
-    revenue30d: HomeKpi;
+    revenue30d: HomeKpi | null;
     /**
      * UX-063: what `revenue30d.value` is made of, same period and same definitions (04 §4 Revenue): delivered orders
      * (status delivered, deliveredAt in the 30 d) and completed counter sales (soldAt in the 30 d). Line under the tile.
      */
-    revenueSources30d: { deliveredOrders: number; sales: number };
+    revenueSources30d: { deliveredOrders: number; sales: number } | null;
     /** 04 §4 AI revenue = Revenue restricted to AI orders, 30 d */
-    aiRevenue30d: HomeKpi;
+    aiRevenue30d: HomeKpi | null;
     /** 04 §4 Pipeline = Σ Order.total, status ∈ new / confirmed / preparing / shipped (now) */
-    pipeline: number;
+    pipeline: number | null;
     /** 04 §4 Cash collected = Σ amountPaid of orders placed in the 30 d */
-    cashCollected30d: number;
-    orders30d: HomeKpi;
-    aiOrders30d: number;
-    ordersToConfirm: number;
+    cashCollected30d: number | null;
+    orders30d: HomeKpi | null;
+    aiOrders30d: number | null;
+    ordersToConfirm: number | null;
     /** GDS-01 stock value at retail (tracked products + active variants); at cost in advanced mode */
     /** `unknownCostUnits`: units without a cost price, left out of `cost` (journeys 16/11 J11-3) */
-    stockValue: { retail: number; cost: number | null; unknownCostUnits?: number | null };
-    conversations30d: number;
+    stockValue: { retail: number; cost: number | null; unknownCostUnits?: number | null } | null;
+    conversations30d: number | null;
   };
   quickActions: { key: 'new_order' | 'add_product' | 'connect_page' | 'create_agent' | 'open_inbox' | 'import_products'; enabled: boolean; reasonCode?: string }[];
   pages: HomePageCard[];

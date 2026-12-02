@@ -70,7 +70,8 @@ export default function MembersPage() {
   const plan = workspace?.plan;
   const max = plan?.limits.maxMembers ?? -1;
   const count = members.data?.length ?? plan?.usage.members ?? 0;
-  const pending = invitations.data?.length ?? 0;
+  // an expired invitation holds no seat (the server does not count it)
+  const pending = (invitations.data ?? []).filter((i) => new Date(i.expiresAt).getTime() > Date.now()).length;
   // inviting at the plan limit is refused (403 PLAN_LIMIT, 02 §plan limits): the buttons say so and lead to the plans
   const atLimit = max !== -1 && count + pending >= max;
   const limitReason = atLimit ? t('settings.members.invite.limitReason', { count: count + pending, max }) : undefined;

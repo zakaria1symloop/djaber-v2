@@ -4,6 +4,7 @@ import { prisma, TenantContext, type Tx, type MemberRole, type Membership, type 
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { lockRowById } from '../../core/lock';
+import { LimitService } from '../billing/limit.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { SessionService, type ClientInfo } from '../auth/session.service';
@@ -28,6 +29,7 @@ export class MembershipService {
     private readonly tenants: TenantResolver,
     private readonly sessions: SessionService,
     private readonly notifications: NotificationProducer,
+    private readonly limits: LimitService,
   ) {}
 
   /** `GET /workspace/members` — MembersQuery { role[], state[], q }; pending invitations are `GET /workspace/invitations`. */
@@ -149,6 +151,11 @@ export class MembershipService {
       await tx.conversation.updateMany({ where: { assigneeId: member.userId }, data: { assigneeId: null } });
       await tx.order.updateMany({ where: { assigneeId: member.userId }, data: { assigneeId: null } });
       await tx.membership.delete({ where: { id } });
+      // the monthly reports stop: they kept reaching the former member's address
+      const former = member.user.email.toLowerCase();
+      await tx.reportSchedule.deleteMany({ where: { email: former } });
+      // the seat is free: the member made read-only by the plan works again (02 §5)
+      await this.limits.apply(tx as Tx, t.workspaceId, t.limits, `member-removed:${id}`);
       await tx.user.updateMany({ where: { id: member.userId, lastWorkspaceId: t.workspaceId }, data: { lastWorkspaceId: null } });
       await this.outbox.ws(tx, `ws:${t.workspaceId}`, 'member.updated', {
         id,

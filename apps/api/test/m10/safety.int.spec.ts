@@ -2,9 +2,11 @@
 // auto-rules (`sched-abuse-auto-rules`), monthly compliance export (D37, 04 §13). AT-SAFE-03 (admin side), AT-SAFE-06.
 import { randomUUID } from 'node:crypto';
 import { rawPrisma as db } from '@djaber/db';
+import { getMessages } from '@djaber/shared';
 import { AdminSafetyService } from '../../src/modules/admin-ops/safety/admin-safety.service';
 import { asAdmin, asOperator, asOwner, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
+import { drainMail, mailsTo } from '../support/m1';
 import { testAgent } from '../support/m2';
 import { auditRows, drainAll, PLATFORM_ROLES, platformUser, roomEvents, type PlatformActorT } from '../support/m10-ops';
 
@@ -104,6 +106,56 @@ describe('reports', () => {
     expect(page1.data.map((r: { phone: string }) => r.phone)).toContain(phone);
     expect(page1.data.map((r: { phone: string }) => r.phone)).not.toContain(phone2);
     expect(await auditRows('blacklist.revoke', second.body.data.id)).toHaveLength(1);
+  });
+
+  it('a merchant block made before the blacklisting is back in force once the number leaves the blacklist (manual, rule, and rows converted before 02/12)', async () => {
+    const manual = await asOwner(app);
+    const rule = await asOwner(app);
+    const none = await asOwner(app);
+    const lifted = await asOwner(app);
+    const legacy = await asOwner(app);
+    const phone = newPhone();
+    const ids: Record<string, string> = {};
+    for (const o of [manual, rule, none, lifted, legacy]) ids[o.workspaceId] = (await thread(o, phone)).client.id;
+    const own = (await manual.post('/safety/blocks', { clientId: ids[manual.workspaceId], reason: 'harassment', note: 'Insultes' }).expect(201)).body.data;
+    await db.customerBlock.create({ data: { workspaceId: rule.workspaceId, clientId: ids[rule.workspaceId]!, phone, reason: 'uncollected', source: 'auto_rule' } });
+    const gone = (await lifted.post('/safety/blocks', { clientId: ids[lifted.workspaceId], reason: 'spam' }).expect(201)).body.data;
+    await lifted.delete(`/safety/blocks/${gone.id}`).expect(200); // lifted before: stays lifted
+    const bl = (await mod.post('/admin/blacklist', { phone, reason: 'Fraude répétée signalée par Meta' }).expect(201)).body.data;
+    expect(await db.customerBlock.count({ where: { phone, source: 'platform', unblockedAt: null } })).toBe(5);
+    expect(await db.customerBlock.count({ where: { phone, source: { not: 'platform' }, unblockedAt: null } })).toBe(0);
+    // one active row per workspace: the platform one, locked
+    const listed = (await manual.get('/safety/blocks').expect(200)).body.data;
+    expect(listed.filter((b: any) => b.client?.id === ids[manual.workspaceId] && !b.unblockedAt)).toEqual([expect.objectContaining({ source: 'platform', unblockable: false })]);
+    // a block converted in place by the previous version
+    await db.customerBlock.updateMany({ where: { workspaceId: legacy.workspaceId, phone }, data: { blockedById: legacy.userId, reason: 'spam' } });
+
+    await mod.delete(`/admin/blacklist/${bl.id}`, { reason: 'Erreur de numéro confirmée' }).expect(200);
+    expect(await db.customerBlock.count({ where: { phone, source: 'platform', unblockedAt: null } })).toBe(0);
+    const active = await db.customerBlock.findMany({ where: { phone, unblockedAt: null } });
+    expect(active.map((b) => b.workspaceId).sort()).toEqual([manual.workspaceId, rule.workspaceId, legacy.workspaceId].sort());
+    expect(active.find((b) => b.workspaceId === manual.workspaceId)).toMatchObject({ id: own.id, source: 'manual', reason: 'harassment', note: 'Insultes', blockedById: manual.userId });
+    expect(active.find((b) => b.workspaceId === rule.workspaceId)).toMatchObject({ source: 'auto_rule', reason: 'uncollected' });
+    expect((await manual.get(`/clients/${ids[manual.workspaceId]}`).expect(200)).body.data).toMatchObject({ blocked: true, block: { source: 'manual', unblockable: true } });
+    expect((await none.get(`/clients/${ids[none.workspaceId]}`).expect(200)).body.data.blocked).toBe(false);
+    expect((await roomEvents(`ws:${none.workspaceId}`, 'conversation.updated')).at(-1)?.payload).toMatchObject({ conversation: { blocked: false } });
+    expect((await roomEvents(`ws:${manual.workspaceId}`, 'conversation.updated')).at(-1)?.payload).toMatchObject({ conversation: { blocked: true } });
+    await manual.delete(`/safety/blocks/${own.id}`).expect(200); // the merchant's again
+  });
+
+  it('the customer e-mail says the decision in words, in the language of the tracking page', async () => {
+    const target = await asOwner(app);
+    for (const lang of ['en', 'ar', null] as const) {
+      const email = `c-${uniq()}@test.dz`;
+      const r = await db.report.create({ data: { type: 'customer', reporterKind: 'end_customer', reporterEmail: email, targetWorkspaceId: target.workspaceId, reason: 'fraud', excerpt: { source: 'public_tracking', ...(lang ? { locale: lang } : {}) } } });
+      await mod.post(`/admin/reports/${r.id}/decide`, { decision: 'block_confirmed', note: 'Abus confirmé sur la boutique', notifyReporter: true }).expect(200);
+      await drainMail(app);
+      const [mail] = await mailsTo(app, email, 'reports/resolved');
+      expect(mail!.locale).toBe(lang ?? 'fr');
+      const text = mail!.html;
+      expect(text).not.toContain('block_confirmed');
+      expect(text).toContain(getMessages(lang ?? 'fr')['notification.value.decision.block_confirmed']);
+    }
   });
 
   it('other decisions, assign, stats, filters, 404, permissions per platform role and merchant users', async () => {

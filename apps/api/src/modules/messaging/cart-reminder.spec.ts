@@ -1,5 +1,5 @@
 // PV-DJABER-01 D4 / CDC §6.3.1: the 1 h reminder rule.
-import { cartReminderDue } from './cart-reminder.service';
+import { cartReminderDue, cartReminderKey } from './cart-reminder.service';
 
 const now = new Date('2026-11-29T14:00:00Z');
 const ago = (min: number) => new Date(now.getTime() - min * 60_000);
@@ -34,5 +34,17 @@ describe('cart reminder (CDC §6.3.1 « rappel si > 1h »)', () => {
   it('a recap of an older exchange ⇒ not due; already reminded since the last message ⇒ not again', () => {
     expect(cartReminderDue(row({ cart: { items: 1, recapShownAt: ago(400).toISOString() } }), now)).toBe(false);
     expect(cartReminderDue(row({ reminded: ago(5) }), now)).toBe(false);
+  });
+  it('PV-DJABER-01 D4: the last reminder, 22 h 30 to 23 h 30 after the last message, only after a first one of the same silence', () => {
+    const day = (customerH: number, o: { first?: number; last?: number } = {}) => ({
+      ...row({ customerMin: customerH * 60, lastMin: 60, cart: { items: 1, recapShownAt: ago(customerH * 60 - 1).toISOString(), orderId: null } }),
+      context: { cart: { items: 1, recapShownAt: ago(customerH * 60 - 1).toISOString(), orderId: null }, lastSystemTextAt: { ...(o.first ? { cartReminder: ago(o.first * 60).toISOString() } : {}), ...(o.last ? { cartReminderLast: ago(o.last * 60).toISOString() } : {}) } },
+    });
+    expect(cartReminderKey(day(23, { first: 21.9 }), now)).toBe('cartReminderLast');
+    expect(cartReminderKey(day(23), now)).toBeNull(); // never reminded (an old cart after a deploy)
+    expect(cartReminderKey(day(23, { first: 21.9, last: 0.1 }), now)).toBeNull();
+    expect(cartReminderKey(day(23.8, { first: 22 }), now)).toBeNull(); // too close to the end of Meta's window
+    expect(cartReminderKey(day(10, { first: 9 }), now)).toBeNull();
+    expect(cartReminderKey(row(), now)).toBe('cartReminder');
   });
 });

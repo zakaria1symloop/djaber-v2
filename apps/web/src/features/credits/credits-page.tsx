@@ -305,6 +305,8 @@ function codedReason(raw: string, credits: number, t: TFunction): string {
       return t('credits.reason.storeRefund');
     case 'upgrade':
       return t('credits.reason.upgrade');
+    case 'plan_change':
+      return t('credits.reason.planChange');
     case 'promo':
       return t('credits.reason.promo', { code: rest });
     case 'referral':

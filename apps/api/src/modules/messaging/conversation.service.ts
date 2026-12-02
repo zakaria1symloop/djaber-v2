@@ -33,7 +33,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
-import { can } from '../../core/rbac/permission-matrix';
+import { memberRefusal, sectionVisible } from '../../core/rbac/member-can';
 import { algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
 import { providerName } from '../delivery/adapters/courier-adapter';
 import { NotificationProducer } from '../notifications/notification.producer';
@@ -232,7 +232,7 @@ export class ConversationService implements OnModuleInit {
     const t = TenantContext.get();
     const write = !t.readOnly;
     const a = (key: string, enabled: boolean, reasonCode?: string): ActionDescriptor => ({ key, enabled: write && enabled, ...(!write ? { reasonCode: 'READ_ONLY_MEMBER' } : !enabled && reasonCode ? { reasonCode } : {}) });
-    const admin = can(t.role, 'inbox.delete');
+    const admin = !memberRefusal('inbox.delete');
     const hasAgent = c.channel.agentChannels.length > 0 || !!c.agentId;
     return [
       a('resolve', c.status !== 'resolved'),
@@ -245,7 +245,7 @@ export class ConversationService implements OnModuleInit {
       a('assign', true),
       a('markUnread', c.unreadCount === 0),
       a('block', !blocked),
-      a('unblock', blocked && can(t.role, 'safety.manage') && unblockable, blocked && !unblockable ? 'CUSTOMER_BLOCKED_BY_PLATFORM' : 'FORBIDDEN'),
+      a('unblock', blocked && !memberRefusal('safety.manage') && unblockable, blocked && !unblockable ? 'CUSTOMER_BLOCKED_BY_PLATFORM' : 'FORBIDDEN'),
       a('report', true),
       a('delete', admin, 'FORBIDDEN'),
     ];
@@ -258,7 +258,8 @@ export class ConversationService implements OnModuleInit {
     const ctx = contextOf(c);
     const [notesCount, orders, identity, address, pausedBy, blockedBy, mergedInto] = await Promise.all([
       prisma.conversationNote.count({ where: { conversationId: c.id } }),
-      c.clientId ? prisma.order.findMany({ where: { clientId: c.clientId }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, number: true, status: true, total: true, orderedAt: true, createdAt: true } }) : [],
+      // the orders of the client panel follow the « Commandes » section (hidden ⇒ none)
+      c.clientId && sectionVisible('orders.read') ? prisma.order.findMany({ where: { clientId: c.clientId }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, number: true, status: true, total: true, orderedAt: true, createdAt: true } }) : [],
       prisma.clientIdentity.findUnique({ where: { channelId_externalSenderId: { channelId: c.channelId, externalSenderId: c.externalSenderId } } }),
       c.clientId ? prisma.clientAddress.findFirst({ where: { clientId: c.clientId }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }] }) : null,
       c.aiPaused && ctx.aiPausedById ? prisma.user.findUnique({ where: { id: ctx.aiPausedById }, ...userRef }) : null,

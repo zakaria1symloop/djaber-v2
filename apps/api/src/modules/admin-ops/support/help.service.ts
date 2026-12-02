@@ -5,8 +5,9 @@ import { Injectable } from '@nestjs/common';
 import { prisma, TenantContext, type Prisma } from '@djaber/db';
 import type { HelpArticleDto, HelpArticlesQuery } from '@djaber/shared';
 import { notFound } from '../../../core/errors/app.exception';
+import { liveTexts } from '../../public-site/cms-live';
 
-const include = { locales: true } as const satisfies Prisma.CmsEntryInclude;
+const include = { locales: true, versions: { orderBy: { version: 'desc' as const }, take: 1 } } as const satisfies Prisma.CmsEntryInclude;
 type Row = Prisma.CmsEntryGetPayload<{ include: typeof include }>;
 
 const strip = (md: string) =>
@@ -64,7 +65,8 @@ export function rankSearch<T>(items: T[], text: (x: T) => string, q: string): T[
 @Injectable()
 export class HelpService {
   private present(e: Row, requested: string, withBody: boolean): HelpArticleDto | null {
-    const published = e.locales.filter((l) => l.status === 'published');
+    // a draft saved on a published guide: the last published text stays (cms-live)
+    const published = liveTexts(e);
     const loc = published.find((l) => l.locale === requested) ?? published.find((l) => l.locale === 'fr');
     if (!loc) return null;
     const target = (e.target ?? {}) as { pages?: unknown };

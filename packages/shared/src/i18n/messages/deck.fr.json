@@ -734,5 +734,17 @@
  "notification.shipment.returned.done.title": "Commande retournée #{number}",
  "notification.job.finished.orderImport.title": "Import terminé · commandes importées : {imported} · lignes ignorées : {skipped}",
  "notification.job.finished.orderImport.body": "Téléchargez le rapport d'erreurs pour corriger les lignes ignorées ({skipped}).",
- "customer.cartReminder": "Bonjour 👋 Votre commande chez {shop} n’est pas encore confirmée. Voulez-vous la finaliser ? Répondez simplement ici."
+ "customer.cartReminder": "Bonjour 👋 Votre commande chez {shop} n’est pas encore confirmée. Voulez-vous la finaliser ? Répondez simplement ici.",
+ "customer.cartReminderLast": "Bonjour 👋 Dernier rappel : votre commande chez {shop} attend votre confirmation. Répondez « oui » pour la confirmer, ou dites-nous ce que vous voulez changer.",
+ "notification.subscription.trial_extended.plan.title": "Votre plan est maintenant {plan}",
+ "notification.subscription.trial_extended.plan.body": "Djaber a changé votre plan. Période en cours jusqu'au {date}.",
+ "notification.subscription.trial_extended.planNext.title": "Votre plan passera à {plan} le {date}",
+ "notification.subscription.trial_extended.planNext.body": "Djaber a programmé ce changement. Rien ne change avant cette date.",
+ "notification.subscription.trial_extended.planFree.title": "Votre espace est passé au plan {plan}",
+ "notification.subscription.trial_extended.planFree.body": "Djaber a changé votre plan. Plan & facturation montre ce qui est en pause.",
+ "notification.workspace.deletion_scheduled.cancelled.title": "La suppression de l'espace est annulée",
+ "notification.member.role_changed.readOnly.title": "Votre accès est en lecture seule : le plan de la boutique a atteint sa limite de membres",
+ "notification.member.role_changed.restored.title": "Votre accès complet à la boutique est rétabli",
+ "notification.channel.needs_reconnect.released.title": "{page} : page retirée de votre espace par Djaber",
+ "notification.channel.needs_reconnect.released.body": "L'IA ne répond plus sur cette page. Écrivez au support si ce n'était pas prévu."
 }

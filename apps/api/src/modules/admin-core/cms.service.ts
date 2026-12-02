@@ -14,6 +14,7 @@ import { AI_GATEWAY, type AiGateway } from '../ai/provider/ai.gateway';
 import { RoutingService } from '../ai/routing.service';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { announcementTargetWhere } from '../public-site/announcements.service';
+import { liveTexts, snapshotTexts } from '../public-site/cms-live';
 import { AdminJobsService } from './admin-jobs.service';
 import { STATE_REFUSED, assertUuid, iso, offered, requireReason, userRef, userSelect, type AdminActor } from './admin.util';
 
@@ -23,7 +24,7 @@ const PREVIEWABLE: readonly string[] = ['legal', 'help', 'page'];
 const LOCALES: Locale[] = ['fr', 'ar', 'en'];
 const SLUG = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
 const TYPES = ['announcement', 'legal', 'help', 'email', 'plan_text', 'system_message_default', 'page'] as const;
-type Full = CmsEntry & { locales: (CmsEntryLocale & { updatedBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null })[]; versions: { version: number; at: Date; createdBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null }[]; createdBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null };
+type Full = CmsEntry & { locales: (CmsEntryLocale & { updatedBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null })[]; versions: { version: number; snapshot: unknown; at: Date; createdBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null }[]; createdBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null };
 
 @Injectable()
 export class CmsAdminService implements OnModuleInit {
@@ -59,6 +60,9 @@ export class CmsAdminService implements OnModuleInit {
     // ADMIN-05: the French text is the source of every other language — without it, publish / translate stay greyed with
     // that reason; an entry already published is simply not offered « Publier » / « Programmer » (UX-060)
     const needsFr = (d: ActionDescriptor): ActionDescriptor => (can && !d.enabled && missing.includes('fr') ? { key: d.key, enabled: false, reasonCode: 'CMS_LOCALE_MISSING', reasonParams: { locales: 'FR' } } : d);
+    // a published entry holding unpublished changes (a locale saved as a draft, or emptied) can be published again
+    const live = e.status === 'published' ? liveTexts(e) : [];
+    const changed = e.locales.some((l) => l.status !== 'published' && (this.filled(l) || live.some((x) => x.locale === l.locale)));
     const last = [...e.locales].sort((x, y) => y.updatedAt.getTime() - x.updatedAt.getTime())[0];
     return {
       id: e.id,
@@ -84,7 +88,7 @@ export class CmsAdminService implements OnModuleInit {
       updatedBy: userRef(last?.updatedBy ?? null) ?? userRef(e.createdBy),
       actions: offered([
         { ...a('edit', e.status !== 'archived'), primary: true },
-        e.status === 'published' ? a('publish', false) : needsFr(a('publish', !missing.includes('fr'))),
+        e.status === 'published' && !changed ? a('publish', false) : needsFr(a('publish', !missing.includes('fr'))),
         a('schedule', e.status !== 'published'),
         a('unpublish', e.status === 'published' || e.status === 'scheduled'),
         needsFr(a('translate', !missing.includes('fr'))),
@@ -171,15 +175,40 @@ export class CmsAdminService implements OnModuleInit {
   async putLocale(id: string, locale: string, input: AdminPutCmsLocaleInput, actor: AdminActor) {
     if (!LOCALES.includes(locale as Locale)) throw notFound();
     const e = await this.full(id);
-    const filled = !!input.title.trim() && !!input.body.trim();
-    await prisma.cmsEntryLocale.upsert({
-      where: { entryId_locale: { entryId: id, locale: locale as Locale } },
-      create: { entryId: id, locale: locale as Locale, title: input.title, body: input.body, status: filled ? 'draft' : 'missing', fallbackToFr: input.fallbackToFr ?? false, updatedById: actor.userId },
-      update: { title: input.title, body: input.body, status: filled ? 'draft' : 'missing', ...(input.fallbackToFr !== undefined ? { fallbackToFr: input.fallbackToFr } : {}), updatedById: actor.userId },
+    const status = this.draftStatus(e, locale as Locale, input);
+    await prisma.$transaction(async (db) => {
+      await this.keepLive(db as Tx, e);
+      await db.cmsEntryLocale.upsert({
+        where: { entryId_locale: { entryId: id, locale: locale as Locale } },
+        create: { entryId: id, locale: locale as Locale, title: input.title, body: input.body, status, fallbackToFr: input.fallbackToFr ?? false, updatedById: actor.userId },
+        update: { title: input.title, body: input.body, status, ...(input.fallbackToFr !== undefined ? { fallbackToFr: input.fallbackToFr } : {}), updatedById: actor.userId },
+      });
+      await db.cmsEntry.update({ where: { id }, data: { updatedAt: new Date() } });
     });
-    await prisma.cmsEntry.update({ where: { id }, data: { updatedAt: new Date() } });
     await this.log(actor, 'cms.locale_update', id, { locale, title: e.locales.find((l) => l.locale === locale)?.title ?? null }, { locale, title: input.title, bodyChars: input.body.length });
     return this.get(id, actor);
+  }
+
+  /** A text saved on an entry is a draft — except the live text saved again on a published entry (nothing to publish). */
+  private draftStatus(e: CmsEntry & { locales: CmsEntryLocale[]; versions: { version: number; snapshot: unknown }[] }, locale: Locale, t: { title: string; body: string }) {
+    if (!t.title.trim() || !t.body.trim()) return 'missing' as const;
+    const live = e.status === 'published' ? liveTexts(e).find((x) => x.locale === locale) : undefined;
+    return live && live.title === t.title && live.body === t.body ? ('published' as const) : ('draft' as const);
+  }
+
+  /**
+   * Before a text of a published entry changes: the snapshot of the current version holds exactly what is online (rows seeded
+   * or refreshed without a version are copied into it) — readers get it until the next publication (`liveTexts`).
+   */
+  private async keepLive(tx: Tx, e: CmsEntry & { locales: CmsEntryLocale[]; versions: { version: number; snapshot: unknown }[] }) {
+    if (e.status !== 'published') return;
+    const live = liveTexts(e);
+    const current = e.versions.find((v) => v.version === e.currentVersion);
+    const kept = snapshotTexts(current?.snapshot);
+    if (current && live.every((l) => kept.some((k) => k.locale === l.locale && k.title === l.title && k.body === l.body))) return;
+    const locales = LOCALES.map((l) => live.find((x) => x.locale === l) ?? { locale: l, title: '', body: '' });
+    const snapshot = { type: e.type, target: e.target, channels: e.channels, startsAt: iso(e.startsAt), endsAt: iso(e.endsAt), link: e.link, ...((current?.snapshot ?? {}) as object), locales: locales.map((l) => ({ ...l, fallbackToFr: !l.title })) } as Prisma.InputJsonValue;
+    await tx.cmsEntryVersion.upsert({ where: { entryId_version: { entryId: e.id, version: e.currentVersion } }, create: { entryId: e.id, version: e.currentVersion, createdById: e.createdById, snapshot }, update: { snapshot } });
   }
 
   /** Locale rule: FR always required; AR / EN required unless "replier sur FR" (`CMS_LOCALE_MISSING {locales}`). */
@@ -200,15 +229,18 @@ export class CmsAdminService implements OnModuleInit {
     await tx.cmsEntry.update({ where: { id: e.id }, data: { status: 'published', currentVersion: version, ...(e.startsAt && e.startsAt > new Date() ? {} : {}) } });
     await tx.cmsEntryVersion.create({ data: { entryId: e.id, version, createdById: byId, snapshot: { type: e.type, target: e.target, channels: e.channels, startsAt: iso(e.startsAt), endsAt: iso(e.endsAt), link: e.link, locales: e.locales.map((l) => ({ locale: l.locale, title: l.title, body: l.body, fallbackToFr: missing.includes(l.locale) || l.fallbackToFr })) } as Prisma.InputJsonValue } });
     // 03-events §5.1 `platform.announcement`: in-app to the targeted workspaces (target.scope paid / free / trial and / or
-    // target.planSlugs / target.workspaceIds; none = all) — the same rule as the merchant banner (`GET /announcements`)
+    // target.planSlugs / target.workspaceIds; none = all) — the same rule as the merchant banner (`GET /announcements`).
+    // The title travels in the three languages (a language left to « replier sur FR » carries the French one)
     if (e.type === 'announcement' && (e.channels.length === 0 || e.channels.some((c) => c === 'in_app' || c === 'banner' || c === 'email' || c === 'push'))) {
       const wss = await tx.workspace.findMany({
         where: { deletedAt: null, status: 'active', ...announcementTargetWhere(e.target) },
         select: { id: true },
         take: 10_000,
       });
+      const titleOf = (loc: Locale) => e.locales.find((l) => l.locale === loc && this.filled(l))?.title ?? e.locales.find((l) => l.locale === 'fr')?.title ?? '';
+      const titles = { title: titleOf('fr'), title_fr: titleOf('fr'), title_ar: titleOf('ar'), title_en: titleOf('en') };
       for (const w of wss) {
-        await TenantContext.runAs(w.id, () => this.notifications.emit(tx, { type: 'platform_announcement', workspaceId: w.id, target: { owner: true }, key: `platform_announcement:${e.id}:${version}:${w.id}`, data: { cmsEntryId: e.id, title: e.locales.find((l) => l.locale === 'fr')?.title ?? '' } }));
+        await TenantContext.runAs(w.id, () => this.notifications.emit(tx, { type: 'platform_announcement', workspaceId: w.id, target: { owner: true }, key: `platform_announcement:${e.id}:${version}:${w.id}`, data: { cmsEntryId: e.id, ...titles } }));
       }
     }
     return version;
@@ -294,7 +326,7 @@ export class CmsAdminService implements OnModuleInit {
 
   private async runTranslate(job: Job) {
     const p = job.payload as { entryId: string; to: ('ar' | 'en')[] };
-    const e = await prisma.cmsEntry.findUnique({ where: { id: p.entryId }, include: { locales: true } });
+    const e = await prisma.cmsEntry.findUnique({ where: { id: p.entryId }, include: { locales: true, versions: true } });
     if (!e) throw new AppException('NOT_FOUND');
     const fr = e.locales.find((l) => l.locale === 'fr')!;
     const done: string[] = [];
@@ -306,7 +338,11 @@ export class CmsAdminService implements OnModuleInit {
         return r.value.text.trim();
       };
       const [title, body] = [await translate(fr.title), await translate(fr.body)];
-      await prisma.cmsEntryLocale.upsert({ where: { entryId_locale: { entryId: e.id, locale: loc } }, create: { entryId: e.id, locale: loc, title, body, status: 'draft', updatedById: job.createdById! }, update: { title, body, status: 'draft', updatedById: job.createdById! } });
+      const status = this.draftStatus(e, loc, { title, body });
+      await prisma.$transaction(async (db) => {
+        await this.keepLive(db as Tx, e);
+        await db.cmsEntryLocale.upsert({ where: { entryId_locale: { entryId: e.id, locale: loc } }, create: { entryId: e.id, locale: loc, title, body, status, updatedById: job.createdById! }, update: { title, body, status, updatedById: job.createdById! } });
+      });
       done.push(loc);
     }
     return { result: { entryId: e.id, locales: done } };

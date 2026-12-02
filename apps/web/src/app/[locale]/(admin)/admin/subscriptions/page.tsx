@@ -93,7 +93,7 @@ export default function AdminSubscriptionsPage() {
     if (s.status === 'trial') return t('admin.subs.next.trial', { date: f.short(s.trialEndsAt ?? s.currentPeriodEnd) });
     if (s.unpaidInvoice) return t('admin.subs.next.overdue', { date: f.short(s.unpaidInvoice.dueAt), amount: f.money(s.unpaidInvoice.remaining) });
     if (s.status === 'expired' || s.status === 'cancelled') return t('admin.subs.next.ended', { date: f.short(s.currentPeriodEnd) });
-    return t('admin.subs.next.due', { date: f.short(s.currentPeriodEnd), amount: f.money(s.appliedPrice) });
+    return t('admin.subs.next.due', { date: f.short(s.currentPeriodEnd), amount: f.money(s.nextAmount ?? s.appliedPrice) });
   };
   const subMenu = (s: AdminSubscriptionRowDto) => {
     const inv = s.unpaidInvoice;

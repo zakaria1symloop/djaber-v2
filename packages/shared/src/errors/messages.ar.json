@@ -76,7 +76,7 @@
   "CREDIT_PACK_HAS_PURCHASES": "تم شراء هذه الباقة {count} مرة: عطّلها بدل حذفها.",
   "CUSTOMER_BLOCKED": "العميل محظور: الطلب مرفوض.",
   "CUSTOMER_BLOCKED_BY_PLATFORM": "محظور من المنصة: اعترض عبر الدعم.",
-  "CUSTOMER_HAS_ORDERS": "لهذا العميل طلبات ({count}): أرشفوه بدلًا من ذلك.",
+  "CUSTOMER_HAS_ORDERS": "لهذا العميل طلبات أو مبيعات ({count}): أرشفوه بدلًا من ذلك.",
   "CUSTOMER_MERGE_IRREVERSIBLE": "الدمج لا رجعة فيه: أكّد.",
   "DELIVERY_NO_COURIER": "لا توجد شركة توصيل مفعّلة: أضيفوا واحدة أو فعّلوها (التوصيل › شركات التوصيل) أو استعملوا التوصيل الذاتي.",
   "DELIVERY_ORDER_ALREADY_SENT": "أُرسلت مسبقًا (طرد نشط).",

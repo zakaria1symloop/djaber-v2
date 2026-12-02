@@ -72,7 +72,7 @@ test('ADM-11 tabs and filters in the URL, blocked words, more info', async ({ pa
   const panel = page.getByTestId('report-panel');
   await panel.getByTestId('report-note').fill('Merci de préciser la date des insultes.');
   await panel.getByTestId('report-more-info').click();
-  await expect(page.getByText("Demande d'informations envoyée")).toBeVisible();
+  await expect(page.getByText("Signalement en cours d'examen · aucun message envoyé à l'auteur")).toBeVisible();
   const after = await asAdmin<{ status: string }>(request, moderator, 'get', `/admin/reports/${report.id}`);
   expect(after.status).toBe('reviewing');
 

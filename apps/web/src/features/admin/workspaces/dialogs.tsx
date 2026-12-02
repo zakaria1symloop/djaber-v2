@@ -3,7 +3,7 @@
 // Créer un espace pour un client, Programmer la suppression de « … »; route map §3.5 (same pattern, not drawn as frames):
 // Réactiver, Prolonger l'essai, Changer le plan, Niveau de confiance, Annuler la suppression, Se connecter en tant que.
 // Every write carries the reason (≥ 10 chars → AuditLog.reason); server errors stay inline, content preserved.
-import { ADMIN_EXTEND_MAX_DAYS, PLATFORM_LIMITS_DEFAULTS, type AdminChannelRowDto, type AdminWorkspaceDetailDto, type AdminWorkspaceRowDto, type ImpersonationStartDto, type PlanAdminDto } from '@djaber/shared';
+import { ADMIN_EXTEND_MAX_DAYS, PLATFORM_LIMITS_DEFAULTS, type AdminChannelRowDto, type AdminPlanPreviewDto, type AdminWorkspaceDetailDto, type AdminWorkspaceRowDto, type ImpersonationStartDto, type PlanAdminDto } from '@djaber/shared';
 import { Checkbox, EmailInput, Field, FormAlert, Input, MonoChip, NumberInput, Select, toast } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -212,12 +212,15 @@ export function RemoveCreditsDialog({ ws, open, onClose }: { ws: Ws | null; open
 
 export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: boolean; onClose: () => void }) {
   const t = useT();
+  const f = useFormats();
   const plans = useAdminGet<PlanAdminDto[]>(open ? '/admin/plans' : null);
   const [planId, setPlanId] = useState('');
   const [cycle, setCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [when, setWhen] = useState<'now' | 'next_period'>('now');
   const [reason, setReason] = useState('');
   const s = useAdminSubmit(onClose);
+  // UX-133: price, end of the period and credits before saving
+  const preview = useAdminGet<AdminPlanPreviewDto>(open && ws && planId ? `/admin/workspaces/${ws.id}/plan-preview?planId=${planId}&cycle=${cycle}&when=${when}` : null);
   useOnOpen(open, () => {
     setPlanId('');
     setCycle('monthly');
@@ -227,6 +230,9 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
   });
   if (!ws) return null;
   const options = (plans.data ?? []).filter((p) => !p.archivedAt && p.slug !== ws.plan.slug);
+  const p = preview.data;
+  const credits = (n: number) => (n < 0 ? t('admin.ws.plan.preview.unlimited') : f.num(n));
+  const line = (x: { plan: string; cycle: 'monthly' | 'yearly' | 'none'; price: number }) => (x.cycle === 'none' ? x.plan : `${x.plan} · ${f.money(x.price)} · ${t(`admin.common.cycleOpt.${x.cycle}`).toLowerCase()}`);
   return (
     <AdminDialog
       open={open}
@@ -235,7 +241,7 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
       title={t('admin.ws.plan.title')}
       context={`${ws.name} · ${ws.plan.name}`}
       submitLabel={t('action.save')}
-      disabled={!planId || !reasonOk(reason)}
+      disabled={!planId || !reasonOk(reason) || !preview.data}
       pending={s.pending}
       error={s.errors.form}
       onSubmit={() => void s.run(() => adminWrite(`/admin/workspaces/${ws.id}/plan`, 'POST', { planId, cycle, when, reason: reason.trim() }), ['planId', 'reason'], t('admin.ws.plan.done'), { ADMIN_REASON_REQUIRED: 'reason' })}
@@ -266,6 +272,16 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
           </label>
         ))}
       </div>
+      {preview.isError ? <FormAlert>{errorMessage(preview.error, t)}</FormAlert> : null}
+      {p ? (
+        <dl className="flex flex-col gap-1.5 rounded-card border border-border-default p-3 text-[13px]" data-testid="plan-preview">
+          <div>{t('admin.ws.plan.preview.plan', { from: p.before ? line(p.before) : '—', to: line(p.after) })}</div>
+          <div>{p.mode === 'next_period' ? t('admin.ws.plan.preview.later', { date: f.date(p.after.startsAt) }) : p.after.endsAt ? t(p.mode === 'trial' ? 'admin.ws.plan.preview.trial' : 'admin.ws.plan.preview.ends', { date: f.date(p.after.endsAt) }) : t('admin.ws.plan.preview.noEnd')}</div>
+          {p.mode === 'now' ? <div>{t('admin.ws.plan.preview.credits', { from: p.before ? credits(p.before.credits) : '0', to: credits(p.after.credits), packs: f.num(p.packs) })}</div> : null}
+          {p.lostPaidUntil ? <div className="text-accent-alert" data-testid="plan-preview-lost">{t('admin.ws.plan.preview.lost', { date: f.date(p.lostPaidUntil) })}</div> : null}
+          <div className="text-text-muted">{t('admin.ws.plan.preview.told')}</div>
+        </dl>
+      ) : null}
       <ReasonField value={reason} onChange={setReason} error={s.errors.fields.reason} />
     </AdminDialog>
   );
@@ -448,6 +464,8 @@ export function ImpersonateDialog({ ws, open, onClose, ticketId }: { ws: Pick<Ad
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
   const m = useMutation({ mutationFn: (body: unknown) => adminWrite<ImpersonationStartDto>('/admin/impersonation/sessions', 'POST', body) });
   const settings = useAdminSettings();
+  // UX-130: the owner's account may be blocked — said before the session starts
+  const detail = useAdminGet<AdminWorkspaceDetailDto>(open && ws ? `/admin/workspaces/${ws.id}` : null);
   const minutes = (settings.data?.settings.find((x) => x.key === 'limits')?.value as { impersonationMinutes?: number } | undefined)?.impersonationMinutes ?? PLATFORM_LIMITS_DEFAULTS.impersonationMinutes;
   useOnOpen(open, () => {
     setReason('');
@@ -478,6 +496,11 @@ export function ImpersonateDialog({ ws, open, onClose, ticketId }: { ws: Pick<Ad
       error={errors.form}
       onSubmit={() => void submit()}
     >
+      {detail.data?.owner.blocked ? (
+        <p className="rounded-card border border-accent-alert/60 p-3 text-[13px]" role="status" data-testid="impersonate-owner-blocked">
+          {t('admin.ws.ownerBlockedNote')}
+        </p>
+      ) : null}
       <ul className="flex flex-col gap-1 rounded-card border border-accent-alert/40 p-3 text-[13px] text-text-secondary">
         <li>• {t('admin.ws.impersonate.rule.reason')}</li>
         <li>• {t('admin.ws.impersonate.rule.mode')}</li>

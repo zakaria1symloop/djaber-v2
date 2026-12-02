@@ -111,13 +111,15 @@ export type HomeTile = { key: 'pages' | 'products' | 'revenue' | 'stock'; value:
  */
 /** `advanced` = the stock mode: the simple mode has no cost price, its stock value is the sale value like /stock (J07-9). */
 export function homeTiles(k: HomeView['kpis'], advanced = true): HomeTile[] {
-  const low = k.products.lowStock + k.products.outOfStock;
+  const { channels, products, revenue30d, stockValue } = k;
+  const low = products ? products.lowStock + products.outOfStock : 0;
+  // a null figure belongs to a section the Owner hid from the member: no tile
   return [
-    { key: 'pages', value: k.channels.active, money: false, sub: k.channels.needsReconnect > 0 ? [{ key: 'home.kpi.pages.reconnect', count: k.channels.needsReconnect }] : [] },
-    { key: 'products', value: k.products.total, money: false, sub: low > 0 ? [{ key: 'home.kpi.products.low', count: low }] : [] },
-    { key: 'revenue', value: k.revenue30d.value, money: true, sub: revenueSources(k.revenueSources30d) },
+    ...(channels ? [{ key: 'pages' as const, value: channels.active, money: false, sub: channels.needsReconnect > 0 ? [{ key: 'home.kpi.pages.reconnect', count: channels.needsReconnect }] : [] }] : []),
+    ...(products ? [{ key: 'products' as const, value: products.total, money: false, sub: low > 0 ? [{ key: 'home.kpi.products.low', count: low }] : [] }] : []),
+    ...(revenue30d ? [{ key: 'revenue' as const, value: revenue30d.value, money: true, sub: revenueSources(k.revenueSources30d) }] : []),
     // journeys 16/11 J11-3: the value at cost names the units it leaves out (no cost price — never counted at 0 DA)
-    { key: 'stock', value: advanced ? (k.stockValue.cost ?? k.stockValue.retail) : k.stockValue.retail, money: true, sub: advanced && k.stockValue.cost !== null && (k.stockValue.unknownCostUnits ?? 0) > 0 ? [{ key: 'home.kpi.stock.unknownCost', count: k.stockValue.unknownCostUnits! }] : [] },
+    ...(stockValue ? [{ key: 'stock' as const, value: advanced ? (stockValue.cost ?? stockValue.retail) : stockValue.retail, money: true, sub: advanced && stockValue.cost !== null && (stockValue.unknownCostUnits ?? 0) > 0 ? [{ key: 'home.kpi.stock.unknownCost', count: stockValue.unknownCostUnits! }] : [] }] : []),
   ];
 }
 

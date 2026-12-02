@@ -7,6 +7,7 @@ import {
   AdminAuditExportSchema,
   AdminAuditQuerySchema,
   AdminChangePlanSchema,
+  AdminPlanPreviewQuerySchema,
   AdminChannelsQuerySchema,
   AdminCmsQuerySchema,
   AdminCreateAiModelSchema,
@@ -86,6 +87,7 @@ class PatchWorkspaceDto extends createZodDto(AdminPatchWorkspaceSchema) {}
 class SuspendDto extends createZodDto(AdminSuspendSchema) {}
 class ReasonDto extends createZodDto(AdminReasonSchema) {}
 class OptionalReasonDto extends createZodDto(OptionalReasonSchema) {}
+class PlanPreviewQueryDto extends createZodDto(AdminPlanPreviewQuerySchema) {}
 class ChangePlanDto extends createZodDto(AdminChangePlanSchema) {}
 class ExtendDto extends createZodDto(AdminExtendSchema) {}
 class ScheduleDeletionDto extends createZodDto(AdminScheduleDeletionSchema) {}
@@ -259,6 +261,12 @@ export class AdminWorkspacesController {
   @RequirePlatformRole('admin.workspaces.write')
   plan(@Param('id') id: string, @Body() dto: ChangePlanDto, @Admin() a: AdminActor) {
     return this.ws.changePlan(id, dto, a);
+  }
+
+  @Get('workspaces/:id/plan-preview')
+  @RequirePlatformRole('admin.workspaces.write')
+  planPreview(@Param('id') id: string, @Query() q: PlanPreviewQueryDto) {
+    return this.ws.planPreview(id, q);
   }
 
   @Post('workspaces/:id/extend')

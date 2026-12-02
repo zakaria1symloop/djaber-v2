@@ -122,6 +122,7 @@ function BillingBody({ sub }: { sub: Subscription }) {
   const free = (plans.data ?? []).find((p) => isFreePlan(p));
   const pausedChannels = sub.pausedResources.filter((r) => r.type === 'channel').length;
   const pausedAgents = sub.pausedResources.filter((r) => r.type === 'agent').length;
+  const pausedMembers = sub.pausedResources.filter((r) => r.type === 'member').length;
 
   return (
     <>
@@ -129,7 +130,7 @@ function BillingBody({ sub }: { sub: Subscription }) {
         <Banner tone="warning" action={{ label: t('action.choosePlan'), onClick: scrollToPlans }}>
           <span data-testid="billing-banner" data-banner="planExpired">
             {t('banner.planExpired', { date: formatDate(sub.expiredFrom?.at ?? sub.currentPeriodEnd, locale), pages: free?.limits.maxPages ?? sub.plan.limits.maxPages, agents: free?.limits.maxAgents ?? sub.plan.limits.maxAgents })}
-            {pausedChannels || pausedAgents ? ` ${t('billing.paused.summary', { pages: pausedChannels, agents: pausedAgents })}` : ''}
+            {pausedChannels || pausedAgents || pausedMembers ? ` ${t('billing.paused.summary', { list: [pausedChannels ? t('billing.paused.n.pages', { n: pausedChannels }) : '', pausedAgents ? t('billing.paused.n.agents', { n: pausedAgents }) : '', pausedMembers ? t('billing.paused.n.members', { n: pausedMembers }) : ''].filter(Boolean).join(' · ') })}` : ''}
           </span>
         </Banner>
       ) : banner === 'dunning' ? (
@@ -236,7 +237,7 @@ function BillingBody({ sub }: { sub: Subscription }) {
       ) : null}
 
       <ChangePlanDialog open={!!target} plan={target} cycle={cycle} sub={sub} onClose={() => setParams({ change: null })} onCancelInstead={() => { setParams({ change: null }); setCancelOpen(true); }} />
-      <CancelDialog open={cancelOpen} sub={sub} onClose={() => setCancelOpen(false)} />
+      <CancelDialog open={cancelOpen} sub={sub} free={free} onClose={() => setCancelOpen(false)} />
       <CalculatorDialog open={calculator} onClose={() => setCalculator(false)} />
     </>
   );

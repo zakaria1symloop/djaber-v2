@@ -778,10 +778,14 @@ const showsOne = (reply: string, products: readonly ShelfProduct[], shownIds: re
   const tokens = familyTokens(reply);
   return products.some((p) => shownIds.includes(p.id) || (p.family[0] ? tokens.some((t) => sameFamily(t, p.family[0]!)) : false));
 };
+/** « Oui, elle est disponible. » about the only product of the kind asked for (« la robe est dispo ? ») answers the question: its name and price follow (journey R18-2). */
+const YES_THERE = /(?<![\p{L}])(?:disponibles?|dispo|available|kayna?|kayen|mawjouda?|متوفره?|متوفرين|كاينه?|كاين|موجوده?)(?![\p{L}])/u;
+const NOT_WORD = /(?<![\p{L}])(?:pas|plus|non|not|no|nt|makach|makanch|machi|mahich|mahouch|ماكاش|ماهيش|ماهوش|ماشي|غير|لا|ليس|ليست)(?![\p{L}])/u;
 /** client row 93: the orderable products of the family the customer asks for, when the reply shows none of them. */
 export const familyMissing = (reply: string, facts: Pick<GuardFacts, 'customerText' | 'shelf' | 'shownIds'>): ShelfProduct[] => {
   const asked = familyAsked(facts.customerText, facts.shelf);
   if (!asked.length || showsOne(reply, asked, facts.shownIds ?? [])) return [];
+  if (asked.length === 1 && YES_THERE.test(foldGuard(reply)) && !NOT_WORD.test(foldGuard(reply))) return [];
   return asked.filter((p) => !p.out).slice(0, LIST_MAX);
 };
 /** Words asking for something else than the product named (« autre chose », « okhra », « حاجة أخرى »): any product may be shown. */

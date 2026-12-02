@@ -243,6 +243,52 @@ describe('ADM-08 CMS — announcements reach the merchant app and the public sit
   });
 });
 
+describe('ADM-08 CMS — a draft never takes the published text offline', () => {
+  it('« Enregistrer le brouillon » on a published page keeps the last published text in every locale until the next publication; announcements too', async () => {
+    const sa = await asPlatform(app);
+    const make = async (type: string, extra: Record<string, unknown> = {}) => {
+      const key = `live-${type}-${randomUUID().slice(0, 8)}`;
+      createdCms.push(key);
+      const e = (await sa.post('/admin/cms', { key, type, ...extra, locales: { fr: { title: 'Texte en ligne', body: 'Corps en ligne' }, ar: { title: 'نص منشور', body: 'متن' } } }).expect(201)).body.data;
+      await sa.post(`/admin/cms/${e.id}/publish`, { fallbackToFr: true, reason: REASON }).expect(200);
+      return e as { id: string; key: string };
+    };
+    const legal = await make('legal');
+    const page = (locale = 'fr') => pub(app).get(`/api/v1/cms/${legal.key}?lang=${locale}`);
+    expect((await page().expect(200)).body.data).toMatchObject({ title: 'Texte en ligne' });
+    const draft = (await sa.put(`/admin/cms/${legal.id}/locales/fr`, { title: 'Texte brouillon', body: 'Corps brouillon' }).expect(200)).body.data;
+    expect(draft.status).toBe('published');
+    expect(draft.actions.find((a: any) => a.key === 'publish')).toMatchObject({ enabled: true });
+    expect((await page().expect(200)).body.data).toMatchObject({ title: 'Texte en ligne' });
+    expect((await page('ar').expect(200)).body.data).toMatchObject({ title: 'نص منشور' });
+    // a second draft keeps the same live text; the publication replaces it
+    await sa.put(`/admin/cms/${legal.id}/locales/fr`, { title: 'Texte final', body: 'Corps final' }).expect(200);
+    expect((await page().expect(200)).body.data).toMatchObject({ title: 'Texte en ligne' });
+    await sa.post(`/admin/cms/${legal.id}/publish`, { fallbackToFr: true, reason: REASON }).expect(200);
+    expect((await page().expect(200)).body.data).toMatchObject({ title: 'Texte final' });
+
+    const ann = await make('announcement', { target: { scope: 'all' }, channels: ['banner', 'web', 'in_app'] });
+    const owner = await asOwner(app);
+    await sa.put(`/admin/cms/${ann.id}/locales/fr`, { title: 'Annonce brouillon', body: 'x' }).expect(200);
+    expect((await owner.get('/announcements').expect(200)).body.data.find((a: any) => a.id === ann.id)).toMatchObject({ title: 'Texte en ligne' });
+    expect((await pub(app).get('/api/v1/cms/announcements?lang=fr').expect(200)).body.data.find((a: any) => a.id === ann.id)).toMatchObject({ title: 'Texte en ligne' });
+  });
+
+  it('the publication notification carries the title of each locale and shows the one of the reader', async () => {
+    const sa = await asPlatform(app);
+    const owner = await asOwner(app);
+    const key = `titles-${randomUUID().slice(0, 8)}`;
+    createdCms.push(key);
+    const e = (await sa.post('/admin/cms', { key, type: 'announcement', target: { scope: 'all' }, channels: ['in_app'], locales: { fr: { title: 'Titre FR', body: 'b' }, ar: { title: 'عنوان', body: 'م' }, en: { title: 'Title EN', body: 'b' } } }).expect(201)).body.data;
+    await sa.post(`/admin/cms/${e.id}/publish`, { reason: REASON }).expect(200);
+    await drainAll(app, ['notification']);
+    const shown = async (lang: string) => JSON.stringify((await owner.get('/notifications').set('Accept-Language', lang).expect(200)).body.data.find((x: any) => x.deepLink?.web?.includes(e.id)));
+    expect(await shown('fr')).toContain('Titre FR');
+    expect(await shown('ar')).toContain('عنوان');
+    expect(await shown('en')).toContain('Title EN');
+  });
+});
+
 describe('ADM-08 CMS', () => {
   it('create (slug rules), locales, publish blocked CMS_LOCALE_MISSING unless fallback, versions, schedule ⇒ sched-cms-publish, unpublish, preview link, AI translation job; counts per type', async () => {
     const sa = await asPlatform(app);

@@ -83,6 +83,64 @@ describe('clients', () => {
     expect((await owner.get('/clients?archived=1').expect(200)).body.data.map((c: any) => c.id)).toEqual([id]);
   });
 
+  it('counter sales count as a history: delete is refused, the action says « Archiver », the archived card keeps its phone and comes back; bulk delete too', async () => {
+    const owner = await shop();
+    const number = phone();
+    const c = (await owner.post('/clients', { name: 'Client Comptoir', phone: number }).expect(201)).body.data;
+    await db.sale.create({ data: { workspaceId: owner.workspaceId, number: `VNT-${Date.now()}`, clientId: c.id, status: 'completed', subtotal: 1000, total: 1000, amountPaid: 1000, paymentStatus: 'paid', paymentMethod: 'cash', soldAt: new Date(), createdById: owner.userId } });
+    const row = (await owner.get('/clients').expect(200)).body.data.find((x: any) => x.id === c.id);
+    expect(row.actions.map((a: any) => a.key)).toContain('archive');
+    expect((await owner.delete(`/clients/${c.id}`).expect(409)).body.error).toMatchObject({ code: 'CUSTOMER_HAS_ORDERS', params: { count: 1 } });
+    expect((await owner.post('/clients/bulk/delete', { ids: [c.id] }).expect(200)).body.data.results[0]).toMatchObject({ ok: false, error: { code: 'CUSTOMER_HAS_ORDERS' } });
+    await owner.delete(`/clients/${c.id}?archive=true`).expect(200);
+    expect((await owner.post('/clients', { name: 'Autre', phone: number }).expect(409)).body.error).toMatchObject({ code: 'CLIENT_PHONE_EXISTS', details: { clientId: c.id, archived: true } });
+    expect((await owner.get('/clients?archived=1').expect(200)).body.data.map((x: any) => x.id)).toEqual([c.id]);
+    expect((await owner.post(`/clients/${c.id}/restore`).expect(200)).body.data).toMatchObject({ archived: false, phone: number });
+  });
+
+  it('bulk tags over 20 are refused with the count (they were cut without a word); removing always works; a selection of archived clients is exported', async () => {
+    const owner = await shop();
+    const tags = Array.from({ length: 19 }, (_, i) => `t${i}`);
+    const c = (await owner.post('/clients', { name: 'Plein', phone: phone(), tags }).expect(201)).body.data;
+    const r = (await owner.post('/clients/bulk/tags', { ids: [c.id], add: ['a', 'b'], remove: [] }).expect(200)).body;
+    expect(r.data.results[0]).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR', params: { max: 20, count: 21 }, fields: { tags: 'validation.tags_max' } } });
+    expect((await db.client.findUniqueOrThrow({ where: { id: c.id } })).tags).toEqual(tags);
+    expect((await owner.post('/clients/bulk/tags', { ids: [c.id], add: ['a', 'b'], remove: ['t0'] }).expect(200)).body.meta).toMatchObject({ ok: 1 });
+    expect((await owner.post('/clients/bulk/tags', { ids: [c.id], add: [], remove: ['a'] }).expect(200)).body.meta).toMatchObject({ ok: 1 });
+
+    const { order } = await newOrder(owner, { client: { name: 'Archivé Export', phone: phone() } });
+    await owner.delete(`/clients/${order.client.id}?archive=true`).expect(200);
+    const job = (await owner.post('/clients/bulk/export', { ids: [order.client.id] }).expect(202)).body.data;
+    await drain(app, owner.workspaceId);
+    expect(await jobOf(owner, job.jobId)).toMatchObject({ status: 'done', result: { kind: 'clients', rows: 1 } });
+  });
+
+  it('a manual « risque élevé » survives the merge; the nightly recompute expires the risk of a client whose orders are all cancelled', async () => {
+    const owner = await shop();
+    const keep = await newOrder(owner, { client: { name: 'Garde', phone: phone() } });
+    const merge = await newOrder(owner, { client: { name: 'Risque', phone: phone() } });
+    await owner.post(`/clients/${merge.order.client.id}/risk`, { riskLevel: 'high' }).expect(200);
+    // both cards blocked: one block stays in force (the merge answered 500)
+    for (const x of [keep, merge]) await owner.post('/safety/blocks', { clientId: x.order.client.id, reason: 'spam' }).expect(201);
+    await owner.post('/clients/merge', { keepId: keep.order.client.id, mergeId: merge.order.client.id, confirm: true }).expect(200);
+    expect(await db.client.findUniqueOrThrow({ where: { id: keep.order.client.id } })).toMatchObject({ riskLevel: 'high', riskSetManually: true });
+    expect(await db.customerBlock.count({ where: { clientId: keep.order.client.id, unblockedAt: null } })).toBe(1);
+
+    const number = phone();
+    let clientId = '';
+    for (let i = 0; i < 3; i++) {
+      const { order } = await newOrder(owner, { client: { name: 'Annule', phone: number } });
+      clientId = order.client.id;
+      await owner.post(`/orders/${order.id}/cancel`, { reason: 'changed_mind' }).expect(200);
+    }
+    expect(await db.client.findUniqueOrThrow({ where: { id: clientId } })).toMatchObject({ riskLevel: 'high', orderCount: 0 });
+    const old = new Date(Date.now() - 60 * 86_400_000);
+    await db.order.updateMany({ where: { clientId }, data: { orderedAt: old, cancelledAt: old } });
+    const { ClientAggregatesService } = await import('../../src/modules/clients/client-aggregates.service');
+    await app.app.get(ClientAggregatesService).recomputeAll();
+    expect((await db.client.findUniqueOrThrow({ where: { id: clientId } })).riskLevel).toBe('normal');
+  });
+
   it('AT-CLI-04 list paginated, filters (source, tags, dates, ranges) and search by phone fragment', async () => {
     const owner = await shop();
     const n = phone();

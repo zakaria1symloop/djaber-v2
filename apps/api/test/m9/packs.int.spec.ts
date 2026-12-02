@@ -191,7 +191,7 @@ describe('promo codes (PRM-01 / PRM-02)', () => {
     await db.promoRedemption.create({ data: { promoCodeId: used.id, workspaceId: someone.workspaceId, userId: someone.userId } });
     expect((await v(used.code).expect(410)).body.error.code).toBe('PROMO_LIMIT_REACHED');
     const starterOnly = await mk({ planSlugs: ['starter'] });
-    expect((await v(starterOnly.code, pro).expect(422)).body.error).toMatchObject({ code: 'PROMO_PLAN_MISMATCH', params: { plans: 'starter' } });
+    expect((await v(starterOnly.code, pro).expect(422)).body.error).toMatchObject({ code: 'PROMO_PLAN_MISMATCH', params: { plans: 'Starter' } });
     const twenty = await mk({ value: 20, planSlugs: ['pro'] });
     expect((await v(twenty.code.toLowerCase(), pro).expect(200)).body.data).toMatchObject({ code: twenty.code, kind: 'percent_discount', value: 20, referral: false });
     // applied at checkout: 4 900 − 20 % = 3 920
@@ -201,7 +201,30 @@ describe('promo codes (PRM-01 / PRM-02)', () => {
     expect(await db.promoRedemption.count({ where: { promoCodeId: twenty.code ? twenty.id : '', workspaceId: owner.workspaceId } })).toBe(1);
     expect((await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'active' } })).discountPct).toBe(20);
     expect((await v(twenty.code, pro).expect(409)).body.error.code).toBe('PROMO_ALREADY_USED');
+    // UX-132 (owner 02/12): the code covered one payment, it is over ⇒ another code is accepted; a discount with periods left ⇒ refused
+    expect((await v((await mk({ kind: 'fixed_discount', value: 500, planSlugs: ['pro'] })).code, pro).expect(200)).body.data.value).toBe(500);
+    await db.promoCode.update({ where: { id: twenty.id }, data: { periods: 3 } });
     expect((await v((await mk({ kind: 'fixed_discount', value: 500 })).code, pro).expect(409)).body.error.code).toBe('PROMO_NOT_STACKABLE');
+    await db.promoCode.update({ where: { id: twenty.id }, data: { periods: null } });
+    // the next code is used by the renewal: its own redemption and percentage replace the finished one
+    const ten = await mk({ value: 10 });
+    const soon = async () => {
+      const c = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'active' } });
+      await db.subscription.update({ where: { id: c.id }, data: { currentPeriodEnd: new Date(Date.now() + 3 * DAY) } });
+    };
+    await soon(); // inside the renewal window (J−7)
+    const ren = (await owner.post('/billing/checkout', { planId: pro, cycle: 'monthly', promoCode: ten.code }).set(idem()).expect(200)).body.data;
+    expect(ren.preview).toMatchObject({ amountNow: 4410, promo: { code: ten.code, value: 10 } });
+    await payFake(app, ren.checkoutUrl, 'paid');
+    const after = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'active' } });
+    expect(after.discountPct).toBe(10);
+    expect(await db.promoRedemption.count({ where: { id: after.promoRedemptionId!, promoCodeId: ten.id } })).toBe(1);
+    // a renewal without any code clears the finished discount
+    await soon();
+    const plain = (await owner.post('/billing/checkout', { planId: pro, cycle: 'monthly' }).set(idem()).expect(200)).body.data;
+    expect(plain.preview.amountNow).toBe(4900);
+    await payFake(app, plain.checkoutUrl, 'paid');
+    expect(await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'active' } })).toMatchObject({ discountPct: null, promoRedemptionId: null });
     // credits code: granted at once (plan bucket), recorded, single use
     const cr = await mk({ kind: 'credits', value: 250 });
     const red = (await owner.post('/billing/promo/redeem', { code: cr.code }).expect(200)).body.data;

@@ -1852,7 +1852,7 @@ model PromoRedemption {
   ledgerEntry  CreditLedger? @relation(fields: [ledgerEntryId], references: [id])
   subscription Subscription?
 
-  @@unique([promoCodeId, workspaceId])
+  @@index([promoCodeId, workspaceId])
 }
 
 // =============================================================================

@@ -123,6 +123,11 @@ function Summary({ ws, onAction }: { ws: AdminWorkspaceDetailDto; onAction: (kin
       <dl className="flex flex-col gap-3">
         <Row label={t('admin.ws.row.owner')}>
           {[fullName(owner), owner.email, owner.emailVerified ? t('admin.ws.verified') : t('enum.Admin.unverified'), owner.totpEnabled ? '2FA' : null].filter(Boolean).join(' · ')}
+          {owner.blocked ? (
+            <span className="block text-accent-alert" data-testid="ws-owner-blocked">
+              {t('admin.ws.ownerBlocked')}
+            </span>
+          ) : null}
         </Row>
         <Row label={t('admin.ws.row.subscription')}>
           {/* tester report 22/10 UX-018: a trial / the free plan has no billing cycle (billingCycle=none): no « mensuel · 0 DA » */}

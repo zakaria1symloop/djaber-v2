@@ -113,6 +113,10 @@ function BulkDeleteDialog({ open, ids, onClose, onDone }: { open: boolean; ids: 
  * a card gone, a forbidden action, a bad value) — only the other errors (network, server, conflict) get « Réessayer ».
  */
 const FINAL_BULK_CODES = new Set(['CUSTOMER_HAS_ORDERS', 'NOT_FOUND', 'FORBIDDEN', 'VALIDATION_ERROR', 'CUSTOMER_MERGE_IRREVERSIBLE']);
+const rowError = (t: ReturnType<typeof useT>, e: { code: string; message: string; params?: Record<string, unknown>; fields?: Record<string, string> }) => {
+  const key = Object.values(e.fields ?? {})[0];
+  return e.code === 'VALIDATION_ERROR' && key && t.has(key) ? t(key, (e.params ?? {}) as Record<string, string | number>) : e.message;
+};
 export const retryableRows = <R extends { ok: boolean; error?: { code: string } }>(rows: readonly R[]): R[] => rows.filter((r) => !r.ok && !(r.error && FINAL_BULK_CODES.has(r.error.code)));
 
 function BulkResultDialog({ outcome, names, onClose, onRetried }: { outcome: Outcome | null; names: Record<string, string>; onClose: () => void; onRetried: (r: BulkResponse) => Promise<void> }) {
@@ -159,7 +163,8 @@ function BulkResultDialog({ outcome, names, onClose, onRetried }: { outcome: Out
               {r.ok ? t('clients.bulk.result.ok') : t('clients.bulk.result.error')}
             </Pill>
             <span className="min-w-0 flex-1 truncate">{names[r.id] ?? r.id}</span>
-            {r.error ? <span className="max-w-[55%] text-end ts-label-meta text-accent-alert">{r.error.message}</span> : null}
+            {/* a refused value says which rule (« 20 étiquettes au maximum… »), not the generic form message */}
+            {r.error ? <span className="max-w-[55%] text-end ts-label-meta text-accent-alert">{rowError(t, r.error)}</span> : null}
           </li>
         ))}
       </ul>

@@ -76,7 +76,7 @@
   "CREDIT_PACK_HAS_PURCHASES": "Pack déjà acheté {count} fois : désactivez-le plutôt que de le supprimer.",
   "CUSTOMER_BLOCKED": "Client bloqué : commande refusée.",
   "CUSTOMER_BLOCKED_BY_PLATFORM": "Bloqué par la plateforme : contestez via le support.",
-  "CUSTOMER_HAS_ORDERS": "Ce client a des commandes ({count}) : archivez-le plutôt.",
+  "CUSTOMER_HAS_ORDERS": "Ce client a des commandes ou des ventes ({count}) : archivez-le plutôt.",
   "CUSTOMER_MERGE_IRREVERSIBLE": "Fusion irréversible : confirmez.",
   "DELIVERY_NO_COURIER": "Aucun transporteur actif : ajoutez-en un ou activez-en un (Livraison › Transporteurs), ou utilisez la livraison propre.",
   "DELIVERY_ORDER_ALREADY_SENT": "Déjà envoyée (colis actif).",

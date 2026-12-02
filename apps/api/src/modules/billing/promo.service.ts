@@ -5,6 +5,7 @@
 // `trial_extension` codes move `trialEndsAt` / `currentPeriodEnd` of a trial; discount codes apply at checkout.
 // Referral codes `PARRAIN-<x>` (target = the sponsor's workspace) record a redemption and pay 300 credits to both sides
 // when the referee's first paid invoice is paid (AT-PRM-02).
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { Injectable } from '@nestjs/common';
 import { CHECKOUT_EXPIRES_MIN, REFERRAL_CREDITS, REFERRAL_PREFIX, type CreditsDto, type PromoCheckDto, type PromoRedeemDto } from '@djaber/shared';
 import { prisma, TenantContext, type Plan, type PromoCode, type Tx } from '@djaber/db';
@@ -15,6 +16,8 @@ import { currentSub, DAY_MS, lockBilling } from './billing.util';
 
 export type PromoContext = { workspaceId: string; plan?: Plan | null; platform: 'web' | 'mobile'; purpose: 'checkout' | 'redeem' | 'validate' };
 const DISCOUNT = new Set(['percent_discount', 'fixed_discount']);
+
+const TRIAL_LABEL = { fr: "période d'essai", ar: 'الفترة التجريبية', en: 'trial period' } as const;
 
 @Injectable()
 export class PromoService {
@@ -54,9 +57,9 @@ export class PromoService {
     if (DISCOUNT.has(p.kind) && ctx.platform === 'mobile') throw new AppException('PROMO_MOBILE_SUBSCRIPTION_FORBIDDEN');
     if (p.kind === 'trial_extension' && ctx.platform === 'mobile') throw new AppException('PROMO_MOBILE_SUBSCRIPTION_FORBIDDEN');
     if (DISCOUNT.has(p.kind)) {
-      if (ctx.plan && p.planSlugs.length && !p.planSlugs.includes(ctx.plan.slug)) throw new AppException('PROMO_PLAN_MISMATCH', { plans: p.planSlugs.join(', ') });
+      if (ctx.plan && p.planSlugs.length && !p.planSlugs.includes(ctx.plan.slug)) throw new AppException('PROMO_PLAN_MISMATCH', { plans: await this.planNames(p.planSlugs) });
       const sub = await currentSub(db, ctx.workspaceId);
-      if (sub && (sub.discountPct || (sub.promoRedemptionId && (await this.discountLeft(db, sub.id, sub.promoRedemptionId)) > 0))) throw new AppException('PROMO_NOT_STACKABLE');
+      if (sub && (await this.discountRunning(db, sub))) throw new AppException('PROMO_NOT_STACKABLE');
     }
     return p;
   }
@@ -103,6 +106,12 @@ export class PromoService {
     return Math.max(0, (r.promoCode.periods ?? 1) - used);
   }
 
+  /** UX-132 (owner 02/12): a discount whose periods are all paid is over — a new code is accepted. */
+  async discountRunning(db: Tx, sub: { id: string; promoRedemptionId: string | null; discountPct: number | null }): Promise<boolean> {
+    if (sub.promoRedemptionId) return (await this.discountLeft(db, sub.id, sub.promoRedemptionId)) > 0;
+    return !!sub.discountPct;
+  }
+
   /** The discount code still running on a subscription (renewal invoices). */
   async activeDiscount(db: Tx, sub: { id: string; promoRedemptionId: string | null }): Promise<PromoCode | null> {
     if (!sub.promoRedemptionId) return null;
@@ -112,12 +121,13 @@ export class PromoService {
   }
 
   /**
-   * Records the use of a code (unique per workspace); returns the redemption id. `at` = the payment's own time: written a few ms
+   * Records the use of a code (up to its limit per workspace); returns the redemption id. `at` = the payment's own time: written a few ms
    * after it, the first payment did not count as a period and the discount lasted one payment too long.
    */
   async record(tx: Tx, p: PromoCode, workspaceId: string, userId: string, ledgerEntryId: string | null = null, at?: Date): Promise<string> {
-    const existing = await tx.promoRedemption.findFirst({ where: { promoCodeId: p.id, workspaceId } });
-    if (existing) return existing.id;
+    // « Limite par boutique » of 2 or more: one row per use (a single row made a discount reusable without end and refused the second credits)
+    const existing = await tx.promoRedemption.findMany({ where: { promoCodeId: p.id, workspaceId }, orderBy: { redeemedAt: 'desc' } });
+    if (existing.length >= Math.max(1, p.perWorkspaceLimit)) return existing[0]!.id;
     const r = await tx.promoRedemption.create({ data: { promoCodeId: p.id, workspaceId, userId, ledgerEntryId, ...(at ? { redeemedAt: at } : {}) } });
     return r.id;
   }
@@ -128,33 +138,41 @@ export class PromoService {
     return this.toCheck(p);
   }
 
+  /** « Valable pour : Pro, Entreprise » — the plans by name in the reader's language, never their slug. */
+  async planNames(slugs: string[]): Promise<string> {
+    if (!slugs.length) return '—';
+    const rows = await prisma.plan.findMany({ where: { slug: { in: slugs } }, select: { slug: true, name: true } });
+    return slugs.map((x) => (rows.find((r) => r.slug === x)?.name as Record<string, string> | undefined)?.[viewerLocale()] ?? x).join(', ');
+  }
+
   /** `POST /billing/promo/redeem { code }` — credits / trial extension / referral; discount codes belong to a plan change. */
   async redeem(code: string, platform: 'web' | 'mobile', summary: () => Promise<CreditsDto>): Promise<PromoRedeemDto> {
     const t = TenantContext.get();
     const workspaceId = t.workspaceId;
     const p = await this.check(code, { workspaceId, platform, purpose: 'redeem' });
-    if (DISCOUNT.has(p.kind)) throw new AppException('PROMO_PLAN_MISMATCH', { plans: p.planSlugs.join(', ') || '—' });
+    if (DISCOUNT.has(p.kind)) throw new AppException('PROMO_PLAN_MISMATCH', { plans: await this.planNames(p.planSlugs) });
     let creditsAdded = 0;
     let trialEndsAt: string | null = null;
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
       await lockBilling(tx, workspaceId);
       // re-checked under the lock: two tabs redeeming the same code at once
-      if (await tx.promoRedemption.findFirst({ where: { promoCodeId: p.id, workspaceId } })) throw new AppException('PROMO_ALREADY_USED');
+      const used = await tx.promoRedemption.count({ where: { promoCodeId: p.id, workspaceId } });
+      if (used >= Math.max(1, p.perWorkspaceLimit)) throw new AppException('PROMO_ALREADY_USED');
       await this.claim(tx, p.id, workspaceId);
       if (PromoService.isReferral(p.code)) {
         await this.record(tx, p, workspaceId, t.userId!);
         return;
       }
       if (p.kind === 'credits') {
-        const w = await this.credits.writeIn(tx, workspaceId, { bucket: 'plan', action: 'grant', credits: p.value, key: `promo:${p.id}:${workspaceId}`, reason: `promo:${p.code}`, grantedById: null });
+        const w = await this.credits.writeIn(tx, workspaceId, { bucket: 'plan', action: 'grant', credits: p.value, key: `promo:${p.id}:${workspaceId}${used ? `:${used + 1}` : ''}`, reason: `promo:${p.code}`, grantedById: null });
         await this.record(tx, p, workspaceId, t.userId!, w.entryId);
         creditsAdded = p.value;
         return;
       }
       // trial_extension
       const sub = await currentSub(tx, workspaceId);
-      if (!sub || sub.status !== 'trial' || !sub.trialEndsAt) throw new AppException('PROMO_PLAN_MISMATCH', { plans: 'trial' });
+      if (!sub || sub.status !== 'trial' || !sub.trialEndsAt) throw new AppException('PROMO_PLAN_MISMATCH', { plans: TRIAL_LABEL[viewerLocale()] });
       const until = new Date(sub.trialEndsAt.getTime() + p.value * DAY_MS);
       await tx.subscription.update({ where: { id: sub.id }, data: { trialEndsAt: until, currentPeriodEnd: until } });
       await this.record(tx, p, workspaceId, t.userId!);

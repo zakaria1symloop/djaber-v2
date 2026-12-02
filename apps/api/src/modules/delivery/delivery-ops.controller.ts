@@ -94,7 +94,7 @@ export class PublicTrackingController {
     // M11 (M6 carry-over): captcha of the public form, before anything is counted or stored
     await this.captcha.assert(dto.captchaToken, typeof req.ip === 'string' ? req.ip : null);
     const { captchaToken: _c, ...input } = dto;
-    return this.tracking.report(token, input, String(req.ip ?? 'unknown'));
+    return this.tracking.report(token, input, String(req.ip ?? 'unknown'), req.locale ?? 'fr');
   }
 }
 

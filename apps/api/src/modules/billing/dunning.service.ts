@@ -146,22 +146,29 @@ export class DunningService implements OnModuleInit {
       await this.expiring(tx, s, `d_minus_7:${s.currentPeriodEnd.toISOString()}`, s.currentPeriodEnd, inv.id);
       changed = true;
     }
+    // a cancellation (or a shop deletion) taken back after J−7 had voided the invoice: without a new one the plan was never billed and
+    // never expired
+    if (!inv && s.status === 'active') {
+      const terms = await this.subs.renewalTerms(tx, s);
+      inv = await this.invoices.create(tx, { workspaceId: s.workspaceId, kind: 'subscription', status: 'upcoming', amount: terms.amount, lines: terms.lines, subscriptionId: s.id, dueAt: s.currentPeriodEnd, dunningStage: 'd_minus_7' });
+      changed = true;
+    }
     if (!inv) return changed;
     // J0
     if (t >= end && s.dunningStage === 'd_minus_7') {
       inv = await tx.invoice.update({ where: { id: inv.id }, data: { status: 'unpaid', dunningStage: 'd0' } });
       s = await tx.subscription.update({ where: { id: s.id }, data: { status: 'dunning', dunningStage: 'd0' } });
-      await this.unpaid(tx, s, inv.id, inv.number, inv.amount, 'd0');
+      await this.unpaid(tx, s, inv.id, inv.number, await this.invoices.remaining(tx, inv), 'd0');
       // owner request 09/11: the Djaber team is told of a renewal left unpaid
       const shop = await tx.workspace.findUnique({ where: { id: s.workspaceId }, select: { name: true } });
-      await this.admins.notify(tx, { kind: 'subscription_dunning', key: `subscription_dunning:${inv.id}`, params: { workspace: shop?.name ?? '—', amount: formatMoney(inv.amount), number: inv.number }, ids: { workspaceId: s.workspaceId } });
+      await this.admins.notify(tx, { kind: 'subscription_dunning', key: `subscription_dunning:${inv.id}`, params: { workspace: shop?.name ?? '—', amount: formatMoney(await this.invoices.remaining(tx, inv)), number: inv.number }, ids: { workspaceId: s.workspaceId } });
       changed = true;
     }
     // J+3
     if (t >= end + 3 * DAY_MS && s.dunningStage === 'd0') {
       inv = await tx.invoice.update({ where: { id: inv.id }, data: { dunningStage: 'd_plus_3' } });
       s = await tx.subscription.update({ where: { id: s.id }, data: { dunningStage: 'd_plus_3' } });
-      await this.unpaid(tx, s, inv.id, inv.number, inv.amount, 'd_plus_3');
+      await this.unpaid(tx, s, inv.id, inv.number, await this.invoices.remaining(tx, inv), 'd_plus_3');
       changed = true;
     }
     // J+7 — the invoice stays unpaid (payable later: renewal from it)

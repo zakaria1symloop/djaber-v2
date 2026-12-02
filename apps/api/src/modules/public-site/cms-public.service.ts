@@ -1,5 +1,5 @@
 // PUB-03 / PUB-04 / ADM-06 (public side) — published CMS entries for the server-rendered public pages (06 §12 `GET /cms/:key`,
-// api-contract §3.14 `CmsEntryDto`). Locale = `lang` or Accept-Language; a locale that is not published falls back to French
+// api-contract §3.14 `CmsEntryDto`). Locale = `lang` or Accept-Language; a locale never published falls back to French
 // (`fallback: true`); unpublished / out-of-window / unknown ⇒ 404. Admin preview: signed token of `GET /admin/cms/:id/preview-link`
 // (24 h) serves the current draft texts.
 import { Injectable } from '@nestjs/common';
@@ -7,6 +7,7 @@ import type { CmsEntryDto, CmsListItemDto, CmsListQuery } from '@djaber/shared';
 import { prisma, TenantContext, type Prisma } from '@djaber/db';
 import { TokenService } from '../../core/auth/token.service';
 import { notFound } from '../../core/errors/app.exception';
+import { liveTexts } from './cms-live';
 
 /** Entry types that have a public page (e-mails, announcements, plan texts and default system messages do not). */
 const PUBLIC_TYPES = ['legal', 'help', 'page'] as const;
@@ -31,7 +32,8 @@ export class CmsPublicService {
   }
 
   private present(e: Row, requested: Locale, preview: boolean): CmsEntryDto | null {
-    const usable = preview ? e.locales : e.locales.filter((l) => l.status === 'published');
+    // a draft saved on a published page never takes it offline: the last published text stays (cms-live)
+    const usable = preview ? e.locales : liveTexts(e);
     const loc = usable.find((l) => l.locale === requested) ?? usable.find((l) => l.locale === 'fr');
     if (!loc) return null;
     const published = e.versions.filter((v) => v.version <= Math.max(e.currentVersion, 1));

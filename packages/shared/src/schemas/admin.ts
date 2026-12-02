@@ -134,7 +134,7 @@ export type AdminWorkspaceRowDto = {
   name: string;
   /** unique and stable: tells two workspaces of the same name apart (super admin bug hunt 01/12) */
   slug: string;
-  owner: AdminUserRef & { emailVerified: boolean; totpEnabled: boolean };
+  owner: AdminUserRef & { emailVerified: boolean; totpEnabled: boolean; /** UX-130: the account is blocked by the platform */ blocked?: boolean };
   plan: { slug: string; name: string };
   subscriptionStatus: 'trial' | 'active' | 'dunning' | 'expired' | 'cancelled';
   status: 'active' | 'suspended' | 'deletion_scheduled';
@@ -200,6 +200,16 @@ export type AdminReasonInput = z.infer<typeof AdminReasonSchema>;
 /** `POST /admin/workspaces/:id/plan` — `now` = immediate switch (prorata not charged: admin gesture), `next_period` = booked for the renewal. */
 export const AdminChangePlanSchema = z.object({ planId: id, cycle: z.enum(['monthly', 'yearly']), when: z.enum(['now', 'next_period']), reason }).strict();
 export type AdminChangePlanInput = z.infer<typeof AdminChangePlanSchema>;
+/** `GET /admin/workspaces/:id/plan-preview` — UX-133. `credits` −1 = unlimited; `lostPaidUntil` = a paid period that the change ends now. */
+export const AdminPlanPreviewQuerySchema = z.object({ planId: id, cycle: z.enum(['monthly', 'yearly']), when: z.enum(['now', 'next_period']) }).strict();
+export type AdminPlanPreviewQuery = z.infer<typeof AdminPlanPreviewQuerySchema>;
+export type AdminPlanPreviewDto = {
+  mode: 'now' | 'trial' | 'next_period';
+  before: { plan: string; cycle: 'monthly' | 'yearly' | 'none'; price: number; endsAt: string; credits: number } | null;
+  after: { plan: string; cycle: 'monthly' | 'yearly' | 'none'; price: number; startsAt: string; endsAt: string | null; credits: number };
+  packs: number;
+  lostPaidUntil: string | null;
+};
 /** `POST /admin/workspaces/:id/extend` — trial (or current period) extension: `days` 3 | 7 | 30, or `until` (date). */
 export const AdminExtendSchema = z
   .object({ days: z.union([z.literal(3), z.literal(7), z.literal(30)]).optional(), until: day.optional(), /** super admin: bring a wrong end date back (UX-122) */ correction: z.boolean().optional(), reason })
@@ -354,6 +364,8 @@ export type AdminSubscriptionRowDto = {
   cycle: 'monthly' | 'yearly' | 'none';
   provider: 'none' | 'chargily' | 'manual';
   appliedPrice: number;
+  /** what the renewal will cost */
+  nextAmount?: number;
   discountPct: number | null;
   currentPeriodStart: string;
   currentPeriodEnd: string;

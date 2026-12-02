@@ -644,7 +644,7 @@ describe('tools', () => {
     await db.order.create({ data: { workspaceId: s.owner.workspaceId, number: 'CMD-3002', clientId: stranger.id, source: 'manual', clientName: 'Autre', clientPhone: '0660000000', subtotal: 1, total: 1 } });
     const found = await turn(s, sender, { text: 'win rahi la commande ?' });
     const orders = (found.runs.at(-1)!.toolCalls[0]!.result as any).orders;
-    expect(orders).toEqual([expect.objectContaining({ number: 'CMD-3001', status: 'shipped', deliveryStatus: 'in_transit', courier: 'zrexpress', trackingNumber: 'ZR-778', trackingUrl: expect.stringMatching(new RegExp(`/s/tok-${order.id}$`)), lastEvent: expect.objectContaining({ label: 'Colis au centre de tri Alger' }), total: 4900 })]);
+    expect(orders).toEqual([expect.objectContaining({ number: 'CMD-3001', status: 'shipped', deliveryStatus: 'in_transit', courier: 'ZR Express', trackingNumber: 'ZR-778', trackingUrl: expect.stringMatching(new RegExp(`/s/tok-${order.id}$`)), lastEvent: expect.objectContaining({ label: 'Colis au centre de tri Alger' }), total: 4900 })]);
     expect(found.out.at(-1)!.text).toContain('CMD-3001');
   });
 
@@ -675,7 +675,7 @@ describe('tools', () => {
     const calls = t.runs.at(-1)!.toolCalls.sort((a, b) => a.executedAt!.getTime() - b.executedAt!.getTime());
     const [mine, phone, tracking, invalid] = calls.map((c) => c.result as any);
     expect(mine.orders).toEqual([expect.objectContaining({ number: 'CMD-4001', status: 'confirmed', total: 6600 })]);
-    const parcel = { number: 'CMD-4002', status: 'shipped', deliveryStatus: 'in_transit', courier: 'yalidine', trackingNumber: 'YAL-90210', trackingUrl: expect.stringMatching(new RegExp(`/s/tok-${o2.id}$`)) };
+    const parcel = { number: 'CMD-4002', status: 'shipped', deliveryStatus: 'in_transit', courier: 'Yalidine', trackingNumber: 'YAL-90210', trackingUrl: expect.stringMatching(new RegExp(`/s/tok-${o2.id}$`)) };
     expect(phone.orders).toEqual([expect.objectContaining(parcel)]);
     expect(tracking.orders).toEqual([expect.objectContaining(parcel)]);
     // someone else's order: never its amount

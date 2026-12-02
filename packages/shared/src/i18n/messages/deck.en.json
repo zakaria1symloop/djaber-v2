@@ -734,5 +734,17 @@
  "notification.shipment.returned.done.title": "Order returned #{number}",
  "notification.job.finished.orderImport.title": "Import finished · orders imported: {imported} · rows skipped: {skipped}",
  "notification.job.finished.orderImport.body": "Download the error report to fix the skipped rows ({skipped}).",
- "customer.cartReminder": "Hello 👋 Your order at {shop} is not confirmed yet. Would you like to complete it? Just reply here."
+ "customer.cartReminder": "Hello 👋 Your order at {shop} is not confirmed yet. Would you like to complete it? Just reply here.",
+ "customer.cartReminderLast": "Hello 👋 Last reminder: your order at {shop} is waiting for your confirmation. Reply “yes” to confirm it, or tell us what you would like to change.",
+ "notification.subscription.trial_extended.plan.title": "Your plan is now {plan}",
+ "notification.subscription.trial_extended.plan.body": "Djaber changed your plan. Current period until {date}.",
+ "notification.subscription.trial_extended.planNext.title": "Your plan changes to {plan} on {date}",
+ "notification.subscription.trial_extended.planNext.body": "Djaber scheduled this change. Nothing changes before that date.",
+ "notification.subscription.trial_extended.planFree.title": "Your workspace is now on the {plan} plan",
+ "notification.subscription.trial_extended.planFree.body": "Djaber changed your plan. Plan & billing shows what is paused.",
+ "notification.workspace.deletion_scheduled.cancelled.title": "The workspace deletion is cancelled",
+ "notification.member.role_changed.readOnly.title": "Your access is read-only: the shop's plan has reached its member limit",
+ "notification.member.role_changed.restored.title": "Your full access to the shop is restored",
+ "notification.channel.needs_reconnect.released.title": "{page}: page removed from your workspace by Djaber",
+ "notification.channel.needs_reconnect.released.body": "The AI no longer replies on this page. Write to support if this was not expected."
 }

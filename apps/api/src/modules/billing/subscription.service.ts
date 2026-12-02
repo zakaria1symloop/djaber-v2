@@ -67,7 +67,8 @@ export class SubscriptionService implements OnModuleInit {
     if (!paidActive) {
       // trial / free / expired / dunning: a new period starts today (dunning: same plan + cycle = the renewal)
       const renewal = !!cur && cur.status === 'dunning' && cur.planId === plan.id && cur.billingCycle === cycle;
-      q = { ...base, mode: renewal ? 'renewal' : 'new_period', amountNow: price, amountBeforePromo: price, prorataDays: null, nextAmount: price, nextAt: addCycle(now, cycle), effectiveAt: now, creditsNow: plan.monthlyCredits, paused: await this.limits.preview(db, plan) };
+      const own = renewal ? SubscriptionService.renewalPrice(cur!, plan, cycle) : price;
+      q = { ...base, mode: renewal ? 'renewal' : 'new_period', amountNow: own, amountBeforePromo: own, prorataDays: null, nextAmount: own, nextAt: addCycle(now, cycle), effectiveAt: now, creditsNow: plan.monthlyCredits, paused: await this.limits.preview(db, plan) };
     } else {
       const c = cur!;
       const curPlan = c.plan;
@@ -78,7 +79,8 @@ export class SubscriptionService implements OnModuleInit {
         // full-test 15/11 SETTINGS-04: the same renewal window as « Renouveler » (J−7, or a dunning stage) — the change
         // dialog could pay the next period 11 days early
         if (!c.dunningStage && c.currentPeriodEnd.getTime() - now.getTime() > RENEW_WINDOW_DAYS * 86_400_000) throw new AppException('RENEWAL_NOT_OPEN');
-        q ={ ...base, mode: 'renewal', amountNow: price, amountBeforePromo: price, prorataDays: null, nextAmount: price, nextAt: addCycle(c.currentPeriodEnd, cycle), effectiveAt: c.currentPeriodEnd, creditsNow: 0, paused: [] };
+        const own = SubscriptionService.renewalPrice(c, plan, cycle);
+        q = { ...base, mode: 'renewal', amountNow: own, amountBeforePromo: own, prorataDays: null, nextAmount: own, nextAt: addCycle(c.currentPeriodEnd, cycle), effectiveAt: c.currentPeriodEnd, creditsNow: 0, paused: [] };
       } else if (upward && c.billingCycle === cycle) {
         const credits = plan.monthlyCredits < 0 || curPlan.monthlyCredits < 0 ? plan.monthlyCredits : Math.max(0, plan.monthlyCredits - curPlan.monthlyCredits);
         q = { ...base, mode: 'upgrade', amountNow: pr.amount, amountBeforePromo: pr.amount, prorataDays: pr.remainingDays, nextAmount: price, nextAt: c.currentPeriodEnd, effectiveAt: now, creditsNow: credits, paused: await this.limits.preview(db, plan) };
@@ -95,7 +97,7 @@ export class SubscriptionService implements OnModuleInit {
         q.promo = promo;
         q.amountNow = PromoService.apply(promo, q.amountNow);
         if ((promo.periods ?? 1) > 1) q.nextAmount = PromoService.apply(promo, q.nextAmount);
-      } else throw new AppException('PROMO_PLAN_MISMATCH', { plans: promo.planSlugs.join(', ') || '—' });
+      } else throw new AppException('PROMO_PLAN_MISMATCH', { plans: await this.promos.planNames(promo.planSlugs) });
     }
     return q;
   }
@@ -201,11 +203,21 @@ export class SubscriptionService implements OnModuleInit {
   }
 
   // --- renewal amounts & the upcoming invoice -----------------------------------------------------------------------------
+  /**
+   * A price the platform set by hand (« remise manuelle », no code behind it, same version of the plan) is what the renewal costs: it was
+   * shown as the next payment while the list price was billed. A new plan version, plan or cycle brings the list price back (D63).
+   */
+  static renewalPrice(sub: Pick<Subscription, 'planId' | 'planVersion' | 'billingCycle' | 'appliedPrice' | 'promoRedemptionId' | 'discountPct' | 'nextPlanId'>, plan: Plan, cycle: BillingCycle): number {
+    const list = priceOf(plan, cycle);
+    const same = sub.planId === plan.id && sub.planVersion === plan.version && sub.billingCycle === cycle && !sub.nextPlanId && !sub.promoRedemptionId && !sub.discountPct;
+    return same && sub.appliedPrice > 0 ? sub.appliedPrice : list;
+  }
+
   /** What the next period of `sub` costs (booked downgrade, running discount code). */
   async renewalTerms(tx: Tx, sub: Subscription & { plan?: Plan }): Promise<{ plan: Plan; cycle: BillingCycle; amount: number; lines: InvoiceLine[] }> {
     const plan = sub.nextPlanId ? ((await this.plans.byId(sub.nextPlanId)) ?? (await this.plans.byId(sub.planId))!) : (sub.plan ?? (await this.plans.byId(sub.planId))!);
     const cycle = sub.nextBillingCycle ?? sub.billingCycle;
-    const full = priceOf(plan, cycle);
+    const full = SubscriptionService.renewalPrice(sub, plan, cycle);
     const promo = await this.promos.activeDiscount(tx, sub);
     const amount = PromoService.apply(promo, full);
     const lines: InvoiceLine[] = [{ key: 'billingDoc.line.renewal', label: '', params: { plan: this.plans.name(plan, 'fr'), cycle }, amount: full, planId: plan.id, cycle: cycle === 'yearly' ? 'yearly' : 'monthly' }];
@@ -225,6 +237,26 @@ export class SubscriptionService implements OnModuleInit {
     await tx.invoice.update({ where: { id: inv.id }, data: { amount: terms.amount, lines: terms.lines as never } });
   }
 
+  /**
+   * The end of the period moved (« Prolonger »): the reminders start again from the new end — the stage and the invoice of the old end
+   * stayed, so no reminder came before the new end and a shop « impayée » stayed so.
+   */
+  async afterExtension(tx: Tx, workspaceId: string, id: string, now = new Date()) {
+    const s = await tx.subscription.findUniqueOrThrow({ where: { id } });
+    if (s.currentPeriodEnd <= now || (s.status !== 'active' && s.status !== 'dunning')) return;
+    await tx.subscription.update({ where: { id }, data: { dunningStage: null, ...(s.status === 'dunning' ? { status: 'active' } : {}) } });
+    await tx.invoice.updateMany({ where: { workspaceId, subscriptionId: id, kind: 'subscription', status: { in: ['upcoming', 'unpaid'] } }, data: { status: 'upcoming', dueAt: s.currentPeriodEnd, dunningStage: null } });
+  }
+
+  /**
+   * A new period replaces the old one: its renewal invoices are not due any more — left open they blocked the deletion
+   * (WORKSPACE_HAS_DEBT) and, paid later, put the shop back on the old plan. An invoice partly paid stays.
+   */
+  async voidOpenRenewals(tx: Tx, workspaceId: string) {
+    const open = await tx.invoice.findMany({ where: { workspaceId, kind: 'subscription', status: { in: ['upcoming', 'unpaid'] } } });
+    for (const inv of open) if ((await this.invoices.remaining(tx, inv)) === inv.amount) await tx.invoice.update({ where: { id: inv.id }, data: { status: 'void' } });
+  }
+
   // --- activation (PaymentService) ----------------------------------------------------------------------------------------
   /** A paid plan change (checkout or waived). Runs inside the activation transaction with the tenant set. */
   async activate(tx: Tx, intent: Extract<PaymentIntent, { kind: 'subscription' }>, paid: PaidInfo, now = new Date()): Promise<{ invoiceId: string | null }> {
@@ -235,13 +267,16 @@ export class SubscriptionService implements OnModuleInit {
     const promo = intent.promoId ? await TenantContext.runSystem(() => prisma.promoCode.findUnique({ where: { id: intent.promoId! } })) : null;
     const lines: InvoiceLine[] = [];
     let sub: Subscription;
-    const fullPrice = priceOf(plan, intent.cycle);
+    // UX-132: read before this payment is written — a finished discount leaves the subscription, and a new code replaces it
+    const running = cur ? await this.promos.discountRunning(tx, cur) : false;
+    const over = running ? {} : { discountPct: null, promoRedemptionId: null };
+    const fullPrice = intent.mode === 'renewal' && cur ? SubscriptionService.renewalPrice(cur, plan, intent.cycle) : priceOf(plan, intent.cycle);
     const appliedPrice = PromoService.apply(promo, fullPrice);
     const upgradeOk = intent.mode === 'upgrade' && cur && isPaid(cur) && cur.status === 'active' && cur.billingCycle === intent.cycle;
     const renewalOk = intent.mode === 'renewal' && cur && isPaid(cur) && cur.planId === plan.id && cur.billingCycle === intent.cycle;
     if (upgradeOk) {
       const oldPlan = cur!.plan;
-      sub = await tx.subscription.update({ where: { id: cur!.id }, data: { planId: plan.id, planVersion: plan.version, appliedPrice, discountPct: promo?.kind === 'percent_discount' ? promo.value : cur!.discountPct, nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
+      sub = await tx.subscription.update({ where: { id: cur!.id }, data: { planId: plan.id, planVersion: plan.version, appliedPrice, ...over, ...(promo?.kind === 'percent_discount' ? { discountPct: promo.value } : {}), nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
       lines.push({ key: 'billingDoc.line.upgrade', label: '', params: { plan: this.plans.name(plan, 'fr'), days: intent.prorataDays ?? 0 }, amount: intent.amountBeforePromo, planId: plan.id, cycle: intent.cycle });
       // "credits immediate" (03 §37 BIL): the difference of monthly credits joins the current period
       const diff = plan.monthlyCredits >= 0 && oldPlan.monthlyCredits >= 0 ? plan.monthlyCredits - oldPlan.monthlyCredits : 0;
@@ -252,14 +287,14 @@ export class SubscriptionService implements OnModuleInit {
       sub = await tx.subscription.update({
         where: { id: cur!.id },
         data: early
-          ? { currentPeriodEnd: addCycle(cur!.currentPeriodEnd, intent.cycle), appliedPrice, nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null, dunningStage: null }
-          : { status: 'active', currentPeriodStart: now, currentPeriodEnd: addCycle(now, intent.cycle), appliedPrice, nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null, dunningStage: null },
+          ? { ...over, currentPeriodEnd: addCycle(cur!.currentPeriodEnd, intent.cycle), appliedPrice, nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null, dunningStage: null }
+          : { ...over, status: 'active', currentPeriodStart: now, currentPeriodEnd: addCycle(now, intent.cycle), appliedPrice, nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null, dunningStage: null },
       });
       lines.push({ key: 'billingDoc.line.renewal', label: '', params: { plan: this.plans.name(plan, 'fr'), cycle: intent.cycle }, amount: intent.amountBeforePromo, planId: plan.id, cycle: intent.cycle });
       if (!early) await this.credits.ensurePeriod(tx, workspaceId, plan.monthlyCredits, now);
       // a discount code paid with a renewal is used too (tester report 2026-10-21 UX-011: no redemption was written, the
       // admin count stayed 0 and the code could be reused); its periods count from this payment
-      if (promo && !cur!.promoRedemptionId) {
+      if (promo && !running) {
         const rid = await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)), null, paid.paidAt);
         sub = await tx.subscription.update({ where: { id: sub.id }, data: { promoRedemptionId: rid, ...(promo.kind === 'percent_discount' ? { discountPct: promo.value } : {}) } });
       }
@@ -274,6 +309,8 @@ export class SubscriptionService implements OnModuleInit {
       await this.limits.apply(tx, workspaceId, plan, sub.id);
     } else {
       // new period (from trial / free / expired / a cycle change); the running row ends now
+      await this.voidOpenRenewals(tx, workspaceId);
+      if (cur) await this.credits.closePlanPeriod(tx, workspaceId, cur.id, cur.plan.slug, cur.plan.monthlyCredits);
       if (cur) await tx.subscription.update({ where: { id: cur.id }, data: { status: 'cancelled', cancelledAt: now, cancelReason: 'replaced', dunningStage: cur.status === 'dunning' ? cur.dunningStage : null } });
       const redemptionId = promo ? await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)), null, paid.paidAt) : null;
       sub = await tx.subscription.create({
@@ -285,12 +322,14 @@ export class SubscriptionService implements OnModuleInit {
       // the new period opens with the new plan's monthly credits
       await this.credits.ensurePeriod(tx, workspaceId, plan.monthlyCredits, now);
     }
-    if (promo && upgradeOk && !cur!.promoRedemptionId) {
+    if (promo && upgradeOk && !running) {
       const rid = await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)), null, paid.paidAt);
       await tx.subscription.update({ where: { id: sub.id }, data: { promoRedemptionId: rid } });
     }
     if (promo && intent.amount !== intent.amountBeforePromo) lines.push({ key: 'billingDoc.line.promo', label: '', params: { code: promo.code }, amount: intent.amount - intent.amountBeforePromo });
     const inv = await this.invoices.create(tx, { workspaceId, kind: 'subscription', status: 'paid', amount: paid.amount, lines, subscriptionId: sub.id, method: paid.method, paidAt: paid.paidAt });
+    // an upgrade in the last 7 days: the renewal invoice already issued kept the old plan and price
+    if (upgradeOk) await this.syncUpcoming(tx, await tx.subscription.findUniqueOrThrow({ where: { id: sub.id } }));
     await this.afterPaid(tx, workspaceId, sub, plan);
     return { invoiceId: inv.id };
   }

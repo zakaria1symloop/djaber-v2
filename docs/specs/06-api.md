@@ -187,7 +187,7 @@ GET /admin/analytics?period · GET /admin/alerts
 GET /admin/workspaces?… (§10) · POST /admin/workspaces { name, ownerEmail, trialMonths?, initialCredits?, sendInvite?, assistedOnboarding? } `[FIG DLG Créer un espace]`
 GET|PATCH /admin/workspaces/:id · GET /admin/workspaces/:id/{members|subscription|credits|channels|agents|audit}
 POST /admin/workspaces/:id/suspend { reason: SuspendReason, note, notifyOwner } · POST /admin/workspaces/:id/reactivate { reason }
-POST /admin/workspaces/:id/plan { planId, cycle, when: now|next_period, reason } · POST /admin/workspaces/:id/credits { credits, reason } (CreditLedger action=grant, kind=credit, bucket=plan; support ≤ 1 000 ⇒ ADMIN_CREDIT_GRANT_LIMIT above; finance and super_admin unlimited)
+GET /admin/workspaces/:id/plan-preview?planId&cycle&when · POST /admin/workspaces/:id/plan { planId, cycle, when: now|next_period, reason } · POST /admin/workspaces/:id/credits { credits, reason } (CreditLedger action=grant, kind=credit, bucket=plan; support ≤ 1 000 ⇒ ADMIN_CREDIT_GRANT_LIMIT above; finance and super_admin unlimited)
 POST /admin/workspaces/:id/extend { days: 7|30 | until, correction?, reason } (trial / paid period; 366 days at most from the current end; `correction: true` = super admin, an earlier date, not before today ⇒ audit `subscription.end_corrected` — UX-122) · POST /admin/workspaces/:id/schedule-deletion { reason } · DELETE /admin/workspaces/:id/schedule-deletion
 POST /admin/workspaces/:id/trust-level { trustLevel: TrustLevel, reason } (manual changes: standard→trusted, watch→standard; audited)
 POST /admin/channels/:id/release { reason, proofTicketId? }

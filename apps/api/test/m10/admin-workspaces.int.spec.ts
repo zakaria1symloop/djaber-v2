@@ -105,6 +105,42 @@ describe('ADM-02 workspaces list & detail', () => {
     expect((await lastAudit('workspace.update', owner.workspaceId))!.reason).toBe(REASON);
   });
 
+  it('UX-133 plan change by the platform: preview (price, end, credits, paid period that stops), the Owner told, a ledger line for the credits dropped, no refund · UX-130 owner blocked shown', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const [starter, pro, free] = await Promise.all(['starter', 'pro', 'free'].map((slug) => db.plan.findUniqueOrThrow({ where: { slug } })));
+    const base = `/admin/workspaces/${owner.workspaceId}`;
+    await sa.post(`${base}/plan`, { planId: pro!.id, cycle: 'monthly', when: 'now', reason: REASON });
+    const sub0 = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: { in: ['trial', 'active'] } } });
+    const end = new Date(Date.now() + 20 * 86_400_000);
+    await db.subscription.update({ where: { id: sub0.id }, data: { status: 'active', billingCycle: 'monthly', trialEndsAt: null, currentPeriodStart: new Date(Date.now() - 10 * 86_400_000), currentPeriodEnd: end, appliedPrice: pro!.priceMonthly } });
+    await owner.get('/credits').expect(200); // opens the period
+    const left = (await owner.get('/credits').expect(200)).body.data.plan.remaining as number;
+    expect(left).toBeGreaterThan(0);
+    const q = (planId: string, when = 'now') => sa.get(`${base}/plan-preview?planId=${planId}&cycle=monthly&when=${when}`);
+    const pv = (await q(starter!.id).expect(200)).body.data;
+    expect(pv).toMatchObject({ mode: 'now', lostPaidUntil: end.toISOString(), before: { price: pro!.priceMonthly, credits: left }, after: { price: starter!.priceMonthly, cycle: 'monthly', credits: starter!.monthlyCredits } });
+    expect((await q(starter!.id, 'next_period').expect(200)).body.data).toMatchObject({ mode: 'next_period', lostPaidUntil: null, after: { startsAt: end.toISOString() } });
+    expect((await q(free!.id).expect(200)).body.data.after).toMatchObject({ endsAt: null, cycle: 'none' });
+    await q(randomUUID()).expect(404);
+    await (await asPlatform(app, 'support')).get(`${base}/plan-preview?planId=${starter!.id}&cycle=monthly&when=now`).expect(403);
+    const invoices = await db.invoice.count({ where: { workspaceId: owner.workspaceId } });
+    await sa.post(`${base}/plan`, { planId: starter!.id, cycle: 'monthly', when: 'now', reason: REASON }).expect(200);
+    const line = await db.creditLedger.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, idempotencyKey: `plan-change:${sub0.id}` } });
+    expect(line).toMatchObject({ credits: -left, action: 'adjustment', kind: 'debit', reason: 'plan_change:pro' });
+    expect((await owner.get('/credits').expect(200)).body.data.plan).toMatchObject({ remaining: starter!.monthlyCredits });
+    expect(await db.invoice.count({ where: { workspaceId: owner.workspaceId } })).toBe(invoices);
+    expect(await db.billingPayment.count({ where: { workspaceId: owner.workspaceId } })).toBe(0);
+    const told = await db.outbox.findMany({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: { startsWith: 'subscription_plan_changed:' } } });
+    expect(JSON.stringify(told.map((x) => x.payload))).toContain('"kind":"plan"');
+    expect(renderNotification('subscription_trial_extended', { kind: 'plan', plan: 'Gratuit', plan_fr: 'Gratuit', plan_en: 'Free', date: '31/01/2027' }, 'en').title).toBe('Your plan is now Free');
+    // UX-130
+    const before = (await sa.get(base).expect(200)).body.data.owner;
+    expect(before.blocked).toBe(false);
+    await sa.post(`/admin/users/${before.id}/block`, { reason: REASON }).expect(200);
+    expect((await sa.get(base).expect(200)).body.data.owner.blocked).toBe(true);
+  });
+
   it('Houssem live 24/11 UX-083: a shop on the Free plan has no trial or period to extend — the action is greyed with PLAN_IS_FREE and the route answers 422 PLAN_IS_FREE (it said 409 « Changed meanwhile, please reload. »)', async () => {
     const owner = await asOwner(app);
     const sa = await asPlatform(app);

@@ -125,8 +125,10 @@ function ClientCard({ c }: { c: Conversation }) {
 
 function Orders({ c }: { c: Conversation }) {
   const t = useT();
+  const { can } = useSession();
   const orders = c.clientPanel?.orders ?? [];
-  if (!c.client || c.client.isPlaceholder) return null;
+  // « Commandes » hidden from the member: no orders section
+  if (!c.client || c.client.isPlaceholder || !can('orders.read')) return null;
   return (
     <section className="flex flex-col gap-2.5">
       <SectionLabel>{t('inbox.orders.label')}</SectionLabel>

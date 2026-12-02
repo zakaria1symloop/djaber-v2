@@ -250,7 +250,7 @@ export function ChangePlanDialog({ open, plan, cycle: initialCycle, sub, onClose
 }
 
 /* ---------- Résilier (at period end) ---------- */
-export function CancelDialog({ open, sub, onClose }: { open: boolean; sub: Subscription; onClose: () => void }) {
+export function CancelDialog({ open, sub, free, onClose }: { open: boolean; sub: Subscription; free?: { id: string; limits: { maxProducts: number } }; onClose: () => void }) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
   const refresh = useBillingRefresh();
@@ -263,6 +263,15 @@ export function CancelDialog({ open, sub, onClose }: { open: boolean; sub: Subsc
       setError(null);
     }
   }, [open]);
+  // what the free plan will pause, by name (tester 02/12: « pages et agents », without a number nor the members)
+  const preview = useMutation({ mutationFn: billingApi.preview });
+  const { mutate: loadPreview, reset: resetPreview } = preview;
+  useEffect(() => {
+    if (open && free && sub.status === 'active') loadPreview({ planId: free.id, cycle: 'monthly' });
+    else resetPreview();
+  }, [open, free?.id, sub.status, loadPreview, resetPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+  const paused = preview.data?.pausedResources ?? [];
+  const maxProducts = free?.limits.maxProducts ?? -1;
   const date = formatDate(sub.currentPeriodEnd, locale);
   const submit = async () => {
     setError(null);
@@ -293,7 +302,23 @@ export function CancelDialog({ open, sub, onClose }: { open: boolean; sub: Subsc
       }
     >
       <div className="flex flex-col gap-4" data-testid="cancel-dialog">
-        <EstimateBox tone="warning">{t('billing.cancel.body', { plan: sub.plan.name, date })}</EstimateBox>
+        <EstimateBox tone="warning">
+          {t('billing.cancel.body', { plan: sub.plan.name, date })}
+          {paused.length ? (
+            <ul className="mt-2 flex flex-col gap-0.5" data-testid="cancel-paused">
+              {paused.map((r, i) => (
+                <li key={i}>
+                  • <bdi>{r.name}</bdi> ({t(`billing.paused.type.${r.type}`)})
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {maxProducts >= 0 && sub.usage.products > maxProducts ? (
+            <span className="mt-2 block" data-testid="cancel-products">
+              {t('billing.cancel.products', { count: sub.usage.products, max: maxProducts })}
+            </span>
+          ) : null}
+        </EstimateBox>
         <Field label={t('billing.cancel.reason')} htmlFor="cancel-reason">
           <Textarea id="cancel-reason" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>

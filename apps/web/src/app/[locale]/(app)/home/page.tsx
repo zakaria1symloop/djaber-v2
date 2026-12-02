@@ -103,7 +103,7 @@ function useDelayed(on: boolean, ms = 300) {
 export default function HomePage() {
   const t = useT();
   const locale = useLocaleCode();
-  const { viewer, workspace } = useSession();
+  const { viewer, workspace, can } = useSession();
   const home = useHome();
   useHomeEvents();
   const skeleton = useDelayed(home.isPending);
@@ -136,7 +136,7 @@ export default function HomePage() {
               <QuickActions view={home.data} />
             </div>
             <div className="flex min-w-0 flex-col gap-8">
-              <Pages pages={home.data.pages} products={home.data.kpis.products.total} />
+              {can('channels.read') ? <Pages pages={home.data.pages} products={home.data.kpis.products?.total ?? null} /> : null}
               <GetStarted view={home.data} />
             </div>
           </div>
@@ -231,12 +231,13 @@ function Overview({ view, advanced }: { view: HomeView; advanced: boolean }) {
     products: t('home.kpi.products'),
     revenue: t('home.kpi.revenue'),
     stock:
-      advanced && view.kpis.stockValue.cost !== null
+      advanced && (view.kpis.stockValue?.cost ?? null) !== null
         ? t('home.kpi.stockCost')
         : advanced
           ? t('home.kpi.stock')
           : t('home.kpi.stockRetail'),
   };
+  if (!tiles.length) return null;
   return (
     <HomeSection label={t('home.overview.title')}>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="home-kpis">
@@ -292,7 +293,7 @@ function QuickActions({ view }: { view: HomeView }) {
 }
 
 /** The catalogue is shared by every page of the workspace: the "STOCK" tile shows the workspace product count. */
-function Pages({ pages, products }: { pages: HomePageCardView[]; products: number }) {
+function Pages({ pages, products }: { pages: HomePageCardView[]; products: number | null }) {
   const t = useT();
   const { can } = useSession();
   return (
@@ -324,7 +325,7 @@ function Pages({ pages, products }: { pages: HomePageCardView[]; products: numbe
   );
 }
 
-function PageCard({ page: p, products }: { page: HomePageCardView; products: number }) {
+function PageCard({ page: p, products }: { page: HomePageCardView; products: number | null }) {
   const t = useT();
   const locale = useLocaleCode();
   const state = agentState(p);
@@ -342,32 +343,33 @@ function PageCard({ page: p, products }: { page: HomePageCardView; products: num
       meta={`${t(`enum.Channel.platform.${p.platform}`)} · ${t('home.pages.connectedOn', { date: dayMonth(new Date(p.connectedAt), locale) })}`}
       badge={<ChannelStatusPill channel={p} />}
       ai={aiLive(p) ? t('home.pages.ai') : undefined}
+      // null = a section the Owner hid from the member: no tile, no button to it
       tiles={[
-        {
+        p.conversations && {
           key: 'conversations',
           value: <Ltr>{formatNumber(p.conversations.total)}</Ltr>,
           label: t('home.pages.tile.conversations'),
           sub: t('home.pages.tile.active', { count: p.conversations.active }),
         },
-        {
+        p.messages7d && {
           key: 'messages',
           value: <Ltr>{formatNumber(p.messages7d.total)}</Ltr>,
           label: t('home.pages.tile.messages7d'),
           sub: t('home.pages.tile.inbound', { count: p.messages7d.inbound }),
         },
-        {
+        p.unread !== null && {
           key: 'unread',
           value: <Ltr>{formatNumber(p.unread)}</Ltr>,
           label: t('home.pages.tile.unread'),
-          sub: t('home.pages.tile.needsHuman', { count: p.needsHuman }),
+          sub: t('home.pages.tile.needsHuman', { count: p.needsHuman ?? 0 }),
         },
-        {
+        products !== null && {
           key: 'stock',
           value: <Ltr>{formatNumber(products)}</Ltr>,
           label: t('home.pages.tile.stock'),
           sub: t('home.pages.tile.products'),
         },
-      ]}
+      ].filter((x) => !!x)}
       agent={{
         icon:
           state === 'none' ? (
@@ -389,14 +391,18 @@ function PageCard({ page: p, products }: { page: HomePageCardView; products: num
       }}
       actions={
         <>
-          <Link href={`/inbox?channel=${p.id}`} className={btn}>
-            <MessageSquareText className="size-3.5" aria-hidden />
-            {t('home.pages.inbox')}
-          </Link>
-          <Link href="/products" className={btn}>
-            <Package className="size-3.5" aria-hidden />
-            {t('home.pages.stock')}
-          </Link>
+          {can('inbox.read') ? (
+            <Link href={`/inbox?channel=${p.id}`} className={btn}>
+              <MessageSquareText className="size-3.5" aria-hidden />
+              {t('home.pages.inbox')}
+            </Link>
+          ) : null}
+          {can('catalog.read') ? (
+            <Link href="/products" className={btn}>
+              <Package className="size-3.5" aria-hidden />
+              {t('home.pages.stock')}
+            </Link>
+          ) : null}
           <Link href={`/channels/${p.id}`} className={btn}>
             <Settings2 className="size-3.5" aria-hidden />
             {t('action.configure')}

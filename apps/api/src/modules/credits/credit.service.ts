@@ -266,6 +266,20 @@ export class CreditService implements OnModuleInit {
   }
 
   /**
+   * UX-133 (owner 02/12): a plan change that opens a new period drops what is left of the plan's credits — the ledger says so. Called
+   * before the running subscription is closed (the row belongs to its period). Packs are kept.
+   */
+  async closePlanPeriod(tx: Tx, workspaceId: string, subscriptionId: string, planSlug: string, monthlyCredits: number): Promise<void> {
+    await this.lock(tx, workspaceId);
+    const b = await this.balanceIn(tx, workspaceId, monthlyCredits);
+    if (b.unlimited || b.plan <= 0) return;
+    await tx.creditLedger.createMany({
+      data: [{ workspaceId, periodStart: b.periodStart, bucket: 'plan', action: 'adjustment', kind: 'debit', credits: -b.plan, balanceAfter: b.total - b.plan, reason: `plan_change:${planSlug}`, idempotencyKey: `plan-change:${subscriptionId}` }],
+      skipDuplicates: true,
+    });
+  }
+
+  /**
    * One ledger row inside the caller's transaction (M9: pack purchase `pack_purchase`, store refund `store_refund`, promo /
    * upgrade / admin `grant`). Idempotent on `key`; emits `credits.updated`. `monthlyCredits` = the plan that applies when
    * it just changed in this transaction (the tenant context still holds the old limits).
