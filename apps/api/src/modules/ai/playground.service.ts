@@ -22,7 +22,7 @@ import { AiRunService, guardFlags, intentOf, type RunMeta } from './ai-run.servi
 import { CatalogueService } from './catalogue.service';
 import { allowedReplyLanguage, conversationLanguage, languageSwitched, systemLocale, turnLanguage } from './language';
 import { PromptBuilder, type HistoryMessage } from './prompt/prompt-builder';
-import { latestRecap, nextChosen, orderHistoryOf, placedThisTurn, type ChosenItem } from './tools/order-confirmation';
+import { latestRecap, nextChosen, orderHistoryOf, placedThisTurn, recapDroppedThisTurn, type ChosenItem } from './tools/order-confirmation';
 import { canonicalTool } from './tools/tool-registry';
 import { guardFactsOf } from './reply-guard';
 import { handoffSystemLineShown } from './reply-fixes';
@@ -354,7 +354,7 @@ export class PlaygroundService implements OnModuleInit, OnModuleDestroy {
         promptSections: prompt.sections.map((s) => ({ key: s.key, chars: s.text.length })),
         systemMessages,
       };
-      const meta: RunMeta & { chosen?: ChosenItem[] | null; outOfHoursAt?: string; shown?: string[] } = { ...(oohNow ? { outOfHoursAt: new Date().toISOString() } : oohBefore ? { outOfHoursAt: oohBefore } : {}), language: dto.language, cardsSent: cards.length, shown: cards.length ? cards.map((c) => c.productId) : shownBefore, handoff, chosen: nextChosen(chosen, out.cart, placedThisTurn(result.tools.map((t) => ({ name: canonicalTool(t.name), result: t.result })))), turn: { messages, reply, status, statusDetail: dto.statusDetail, cards: cards.map((c) => c.productId), toolCalls: dto.toolCalls.map((t) => ({ name: t.name, args: t.args })) }, ...(result.guard ? { guard: result.guard } : {}) };
+      const meta: RunMeta & { chosen?: ChosenItem[] | null; outOfHoursAt?: string; shown?: string[] } = { ...(oohNow ? { outOfHoursAt: new Date().toISOString() } : oohBefore ? { outOfHoursAt: oohBefore } : {}), language: dto.language, cardsSent: cards.length, shown: cards.length ? cards.map((c) => c.productId) : shownBefore, handoff, chosen: nextChosen(recapDroppedThisTurn(result.tools) ? null : chosen, out.cart, placedThisTurn(result.tools.map((t) => ({ name: canonicalTool(t.name), result: t.result })))), turn: { messages, reply, status, statusDetail: dto.statusDetail, cards: cards.map((c) => c.productId), toolCalls: dto.toolCalls.map((t) => ({ name: t.name, args: t.args })) }, ...(result.guard ? { guard: result.guard } : {}) };
       await this.runs.finish(run.id, { status: status === 'OK' ? 'ok' : status === 'UNCLEAR' ? 'unclear' : status === 'UNKNOWN' ? 'unknown' : 'handoff', turn: result, intent: dto.intent, confidence: out.confidence, startedAt: run.startedAt, meta, flags: guardFlags(result.guard) });
       return dto;
     } catch (e) {

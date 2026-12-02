@@ -30,27 +30,31 @@
 //   confirm_without_recap journey retest R8-1 / R8-2: « Pouvez-vous répondre « oui » une nouvelle fois ? », « Le récapitulatif …
 //                    va venir », « tu confirmes la commande ? » on a turn whose create_order was refused (no recap is shown):
 //                    one corrective turn, then dropped (nothing left ⇒ the question for the field create_order asked)
+//   family_missing   client row 93 (02/12): « et les vest? » answered with no product — the orderable products of that family / category are
+//                    added by the server (no model turn)
+//   unrelated_offer  client row 94 (02/12): the asked product is out of stock and the reply offers one of another category (no ALSO pair): the
+//                    server drops the offer and asks whether they want to see other products (no model turn)
 //   order_claim      journey retest R12-2: « ممتاز، سجلتلك الطلب », « votre commande est bien enregistrée », « tsajlet » on a turn that
 //                    created no order (the server writes the confirmation of a placed order itself): one corrective turn, then dropped
 // Pure: no I/O. Conservative by design — a false positive costs one corrective model turn and, at worst, a dropped sentence.
 import { formatMoney } from '@djaber/shared';
 import { GUARD_MARK } from './ai.constants';
-import { detectLanguage, fixMoroccan, frenchSentenceIn, languageSwitched, moroccanIn, replyLanguage, SCRIPT_GLUE, serverTextLanguage, withoutArabicValues, withoutFieldWords, withoutLatinValues, wrongDarijaIn, type AiLanguage } from './language';
+import { detectLanguage, fixGluedWords, gluedWordIn, fixMoroccan, frenchSentenceIn, languageSwitched, moroccanIn, replyLanguage, SCRIPT_GLUE, serverTextLanguage, withoutArabicValues, withoutFieldWords, withoutLatinValues, wrongDarijaIn, type AiLanguage } from './language';
 import type { CatalogueProduct } from './catalogue.service';
 import type { PromptContext } from './prompt/prompt.types';
-import { productWanted } from './product-named';
+import { productNamedIn, productWanted } from './product-named';
 import { TOOL_ALIASES, TOOL_DEFS } from './tools/tool-registry';
 import { confirmation, phonesIn } from './tools/order-confirmation';
 import { confirmRequest, money, notedClaim, orderClaim, recapClaim } from './tools/order-confirmation-text';
 import { articleless, fold as foldPlace, WILAYA_ALIASES } from './tools/wilaya-aliases';
 
-export type GuardRule = 'unknown_amount' | 'technical_leak' | 'stock_count' | 'repeat_greeting' | 'self_name' | 'language_switch' | 'moroccan_darija' | 'script_mix' | 'false_confession' | 'fee_missing' | 'contradicts_customer' | 'unavailable_offer' | 'photo_claim' | 'invented_problem' | 'confirm_without_recap' | 'order_claim' | 'list_incomplete' | 'greeting_push';
+export type GuardRule = 'unknown_amount' | 'technical_leak' | 'stock_count' | 'repeat_greeting' | 'self_name' | 'language_switch' | 'moroccan_darija' | 'script_mix' | 'false_confession' | 'fee_missing' | 'contradicts_customer' | 'unavailable_offer' | 'photo_claim' | 'invented_problem' | 'confirm_without_recap' | 'order_claim' | 'list_incomplete' | 'greeting_push' | 'family_missing' | 'unrelated_offer';
 /** Rules the server fixes itself: no corrective model turn for them alone. */
 // journey retest R18-3 (18/11): and a missing fee — the server writes the fee sentence of every owed quote (`enforceReply`) instead of a corrective
 // model turn that only re-wrote the reply with the fee (F1b T2 7.8 s, R16 F9)
 // Houssem live 23/11 UX-080: and a product list that leaves products out — the server adds them (`enforceReply`)
 // UX-079: and an offer pushed on a plain greeting — its sentences are dropped (a short greeting is left)
-export const AUTO_FIX_RULES: readonly GuardRule[] = ['script_mix', 'fee_missing', 'list_incomplete', 'greeting_push'];
+export const AUTO_FIX_RULES: readonly GuardRule[] = ['script_mix', 'fee_missing', 'list_incomplete', 'greeting_push', 'family_missing', 'unrelated_offer'];
 export type LeakKind = 'uuid' | 'tool' | 'code' | 'key' | 'json' | 'marker';
 /** `sentence` = index in `splitSentences(reply)`; `value` = the amount / count (never message text) */
 export type GuardViolation = { rule: GuardRule; sentence: number; value?: number; kind?: LeakKind };
@@ -121,6 +125,10 @@ export type GuardFacts = {
    * with its folded names and its price (`from` = the lowest of several variant prices).
    */
   listable?: { keys: string[]; name: string; price: number; from: boolean }[];
+  /** client rows 93 / 94 (02/12): the products of the prompt with their family words, category and ALSO pairs */
+  shelf?: ShelfProduct[];
+  /** client row 93: ids of the products this answer shows as cards */
+  shownIds?: string[];
   /** journey retest R17-3: every customer message of the conversation (a product they asked for earlier is no offer) */
   customerHistory?: string;
   /** journey retest R6-2: ids of the products known to have no photo (catalogue / tool imageUrl null) */
@@ -166,6 +174,8 @@ export type GuardFacts = {
   /** journey retest R16-3: the shop's own free-delivery threshold (a wilaya rule without its own uses it) */
   shopFreeThreshold?: number | null;
 };
+/** client rows 93 / 94: a catalogue product as a customer may name its kind — `category` undefined: not known (older callers). */
+export type ShelfProduct = { id: string; name: string; keys: string[]; family: string[]; category: string | null | undefined; also: string[]; /** out of stock and not sold beyond it */ out: boolean; price: number; from: boolean };
 /** journey retest R16-3: a catalogue product's free stock (null: not tracked) and its variants', sold beyond stock or not. */
 export type CatalogueStock = { id: string; stock: number | null; sell: boolean; variants: { id: string; stock: number }[] };
 /** journey retest R15-1 / R15-4: a catalogue product's price and its variants' prices. */
@@ -597,7 +607,7 @@ export function checkReply(reply: string, facts: GuardFacts): GuardViolation[] {
   // with the wrong darija « ch7al smitek » (« how much » used for « what »)
   const darijaReply = facts.lang === 'arabizi' || facts.lang === 'ar' || facts.lang === 'mixed' || ['arabizi', 'ar'].includes(replyLanguage(reply) ?? '');
   if (darijaReply && (moroccanIn(reply) || wrongDarijaIn(reply))) out.push({ rule: 'moroccan_darija', sentence: 0 });
-  if (new RegExp(SCRIPT_GLUE.source, 'u').test(reply)) out.push({ rule: 'script_mix', sentence: 0 });
+  if (new RegExp(SCRIPT_GLUE.source, 'u').test(reply) || gluedWordIn(reply)) out.push({ rule: 'script_mix', sentence: 0 });
   // full-test 15/11 AI-CHAT-02 (proposal 3): a placed order is never « invented », « by mistake » or « nonexistent »
   if (facts.ordersPlaced?.length) parts.forEach((s, i) => {
     if (FALSE_CONFESSION.test(foldGuard(s))) out.push({ rule: 'false_confession', sentence: i });
@@ -613,8 +623,13 @@ export function checkReply(reply: string, facts: GuardFacts): GuardViolation[] {
     const missing = listMissing(reply, facts.listable);
     const named = facts.listable.length - missing.length;
     // asked for in words, or a reply that is itself the list (three or more of the shop's products, at least half of them)
-    if (missing.length && ((listAsked(facts.customerText) && named >= 2) || (named >= 3 && named * 2 >= facts.listable.length))) out.push({ rule: 'list_incomplete', sentence: 0 });
+    // client row 93 (02/12): and one product named out of two or three (« wash 3ankoum comme produits svp » ⇒ the T-shirt only)
+    if (missing.length && ((listAsked(facts.customerText) && (named >= 2 || (named === 1 && facts.listable.length <= 3))) || (named >= 3 && named * 2 >= facts.listable.length))) out.push({ rule: 'list_incomplete', sentence: 0 });
   }
+  // client row 93 (02/12): « et les vest? » answered with no product
+  if (familyMissing(reply, facts).length) out.push({ rule: 'family_missing', sentence: 0 });
+  // client row 94 (02/12): an alternative of another category than the out-of-stock product
+  for (const i of unrelatedOffers(parts, facts)) out.push({ rule: 'unrelated_offer', sentence: i });
   // journey retest R5-1: an out-of-stock product is never offered (N7: « … ou notre parfum Oud 50 ml » to « lunettes de soleil ? »)
   if (facts.unavailable?.length || facts.zeroStock?.length) for (const i of unavailableOffers(parts, facts)) out.push({ rule: 'unavailable_offer', sentence: i });
   // journey retest R6-2: photos announced while none is sent (N9 « Hak tsawer ta3 la robe kabyle brodée », the product has none)
@@ -690,8 +705,133 @@ const LIST_ASK = new RegExp(
   ].join('|'),
   'iu',
 );
+/**
+ * client row 93 (02/12): « wash 3ankoum comme produits svp » was read as no list request — the spellings customers type (« wash », « 3ankoum »,
+ * « 3ndkm », « c koi vos produits », « واش كاين عندكم سلعة ») : a message made only of these words, one of them naming the products (or a
+ * « what » word with « you have ») is the list question.
+ */
+const HAVE_WORD = /^(?:(?:ch|w)?(?:3|a|e)?a?n+d?(?:kou?m|kum|km|ekou?m|ak|ek)|avez|as|vendez|vends|proposez|tbi3ou?|have|sell|kay[ei]?n[ae]?|عندكم|عندك|عدكم|عندكوم|تبيعو|تبيعوا|كاين)$/u;
+const WHAT_WORD = /^(?:w[aeo]?(?:ch|sh)|ach|ash|ch?no?u?|chnou?wa?|ch?kou?n|quoi|koi|quels?|quelles?|what|which|واش|وش|اش|شنو|شنوا|ماذا|ايش|ماهي)$/u;
+const GOODS_WORD = /^(?:produits?|prodwits?|brodwi|articles?|sel3a|sal3a|sl3a|sel3at|products?|items?|(?:ال)?(?:منتجات|منتوجات|سلعه|سلع|برودوي))$/u;
+const LIST_FILLER = new Set(
+  ['comme', 'kima', 'de', 'des', 'les', 'la', 'le', 'l', 'vos', 'tes', 'votre', 'men', 'mn', 'f', 'fi', 'en', 'est', 'ce', 'que', 'qu', 'c', 'cest', 'sont', 'vous', 'tu', 'y', 'a', 'il', 'li', 'lli', 'svp', 'stp', 'please', 'merci', 'khouya', 'khoya', 'khti', 'saha', 'bonjour', 'bonsoir', 'salut', 'slt', 'salam', 'slm', 'hello', 'hi', 'ok', 'do', 'you', 'your', 'the', 'my', 'is', 'are', 'disponibles', 'dispo', 'disponible', 'homa', 'houma', 'hna', 'ga3', 'tout', 'tous', 'toute', 'toutes', 'boutique', 'magasin', 'الا', 'من', 'في', 'هي', 'هما', 'اللي', 'لي', 'كامل', 'خويا', 'اختي', 'السلام', 'عليكم', 'سلام', 'فضلك', 'متوفر', 'متوفره', 'المتوفره'].map((w) => foldGuard(w)),
+);
+const listWordsOnly = (text: string): boolean => {
+  const tokens = plainWords(text).split(' ').filter(Boolean);
+  if (!tokens.length || tokens.length > 14) return false;
+  const have = tokens.some((t) => HAVE_WORD.test(t));
+  const what = tokens.some((t) => WHAT_WORD.test(t));
+  const goods = tokens.some((t) => GOODS_WORD.test(t));
+  return ((goods && (have || what)) || (have && what)) && tokens.every((t) => HAVE_WORD.test(t) || WHAT_WORD.test(t) || GOODS_WORD.test(t) || LIST_FILLER.has(t));
+};
 /** UX-080: the customer's message asks what the shop sells (the list of its products). */
-export const listAsked = (customerText: string | undefined): boolean => !!customerText && LIST_ASK.test(plainWords(customerText));
+export const listAsked = (customerText: string | undefined): boolean => !!customerText && (LIST_ASK.test(plainWords(customerText)) || listWordsOnly(customerText));
+
+// --- client rows 93 / 94 (02/12): the family of a product (« veste », « t-shirt », its category) -------------------------------------
+/** The words of a text for a family match: « t-shirts » is one word (« tshirts »), articles of Arabic words dropped. */
+const familyTokens = (text: string): string[] =>
+  articleless(
+    foldGuard(text)
+      .replace(/(?<![\p{L}\p{N}])t[-‐‑ ]+(?=shirt)/gu, 't')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim(),
+  )
+    .split(' ')
+    .map((w) => w.replace(/^و(?=\p{Script=Arabic}{4,})/u, ''))
+    .filter(Boolean);
+/** Words of a category that say nothing of the kind of product. */
+const GENERIC_CATEGORY = new Set(['nouveau', 'nouveaute', 'nouveautes', 'nouvelle', 'collection', 'homme', 'femme', 'enfant', 'enfants', 'bebe', 'fille', 'garcon', 'promo', 'promotion', 'soldes', 'general', 'generale', 'autre', 'autres', 'divers', 'produit', 'produits', 'article', 'articles', 'mode', 'hiver', 'ete', 'default']);
+const familyStem = (w: string) => (w.length >= 4 ? w.replace(/[sx]$/u, '') : w);
+/** The same kind written otherwise: « vest » / « vestes » / « veste » (a plural, or up to two letters missing at the end). */
+const sameFamily = (a: string, b: string): boolean => {
+  const [x, y] = [familyStem(a), familyStem(b)].sort((m, n) => m.length - n.length) as [string, string];
+  return x === y || (x.length >= 4 && y.length - x.length <= 2 && y.startsWith(x));
+};
+/** The words that name a product's kind: the first word of its name, the words of its category. */
+export const familyOf = (name: string, category: string | null | undefined): string[] => {
+  const first = familyTokens(name).find((w) => w.length >= 3 && !/^\d+$/u.test(w));
+  const cat = category ? familyTokens(category).filter((w) => w.length >= 4 && !GENERIC_CATEGORY.has(familyStem(w)) && !GENERIC_CATEGORY.has(w)) : [];
+  return [...new Set([...(first ? [first] : []), ...cat])];
+};
+const namesFamily = (tokens: readonly string[], p: Pick<ShelfProduct, 'family'>): boolean => tokens.some((t) => t.length >= 3 && p.family.some((f) => sameFamily(t, f)));
+const FAMILY_FILLER = new Set(
+  ['et', 'w', 'wa', 'o', 'ou', 'aussi', 'les', 'le', 'la', 'des', 'du', 'de', 'd', 'un', 'une', 'l', 'el', 'vos', 'vous', 'tu', 'vous', 'il', 'y', 'a', 'est', 'ce', 'que', 'qu', 'comme', 'kima', 'men', 'mn', 'fi', 'f', 'en', 'ta3kom', 'ta3', 'svp', 'stp', 'please', 'merci', 'khouya', 'khoya', 'khti', 'saha', 'bonjour', 'bonsoir', 'salut', 'slt', 'salam', 'slm', 'hello', 'hi', 'ok', 'bon', 'alors', 'disponibles', 'disponible', 'dispo', 'montrez', 'montre', 'moi', 'voir', 'nchouf', 'nchoufou', 'warrini', 'warili', 'werrini', 'chouf', 'modele', 'modeles', 'categorie', 'rayon', 'and', 'the', 'about', 'any', 'do', 'you', 'have', 'show', 'me', 'your', 'how', 'is', 'are', 'there', 'و', 'من', 'في', 'تاع', 'تاعكم', 'وريني', 'نشوف', 'شوف', 'الا', 'ثاني', 'خويا', 'اختي', 'فضلك', 'عليكم', 'سلام'].map((w) => foldGuard(w)),
+);
+const FAMILY_CUE = new Set(['et', 'w', 'wa', 'o', 'and', 'aussi', 'kayen', 'kayn']);
+const FAMILY_SHOW = new Set(['montrez', 'montre', 'voir', 'nchouf', 'nchoufou', 'warrini', 'warili', 'werrini', 'show', 'وريني', 'نشوف', 'شوف'].map((w) => foldGuard(w)));
+/**
+ * client row 93: the message only asks for a kind of product (« et les vest? », « kayen des sacs ? », « vous avez des t-shirts », « وعندكم
+ * فيستات؟ ») — the products of that family (their first word, or a word of their category), out-of-stock ones included. Empty otherwise.
+ */
+export const familyAsked = (text: string | undefined, shelf: readonly ShelfProduct[] | undefined): ShelfProduct[] => {
+  if (!text?.trim() || !shelf?.length) return [];
+  const all = familyTokens(text);
+  const tokens = all.filter((t) => !FAMILY_FILLER.has(t) && !HAVE_WORD.test(t) && !WHAT_WORD.test(t) && !GOODS_WORD.test(t));
+  // (a question, « et / w … », « vous avez … », « montrez-moi … » — « veste » alone answers « lequel voulez-vous ? »)
+  if (!/[?؟]/u.test(text) && !FAMILY_CUE.has(all[0] ?? '') && !/^\s*و/u.test(text) && !all.some((t) => HAVE_WORD.test(t) || WHAT_WORD.test(t) || FAMILY_SHOW.has(t))) return [];
+  if (!tokens.length || tokens.length > 3) return [];
+  const hits = shelf.filter((p) => namesFamily(tokens, p));
+  return tokens.every((t) => hits.some((p) => namesFamily([t], p))) ? hits : [];
+};
+/** The reply (or its cards) shows one of these products: its name, its first word, or a card. */
+const showsOne = (reply: string, products: readonly ShelfProduct[], shownIds: readonly string[]): boolean => {
+  const tokens = familyTokens(reply);
+  return products.some((p) => shownIds.includes(p.id) || (p.family[0] ? tokens.some((t) => sameFamily(t, p.family[0]!)) : false));
+};
+/** client row 93: the orderable products of the family the customer asks for, when the reply shows none of them. */
+export const familyMissing = (reply: string, facts: Pick<GuardFacts, 'customerText' | 'shelf' | 'shownIds'>): ShelfProduct[] => {
+  const asked = familyAsked(facts.customerText, facts.shelf);
+  if (!asked.length || showsOne(reply, asked, facts.shownIds ?? [])) return [];
+  return asked.filter((p) => !p.out).slice(0, LIST_MAX);
+};
+/** Words asking for something else than the product named (« autre chose », « okhra », « حاجة أخرى »): any product may be shown. */
+const ELSE_ASK = /(?<![\p{L}])(?:autres?|okhra|okhrin|o5ra|another|other|else|alternatives?|similaires?|similar|اخري|اخر|خلاف|غيرها|غيرو)(?![\p{L}])/u;
+/**
+ * client row 94 (02/12): the out-of-stock product the exchange is about — the one the customer's message names (else the latest one they
+ * named, when the reply says it is not there). Null when the customer asks for the list or for something else, or when no product's
+ * category is known.
+ */
+export const goneProduct = (reply: string, facts: Pick<GuardFacts, 'customerText' | 'customerHistory' | 'shelf' | 'productRefused'>): ShelfProduct | null => {
+  const shelf = facts.shelf ?? [];
+  const said = facts.customerText ?? '';
+  if (!shelf.some((p) => p.out) || shelf.every((p) => p.category === undefined) || listAsked(said) || ELSE_ASK.test(foldGuard(said))) return null;
+  const named = productNamedIn(said, shelf);
+  if (named) return named.out ? named : null;
+  if (!facts.productRefused && !OUT_OF_STOCK_WORDS.test(foldGuard(reply))) return null;
+  for (const line of (facts.customerHistory ?? '').split(/\n+/).reverse()) {
+    const p = line.trim() ? productNamedIn(line, shelf) : null;
+    if (p) return p.out ? p : null;
+  }
+  return null;
+};
+/** client row 94: `q` may be offered instead of `gone`: the same category, or an ALSO pair. */
+const related = (q: ShelfProduct, gone: ShelfProduct): boolean => q.id === gone.id || gone.also.includes(q.id) || (!!q.category && q.category === gone.category);
+/** client row 94: the products that may not be offered in this reply (unrelated to the out-of-stock one, never named by the customer). */
+const unrelatedTo = (gone: ShelfProduct, facts: Pick<GuardFacts, 'customerText' | 'customerHistory' | 'shelf'>): ShelfProduct[] => {
+  const ever = [...(facts.customerHistory ?? '').split(/\n+/), facts.customerText ?? ''];
+  return (facts.shelf ?? []).filter((q) => !related(q, gone) && !ever.some((l) => !!l.trim() && !!productNamedIn(l, [q])));
+};
+/** client row 94: the sentences that offer such a product. */
+export const unrelatedOffers = (parts: string[], facts: GuardFacts): number[] => {
+  const gone = goneProduct(parts.join(''), facts);
+  if (!gone) return [];
+  const bad = unrelatedTo(gone, facts);
+  return parts.flatMap((s, i) => {
+    const t = ` ${plainWords(s)} `;
+    return bad.some((q) => q.keys.some((k) => t.includes(` ${k} `))) ? [i] : [];
+  });
+};
+/** client row 94: the cards of this answer without the products that may not be offered. */
+export const withoutUnrelatedCards = (cards: string[], reply: string, facts: GuardFacts): string[] => {
+  const gone = cards.length ? goneProduct(reply, facts) : null;
+  if (!gone) return cards;
+  const bad = new Set(unrelatedTo(gone, facts).map((q) => q.id));
+  return cards.filter((id) => !bad.has(id));
+};
+const WE_HAVE: Record<'fr' | 'en' | 'ar' | 'arabizi', string> = { fr: 'On a', en: 'We have', ar: 'عندنا', arabizi: '3andna' };
+/** client row 94: what is asked when no alternative of the same kind is in stock. */
+export const SEE_OTHERS: Record<'fr' | 'en' | 'ar' | 'arabizi', string> = { fr: 'Voulez-vous voir d’autres produits ?', en: 'Would you like to see other products?', ar: 'تحب تشوف منتوجات أخرى؟', arabizi: 'T7ebb tchouf des produits okhrin ?' };
+const NOT_THERE: Record<'fr' | 'en' | 'ar' | 'arabizi', (n: string) => string> = { fr: (n) => `${n} n’est pas disponible pour le moment.`, en: (n) => `${n} is not available right now.`, ar: (n) => `${n} ماهوش متوفر درك.`, arabizi: (n) => `${n} makach dork.` };
 /**
  * UX-080: the ways a list may name a product — its name, its name without the part in brackets, that part alone (live 23/11: « Website
  * Development : service de création de sites web, 30 000 DA » for « Website Development (تصميم وتطوير مواقع إلكترونية) » was read as
@@ -714,12 +854,12 @@ const ALSO: Record<'fr' | 'en' | 'ar' | 'arabizi', { lead: string; at: (name: st
   arabizi: { lead: '3andna tani', at: (n, p) => `${n} b ${p}`, from: (n, p) => `${n} men ${p}`, join: ', ', last: ' w ', cur: 'DA' },
 };
 /** UX-080: « On a aussi : A à 1 500 DA, B à partir de 2 000 DA et C à 30 000 DA. » — the products a list left out, in the reply's language. */
-export const alsoSentence = (missing: NonNullable<GuardFacts['listable']>, lang: AiLanguage, shopLocale?: GuardFacts['shopLocale']): string => {
+export const alsoSentence = (missing: readonly { name: string; price: number; from: boolean }[], lang: AiLanguage, shopLocale?: GuardFacts['shopLocale'], lead?: 'have'): string => {
   const loc = serverTextLanguage(lang, shopLocale);
   const t = ALSO[loc];
   const items = missing.map((p) => (p.from ? t.from : t.at)(p.name, `${money(p.price)} ${t.cur}`));
   const list = items.length > 1 ? `${items.slice(0, -1).join(t.join)}${t.last}${items.at(-1)!}` : items[0]!;
-  return `${t.lead}${loc === 'fr' ? ' : ' : ': '}${list}.`;
+  return `${lead ? WE_HAVE[loc] : t.lead}${loc === 'fr' ? ' : ' : ': '}${list}.`;
 };
 
 /**
@@ -727,9 +867,17 @@ export const alsoSentence = (missing: NonNullable<GuardFacts['listable']>, lang:
  * sentence before), when the customer's message does not name that product — an offer or a suggestion of it. The names of the
  * other products are taken out first (« montre » of an in-stock « Montre connectée »).
  */
-export const unavailableOffers = (parts: string[], facts: Pick<GuardFacts, 'unavailable' | 'available' | 'customerText' | 'zeroStock' | 'customerHistory' | 'listable'>): number[] => {
+export const unavailableOffers = (parts: string[], facts: Pick<GuardFacts, 'unavailable' | 'available' | 'customerText' | 'zeroStock' | 'customerHistory' | 'listable' | 'shelf'>): number[] => {
   const asked = ` ${plainWords(facts.customerText ?? '')} `;
-  const notAsked = (k: string, said: string) => !said.includes(` ${k} `) && !said.includes(` ${k.split(' ')[0]} `);
+  // client row 93 (02/12): « et les vest? » / « vestes » ask about the « Veste de Pluie … » — its sentence was dropped as an unasked offer and the
+  // customer got « Ila t7ebb tcommandi, galli w nkemlou. »
+  const family = (text: string | undefined) => {
+    const tokens = familyTokens(text ?? '');
+    return new Set((facts.shelf ?? []).filter((p) => namesFamily(tokens, p)).flatMap((p) => p.keys));
+  };
+  const familyNow = family(facts.customerText);
+  const familyEver = family([facts.customerHistory ?? '', facts.customerText ?? ''].join(' '));
+  const notAsked = (k: string, said: string, kin: Set<string>) => !said.includes(` ${k} `) && !said.includes(` ${k.split(' ')[0]} `) && !kin.has(k);
   // journey retest R17-3 (18/11): a product at stock 0 sold beyond its stock is no offer only when the customer asked for it (now or earlier)
   const ever = ` ${plainWords([facts.customerHistory ?? '', facts.customerText ?? ''].join(' '))} `;
   // UX-080 (client list L55 / L93): … and when they ask what the shop sells — the list names every product that can be ordered
@@ -737,7 +885,7 @@ export const unavailableOffers = (parts: string[], facts: Pick<GuardFacts, 'unav
   // question was not read as a list request, and a corrective turn took the product sold beyond its stock out (9.7 s) — a reply that
   // names three or more of the shop's orderable products IS the list of what the shop sells
   const isList = listAsked(facts.customerText) || (!!facts.listable?.length && facts.listable.length - listMissing(parts.join(' '), facts.listable).length >= 3);
-  const keys = [...(facts.unavailable ?? []).filter((k) => notAsked(k, asked)), ...(isList ? [] : (facts.zeroStock ?? []).filter((k) => notAsked(k, ever)))];
+  const keys = [...(facts.unavailable ?? []).filter((k) => notAsked(k, asked, familyNow)), ...(isList ? [] : (facts.zeroStock ?? []).filter((k) => notAsked(k, ever, familyEver)))];
   if (!keys.length) return [];
   const others = [...(facts.available ?? [])].filter((o) => !(facts.zeroStock ?? []).includes(o)).sort((a, b) => b.length - a.length);
   const out: number[] = [];
@@ -834,7 +982,7 @@ export function guardInstruction(violations: GuardViolation[], facts: GuardFacts
   if (rules.includes('self_name')) lines.push(facts.agentName ? `- YOUR NAME is "${facts.agentName}": never give yourself another name.` : "- YOU HAVE NO PERSONAL NAME: never give yourself one; if asked, you are the shop's assistant.");
   if (rules.includes('language_switch')) lines.push(`- LANGUAGE: the customer writes ${LANGUAGE_NAMES[facts.lang] ?? facts.lang}. Rewrite "reply" in that language and script, as they write it (never switch on your own)${facts.lang === 'arabizi' ? ' — every sentence, a list of sizes or prices too (product names stay as written)' : ''}.`);
   if (rules.includes('moroccan_darija'))
-    lines.push('- ALGERIAN DARIJA: the shop is Algerian. Replace the Moroccan / Tunisian words (chno, ach, dyal, walakin, daba, issa, nqdar / tanqdar / kanqdar / tandir, bghit / bghiti, chi / chi hadja, ma kaynch / ma kaynach, wakha, mezyan, barcha, taw / tawa, mta3 / mta3ek, شنو, ديال, دابا, بغيت, شي حاجة, ملي, فماش, برشا, تو / توا, متاع / متاعك, موش, صيفط / sifet / sift / sift-li) with Algerian ones (wach, ta3 / ta3ek / تاع / تاعك, bessah / بصح, dork / درك, nqder, t7ebb / تحب, hadja / حاجة, makach / ماكانش, mlih, ki / كي, bezzaf / بزاف, ab3at / ab3atli / ابعث); the street is « الشارع » / « rue » (never « نهار » / « nhar », « day »), show a product « nwarrik » (never « nchouf »). « chhal / ch7al / شحال » means « how much »: never for « what » or « which » (never « ch7al men wilaya ? ») — « wach smitek ? », « a3tini numéro ta3ek », « wach men wilaya ? », « a3tini l\'adresse (rue, cité…) », « t7ebb nwasslouha l dar wela l bureau ? ».');
+    lines.push('- ALGERIAN DARIJA: the shop is Algerian. Replace the Moroccan / Tunisian words (chno, ach, dyal, walakin, daba, issa, nqdar / tanqdar / kanqdar / tandir, bghit / bghiti, chi / chi hadja, ma kaynch / ma kaynach, wakha, mezyan, barcha, taw / tawa, mta3 / mta3ek, شنو, ديال, دابا, بغيت, شي حاجة, ملي, فماش, برشا, تو / توا, متاع / متاعك, موش, صيفط / sifet / sift / sift-li) and the Egyptian / Gulf / Levantine ones (أنهي, تسوي, عايز, إزاي, دلوقتي, مش, بتاع, عشان, كده, الحين, ليش, وايد, شلون, هيك, بدي) with Algerian ones (wach, ta3 / ta3ek / تاع / تاعك, bessah / بصح, dork / درك, شمن / أي, تدير, حاب, كيفاش, ماشي, باش, هكا, علاش, nqder, t7ebb / تحب, hadja / حاجة, makach / ماكانش, mlih, ki / كي, bezzaf / بزاف, ab3at / ab3atli / ابعث); the street is « الشارع » / « rue » (never « نهار » / « nhar », « day »), show a product « nwarrik » (never « nchouf »). « chhal / ch7al / شحال » means « how much »: never for « what » or « which » (never « ch7al men wilaya ? ») — « wach smitek ? », « a3tini numéro ta3ek », « wach men wilaya ? », « a3tini l\'adresse (rue, cité…) », « t7ebb nwasslouha l dar wela l bureau ? ».');
   if (rules.includes('false_confession'))
     lines.push(`- ORDER PLACED: order ${(facts.ordersPlaced ?? []).join(', ')} was placed with the details the customer gave in this conversation. Never say you invented them, that it was a mistake, that it does not exist or that nothing was ordered; never offer to cancel it unless the customer asks.`);
   if (rules.includes('contradicts_customer')) {
@@ -899,7 +1047,7 @@ const selfSentence = (loc: 'fr' | 'en' | 'ar' | 'arabizi', name: string | null):
 // journey retest R9-1: the one language decision of the server texts (a `mixed` turn takes the shop's locale)
 const safeLocale = (lang: AiLanguage, shopLocale?: GuardFacts['shopLocale']): 'fr' | 'en' | 'ar' | 'arabizi' => serverTextLanguage(lang, shopLocale);
 
-const CONTENT_RULES: GuardRule[] = ['unknown_amount', 'stock_count', 'technical_leak', 'self_name', 'false_confession', 'contradicts_customer', 'unavailable_offer', 'photo_claim', 'invented_problem', 'confirm_without_recap', 'order_claim', 'greeting_push'];
+const CONTENT_RULES: GuardRule[] = ['unknown_amount', 'stock_count', 'technical_leak', 'self_name', 'false_confession', 'contradicts_customer', 'unavailable_offer', 'photo_claim', 'invented_problem', 'confirm_without_recap', 'order_claim', 'greeting_push', 'unrelated_offer'];
 /** Rules about the form of the reply: the text is kept when the corrective turn did not fix them (a reply is better than none). */
 const STYLE_RULES: GuardRule[] = ['language_switch', 'moroccan_darija', 'script_mix', 'repeat_greeting'];
 const quoteText = (q: QuoteFact) => `${q.wilaya || 'this wilaya'}: ${q.isStopdesk ? `stop-desk ${q.fee} DA` : q.free || q.fee === 0 ? 'home delivery free' : `home ${q.fee} DA`}${!q.isStopdesk && q.stopdeskFee !== null ? `, stop-desk ${q.stopdeskFee} DA` : ''}`;
@@ -934,8 +1082,27 @@ export const stripMarkdown = (text: string): string =>
     .replace(/^([ \t]*)[*•][ \t]+/gm, '$1- ')
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1 $2');
 /** « وnعاونك » → « وعاونك ». */
-export const fixScriptMix = (text: string): string => text.replace(SCRIPT_GLUE, '');
+export const fixScriptMix = (text: string): string => fixGluedWords(text.replace(SCRIPT_GLUE, ''));
 const wordCount = (s: string) => (s.match(/[\p{L}\p{N}]+/gu) ?? []).length;
+
+/** client row 41: the order's details asked in one message, in each language (the fields the reply asks). */
+const DETAILS: Record<'fr' | 'en' | 'ar' | 'arabizi', { lead: string; name: string; phone: string; place: string; and: string; sep: string }> = {
+  fr: { lead: 'Pour finaliser la commande, envoyez-moi ', name: 'votre nom', phone: 'votre numéro de téléphone', place: 'votre adresse (wilaya, commune, cité)', and: ' et ', sep: ', ' },
+  en: { lead: 'To finish your order, please send me ', name: 'your name', phone: 'your phone number', place: 'your address (wilaya, commune, street)', and: ' and ', sep: ', ' },
+  ar: { lead: 'باش نكملو الطلبية، ابعثلي ', name: 'سميتك', phone: 'رقم الهاتف', place: 'العنوان (الولاية، البلدية، الحي)', and: ' و', sep: '، ' },
+  arabizi: { lead: 'Bach nkemlou la commande, ab3atli ', name: 'smitek', phone: 'numéro ta3ek', place: "l'adresse (wilaya, commune, cité)", and: ' w ', sep: ', ' },
+};
+const ASKS_FOR = { name: /(?<![\p{L}])(?:nom|prenom|name|smitek|esmek)(?![\p{L}])|سميتك|اسمك|الاسم/u, phone: /telephone|numero|phone|number|ra9m|الهاتف|رقمك|رقم/u, place: /adresse|address|wilaya|commune|العنوان|عنوانك|الولايه|البلديه/u };
+const DETAILS_REQUEST = /envoyez|envoie|donnez|donne|besoin|il\s+me\s+faut|finaliser|confirmer|send|need|provide|ab3at|a3tini|عطيني|ابعث|[?؟]/u;
+/** The same request for the order's details in `loc`; null when the text is no such request (two fields or more, no amount). */
+export const detailsAskIn = (text: string, loc: 'fr' | 'en' | 'ar' | 'arabizi'): string | null => {
+  const f = foldGuard(text);
+  if (!DETAILS_REQUEST.test(f) || moneyAmounts(f).length) return null;
+  const t = DETAILS[loc];
+  const asked = (['name', 'phone', 'place'] as const).filter((k) => ASKS_FOR[k].test(f)).map((k) => t[k]);
+  if (asked.length < 2) return null;
+  return `${t.lead}${asked.slice(0, -1).join(t.sep)}${t.and}${asked.at(-1)!}.`;
+};
 
 /** Words that go with a greeting (« Bonjour Madame, », « Salam khouya ! », « Hello again, »). */
 const GREETING_COMPANIONS = new Set(
@@ -993,6 +1160,25 @@ export function enforceReply(reply: string, violations: GuardViolation[], facts:
       text = [head, also, tail].filter(Boolean).join(head.includes('\n') ? '\n' : ' ');
     }
   }
+  // client row 93 (02/12): the orderable products of the family asked for, before the rest of the reply
+  const family = violations.some((v) => v.rule === 'family_missing') ? familyMissing(text, facts) : [];
+  if (family.length) {
+    const have = alsoSentence(family, facts.lang, facts.shopLocale, 'have');
+    const sentences = splitSentences(text);
+    const greets = sentences.length > 1 && !stripGreeting(sentences[0]!, facts.agentName).trim();
+    text = [greets ? sentences[0]!.trim() : '', have, (greets ? sentences.slice(1).join('') : text).trim()].filter(Boolean).join(' ');
+  }
+  // client row 94 (02/12): the unrelated offer is gone — with the question that only went with it — and the customer is asked whether they
+  // want to see other products (the out-of-stock word stays said)
+  const gone = violations.some((v) => v.rule === 'unrelated_offer') ? goneProduct(reply, facts) : null;
+  if (gone) {
+    const at = Math.min(...violations.filter((v) => v.rule === 'unrelated_offer').map((v) => v.sentence));
+    const loc94 = safeLocale(facts.lang, facts.shopLocale);
+    text = parts.filter((s, i) => !drop.has(i) && !(i > at && /[?؟]/u.test(s) && !/\d/u.test(s))).join('').trim();
+    if (violations.some((v) => v.rule === 'repeat_greeting')) text = stripGreeting(text, facts.agentName).trim();
+    if (!OUT_OF_STOCK_WORDS.test(foldGuard(text))) text = `${NOT_THERE[loc94](gone.name)}${text ? ` ${text}` : ''}`;
+    if (!/[?؟]/u.test(text)) text = `${text} ${SEE_OTHERS[loc94]}`;
+  }
   // journey retest R8-2: the refusal's field is asked when what is left asks nothing (« Saha Walid, tsajjel: zoudj tapis … »)
   const refusalQuestion = (rules0: Set<GuardRule>) => (rules0.has('invented_problem') || rules0.has('confirm_without_recap') || rules0.has('order_claim')) && facts.missingField ? FIELD_QUESTIONS[facts.missingField]?.[safeLocale(facts.lang, facts.shopLocale)] : undefined;
   const ask = refusalQuestion(new Set(violations.map((v) => v.rule)));
@@ -1003,6 +1189,9 @@ export function enforceReply(reply: string, violations: GuardViolation[], facts:
     const loc = safeLocale(facts.lang, facts.shopLocale);
     text = `${text} ${productWanted(facts.customerText ?? '') ? FIELD_QUESTIONS.clientName![loc] : WANT_QUESTION[loc]}`;
   }
+  // client row 41 (02/12, « ندي 10 » ⇒ « Pour finaliser, envoyez-moi votre nom … »): a request for the order's details that stayed in another
+  // language is written by the server in the customer's language and script
+  if (violations.some((v) => v.rule === 'language_switch')) text = detailsAskIn(text, safeLocale(facts.lang, facts.shopLocale)) ?? text;
   text = text.replace(/\n{3,}/g, '\n\n');
   // a language / dialect slip the corrective turn did not fix: the reply is sent as it is
   if (wordCount(text) >= 2) return { reply: text, action: text === reply.trim() && violations.every((v) => STYLE_RULES.includes(v.rule)) ? 'kept' : 'stripped' };
@@ -1069,7 +1258,7 @@ export function withToolResults(facts: GuardFacts, results: unknown[]): GuardFac
   return f;
 }
 
-type FactsProduct = Pick<CatalogueProduct, 'name' | 'sku' | 'price' | 'oldPrice' | 'hasVariants' | 'variants' | 'also' | 'description'> & Partial<Pick<CatalogueProduct, 'stock' | 'sellOutOfStock' | 'id' | 'imageUrl'>>;
+type FactsProduct = Pick<CatalogueProduct, 'name' | 'sku' | 'price' | 'oldPrice' | 'hasVariants' | 'variants' | 'also' | 'description'> & Partial<Pick<CatalogueProduct, 'stock' | 'sellOutOfStock' | 'id' | 'imageUrl' | 'category'>>;
 export type GuardFactsInput = {
   lang: AiLanguage;
   /** journey retest R9-1: the shop's locale, for the server texts of a `mixed` turn */
@@ -1176,6 +1365,11 @@ export function buildGuardFacts(i: GuardFactsInput): GuardFacts {
     const variantPrices = p.hasVariants ? p.variants.map((v) => v.price) : [];
     return { keys: listKeys(p.name), name: p.name, price: variantPrices.length ? Math.min(...variantPrices) : p.price, from: variantPrices.length > 1 && Math.min(...variantPrices) !== Math.max(...variantPrices) };
   }).filter((p) => p.keys.length) : [];
+  // client rows 93 / 94 (02/12)
+  const shelf: ShelfProduct[] = i.products.filter((p) => p.id).map((p) => {
+    const variantPrices = p.hasVariants ? p.variants.map((v) => v.price) : [];
+    return { id: p.id!, name: p.name, keys: nameKeys(p.name), family: familyOf(p.name, p.category), category: p.category, also: p.also.map((a) => a.id).filter(Boolean), out: out.includes(p) || (p.hasVariants && !p.variants.length), price: variantPrices.length ? Math.min(...variantPrices) : p.price, from: variantPrices.length > 1 && Math.min(...variantPrices) !== Math.max(...variantPrices) };
+  });
   // journey retest R4-2: a name typed in Arabic script (« سمير بن علي ») is no Arabic message — an Arabic reply to a French customer is a switch
   // journey retest R9-1: nor a Latin name next to Arabic-script words (« Samir Benali 0661234567، قسنطينة … ») a Latin message
   // journey retest R14-1: nor the words of an address / a field label (« taille S, …, rue des frères Bouadou n 5 ») a French message
@@ -1202,6 +1396,7 @@ export function buildGuardFacts(i: GuardFactsInput): GuardFacts {
     ...(unavailable.length || zeroStock.length ? { unavailable, unavailableNames: out.map((p) => p.name), available } : {}),
     ...(zeroStock.length ? { zeroStock, zeroStockNames: zero.map((p) => p.name) } : {}),
     ...(listable.length >= 2 ? { listable } : {}),
+    ...(shelf.length ? { shelf } : {}),
     ...(noPhoto.length ? { noPhoto } : {}),
     ...(i.galleries?.length ? { galleries: i.galleries } : {}),
     ...(i.products.length ? { catalogueNames: i.products.map((p) => foldGuard([p.name, ...p.variants.map((v) => v.name)].join(' '))) } : {}),

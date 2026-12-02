@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { normalizePhoneDz } from '@djaber/shared';
 import { prisma, type Prisma } from '@djaber/db';
-import { fold } from './wilaya-aliases';
+import { fold, foldText } from './wilaya-aliases';
 
 export const DRAFT_TTL_MS = 2 * 3_600_000;
 /** `create_order` / `cancel_order` results of the earlier runs (`name` absent on old rows: create_order). */
@@ -53,6 +53,13 @@ export type RecapWording = { clientName: string; secondPhone: string | null; com
  * left out (N5 T3: no commune, no address, `customerConfirmed false` ⇒ « not given yet » and no order).
  */
 export type DraftOrder = { clientName: string; clientPhone: string; secondPhone: string | null; wilayaId: number; communeName: string | null; address: string | null; isStopdesk: boolean; stopdeskId: string | null; notes: string | null; items: { productId: string; variantId: string | null; quantity: number }[]; replacesOrder: string | null };
+/** client row 89: this answer says the customer refused the pending recap (the server's `cancel_order` of that turn). */
+export const recapDroppedBy = (result: unknown): boolean => {
+  const r = result as { ok?: unknown; recapDropped?: unknown } | null;
+  return r?.ok === true && r.recapDropped === true;
+};
+/** client row 89: when the customer last refused a recap (0: never) — every recap shown up to then is closed. */
+const lastDrop = (history: OrderCallHistory | undefined): number => Math.max(0, ...(history ?? []).filter((h) => recapDroppedBy(h.result)).map((h) => h.at.getTime()));
 /** The latest recap an earlier turn of this conversation / session showed (fresh), with its core and its wording. */
 export type LatestRecap = { draft: string; core: string | null; wording: (RecapWording & { wilaya: string | null }) | null; at: Date; /** journey retest R8-1 */ order: DraftOrder | null; /** journey retest R8-1: every word the recap showed (names, items, place) */ shown: string };
 const draftOrderOf = (v: unknown): DraftOrder | null => {
@@ -63,8 +70,11 @@ const draftOrderOf = (v: unknown): DraftOrder | null => {
 };
 export const latestRecap = (history: OrderCallHistory | undefined, now = Date.now()): LatestRecap | null => {
   let best: LatestRecap | null = null;
+  // client row 89 (02/12): a recap the customer refused (« لا لا نلغي الطلبية ديالي ») is gone — never confirmed by a later « oui »
+  const dropped = lastDrop(history);
   for (const h of history ?? []) {
     if (!isCreate(h) || now - h.at.getTime() > DRAFT_TTL_MS || codeOf(h.result) !== 'CONFIRMATION_REQUIRED') continue;
+    if (h.at.getTime() <= dropped) continue;
     if (best && best.at.getTime() >= h.at.getTime()) continue;
     const r = h.result as { error: { draft?: unknown; core?: unknown }; recap?: Record<string, unknown>; draftOrder?: unknown };
     if (typeof r.error.draft !== 'string') continue;
@@ -167,7 +177,8 @@ export const wordingChangedNow = (recap: RecapWording & { wilaya?: string | null
  * followed by an order placed from the same draft no longer counts: the customer gets a fresh recap.
  */
 export const hasDraft = (history: OrderCallHistory | undefined, key: string, now = Date.now()): boolean => {
-  const recaps = (history ?? []).filter((h) => now - h.at.getTime() <= DRAFT_TTL_MS && codeOf(h.result) === 'CONFIRMATION_REQUIRED' && (h.result as { error: { draft?: unknown } }).error.draft === key);
+  const dropped = lastDrop(history);
+  const recaps = (history ?? []).filter((h) => h.at.getTime() > dropped && now - h.at.getTime() <= DRAFT_TTL_MS && codeOf(h.result) === 'CONFIRMATION_REQUIRED' && (h.result as { error: { draft?: unknown } }).error.draft === key);
   if (!recaps.length) return false;
   const last = Math.max(...recaps.map((h) => h.at.getTime()));
   const usedAfter = (history ?? []).some((h) => h.at.getTime() >= last && (h.result as { ok?: unknown; draft?: unknown } | null)?.ok === true && (h.result as { draft?: unknown }).draft === key);
@@ -367,7 +378,7 @@ export const cancelledAsked = (text: string): boolean => {
   return CANCELLED_WORD.test(n) && /[?؟]|(?<![\p{L}])(?:bien|vraiment|sur|sure|really|s7i7|bessa7|بصح|صح|اكيد|akid)(?![\p{L}])/u.test(`${text} ${n}`) && n.split(' ').length <= 10;
 };
 
-const CANCEL_WORDS = /annul|cancel|batel|btel|ألغ|الغ|بطل|باطل|نلغ/;
+const CANCEL_WORDS = /annul|cancel|batel|btel|(?<![a-z])[nt]?e?lgh[iy]|ألغ|الغ|بطل|باطل|نلغ|تلغ[يو]/;
 /** The customer's own words ask for a cancellation (« annule », « cancel », « batel », « ألغي »). */
 export const asksCancel = (text: string): boolean => CANCEL_WORDS.test(fold(text)) || CANCEL_WORDS.test(text.toLowerCase());
 /** An order number of the shop or of the playground (« CMD-1001 », « TEST-4074 », « commande n° 1042 »). */
@@ -384,6 +395,55 @@ export const cancelAsked = (customerText: string, customerHistory?: string): boo
 /** journey retest R10-3: only the customer's own cancel words (the order reference alone does not make a cancel call runnable). */
 export const cancelWordsIn = (customerText: string, customerHistory?: string): boolean =>
   [customerText, ...(customerHistory ?? '').split('\n').filter((l) => l.trim()).slice(-3)].some((t) => asksCancel(t));
+/** client row 89: a cancellation asked in whole words (folded by `foldText`) — never « الغد » / « الغالي » / arabizi « batel » (free). */
+const CANCEL_REQUEST =
+  /(?<![\p{L}\p{N}])(?:n|t)?annul\p{L}*|(?<![\p{L}\p{N}])(?:cancel\p{L}*|[nt]batt?[ea]?l\p{L}*|batt?e?l(?:ha|iha|ou|ouha|hom|li|lha)|[nt]?e?lgh[iy]\p{L}*|(?:ا|ن|ت)?لغي(?:ها|ه|لي|هالي|و|وها|ولي)?|الغو|الغوا|الغوها|(?:ب)?الغاء|[نت]?بطل(?:ها|ه|ي|يها|لي|و|وها|ولي)?)(?![\p{L}\p{N}])/u;
+/**
+ * client row 89: words that refuse the recap, with no « annuler » in them (folded) — « laisse tomber », « je n'en veux plus », « ma n7ebch »,
+ * « ما نحبش », « بدلت رايي », « never mind » — read only right after the recap (« non merci » to a suggestion refuses the suggestion).
+ */
+const GIVE_UP =
+  /(?<![\p{L}\p{N}])(?:laisse[sz]?\s+tomber|veux\s+(?:plus|pas)|voulais\s+pas|change\s+d\s*avis|finalement\s+non|pas\s+interesse\p{L}*|oublie[sz]?|never\s*mind|forget\s+(?:it|about\s+it)|changed\s+my\s+mind|(?:don\s*t|do\s+not)\s+want|not\s+interested|ma\s*n(?:7|h)(?:a|e)?bb?(?:ha|hom|ou|o)?ch|ma\s*b(?:9|q)itch?\s+(?:n7eb|nheb|7ab|hab)|ma\s*ne?chri(?:ha|h)?ch|ma\s*nedd?i(?:ha|h)?ch|ma\s*rani?ch\s+(?:7ab|hab)\p{L}*|bedd?elt\s+ra[yi]\p{L}*|khall?iha|ما\s*نحب(?:ها|هم|و|ه)?ش|ما\s*بقيتش\s+(?:نحب|حاب|حابه|باغي)|ما\s*عدتش\s+(?:نحب|حاب|حابه)|ما\s*نشري(?:ها|ه|هم)?ش|ما\s*ندي(?:ها|ه|هم)?ش|ما\s*(?:نيش|رانيش)\s+(?:حاب|حابه|باغي)|بدلت\s+را[يئ]ي|لم\s+اعد\s+اريد\p{L}*|لا\s+اريد\p{L}*)(?![\p{L}\p{N}])/u;
+/** Words of a bare refusal (« non », « لا لا », « lala khouya », « no thanks ») — the message holds nothing else. */
+const BARE_NO = new Set(['non', 'nn', 'nan', 'no', 'nope', 'la', 'lala', 'lla', 'laa', 'لا', 'لالا', 'لاا', 'كلا'].map((w) => foldText(w)));
+const NO_FILLERS = new Set(['merci', 'svp', 'stp', 'khouya', 'khoya', 'khti', 'saha', 'sahit', 'thanks', 'thank', 'you', 'please', 'pour', 'le', 'moment', 'شكرا', 'خويا', 'اختي', 'صحيت', 'صحيتو', 'والله', 'wallah'].map((w) => foldText(w)));
+/** The customer speaks of an order already placed: « la commande déjà passée », « l'ancienne commande », « الطلبية القديمة » (folded). */
+const PLACED_REF =
+  /(?<![\p{L}\p{N}])(?:deja\s+(?:passe|commande|enregistre|confirme|valide)\p{L}*|(?:commande|order|komande?)\p{L}*\s+(?:deja|d\s*hier|precedente?|ancienne|passee|d\s*avant)|(?:ancienne|precedente)\s+commande|(?:j\s*ai|on\s+a)\s+(?:deja\s+)?(?:passee?|commandee?|faite?)|(?:previous|old|earlier)\s+order|already\s+(?:placed|ordered)|(?:commande|komande?)\p{L}*\s+(?:li\s+(?:fatet|commandit\p{L}*|de?rt\p{L}*)|l\s*9dim\p{L}*|l\s*qdim\p{L}*|ta3\s+lbareh)|(?:ال)?طلبيه\s+(?:اللي\s+)?(?:القديمه|فاتت|السابقه|درتها|طلبتها|تاع\s+البارح))(?![\p{L}\p{N}])/u;
+const ORDER_NUMBER = /(?<![\p{L}\p{N}])[A-Za-z]{2,8}-\d{3,}(?!\p{N})|(?<![\p{L}\p{N}])(?:commande|order|komande?|(?:ال)?طلبي[ةه])\s*(?:n[°o]\.?|num[eé]ro|number|#|رقم)?\s*\d{3,}(?!\p{N})/iu;
+/** client row 89: the message names an order already placed (its number, « la commande déjà passée », « الطلبية اللي فاتت »). */
+export const placedOrderNamed = (text: string): boolean => ORDER_NUMBER.test(text) || PLACED_REF.test(foldText(text));
+/** A request said as a question (« tu peux annuler ? », « تقدر تلغيها؟ »); any other question on a cancellation is only a question. */
+const POLITE_REQUEST = /(?<![\p{L}])(?:(?:tu|vous)\s+(?:peux|pouvez|pourrais|pourriez)|(?:peux|pouvez|pourrais|pourriez)\s+(?:tu|vous)|can\s+you|could\s+you|t(?:9|q)e?der\p{L}*|تقدر\p{L}*|تنجم\p{L}*|ممكن)(?![\p{L}])/u;
+/** « je ne veux pas annuler », « n'annule pas », « ما تلغيش », « don't cancel ». */
+const KEEP_IT = /(?<![\p{L}])(?:ne?\s*(?:l[ae]?s?\s+)?annul\p{L}*\s+pas|pas\s+(?:l\s+)?annul\p{L}*|don\s*t\s+cancel|do\s+not\s+cancel|ma\s*t?annul\p{L}*ch|ma\s*t?(?:batl|batel|lghi)\p{L}*ch|ما\s*[تن]?(?:لغي|بطل)\p{L}*ش)(?![\p{L}])/u;
+/** Words that only say the refusal: with any other word the message asks something else too (the model answers it). */
+const DROP_VOCAB = new Set(
+  ['je', 'j', 'ai', 'veux', 'veut', 'voudrais', 'souhaite', 'n', 'ne', 'en', 'plus', 'pas', 'plutot', 'finalement', 'desole', 'desolee', 'sorry', 'it', 'the', 'my', 'that', 'this', 'order', 'i', 'want', 'to', 'don', 't', 'do', 'not', 'changed', 'mind', 'never', 'nevermind', 'forget', 'about', 'can', 'could', 'les', 'l', 'ma', 'cette', 'ce', 'ca', 'c', 'tout', 'toute', 'commande', 'komande', 'order', 'recap', 'recapitulatif', 'laisse', 'laissez', 'tomber', 'change', 'd', 'avis', 'oublie', 'oubliez', 'tu', 'vous', 'peux', 'pouvez', 'me', 'moi', 'interesse', 'interessee', 'interested', 'voulais', 'ta3i', 'dyali', 'had', 'hadi', 'hada', 'bghit', 'n7eb', 'nheb', 'rani', '7ab', 'hab', 'bessah', 'khlas', 'safi', 'khalliha', 'khaliha', 'men', 'fadlek',
+    'الطلبيه', 'طلبيه', 'طلبيتي', 'الطلب', 'طلبي', 'الكوموند', 'كوموند', 'ديالي', 'تاعي', 'نتاعي', 'هذي', 'هذا', 'هاذي', 'هاد', 'هادي', 'هذه', 'نحب', 'حاب', 'حابه', 'بغيت', 'راني', 'ما', 'خلاص', 'صافي', 'من', 'فضلك', 'سمحلي', 'اسمحلي', 'تقدر', 'تقدري', 'ممكن', 'اريد', 'ان', 'اود', 'كامل', 'كلش', 'درك', 'بدلت', 'رايي', 'لم', 'اعد'].map((w) => foldText(w)),
+);
+/**
+ * client row 89 (02/12, « لا لا نلغي الطلبية ديالي » after the recap ⇒ the AI proposed to cancel CMD-1026, CMD-1025…): the customer refuses the
+ * recap that waits — a cancellation (« annule », « نلغي », « nbatel »), and right after the recap a refusal (« laisse tomber », « ma
+ * n7ebch ») or a bare « non » / « لا لا ». Never an order already placed (`placedOrderNamed`), nor a question on a cancellation. `only`: the
+ * message asks nothing else — the server answers; else the recap is dropped and the model answers the rest.
+ */
+export const recapRefused = (text: string | undefined, o: { recapShownLast: boolean }): { only: boolean } | null => {
+  const t = (text ?? '').trim();
+  if (!t || placedOrderNamed(t) || cancelledAsked(t)) return null;
+  const f = foldText(t);
+  const tokens = f.split(' ').filter(Boolean);
+  if (!tokens.length || KEEP_IT.test(f) || (/[?؟]/u.test(t) && !POLITE_REQUEST.test(f))) return null;
+  const said = (w: string) => BARE_NO.has(w) || NO_FILLERS.has(w);
+  if (o.recapShownLast && tokens.some((w) => BARE_NO.has(w)) && tokens.every(said)) return { only: true };
+  const cancels = CANCEL_REQUEST.test(f);
+  const gives = o.recapShownLast && GIVE_UP.test(f);
+  if (!cancels && !gives) return null;
+  // what is left once the refusal's own words are out
+  const only = f.replace(new RegExp(CANCEL_REQUEST.source, 'gu'), ' ').replace(new RegExp(GIVE_UP.source, 'gu'), ' ').split(' ').filter(Boolean).every((w) => said(w) || DROP_VOCAB.has(w));
+  // (« je ne veux pas de la livraison à domicile » changes the recap: only a cancellation is read with other words around it)
+  return only || cancels ? { only } : null;
+};
 /** The customer's message of this turn asks for the cancellation (or confirms the one the AI asked about). */
 export const wantsCancel = (text: string): boolean => confirmation(text) === 'yes' || asksCancel(text);
 
@@ -404,5 +464,7 @@ export const nextChosen = (previous: ChosenItem[] | null | undefined, reported: 
     });
   return items.length ? items : (previous ?? null);
 };
+/** client row 89: the customer refused the recap that waited in this turn (the products chosen for it are no longer chosen). */
+export const recapDroppedThisTurn = (tools: { name: string; result: unknown }[]): boolean => tools.some((t) => recapDroppedBy(t.result));
 /** Did a `create_order` of this turn place an order? */
 export const placedThisTurn = (tools: { name: string; result: unknown }[]): boolean => tools.some((t) => t.name === 'create_order' && (t.result as { ok?: unknown } | null)?.ok === true);

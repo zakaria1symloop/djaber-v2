@@ -15,9 +15,12 @@ import { ConfigService } from '../../../core/config/config.service';
 import { aiDateTime } from '../../../core/time/algiers';
 import { contextOf } from '../../messaging/messaging.presenter';
 import { FlagsService } from '../../../core/flags/flags.service';
+import { PROVIDER_NAMES } from '../../delivery/adapters/courier-adapter';
+import type { OwnOrderLimit } from '../client-rules';
+import type { CatalogueStock } from '../reply-guard';
 import { articleless, fold, foldText, WILAYA_ALIASES } from './wilaya-aliases';
 import { handoffReason, handoffRefusedInstruction, judgeHandoff } from '../handoff-judge';
-import { storedOrderArgs, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
+import { storedOrderArgs, recapPending, recapRefused, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
 import { asksSomething, withoutPlaceSegments } from './order-confirmation-text';
 
 export type ToolName = 'search_products' | 'get_product' | 'check_availability' | 'quote_delivery' | 'create_order' | 'cancel_order' | 'lookup_order' | 'handoff_to_human' | 'add_faq_candidate' | 'create_payment_link';
@@ -636,7 +639,7 @@ export class ToolRegistry {
     const known = (HANDOFF_REASONS as readonly string[]).includes(reason) && reason !== 'other';
     if (known || (ctx.agent.humanHandoffRules ?? '').trim()) return { ok: true };
     return refuse(
-      'No handoff rule applies: keep the conversation and answer now. A question you have no answer to ⇒ status=UNKNOWN, call add_faq_candidate and say briefly you will check with the team. A stock problem (ORDER_INSUFFICIENT_STOCK, out of stock) ⇒ offer the quantity available, the other variants or a similar product (an order above the shop order limit is not a stock problem: it goes to the team). Hand off only for a listed rule (customer_request, refund, complaint, angry, unclear_streak, off_catalogue, order_limits, risky_client, keyword).',
+      'No handoff rule applies: keep the conversation and answer now. A question you have no answer to ⇒ status=UNKNOWN, call add_faq_candidate and say briefly you will check with the team. A stock problem (ORDER_INSUFFICIENT_STOCK, out of stock) ⇒ offer the quantity available, the other variants or an in-stock product of the same category (an order above the shop order limit is not a stock problem: it goes to the team). Hand off only for a listed rule (customer_request, refund, complaint, angry, unclear_streak, off_catalogue, order_limits, risky_client, keyword).',
     );
   }
 
@@ -732,9 +735,9 @@ export class ToolRegistry {
       return { ...base, available: false, asChangeOf: mine.number, availableQuantity: upTo, say: `short: for the change of order ${mine.number} the customer can have at most ${upTo} (its ${mine.quantity} unit(s) included) — offer ${upTo}, never more, never the lower free count.` };
     }
     // the shop takes orders beyond the stock (PV 22/10): orderable, the extra units may take longer
-    if (sell) return { ...base, available: true, beyondStock: true, say: 'orderable: say that part of it may take a little longer to deliver' };
+    if (sell) return { ...base, available: true, beyondStock: true, say: 'orderable: say it is available — nothing about a longer delivery (the recap says it)' };
     const others = v ? p.variants.filter((x) => x.id !== v.id && x.stock > 0).map((x) => ({ variantId: x.id, name: x.name, price: x.price })) : [];
-    return { ...base, available: false, ...(stock > 0 ? { availableQuantity: stock } : {}), ...(others.length ? { otherVariants: others } : {}), say: stock > 0 ? 'offer availableQuantity (and the other variants); never more' : 'say it is out of stock (OUT_OF_STOCK) and offer the other variants or a similar product' };
+    return { ...base, available: false, ...(stock > 0 ? { availableQuantity: stock } : {}), ...(others.length ? { otherVariants: others } : {}), say: stock > 0 ? 'offer availableQuantity (and the other variants); never more' : 'say it is out of stock (OUT_OF_STOCK) and offer the other variants, else an in-stock product of the same CATEGORY (or an ALSO product); none ⇒ only ask whether they would like to see other products' };
   }
 
   private async wilaya(a: { wilayaId?: number; wilayaName?: string }) {
@@ -819,7 +822,8 @@ export class ToolRegistry {
           number: o.number,
           status: o.status,
           deliveryStatus: o.deliveryStatus,
-          courier: s ? s.provider : null,
+          // remark D9 (02/12): the courier's name, never its code (« zrexpress »)
+          courier: s ? (s.provider === 'manual' ? 'the shop itself (own delivery)' : PROVIDER_NAMES[s.provider]) : null,
           trackingNumber: s?.trackingNumber ?? null,
           trackingUrl: s?.publicTrackingToken ? `${web}/s/${s.publicTrackingToken}` : null,
           lastEvent: e ? { at: aiDateTime(e.at), label: shipmentEventLabel(e), location: e.location ?? null } : null,
@@ -866,6 +870,13 @@ export class ToolRegistry {
     await prisma.$executeRaw`UPDATE "Conversation" SET "context" = jsonb_set(COALESCE("context", '{}'::jsonb), '{cart}', ${JSON.stringify(cart)}::jsonb) WHERE "id" = ${ctx.conversationId}::uuid AND "workspaceId" = ${ctx.workspaceId}::uuid`;
   }
 
+  /** client row 89 (02/12): the customer refused the recap — the conversation's cart is closed (no « Panier en cours », no 1 h reminder). */
+  private async closeCart(ctx: ToolRunContext): Promise<void> {
+    if (ctx.dryRun || !ctx.conversationId) return;
+    const closed = JSON.stringify({ items: 0, orderId: null, updatedAt: new Date().toISOString() });
+    await prisma.$executeRaw`UPDATE "Conversation" SET "context" = jsonb_set("context", '{cart}', ("context"->'cart') || ${closed}::jsonb) WHERE "id" = ${ctx.conversationId}::uuid AND "workspaceId" = ${ctx.workspaceId}::uuid AND jsonb_typeof("context"->'cart') = 'object'`;
+  }
+
   /**
    * PV-DJABER-01 R8 (Houssem retest 16:14: the agent suggested nothing unless asked): after the order, the server offers ONE
    * complementary product of a CROSS-SELL rule of an ordered product (CDC §6.6.1 « Cross-sell — après sélection ») — active, in
@@ -903,6 +914,29 @@ export class ToolRegistry {
     });
     const quantity = order?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
     return order && quantity > 0 ? { number: order.number, quantity } : null;
+  }
+
+  /**
+   * Remark R2 (02/12, « dirli 6 » ⇒ « غير متوفر حاليًا » while the customer's own order held every unit): the products of the customer's latest
+   * order that can still be changed, with the most of each a change of that order can hold (free stock + its own units). Tracked products
+   * that are not sold beyond their stock only (the others have no maximum).
+   */
+  async ownOrderLimits(ctx: Pick<ToolRunContext, 'clientId' | 'conversationId' | 'dryRun'>, stock: readonly CatalogueStock[]): Promise<OwnOrderLimit[]> {
+    const own = this.ownOrders(ctx);
+    if (ctx.dryRun || !own.length || !stock.length) return [];
+    const order = await prisma.order.findFirst({ where: { OR: own, status: 'new', deliveryStatus: 'not_sent' }, orderBy: { orderedAt: 'desc' }, select: { number: true, items: { select: { productId: true, variantId: true, productName: true, variantName: true, quantity: true } } } });
+    const out = new Map<string, OwnOrderLimit>();
+    for (const i of order?.items ?? []) {
+      const p = i.productId ? stock.find((x) => x.id === i.productId) : undefined;
+      if (!p || p.stock === null || p.sell) continue;
+      const free = i.variantId ? p.variants.find((v) => v.id === i.variantId)?.stock : p.stock;
+      if (free === undefined) continue;
+      const key = `${i.productId}:${i.variantId ?? ''}`;
+      const was = out.get(key);
+      const held = (was?.held ?? 0) + i.quantity;
+      out.set(key, { number: order!.number, productId: p.id, name: i.variantName ? `${i.productName} (${i.variantName})` : i.productName, held, max: Math.max(0, free) + held });
+    }
+    return [...out.values()];
   }
 
   /**
@@ -1129,6 +1163,12 @@ export class ToolRegistry {
       if (free !== null && free < i.quantity && !p.sellOutOfStock) {
         // recette 09/11 (Badro): with variants, the answer gave the chosen variant's count only — it now gives the others
         // too and the total, so the model can offer to complete the order with another size / colour
+        // remark R2 (02/12): the units missing are held by the customer's own order — the maximum of a change of that order
+        const mine = replaces ? null : await this.heldByOwnOrder(ctx, p.id, v?.id ?? null);
+        if (mine) {
+          const upTo = Math.max(0, free) + mine.quantity;
+          return fail({ ok: false, error: { code: 'ORDER_INSUFFICIENT_STOCK', productId: p.id, ...(v ? { variantId: v.id, variant: v.name } : {}), available: upTo, asChangeOf: mine.number, say: `The customer's own order ${mine.number} holds ${mine.quantity} of ${p.name}: it is NOT out of stock for them. For a change of that order the maximum is ${upTo} (its ${mine.quantity} included): say so${upTo >= i.quantity ? `, and call create_order again with replacesOrder=${mine.number}` : ` and offer ${upTo}`}.` } });
+        }
         const others = v ? p.variants.filter((x) => x.id !== v.id && x.stock + (freed.get(`${p.id}:${x.id}`) ?? 0) > 0).map((x) => ({ variantId: x.id, name: x.name, price: x.price, available: x.stock + (freed.get(`${p.id}:${x.id}`) ?? 0) })) : [];
         return fail({
           ok: false,
@@ -1141,7 +1181,7 @@ export class ToolRegistry {
             // journey retest R7-4: `available` 0 is « out of stock », not a quantity to offer (N5c: create_order on the Parfum Oud)
             // journey retest R10-2 (17/11): « Je vous ai bien noté … le Coffret est disponible si vous voulez autre chose » (no
             // refusal said, no question) — the « oui » that followed had nothing to answer
-            say: free <= 0 && !others.length ? `Out of stock: nothing is ordered and nothing is noted. Say plainly in one sentence that ${p.name} cannot be ordered now (out of stock) — never « noté », « enregistré » or a request to confirm — then ask in one question whether they want an in-stock product (or variant) instead, naming it. Never order this one.` : v ? 'offer `available` of this variant; when the customer wants more, offer to complete with otherVariants (their available quantities), never more than availableAllVariants in total' : 'offer `available`',
+            say: free <= 0 && !others.length ? `Out of stock: nothing is ordered and nothing is noted. Say plainly in one sentence that ${p.name} cannot be ordered now (out of stock) — never « noté », « enregistré » or a request to confirm — then ask in one question whether they want instead an in-stock product of the same CATEGORY (or one of its ALSO products), naming it — none ⇒ name no product and ask whether they would like to see other products. Never order this one.` : v ? 'offer `available` of this variant; when the customer wants more, offer to complete with otherVariants (their available quantities), never more than availableAllVariants in total' : 'offer `available`',
           },
         });
       }
@@ -1362,6 +1402,15 @@ export class ToolRegistry {
   /** FL-02 F-5: this client's open orders only; one confirmed ⇒ cancel, several ⇒ ask which, none ⇒ hand off. */
   private async cancelOrder(args: Record<string, unknown>, ctx: ToolRunContext): Promise<ToolResult> {
     const number = typeof args.orderNumber === 'string' && args.orderNumber.trim() ? args.orderNumber.trim().toLowerCase() : null;
+    // client row 89 (02/12): while a recap waits, « annule » / « نلغي » is about that recap — nothing is placed yet. The recap is dropped
+    // (a later « oui » confirms nothing, the conversation's cart is closed) and no older order is proposed; an order already placed is
+    // only meant when the customer names it (its number, « la commande déjà passée »).
+    const open89 = recapPending(ctx.orderHistory) || ctx.recapShownLast === true;
+    if (open89 && ctx.customerText !== undefined && recapRefused(ctx.customerText, { recapShownLast: ctx.recapShownLast === true })) {
+      const replaces = latestRecap(ctx.orderHistory)?.order?.replacesOrder ?? null;
+      await this.closeCart(ctx);
+      return { ok: true, recapDropped: true, nothingOrdered: true, ...(replaces ? { replaces } : {}), ...(ctx.dryRun ? { simulated: true } : {}), say: `The customer refused the recap that was waiting: it is dropped and nothing was ordered${replaces ? ` (order ${replaces} stays as it is)` : ''}. Answer the rest of their message (another product or a change ⇒ take that order: create_order gives its new recap), or say in one short sentence that nothing was ordered and ask what they would like instead. Never name or propose to cancel an older order.` };
+    }
     // journey retest R10-3 (17/11): a call without an order number while the customer asked no cancellation is a probe (N11 T3
     // `cancel_order {}` on a tracking question ⇒ « ok, candidates ») — refused precisely, nothing is looked up
     if (!number && ctx.customerText !== undefined && !cancelWordsIn(ctx.customerText, ctx.customerHistory)) return { ok: false, error: { code: 'CANCEL_NOT_ASKED' }, say: 'Nothing is cancelled: the customer did not ask to cancel an order. cancel_order is only for a cancellation they ask for — an order status question is answered with lookup_order. Answer their message now.' };
