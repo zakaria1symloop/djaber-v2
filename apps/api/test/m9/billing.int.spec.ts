@@ -2,6 +2,8 @@
 // invoices, billing info (BIL-01…06, FL-09, FL-28, 02 §5, 03 §37 BIL). AT-BIL-01, AT-BIL-06, AT-BIL-12, AT-DLG-65, AT-MOB-05.
 import request from 'supertest';
 import { prorata } from '@djaber/shared';
+import { TenantContext } from '@djaber/db';
+import { PromoService } from '../../src/modules/billing/promo.service';
 import { PAYMENT_GATEWAY } from '../../src/modules/billing/gateway/payment-gateway';
 import { ChargilyGateway } from '../../src/modules/billing/gateway/chargily.gateway';
 import { anonymous, asAdmin, asOperator, asOwner } from '../support/actors';
@@ -187,6 +189,82 @@ describe('checkout → Chargily → activation (BIL-02, FL-28)', () => {
     const r = await db.promoRedemption.findFirstOrThrow({ where: { promoCodeId: promo.id, workspaceId: owner.workspaceId } });
     expect(await currentSubOf(owner.workspaceId)).toMatchObject({ id: sub.id, promoRedemptionId: r.id, discountPct: 20 });
     expect((await owner.post('/billing/promo/validate', { code: promo.code }).expect(409)).body.error.code).toBe('PROMO_ALREADY_USED');
+  });
+
+  describe('UX-124 a limited code never has more uses than its limit', () => {
+    const limited = async (o: Record<string, unknown> = {}) => {
+      const admin = await db.user.findFirstOrThrow({ where: { platformRole: 'super_admin' } });
+      return db.promoCode.create({ data: { code: `LIM-${Date.now()}-${Math.round(Math.random() * 1e6)}`, kind: 'percent_discount', value: 10, maxUses: 1, createdById: admin.id, ...o } as never });
+    };
+    const shops = async (n: number) => {
+      const r: Awaited<ReturnType<typeof asOwner>>[] = [];
+      for (let i = 0; i < n; i++) {
+        const o = await asOwner(app);
+        await makeTrial(app, o.workspaceId);
+        r.push(o);
+      }
+      return r;
+    };
+    const uses = (id: string) => db.promoRedemption.count({ where: { promoCodeId: id } });
+
+    it.each([
+      ['paid checkout', { value: 10 }],
+      ['free checkout (−100 %)', { value: 100 }],
+    ])('%s: two shops at the same time ⇒ one checkout, the other PROMO_LIMIT_REACHED, one use', async (_l, o) => {
+      const promo = await limited(o);
+      const two = await shops(2);
+      const starter = await planId('starter');
+      const rs = await Promise.all(two.map((w) => checkout(w, { planId: starter, cycle: 'monthly', promoCode: promo.code })));
+      expect(rs.map((r) => r.status).sort()).toEqual([200, 410]);
+      const ok = rs.find((r) => r.status === 200)!;
+      expect(rs.find((r) => r.status !== 200)!.body.error.code).toBe('PROMO_LIMIT_REACHED');
+      if (ok.body.data.checkoutUrl) await payFake(app, ok.body.data.checkoutUrl, 'paid');
+      expect(await uses(promo.id)).toBe(1);
+      // the refused shop has no pending payment left behind
+      const refused = two[rs.findIndex((r) => r.status !== 200)]!;
+      expect(await db.billingPayment.count({ where: { workspaceId: refused.workspaceId } })).toBe(0);
+    });
+
+    it('credits code redeemed by two shops at the same time ⇒ one use', async () => {
+      const promo = await limited({ kind: 'credits', value: 50 });
+      const two = await shops(2);
+      const rs = await Promise.all(two.map((w) => w.post('/billing/promo/redeem', { code: promo.code })));
+      expect(rs.map((r) => r.status).sort()).toEqual([200, 410]);
+      expect(await uses(promo.id)).toBe(1);
+    });
+
+    it('the place is held while the checkout can be paid, kept for the same shop, and free again when the payment fails or expires', async () => {
+      const promo = await limited();
+      const [a, b] = (await shops(2)) as [Awaited<ReturnType<typeof asOwner>>, Awaited<ReturnType<typeof asOwner>>];
+      const starter = await planId('starter');
+      const body = { planId: starter, cycle: 'monthly', promoCode: promo.code };
+      const first = (await checkout(a, body).expect(200)).body.data;
+      expect((await b.post('/billing/preview', body).expect(410)).body.error.code).toBe('PROMO_LIMIT_REACHED');
+      await checkout(a, body).expect(200); // the same shop opens its checkout again
+      await payFake(app, first.checkoutUrl, 'failed');
+      await db.billingPayment.updateMany({ where: { workspaceId: a.workspaceId, status: 'pending' }, data: { createdAt: new Date(Date.now() - 16 * 60_000) } });
+      await b.post('/billing/preview', body).expect(200);
+      await payFake(app, (await checkout(b, body).expect(200)).body.data.checkoutUrl, 'paid');
+      expect(await uses(promo.id)).toBe(1);
+    });
+
+    it('no limit ⇒ both shops use it; a code without `periods` covers the first payment only, one of 2 periods covers one more', async () => {
+      const starter = await planId('starter');
+      const pay = async (periods: number | null) => {
+        const promo = await limited({ maxUses: null, periods });
+        const two = await shops(2);
+        for (const w of two) {
+          const c = (await checkout(w, { planId: starter, cycle: 'monthly', promoCode: promo.code }).expect(200)).body.data;
+          expect(c.preview).toMatchObject({ amountNow: 1710, nextAmount: periods === 2 ? 1710 : 1900 });
+          await payFake(app, c.checkoutUrl, 'paid');
+        }
+        expect(await uses(promo.id)).toBe(2);
+        const sub = await currentSubOf(two[0]!.workspaceId);
+        return TenantContext.runAs(two[0]!.workspaceId, () => app.app.get(PromoService).discountLeft(db as never, sub.id, sub.promoRedemptionId!));
+      };
+      expect(await pay(null)).toBe(0); // the renewal is at full price
+      expect(await pay(2)).toBe(1);
+    });
   });
 
   it('AT-MOB-05 subscriptions are web-only: checkout / preview / cancel from the app ⇒ 403; a subscription promo from mobile ⇒ PROMO_MOBILE_SUBSCRIPTION_FORBIDDEN; credit codes accepted', async () => {

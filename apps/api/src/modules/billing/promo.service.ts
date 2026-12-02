@@ -6,7 +6,7 @@
 // Referral codes `PARRAIN-<x>` (target = the sponsor's workspace) record a redemption and pay 300 credits to both sides
 // when the referee's first paid invoice is paid (AT-PRM-02).
 import { Injectable } from '@nestjs/common';
-import { REFERRAL_CREDITS, REFERRAL_PREFIX, type CreditsDto, type PromoCheckDto, type PromoRedeemDto } from '@djaber/shared';
+import { CHECKOUT_EXPIRES_MIN, REFERRAL_CREDITS, REFERRAL_PREFIX, type CreditsDto, type PromoCheckDto, type PromoRedeemDto } from '@djaber/shared';
 import { prisma, TenantContext, type Plan, type PromoCode, type Tx } from '@djaber/db';
 import { AppException } from '../../core/errors/app.exception';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
@@ -39,8 +39,7 @@ export class PromoService {
     const now = Date.now();
     if ((p.validFrom && p.validFrom.getTime() > now) || (p.validTo && p.validTo.getTime() < now)) throw new AppException('PROMO_EXPIRED');
     if (p.maxUses !== null) {
-      const uses = await TenantContext.runSystem(() => prisma.promoRedemption.count({ where: { promoCodeId: p.id } }));
-      if (uses >= p.maxUses) throw new AppException('PROMO_LIMIT_REACHED');
+      if ((await this.usesTaken(prisma as unknown as Tx, p.id, ctx.workspaceId)) >= p.maxUses) throw new AppException('PROMO_LIMIT_REACHED');
     }
     const mine = await TenantContext.runSystem(() => prisma.promoRedemption.count({ where: { promoCodeId: p.id, workspaceId: ctx.workspaceId } }));
     if (mine >= Math.max(1, p.perWorkspaceLimit)) throw new AppException('PROMO_ALREADY_USED');
@@ -60,6 +59,32 @@ export class PromoService {
       if (sub && (sub.discountPct || (sub.promoRedemptionId && (await this.discountLeft(db, sub.id, sub.promoRedemptionId)) > 0))) throw new AppException('PROMO_NOT_STACKABLE');
     }
     return p;
+  }
+
+  /**
+   * Places of a limited code not available to `workspaceId`: the redemptions, plus the checkouts other shops opened with it and
+   * can still pay (their price is already discounted, so the place is theirs until the checkout expires).
+   */
+  async usesTaken(db: Tx, promoId: string, workspaceId: string): Promise<number> {
+    const since = new Date(Date.now() - CHECKOUT_EXPIRES_MIN * 60_000);
+    const [r] = await db.$queryRaw<{ n: number }[]>`
+      SELECT ((SELECT count(*) FROM "PromoRedemption" WHERE "promoCodeId" = ${promoId}::uuid)
+            + (SELECT count(DISTINCT b."workspaceId") FROM "BillingPayment" b
+               WHERE b."status" = 'pending' AND b."createdAt" > ${since} AND b."workspaceId" <> ${workspaceId}::uuid
+                 AND b."raw"->'intent'->>'promoId' = ${promoId}
+                 AND NOT EXISTS (SELECT 1 FROM "PromoRedemption" x WHERE x."promoCodeId" = ${promoId}::uuid AND x."workspaceId" = b."workspaceId")))::int AS n`;
+    return r?.n ?? 0;
+  }
+
+  /**
+   * UX-124: « max 1 use » was used by two shops paying in the same second — the count was only read before the payment. Takes the
+   * code's lock and counts again; the caller then records the use (or opens the checkout that holds the place) in the same transaction.
+   */
+  async claim(tx: Tx, promoId: string, workspaceId: string): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${promoId} || ':promo', 0))`;
+    const p = await TenantContext.runSystem(() => tx.promoCode.findUnique({ where: { id: promoId }, select: { maxUses: true } }));
+    if (!p || p.maxUses === null) return;
+    if ((await this.usesTaken(tx, promoId, workspaceId)) >= p.maxUses) throw new AppException('PROMO_LIMIT_REACHED');
   }
 
   /** Discounted price of one period (percent or DA), never below 0. */
@@ -86,11 +111,14 @@ export class PromoService {
     return r?.promoCode ?? null;
   }
 
-  /** Records the use of a code (unique per workspace); returns the redemption id. */
-  async record(tx: Tx, p: PromoCode, workspaceId: string, userId: string, ledgerEntryId: string | null = null): Promise<string> {
+  /**
+   * Records the use of a code (unique per workspace); returns the redemption id. `at` = the payment's own time: written a few ms
+   * after it, the first payment did not count as a period and the discount lasted one payment too long.
+   */
+  async record(tx: Tx, p: PromoCode, workspaceId: string, userId: string, ledgerEntryId: string | null = null, at?: Date): Promise<string> {
     const existing = await tx.promoRedemption.findFirst({ where: { promoCodeId: p.id, workspaceId } });
     if (existing) return existing.id;
-    const r = await tx.promoRedemption.create({ data: { promoCodeId: p.id, workspaceId, userId, ledgerEntryId } });
+    const r = await tx.promoRedemption.create({ data: { promoCodeId: p.id, workspaceId, userId, ledgerEntryId, ...(at ? { redeemedAt: at } : {}) } });
     return r.id;
   }
 
@@ -113,6 +141,7 @@ export class PromoService {
       await lockBilling(tx, workspaceId);
       // re-checked under the lock: two tabs redeeming the same code at once
       if (await tx.promoRedemption.findFirst({ where: { promoCodeId: p.id, workspaceId } })) throw new AppException('PROMO_ALREADY_USED');
+      await this.claim(tx, p.id, workspaceId);
       if (PromoService.isReferral(p.code)) {
         await this.record(tx, p, workspaceId, t.userId!);
         return;

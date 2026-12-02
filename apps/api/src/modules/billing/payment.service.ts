@@ -70,7 +70,7 @@ export class PaymentService implements OnModuleInit {
   }
 
   /** Creates the Chargily checkout and its pending `BillingPayment` (the return URL carries our ref). */
-  async start(o: { amount: number; description: string; intent: PaymentIntent; invoiceId?: string | null; locale: 'fr' | 'ar' | 'en'; subscriptionId?: string | null }): Promise<{ checkoutUrl: string; ref: string }> {
+  async start(o: { amount: number; description: string; intent: PaymentIntent; invoiceId?: string | null; locale: 'fr' | 'ar' | 'en'; subscriptionId?: string | null; before?: (tx: Tx) => Promise<void> }): Promise<{ checkoutUrl: string; ref: string }> {
     const workspaceId = TenantContext.workspaceId();
     if (o.amount < MIN_AMOUNT) throw new AppException('VALIDATION_ERROR', { min: MIN_AMOUNT }, { amount: 'validation.range' });
     const ref = randomUUID();
@@ -82,9 +82,14 @@ export class PaymentService implements OnModuleInit {
       if (e instanceof PaymentProviderError) throw new AppException('PROVIDER_UNAVAILABLE', { provider: 'Chargily' });
       throw e;
     }
-    await prisma.billingPayment.create({
-      data: { id: ref, workspaceId, invoiceId: o.invoiceId ?? null, subscriptionId: o.subscriptionId ?? null, amount: o.amount, status: 'pending', provider: 'chargily', providerCheckoutId: created.checkoutId, raw: { intent: o.intent } as unknown as Prisma.InputJsonValue },
-    });
+    const data = { id: ref, workspaceId, invoiceId: o.invoiceId ?? null, subscriptionId: o.subscriptionId ?? null, amount: o.amount, status: 'pending' as const, provider: 'chargily' as const, providerCheckoutId: created.checkoutId, raw: { intent: o.intent } as unknown as Prisma.InputJsonValue };
+    // `before` refuses under a lock (last place of a promo code, UX-124): no row is written and the checkout link is never given out
+    if (o.before) {
+      await prisma.$transaction(async (db) => {
+        await o.before!(db as Tx);
+        await (db as Tx).billingPayment.create({ data });
+      });
+    } else await prisma.billingPayment.create({ data });
     // super admin bug hunt 01/12: a pack / plan bought on Chargily left no line in the audit log — who started the payment
     // here, its outcome in `applyVerdict` (the amount and the target, never the checkout link)
     const t = TenantContext.get();

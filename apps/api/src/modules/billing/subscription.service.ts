@@ -94,7 +94,7 @@ export class SubscriptionService implements OnModuleInit {
       if (promo.kind === 'percent_discount' || promo.kind === 'fixed_discount') {
         q.promo = promo;
         q.amountNow = PromoService.apply(promo, q.amountNow);
-        if ((promo.periods ?? 1) > 1 || q.mode === 'upgrade') q.nextAmount = PromoService.apply(promo, q.nextAmount);
+        if ((promo.periods ?? 1) > 1) q.nextAmount = PromoService.apply(promo, q.nextAmount);
       } else throw new AppException('PROMO_PLAN_MISMATCH', { plans: promo.planSlugs.join(', ') || '—' });
     }
     return q;
@@ -133,6 +133,7 @@ export class SubscriptionService implements OnModuleInit {
       await prisma.$transaction(async (db) => {
         const tx = db as Tx;
         await lockBilling(tx, t.workspaceId);
+        if (q.promo) await this.promos.claim(tx, q.promo.id, t.workspaceId);
         await this.payments.activateManually(tx, { intent: { ...intent, amount: 0 }, amount: 0, method: null, reference: 'waived' });
       });
       await this.tenants.invalidate(t.workspaceId);
@@ -140,7 +141,7 @@ export class SubscriptionService implements OnModuleInit {
       return { checkoutUrl: null, ref: null, prorata: q.prorataDays, preview };
     }
     const label = `${this.plans.name(q.plan, locale)} (${q.cycle})`;
-    const r = await this.payments.start({ amount: q.amountNow, description: `Djaber — ${label}`, intent, locale, subscriptionId: q.current?.id ?? null });
+    const r = await this.payments.start({ amount: q.amountNow, description: `Djaber — ${label}`, intent, locale, subscriptionId: q.current?.id ?? null, ...(q.promo?.maxUses != null ? { before: (tx: Tx) => this.promos.claim(tx, q.promo!.id, t.workspaceId) } : {}) });
     return { checkoutUrl: r.checkoutUrl, ref: r.ref, prorata: q.prorataDays, preview };
   }
 
@@ -259,7 +260,7 @@ export class SubscriptionService implements OnModuleInit {
       // a discount code paid with a renewal is used too (tester report 2026-10-21 UX-011: no redemption was written, the
       // admin count stayed 0 and the code could be reused); its periods count from this payment
       if (promo && !cur!.promoRedemptionId) {
-        const rid = await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)));
+        const rid = await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)), null, paid.paidAt);
         sub = await tx.subscription.update({ where: { id: sub.id }, data: { promoRedemptionId: rid, ...(promo.kind === 'percent_discount' ? { discountPct: promo.value } : {}) } });
       }
       // a renewal invoice already issued (J−7 / J0) is the one paid now
@@ -274,7 +275,7 @@ export class SubscriptionService implements OnModuleInit {
     } else {
       // new period (from trial / free / expired / a cycle change); the running row ends now
       if (cur) await tx.subscription.update({ where: { id: cur.id }, data: { status: 'cancelled', cancelledAt: now, cancelReason: 'replaced', dunningStage: cur.status === 'dunning' ? cur.dunningStage : null } });
-      const redemptionId = promo ? await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId))) : null;
+      const redemptionId = promo ? await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)), null, paid.paidAt) : null;
       sub = await tx.subscription.create({
         data: { workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: intent.cycle, provider: paid.provider === 'manual' ? 'manual' : 'chargily', appliedPrice, discountPct: promo?.kind === 'percent_discount' ? promo.value : null, promoRedemptionId: redemptionId, currentPeriodStart: now, currentPeriodEnd: addCycle(now, intent.cycle) },
       });
@@ -285,7 +286,7 @@ export class SubscriptionService implements OnModuleInit {
       await this.credits.ensurePeriod(tx, workspaceId, plan.monthlyCredits, now);
     }
     if (promo && upgradeOk && !cur!.promoRedemptionId) {
-      const rid = await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)));
+      const rid = await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)), null, paid.paidAt);
       await tx.subscription.update({ where: { id: sub.id }, data: { promoRedemptionId: rid } });
     }
     if (promo && intent.amount !== intent.amountBeforePromo) lines.push({ key: 'billingDoc.line.promo', label: '', params: { code: promo.code }, amount: intent.amount - intent.amountBeforePromo });
