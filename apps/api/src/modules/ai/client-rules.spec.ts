@@ -13,6 +13,12 @@ import type { RoutedModel } from './routing.service';
 import { orderConfirmationText, orderRecapText, pendingRecap, recapReply } from './tools/order-confirmation-text';
 import { TOOL_DEFS, ToolRegistry, type ToolRunContext } from './tools/tool-registry';
 
+// no database in a unit test: the places list is unreadable, whatever runs on the machine
+beforeEach(() => {
+  jest.spyOn(prisma.wilaya, 'findMany').mockRejectedValue(new Error('no database'));
+  jest.spyOn(prisma.commune, 'findMany').mockRejectedValue(new Error('no database'));
+});
+
 afterEach(() => jest.restoreAllMocks());
 
 const model = { id: 'm1', providerId: 'p1', supportsTools: true, inputPricePerM: 1, outputPricePerM: 5, label: 'Haiku', ref: { provider: 'anthropic', modelId: 'claude-haiku-5-5' } } as unknown as RoutedModel;

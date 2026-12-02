@@ -6,6 +6,13 @@ import { buildGuardFacts, type GuardFacts } from './reply-guard';
 import type { RoutedModel } from './routing.service';
 import { orderRecapText, pendingRecap } from './tools/order-confirmation-text';
 import type { ToolRegistry } from './tools/tool-registry';
+import { prisma } from '@djaber/db';
+
+// no database in a unit test: the places list is unreadable, whatever runs on the machine
+beforeEach(() => {
+  jest.spyOn(prisma.wilaya, 'findMany').mockRejectedValue(new Error('no database'));
+  jest.spyOn(prisma.commune, 'findMany').mockRejectedValue(new Error('no database'));
+});
 
 // Journey retest R1 (17/11): the model loop — a call to a tool the step did not offer is never run and never fails the
 // turn (R1-1: 5 of 59 turns ended in 503 when the model called the withheld handoff_to_human), and a recap create_order
