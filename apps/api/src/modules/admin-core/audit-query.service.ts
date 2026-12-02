@@ -7,7 +7,7 @@ import { AuditService } from '../../core/audit/audit.service';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
-import { algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
+import { algiersDay, algiersDayEnd, algiersDayStart, algiersStamp } from '../../core/time/algiers';
 import { AdminJobsService, sha256 } from './admin-jobs.service';
 import { DAY, assertUuid, entityName, type AdminActor } from './admin.util';
 import { auditTargetNames } from './audit-targets';
@@ -161,7 +161,7 @@ export class AuditQueryService implements OnModuleInit {
     const p = job.payload as { from: string; to: string };
     const rows = await TenantContext.runSystem(() => prisma.invoice.findMany({ where: { createdAt: { gte: algiersDayStart(p.from), lt: algiersDayEnd(p.to) } }, include: { workspace: { select: { name: true } }, payments: { where: { status: 'paid' } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: EXPORT_MAX_ROWS }));
     const lines = [['number', 'date', 'workspace', 'kind', 'status', 'amount', 'paid', 'method', 'paidAt'].join(',')];
-    for (const i of rows) lines.push([i.number, i.createdAt.toISOString().slice(0, 10), i.workspace.name, i.kind, i.status, i.amount, i.payments.reduce((n, x) => n + x.amount, 0), i.method, i.paidAt?.toISOString() ?? ''].map((c) => this.csvCell(c)).join(','));
+    for (const i of rows) lines.push([i.number, algiersDay(i.createdAt), i.workspace.name, i.kind, i.status, i.amount, i.payments.reduce((n, x) => n + x.amount, 0), i.method, i.paidAt ? algiersStamp(i.paidAt) : ''].map((c) => this.csvCell(c)).join(','));
     return { result: { rows: rows.length, format: 'csv' }, file: { body: Buffer.from(`${lines.join('\n')}\n`, 'utf8'), name: `invoices-${p.from}_${p.to}.csv`, mime: 'text/csv' } };
   }
 }

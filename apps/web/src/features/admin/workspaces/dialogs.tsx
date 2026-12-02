@@ -3,17 +3,20 @@
 // Créer un espace pour un client, Programmer la suppression de « … »; route map §3.5 (same pattern, not drawn as frames):
 // Réactiver, Prolonger l'essai, Changer le plan, Niveau de confiance, Annuler la suppression, Se connecter en tant que.
 // Every write carries the reason (≥ 10 chars → AuditLog.reason); server errors stay inline, content preserved.
-import { PLATFORM_LIMITS_DEFAULTS, type AdminChannelRowDto, type AdminWorkspaceDetailDto, type AdminWorkspaceRowDto, type ImpersonationStartDto, type PlanAdminDto } from '@djaber/shared';
-import { Checkbox, EmailInput, Field, Input, MonoChip, NumberInput, Select, toast } from '@djaber/ui';
+import { ADMIN_EXTEND_MAX_DAYS, PLATFORM_LIMITS_DEFAULTS, type AdminChannelRowDto, type AdminWorkspaceDetailDto, type AdminWorkspaceRowDto, type ImpersonationStartDto, type PlanAdminDto } from '@djaber/shared';
+import { Checkbox, EmailInput, Field, FormAlert, Input, MonoChip, NumberInput, Select, toast } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useRouter } from '@/i18n/navigation';
 import { impersonation } from '@/lib/impersonation';
+import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { useAdminSettings } from '../../admin-ops/api';
 import { adminWrite, useAdminGet, useAdminInvalidate } from '../api';
 import { AdminDialog, NO_ERRORS, ReasonField, reasonOk, toServerErrors, useOnOpen, type ServerErrors } from '../dialog-kit';
+import { usePlatform } from '../platform';
 import { useFormats } from '../ui';
+import { extendPlan } from './extend';
 import { creditsText } from './status';
 
 type Ws = Pick<AdminWorkspaceRowDto, 'id' | 'name' | 'plan' | 'credits' | 'subscriptionStatus' | 'trustLevel'>;
@@ -270,18 +273,32 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
 
 export function ExtendDialog({ ws, open, onClose }: { ws: Ws | null; open: boolean; onClose: () => void }) {
   const t = useT();
-  const [days, setDays] = useState<'7' | '30' | 'date'>('7');
+  const f = useFormats();
+  const { role } = usePlatform();
+  const [days, setDays] = useState<'7' | '30' | 'date' | 'correction'>('7');
   const [until, setUntil] = useState('');
   const [reason, setReason] = useState('');
+  // UX-122: old date → new date shown first, a second click saves
+  const [confirming, setConfirming] = useState(false);
+  const detail = useAdminGet<AdminWorkspaceDetailDto>(open && ws ? `/admin/workspaces/${ws.id}` : null);
   const s = useAdminSubmit(onClose);
   useOnOpen(open, () => {
+    setConfirming(false);
     setDays('7');
     setUntil('');
     setReason('');
     s.setErrors(NO_ERRORS);
   });
   if (!ws) return null;
-  const body = days === 'date' ? { until, reason: reason.trim() } : { days: Number(days), reason: reason.trim() };
+  const byDate = days === 'date' || days === 'correction';
+  const body = { ...(byDate ? { until } : { days: Number(days) }), ...(days === 'correction' ? { correction: true } : {}), reason: reason.trim() };
+  const sub = detail.data?.subscription ?? null;
+  const plan = sub ? extendPlan(ws.subscriptionStatus === 'trial' ? (sub.trialEndsAt ?? sub.currentPeriodEnd) : sub.currentPeriodEnd, days, until, ADMIN_EXTEND_MAX_DAYS) : null;
+  const rangeError = plan && byDate && until && !plan.ok ? t(days === 'correction' ? 'admin.ws.extend.rangeCorrection' : 'admin.ws.extend.range', { from: f.date(plan.from), max: f.date(plan.max) }) : undefined;
+  const edit = <T,>(set: (v: T) => void) => (v: T) => {
+    setConfirming(false);
+    set(v);
+  };
   return (
     <AdminDialog
       open={open}
@@ -290,26 +307,32 @@ export function ExtendDialog({ ws, open, onClose }: { ws: Ws | null; open: boole
       size="sm"
       title={t('admin.ws.extend.title')}
       context={`${ws.name} · ${t(`enum.Subscription.status.${ws.subscriptionStatus}`)}`}
-      submitLabel={t('admin.ws.extend.submit')}
-      disabled={!reasonOk(reason) || (days === 'date' && !until)}
+      submitLabel={t(confirming ? 'admin.ws.extend.confirm' : 'admin.ws.extend.submit')}
+      disabled={!reasonOk(reason) || !plan?.ok}
       pending={s.pending}
       error={s.errors.form}
-      onSubmit={() => void s.run(() => adminWrite(`/admin/workspaces/${ws.id}/extend`, 'POST', body), ['days', 'until', 'reason'], t('admin.ws.extend.done'), { ADMIN_REASON_REQUIRED: 'reason' })}
+      onSubmit={() => !confirming ? setConfirming(true) : void s.run(() => adminWrite(`/admin/workspaces/${ws.id}/extend`, 'POST', body), ['days', 'until', 'reason'], t('admin.ws.extend.done'), { ADMIN_REASON_REQUIRED: 'reason' })}
     >
       <div role="radiogroup" aria-label={t('admin.ws.extend.title')} className="flex flex-col gap-2.5">
-        {(['7', '30', 'date'] as const).map((d) => (
+        {([...(['7', '30', 'date'] as const), ...(role === 'super_admin' ? (['correction'] as const) : [])]).map((d) => (
           <label key={d} className="flex cursor-pointer items-center gap-2.5 text-[14px]">
-            <input type="radio" name="extend" checked={days === d} onChange={() => setDays(d)} className="size-4 accent-white" />
+            <input type="radio" name="extend" checked={days === d} onChange={() => edit(setDays)(d)} className="size-4 accent-white" />
             {t(`admin.ws.extend.opt.${d}`)}
           </label>
         ))}
       </div>
-      {days === 'date' ? (
-        <Field label={t('admin.ws.extend.until')} required htmlFor="f-until" error={s.errors.fields.until}>
-          <Input id="f-until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="[color-scheme:dark]" />
+      {byDate ? (
+        <Field label={t('admin.ws.extend.until')} required htmlFor="f-until" error={rangeError ?? s.errors.fields.until}>
+          <Input id="f-until" type="date" value={until} onChange={(e) => edit(setUntil)(e.target.value)} className="[color-scheme:dark]" />
         </Field>
       ) : null}
       <ReasonField value={reason} onChange={setReason} error={s.errors.fields.reason ?? s.errors.fields.days} />
+      {detail.isError ? <FormAlert>{errorMessage(detail.error, t)}</FormAlert> : null}
+      {confirming && plan?.ok ? (
+        <p className="rounded-card border border-accent-starred/60 p-3 text-[13px]" role="status" data-testid="extend-confirm">
+          {t('admin.ws.extend.confirmText', { from: f.date(plan.from), to: f.date(plan.to), days: plan.days })}
+        </p>
+      ) : null}
     </AdminDialog>
   );
 }

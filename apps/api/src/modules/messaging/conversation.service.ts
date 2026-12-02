@@ -26,7 +26,8 @@ import { prisma, Prisma, TenantContext, type BlockReason, type Conversation, typ
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
 import { CreditService } from '../credits/credit.service';
-import { impersonating, maskName, maskText, viewerUserId } from '../../core/privacy/mask';
+import { impersonating, maskName, viewerUserId } from '../../core/privacy/mask';
+import { loadPersonal, maskPersonal, type Personal } from '../../core/privacy/personal';
 import type { BulkResult, CursorPage } from '../../core/http/pagination';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
@@ -183,7 +184,8 @@ export class ConversationService implements OnModuleInit {
     if (rows.length > q.limit && last) {
       nextCursor = q.sort === 'lastMessageAt' ? enc([(last.lastMessageAt ?? last.createdAt).toISOString(), last.id]) : q.sort === 'oldestWaiting' ? enc([last.lastCustomerMessageAt!.toISOString(), last.id]) : enc({ o: skip + q.limit });
     }
-    return { data: pageRows.map((c) => presentConversation(c, index.has(c, c.client?.phone), now)), nextCursor };
+    const personal = impersonating() ? await loadPersonal(pageRows.map((c) => c.id)) : new Map<string, Personal>();
+    return { data: pageRows.map((c) => presentConversation(c, index.has(c, c.client?.phone), now, personal.get(c.id))), nextCursor };
   }
 
   /** INB-01: tab counts computed by the server (they follow the channel switcher only). */
@@ -263,7 +265,8 @@ export class ConversationService implements OnModuleInit {
       block?.blockedById ? prisma.user.findUnique({ where: { id: block.blockedById }, ...userRef }) : null,
       c.client?.mergedIntoId ? prisma.client.findFirst({ where: { id: c.client.mergedIntoId }, select: { id: true, name: true } }) : null,
     ]);
-    const item = presentConversation(c, !!block, now);
+    const personal = impersonating() ? (await loadPersonal([c.id])).get(c.id) : undefined;
+    const item = presentConversation(c, !!block, now, personal);
     return {
       ...item,
       firstInboundAt: c.firstInboundAt?.toISOString() ?? null,
@@ -284,7 +287,7 @@ export class ConversationService implements OnModuleInit {
           ? {
               ...item.client,
               tags: c.client.tags,
-              notes: impersonating() ? maskText(c.client.notes) : c.client.notes,
+              notes: impersonating() ? maskPersonal(c.client.notes, personal) : c.client.notes,
               totalSpent: c.client.totalSpent,
               lastOrderAt: c.client.lastOrderAt?.toISOString() ?? null,
               mergedIntoId: c.client.mergedIntoId,
@@ -464,7 +467,8 @@ export class ConversationService implements OnModuleInit {
     const rows = await prisma.message.findMany({ where: { AND: and }, include: messageInclude, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: q.limit + 1 });
     const pageRows = rows.slice(0, q.limit);
     const last = pageRows[pageRows.length - 1];
-    return { data: pageRows.map((m) => presentMessage(m, c.agent)), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
+    const personal = impersonating() ? (await loadPersonal([id])).get(id) : undefined;
+    return { data: pageRows.map((m) => presentMessage(m, c.agent, personal)), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
   }
 
   /** `GET /channels/:id/messages?direction&from&to` (CHN-07 message history of a page). */
@@ -480,7 +484,8 @@ export class ConversationService implements OnModuleInit {
     const rows = await prisma.message.findMany({ where: { AND: and }, include: messageInclude, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: q.limit + 1 });
     const pageRows = rows.slice(0, q.limit);
     const last = pageRows[pageRows.length - 1];
-    return { data: pageRows.map((m) => presentMessage(m)), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
+    const personal = impersonating() ? await loadPersonal(pageRows.map((m) => m.conversationId)) : new Map<string, Personal>();
+    return { data: pageRows.map((m) => presentMessage(m, null, personal.get(m.conversationId))), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
   }
 
   // --- composer (INB-03, INB-04, FL-06 step 3) ----------------------------------------------------------------------------

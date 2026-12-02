@@ -1,7 +1,8 @@
 // Read models of the inbox (api-contract §3.3): rows → `MessageView`, `ConversationListItemView`, `ConversationHead`.
 import { isWithin24h, type ConversationHead, type ConversationListItemView, type InboxAgentRef, type MessageAttachmentView, type MessagePayloadView, type MessageView } from '@djaber/shared';
 import type { Conversation, Message, Prisma } from '@djaber/db';
-import { impersonating, maskName, maskPhone, maskText } from '../../core/privacy/mask';
+import { impersonating, maskName, maskPhone } from '../../core/privacy/mask';
+import { maskPersonal, type Personal } from '../../core/privacy/personal';
 import { channelRef } from '../channels/channel.service';
 
 export const userRef = { select: { id: true, firstName: true, lastName: true, avatarUrl: true } } as const;
@@ -57,8 +58,8 @@ export const attachmentsOf = (m: Pick<Message, 'attachments'>): StoredAttachment
 
 const publicAttachment = ({ sourceUrl: _s, storageKey: _k, ...a }: StoredAttachment): MessageAttachmentView => a;
 
-export const presentMessage = (m: MessageRow, agent: InboxAgentRef | null = null): MessageView => {
-  // recette 11/11 (Badro): a platform admin reading the inbox as the merchant sees phone numbers in texts masked
+export const presentMessage = (m: MessageRow, agent: InboxAgentRef | null = null, personal?: Personal): MessageView => {
+  // recette 11/11 (Badro): a platform admin reading the inbox as the merchant sees phone numbers in texts masked; UX-117: names, streets
   const mask = impersonating();
   const raw = (m.payload && typeof m.payload === 'object' && !Array.isArray(m.payload) ? m.payload : null) as Record<string, unknown> | null;
   // keys starting with `_` are internal (send bookkeeping)
@@ -71,9 +72,9 @@ export const presentMessage = (m: MessageRow, agent: InboxAgentRef | null = null
     author: m.author,
     authorUser: m.authorUser ?? null,
     agent: m.author === 'ai' ? agent : null,
-    text: mask ? maskText(m.text) : m.text,
+    text: mask ? maskPersonal(m.text, personal) : m.text,
     attachments: attachmentsOf(m).map(publicAttachment),
-    transcript: mask ? maskText(m.transcript) : m.transcript,
+    transcript: mask ? maskPersonal(m.transcript, personal) : m.transcript,
     transcriptStatus: m.transcriptStatus,
     payload: payload && Object.keys(payload).length ? payload : null,
     sentAt: m.sentAt.toISOString(),
@@ -99,7 +100,7 @@ export const conversationHead = (c: Pick<Conversation, 'id' | 'status' | 'aiPaus
   blocked,
 });
 
-export const presentConversation = (c: ConversationRow, blocked: boolean, now = new Date()): ConversationListItemView => {
+export const presentConversation = (c: ConversationRow, blocked: boolean, now = new Date(), personal?: Personal): ConversationListItemView => {
   const ctx = contextOf(c);
   // recette 11/11 (Badro): read through « Se connecter en tant que », the customer's name and phone are masked like in
   // the admin viewers (04 §17 « Viewers »: « Mehdi H. », « 06•• •• •• 54 »)
@@ -120,7 +121,7 @@ export const presentConversation = (c: ConversationRow, blocked: boolean, now = 
     assignee: c.assignee,
     unreadCount: c.unreadCount,
     lastMessageAt: (c.lastMessageAt ?? c.createdAt).toISOString(),
-    lastMessagePreview: (mask ? maskText(c.lastMessagePreview) : c.lastMessagePreview) ?? '',
+    lastMessagePreview: (mask ? maskPersonal(c.lastMessagePreview, personal ?? { names: c.client ? [c.client.name] : [], streets: [] }) : c.lastMessagePreview) ?? '',
     lastMessageDirection: ctx.lastDirection ?? 'in',
     lastCustomerMessageAt: c.lastCustomerMessageAt?.toISOString() ?? null,
     within24h: isWithin24h(c.lastCustomerMessageAt, now),

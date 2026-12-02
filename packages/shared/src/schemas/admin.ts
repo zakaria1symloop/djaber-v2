@@ -202,11 +202,14 @@ export const AdminChangePlanSchema = z.object({ planId: id, cycle: z.enum(['mont
 export type AdminChangePlanInput = z.infer<typeof AdminChangePlanSchema>;
 /** `POST /admin/workspaces/:id/extend` — trial (or current period) extension: `days` 3 | 7 | 30, or `until` (date). */
 export const AdminExtendSchema = z
-  .object({ days: z.union([z.literal(3), z.literal(7), z.literal(30)]).optional(), until: day.optional(), reason })
+  .object({ days: z.union([z.literal(3), z.literal(7), z.literal(30)]).optional(), until: day.optional(), /** super admin: bring a wrong end date back (UX-122) */ correction: z.boolean().optional(), reason })
   .strict()
   .superRefine((v, ctx) => {
     if (!v.days === !v.until) ctx.addIssue({ code: 'custom', path: ['days'], message: 'validation.required' });
+    if (v.correction && !v.until) ctx.addIssue({ code: 'custom', path: ['until'], message: 'validation.required' });
   });
+/** UX-122 (owner decision 02/12): the longest extension, in days from the current end */
+export const ADMIN_EXTEND_MAX_DAYS = 366;
 export type AdminExtendInput = z.infer<typeof AdminExtendSchema>;
 /** `POST /admin/workspaces/:id/schedule-deletion` — typed workspace name + reason (DEL-05). */
 export const AdminScheduleDeletionSchema = z.object({ confirmName: required(120), reason }).strict();

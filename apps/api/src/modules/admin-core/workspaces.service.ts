@@ -3,6 +3,7 @@
 // Reads run in the platform (bypass) tenant scope; writes on a workspace run in `TenantContext.runAs(workspaceId)`.
 import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
+import { ADMIN_EXTEND_MAX_DAYS } from '@djaber/shared';
 import type {
   ActionDescriptor,
   AdminChangePlanInput,
@@ -446,9 +447,14 @@ export class AdminWorkspacesService {
     const sub = await prisma.subscription.findFirst({ where: { workspaceId: id, status: { in: [...CURRENT_STATUSES] } }, include: { plan: true } });
     if (sub?.plan.slug === 'free') throw new AppException('PLAN_IS_FREE');
     if (!sub) throw new AppException('CONFLICT', {}, {}, { reason: 'NO_SUBSCRIPTION' });
-    const base = sub.trialEndsAt ?? sub.currentPeriodEnd;
+    // the end that counts: a paid period keeps the date of its old trial
+    const base = sub.status === 'trial' ? (sub.trialEndsAt ?? sub.currentPeriodEnd) : sub.currentPeriodEnd;
     const until = input.until ? new Date(`${input.until}T23:59:59+01:00`) : new Date(base.getTime() + input.days! * DAY);
-    if (until <= base) throw new AppException('VALIDATION_ERROR', {}, { until: 'validation.range' });
+    // UX-122: one year at most per extension; a super admin brings a wrong date back, never before today
+    if (input.correction) {
+      if (actor.platformRole !== 'super_admin') throw new AppException('FORBIDDEN');
+      if (until >= base || until.getTime() < Date.now()) throw new AppException('VALIDATION_ERROR', {}, { until: 'validation.range' });
+    } else if (until <= base || Date.parse(algiersDay(until)) - Date.parse(algiersDay(base)) > ADMIN_EXTEND_MAX_DAYS * DAY) throw new AppException('VALIDATION_ERROR', {}, { until: 'validation.range' });
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
       await tx.subscription.update({ where: { id: sub.id }, data: { currentPeriodEnd: until, ...(sub.status === 'trial' ? { trialEndsAt: until } : {}) } });
@@ -457,11 +463,11 @@ export class AdminWorkspacesService {
       // paid period too
       {
         const day = algiersDay(until);
-        await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'subscription_trial_extended', workspaceId: id, target: { owner: true }, key: `subscription_trial_extended:${sub.id}:${until.getTime()}`, data: { until: until.toISOString(), date: `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`, ...(sub.status === 'trial' ? {} : { kind: 'period' }) } }));
+        await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'subscription_trial_extended', workspaceId: id, target: { owner: true }, key: `subscription_trial_extended:${sub.id}:${until.getTime()}:${Date.now()}`, data: { until: until.toISOString(), date: `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`, ...(input.correction ? { kind: 'correction' } : sub.status === 'trial' ? {} : { kind: 'period' }) } }));
       }
     });
     await this.tenants.invalidate(id);
-    await this.log(actor, id, sub.status === 'trial' ? 'subscription.trial_extend' : 'subscription.extend', 'Subscription', sub.id, { until: base.toISOString() }, { until: until.toISOString() }, reason);
+    await this.log(actor, id, input.correction ? 'subscription.end_corrected' : sub.status === 'trial' ? 'subscription.trial_extend' : 'subscription.extend', 'Subscription', sub.id, { until: base.toISOString() }, { until: until.toISOString() }, reason);
     return this.detail(id, actor);
   }
 
@@ -488,7 +494,7 @@ export class AdminWorkspacesService {
         if (owner) {
           await this.mail.send({ to: owner.email, template: 'workspace/deletion-scheduled', locale: owner.locale, params: { workspaceName: w.name, at: at.toISOString(), url: `${this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '')}/settings/danger` }, key: `ws-deletion-scheduled:${id}:${at.getTime()}`, workspaceId: id }, tx);
         }
-        await this.notifications.emit(tx, { type: 'workspace_deletion_scheduled', workspaceId: id, target: { owner: true }, key: `workspace_deletion_scheduled:${id}:${at.getTime()}`, data: { at: at.toISOString(), date: at.toISOString().slice(0, 10) } });
+        await this.notifications.emit(tx, { type: 'workspace_deletion_scheduled', workspaceId: id, target: { owner: true }, key: `workspace_deletion_scheduled:${id}:${at.getTime()}`, data: { at: at.toISOString(), date: algiersDay(at) } });
         await this.afterChange(tx, id);
       }),
     );

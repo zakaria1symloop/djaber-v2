@@ -305,9 +305,9 @@ describe('ADM-09 audit · ADM-17 viewers · ADM-01 overview', () => {
   it('AT-AUD-01 viewer opens a conversation ⇒ viewer.open with reason, phone masked; unmask support 403, super admin ⇒ unmasked + viewer.unmask; audit export CSV signed (SHA-256 header matches) and itself logged', async () => {
     const owner = await asOwner(app);
     const ch = await db.channel.create({ data: { workspaceId: owner.workspaceId, platform: 'facebook', externalId: `v${Date.now()}`, name: 'Page', status: 'active', connectedById: owner.userId } });
-    const client = await db.client.create({ data: { workspaceId: owner.workspaceId, name: 'Mehdi Hadj', phone: '0661987654' } });
+    const client = await db.client.create({ data: { workspaceId: owner.workspaceId, name: 'Mehdi Hadj', phone: '0661987654', addresses: { create: [{ wilayaId: 16, address: 'cité 500 logements bâtiment 2' }] } } });
     const conv = await db.conversation.create({ data: { workspaceId: owner.workspaceId, channelId: ch.id, externalSenderId: `s${Date.now()}`, clientId: client.id, status: 'active', lastMessageAt: new Date(), lastMessagePreview: 'mon numéro 0661987654' } });
-    await db.message.create({ data: { workspaceId: owner.workspaceId, conversationId: conv.id, direction: 'in', type: 'text', author: 'customer', text: 'Appelez-moi au 0661987654', sentAt: new Date() } });
+    await db.message.create({ data: { workspaceId: owner.workspaceId, conversationId: conv.id, direction: 'in', type: 'text', author: 'customer', text: 'Appelez-moi au 0661987654, Mehdi Hadj, cité 500 logements bâtiment 2, Bab Ezzouar', sentAt: new Date() } });
     const support = await asPlatform(app, 'support');
     const rows = (await support.get(`/admin/conversations?workspaceId=${owner.workspaceId}`).expect(200)).body.data;
     expect(rows[0]).toMatchObject({ id: conv.id, customer: { name: 'Mehdi H.', phone: '06•• •• •• 54' } });
@@ -318,6 +318,8 @@ describe('ADM-09 audit · ADM-17 viewers · ADM-01 overview', () => {
     const opened = (await support.get(`/admin/conversations/${conv.id}?reason=${encodeURIComponent(reason)}`).expect(200)).body.data;
     expect(opened.masked).toBe(true);
     expect(opened.messages[0].text).not.toContain('0661987654');
+    // UX-117: name and street inside the messages too; the commune stays
+    expect(opened.messages[0].text).toContain('Mehdi H., ••••, Bab Ezzouar');
     expect((await lastAudit('viewer.open', conv.id))).toMatchObject({ reason, actorId: support.userId, workspaceId: owner.workspaceId });
     expect((await support.post(`/admin/conversations/${conv.id}/unmask`, { reason }).expect(403)).body.error.code).toBe('FORBIDDEN');
     const sa = await asPlatform(app);

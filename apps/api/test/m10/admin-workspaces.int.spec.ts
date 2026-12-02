@@ -125,7 +125,7 @@ describe('ADM-02 workspaces list & detail', () => {
     await db.subscription.update({ where: { id: sub.id }, data: { status: 'trial', trialEndsAt: trialEnd, currentPeriodEnd: trialEnd } });
     await sa.post(`/admin/workspaces/${owner.workspaceId}/extend`, { days: 7, reason: REASON }).expect(200);
     const until = new Date(trialEnd.getTime() + 7 * 86_400_000);
-    const row = await db.outbox.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: `subscription_trial_extended:${sub.id}:${until.getTime()}` } });
+    const row = await db.outbox.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: { startsWith: `subscription_trial_extended:${sub.id}:${until.getTime()}` } } });
     const day = new Date(until.getTime() + 3_600_000).toISOString().slice(0, 10);
     expect(JSON.stringify(row.payload)).toContain(`${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`);
   });
@@ -139,11 +139,42 @@ describe('ADM-02 workspaces list & detail', () => {
     await db.subscription.update({ where: { id: sub.id }, data: { planId: starter.id, status: 'active', billingCycle: 'monthly', trialEndsAt: null, currentPeriodEnd: end } });
     await sa.post(`/admin/workspaces/${owner.workspaceId}/extend`, { days: 30, reason: REASON }).expect(200);
     const until = new Date(end.getTime() + 30 * 86_400_000);
-    const row = await db.outbox.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: `subscription_trial_extended:${sub.id}:${until.getTime()}` } });
+    const row = await db.outbox.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: { startsWith: `subscription_trial_extended:${sub.id}:${until.getTime()}` } } });
     expect(JSON.stringify(row.payload)).toContain('"kind":"period"');
     const d = { date: '31/01/2027' };
     expect(renderNotification('subscription_trial_extended', { ...d, kind: 'period' }, 'fr').title).toBe("Votre abonnement est prolongé jusqu'au 31/01/2027");
     expect(renderNotification('subscription_trial_extended', d, 'fr').title).toBe("Votre essai est prolongé jusqu'au 31/01/2027");
+  });
+
+  it('UX-122 extension: one year at most, counted from the paid end; only a super admin brings a date back, not before today; the owner is told, the audit keeps the reason', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const fin = await asPlatform(app, 'finance');
+    const sub = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId } });
+    const starter = await db.plan.findUniqueOrThrow({ where: { slug: 'starter' } });
+    const end = new Date(Date.now() + 40 * 86_400_000);
+    // the date of the old trial is not the one that counts
+    await db.subscription.update({ where: { id: sub.id }, data: { planId: starter.id, status: 'active', billingCycle: 'monthly', trialEndsAt: new Date(Date.now() - 60 * 86_400_000), currentPeriodEnd: end } });
+    const day = (n: number) => new Date(end.getTime() + n * 86_400_000 + 3_600_000).toISOString().slice(0, 10);
+    const path = `/admin/workspaces/${owner.workspaceId}/extend`;
+    const far = await sa.post(path, { until: day(400), reason: REASON }).expect(422);
+    expect(far.body.error.fields.until).toBe('validation.range');
+    await sa.post(path, { until: day(360), reason: REASON }).expect(200);
+    const after = await db.subscription.findUniqueOrThrow({ where: { id: sub.id } });
+    expect(after.currentPeriodEnd.getTime()).toBeGreaterThan(end.getTime() + 355 * 86_400_000);
+    // correction
+    await sa.post(path, { until: day(10), reason: REASON }).expect(422);
+    const denied = await fin.post(path, { until: day(10), correction: true, reason: REASON });
+    expect(denied.status).toBe(403);
+    await sa.post(path, { until: day(-60), correction: true, reason: REASON }).expect(422);
+    await sa.post(path, { until: day(365), correction: true, reason: REASON }).expect(422);
+    await sa.post(path, { days: 7, correction: true, reason: REASON }).expect(422);
+    await sa.post(path, { until: day(0), correction: true, reason: REASON }).expect(200);
+    expect((await db.subscription.findUniqueOrThrow({ where: { id: sub.id } })).currentPeriodEnd.toISOString().slice(0, 10)).toBe(day(0));
+    expect(await db.auditLog.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, action: 'subscription.end_corrected' } })).toMatchObject({ reason: REASON });
+    const told = await db.outbox.findMany({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: { startsWith: `subscription_trial_extended:${sub.id}` } } });
+    expect(told.some((r) => JSON.stringify(r.payload).includes('"kind":"correction"'))).toBe(true);
+    expect(renderNotification('subscription_trial_extended', { date: '31/01/2027', kind: 'correction' }, 'fr').title).toBe('Nouvelle date de fin de votre abonnement : 31/01/2027');
   });
 
   it('create a workspace for a client (owner created + invite link, plan, trial months, initial credits); duplicate owner ⇒ 422 ACCOUNT_OWNS_WORKSPACE; idempotent replay', async () => {

@@ -231,7 +231,7 @@ export const NOTIFICATION_VARIANTS: Partial<Record<NotificationType, { suffix: s
   product_changes_requested: [{ suffix: 'message', params: ['name', 'message'], when: (d) => typeof d.message === 'string' && d.message.trim() !== '', example: { name: 'Robe', message: 'Ajoutez une photo.' } }],
   product_rejected: [{ suffix: 'message', params: ['name', 'message'], when: (d) => typeof d.message === 'string' && d.message.trim() !== '', example: { name: 'Robe', message: 'Doublon.' } }],
   // UX-120: a paid period extended by the platform is not a trial
-  subscription_trial_extended: [{ suffix: 'period', params: ['date'], when: (d) => d.kind === 'period', example: { kind: 'period', date: '31/01/2027' } }],
+  subscription_trial_extended: [{ suffix: 'corrected', params: ['date'], when: (d) => d.kind === 'correction', example: { kind: 'correction', date: '31/01/2027' } }, { suffix: 'period', params: ['date'], when: (d) => d.kind === 'period', example: { kind: 'period', date: '31/01/2027' } }],
   // journey J10-2: the order itself was marked returned (the return is done) — not a parcel on its way back
   shipment_returned: [{ suffix: 'done', params: ['number'], when: (d) => d.returned === true, example: { returned: true, number: 'CMD-1027' } }],
 };

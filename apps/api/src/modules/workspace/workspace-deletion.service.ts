@@ -1,6 +1,7 @@
 // FL-14 / 04 §16 / D31 — danger zone: `DELETE /workspace` schedules the deletion (status `deletion_scheduled`,
 // `deletionScheduledAt = now + 30 d`), `POST /workspace/deletion/cancel` restores it, `sched-workspace-purge` purges at the date
 // and leaves a `purged` stub holding the invoices / payments kept 10 years (07-non-functional §4).
+import { algiersDay } from '../../core/time/algiers';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma, prisma, TenantContext, type Tx } from '@djaber/db';
@@ -94,7 +95,7 @@ export class WorkspaceDeletionService implements OnModuleInit {
         workspaceId: ws.id,
         target: { owner: true },
         key: `workspace_deletion_scheduled:${ws.id}:${at.getTime()}`,
-        data: { at: at.toISOString(), date: at.toISOString().slice(0, 10) },
+        data: { at: at.toISOString(), date: algiersDay(at) },
       });
       return row;
     });

@@ -609,6 +609,8 @@
  "notification.subscription.expired.title": "Plan expired — free plan limits applied",
  "notification.subscription.expiring.title": "Your plan expires on {date}",
  "notification.subscription.trial_extended.body": "Plan & billing shows the new end date.",
+ "notification.subscription.trial_extended.corrected.body": "Plan & billing shows the new end date.",
+ "notification.subscription.trial_extended.corrected.title": "New end date of your subscription: {date}",
  "notification.subscription.trial_extended.period.body": "Plan & billing shows the new end date.",
  "notification.subscription.trial_extended.period.title": "Your subscription is extended until {date}",
  "notification.subscription.trial_extended.title": "Your trial is extended until {date}",

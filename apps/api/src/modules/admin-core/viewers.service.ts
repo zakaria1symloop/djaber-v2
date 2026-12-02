@@ -21,7 +21,8 @@ import { TokenService } from '../../core/auth/token.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { OutboxService } from '../../core/outbox/outbox.service';
-import { DAY, adminLocale, assertUuid, iso, maskLinks, maskName, maskPhone, maskText, requireReason, userRef, userSelect, type AdminActor } from './admin.util';
+import { loadPersonal, maskPersonal, type Personal } from '../../core/privacy/personal';
+import { DAY, adminLocale, assertUuid, iso, maskLinks, maskName, maskPhone, requireReason, userRef, userSelect, type AdminActor } from './admin.util';
 
 @Injectable()
 export class AdminViewersService {
@@ -36,7 +37,8 @@ export class AdminViewersService {
   }
 
   // --- conversations -------------------------------------------------------------------------------------------------------
-  private convRow(c: Prisma.ConversationGetPayload<{ include: { workspace: { select: { id: true; name: true } }; channel: { select: { id: true; name: true; platform: true } }; client: { select: { name: true; phone: true } } } }>, unmasked: boolean): AdminViewerConversationRowDto {
+  // UX-117: name and street inside the texts too (`personal` = what the shop stored about the customer)
+  private convRow(c: Prisma.ConversationGetPayload<{ include: { workspace: { select: { id: true; name: true } }; channel: { select: { id: true; name: true; platform: true } }; client: { select: { name: true; phone: true } } } }>, unmasked: boolean, personal?: Personal): AdminViewerConversationRowDto {
     return {
       id: c.id,
       workspace: c.workspace,
@@ -44,7 +46,7 @@ export class AdminViewersService {
       customer: { name: unmasked ? c.client?.name ?? '—' : maskName(c.client?.name), phone: unmasked ? c.client?.phone ?? null : maskPhone(c.client?.phone) },
       status: c.status,
       lastMessageAt: iso(c.lastMessageAt),
-      lastMessagePreview: unmasked ? c.lastMessagePreview : maskText(maskLinks(c.lastMessagePreview)),
+      lastMessagePreview: unmasked ? c.lastMessagePreview : maskPersonal(maskLinks(c.lastMessagePreview), personal),
     };
   }
   private readonly convInclude = { workspace: { select: { id: true, name: true } }, channel: { select: { id: true, name: true, platform: true } }, client: { select: { name: true, phone: true } } } as const;
@@ -52,7 +54,8 @@ export class AdminViewersService {
   async conversations(q: { page: number; pageSize: number; workspaceId: string; q?: string }): Promise<Page<AdminViewerConversationRowDto>> {
     const where: Prisma.ConversationWhereInput = { workspaceId: q.workspaceId, deletedAt: null, ...(q.q ? { OR: [{ lastMessagePreview: { contains: q.q, mode: 'insensitive' } }, { client: { name: { contains: q.q, mode: 'insensitive' } } }] } : {}) };
     const [total, rows] = await Promise.all([prisma.conversation.count({ where }), prisma.conversation.findMany({ where, include: this.convInclude, orderBy: [{ lastMessageAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], ...toSkipTake(q) })]);
-    return page(rows.map((c) => this.convRow(c, false)), total, q);
+    const personal = await loadPersonal(rows.map((c) => c.id));
+    return page(rows.map((c) => this.convRow(c, false, personal.get(c.id))), total, q);
   }
 
   private async conversationDto(id: string, unmasked: boolean): Promise<AdminViewerConversationDto & { workspaceId: string }> {
@@ -60,6 +63,7 @@ export class AdminViewersService {
     const c = await prisma.conversation.findFirst({ where: { id, deletedAt: null }, include: { ...this.convInclude, agent: { select: { id: true, name: true } } } });
     if (!c) throw notFound();
     const msgs = await prisma.message.findMany({ where: { conversationId: id }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 200, include: { authorUser: { select: { firstName: true, lastName: true } } } });
+    const personal = unmasked ? undefined : (await loadPersonal([id])).get(id);
     const lang = adminLocale();
     const label = (who: 'client' | 'ai' | 'system' | 'team') => textIn(`actor.label.${who}`, lang) ?? who;
     const messages: AdminViewerMessageDto[] = msgs.reverse().map((m) => {
@@ -73,11 +77,11 @@ export class AdminViewersService {
         // the fallback names in the admin's language (UX-056 leftovers: were French in the Arabic / English admin)
         authorLabel: author === 'customer' ? (unmasked ? (c.client?.name ?? label('client')) : maskName(c.client?.name)) : author === 'ai' ? (c.agent?.name ?? label('ai')) : author === 'system' ? label('system') : m.authorUser ? `${m.authorUser.firstName} ${m.authorUser.lastName[0] ?? ''}.` : label('team'),
         type: m.type,
-        text: unmasked ? m.text ?? m.transcript : maskText(m.text ?? m.transcript),
+        text: unmasked ? m.text ?? m.transcript : maskPersonal(m.text ?? m.transcript, personal),
         attachments: atts.map((a) => ({ type: a.type ?? 'file', url: unmasked ? a.url ?? null : null })),
       };
     });
-    return { ...this.convRow(c, unmasked), agent: c.agent, masked: !unmasked, messages, workspaceId: c.workspaceId };
+    return { ...this.convRow(c, unmasked, personal), agent: c.agent, masked: !unmasked, messages, workspaceId: c.workspaceId };
   }
 
   /** `GET /admin/conversations/:id?reason=` — audited `viewer.open` with the reason. */
