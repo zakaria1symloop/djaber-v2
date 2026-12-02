@@ -174,7 +174,13 @@ export const STOCK_ADJUSTMENT_TYPES = ['in', 'out', 'set'] as const;
 /** Reasons a person may pick in the adjust dialog (subset of `MovementReason`). */
 // client list L74 (23/11): « Alimentation » (restock) first — the most common entry
 export const STOCK_ADJUSTMENT_REASONS = ['restock', 'breakage', 'loss', 'initial', 'inventory', 'correction', 'other'] as const;
-/** `POST /stock/adjustments` (Idempotency-Key required). `set` = exact quantity, the server computes the delta. */
+export type StockAdjustmentReason = (typeof STOCK_ADJUSTMENT_REASONS)[number];
+const ENTRY_ONLY_REASONS: readonly StockAdjustmentReason[] = ['restock', 'initial'];
+const EXIT_ONLY_REASONS: readonly StockAdjustmentReason[] = ['breakage', 'loss'];
+/** Row 105 (client list 29/11): the reasons of an adjustment type — no « Perte » / « Casse » for an entry, no « Alimentation » / « Stock initial » for an exit. */
+export const stockAdjustmentReasons = (type: (typeof STOCK_ADJUSTMENT_TYPES)[number]): readonly StockAdjustmentReason[] =>
+  STOCK_ADJUSTMENT_REASONS.filter((r) => (type === 'in' ? !EXIT_ONLY_REASONS.includes(r) : type === 'out' ? !ENTRY_ONLY_REASONS.includes(r) : true));
+/** `POST /stock/adjustments` (Idempotency-Key required). `reason` ∈ `stockAdjustmentReasons(type)`. `set` = exact quantity, the server computes the delta. */
 export const StockAdjustmentSchema = z
   .object({
     productId: id,
@@ -186,7 +192,10 @@ export const StockAdjustmentSchema = z
     /** Admin+: lets `out` go below zero */
     force: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (!stockAdjustmentReasons(v.type).includes(v.reason)) ctx.addIssue({ code: 'custom', path: ['reason'], message: 'validation.invalid' });
+  });
 export const ReverseMovementSchema = z.object({ note: emptyToNull(z.string().trim().max(255, 'validation.length')) }).strict();
 export type StockAdjustmentInput = z.infer<typeof StockAdjustmentSchema>;
 
