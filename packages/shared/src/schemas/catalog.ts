@@ -449,6 +449,7 @@ export type ImportPreviewResult = {
   /** `variants`: valid variant rows (only when a « Variante » column is mapped); `create` / `update` count products */
   totals: { rows: number; valid: number; invalid: number; create: number; update: number; overPlanLimit: number; newCategories: number; variants?: number };
   rows: ImportPreviewRow[];
-  /** `pendingReview`: products of this import waiting for validation after it (absent on imports run before 10/11/2026) */
-  report?: { created: number; updated: number; skipped: number; categoriesCreated: number; pendingReview?: number; variantsCreated?: number };
+  /** `created` / `updated` count products; `variants`: variant rows written with them, new or updated (row 23, absent when none).
+   *  `pendingReview`: products of this import waiting for validation after it (absent on imports run before 10/11/2026) */
+  report?: { created: number; updated: number; skipped: number; categoriesCreated: number; pendingReview?: number; variantsCreated?: number; variants?: number };
 };

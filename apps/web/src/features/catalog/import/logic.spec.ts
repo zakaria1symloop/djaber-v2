@@ -10,6 +10,7 @@ import {
   formatFileSize,
   importableCount,
   importPhase,
+  importCountText,
   importProductCount,
   importTemplateCsv,
   mappingPayload,
@@ -196,6 +197,15 @@ describe('skuAlreadyThere', () => {
 });
 
 // Houssem live 24/11 (L78): the button said « Import 51 products » for a file of 32 products with their variants
+describe('importCountText (row 23, client list 29/11)', () => {
+  it('counts products and variants apart', () => {
+    expect(importCountText('done', 1, 3)).toEqual({ key: 'import.done.productsVariants', params: { count: 1, variants: 3 } });
+    expect(importCountText('commit', 32, 19)).toEqual({ key: 'import.commit.productsVariants', params: { count: 32, variants: 19 } });
+    expect(importCountText('done', 2, undefined)).toEqual({ key: 'import.done.products', params: { count: 2 } });
+    expect(importCountText('commit', 2, 0)).toEqual({ key: 'import.commit', params: { count: 2 } });
+  });
+});
+
 describe('importProductCount', () => {
   it('counts products, not rows, and falls back to the valid rows of an older preview', () => {
     expect(importProductCount({ valid: 51, create: 0, update: 32 })).toBe(32);

@@ -75,6 +75,9 @@ describe('notification catalogue', () => {
       title: 'Import terminé · produits importés : 12 · lignes ignorées : 3',
       body: 'Téléchargez le rapport d\'erreurs pour corriger les lignes ignorées (3).',
     });
+    // row 23 (client list 29/11): one product and its 3 variants are not 4 products
+    expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 1, variants: 3, skipped: 0 }, 'fr').title).toBe('Import terminé · 1 produit et 3 variantes importés · lignes ignorées : 0');
+    expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 32, variants: 1, skipped: 2 }, 'en').title).toBe('Import finished · 32 products and 1 variant imported · rows skipped: 2');
     // member roles are shown with their label
     expect(renderNotification('member_role_changed', { role: 'admin' }, 'fr').title).toBe(`Votre rôle est maintenant ${getMessages('fr')['enum.Membership.role.admin']}`);
     expect(renderNotification('member_joined', { name: 'Amine Benali', role: 'operator' }, 'en').title).toContain(getMessages('en')['enum.Membership.role.operator']);
