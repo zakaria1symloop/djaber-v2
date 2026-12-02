@@ -6685,7 +6685,7 @@
  "notifications.type.credits_granted": "أرصدة مضافة",
  "notifications.type.credits_removed": "أرصدة مسحوبة",
  "notifications.type.platform_admin": "رسالة من Djaber",
- "notifications.type.subscription_trial_extended": "تم تمديد الفترة التجريبية",
+ "notifications.type.subscription_trial_extended": "تم تمديد الفترة التجريبية أو الاشتراك",
  "notifications.type.credits_negative": "رصيد أرصدة سالب",
  "notifications.type.invoice_unpaid": "فاتورة غير مدفوعة",
  "notifications.type.workspace_suspended": "تم تعليق المساحة",

@@ -608,6 +608,8 @@
  "notification.subscription.expired.title": "انتهت الخطة — تُطبَّق حدود الخطة المجانية",
  "notification.subscription.expiring.title": "تنتهي خطتك في {date}",
  "notification.subscription.trial_extended.body": "تعرض صفحة الخطة والفوترة تاريخ الانتهاء الجديد.",
+ "notification.subscription.trial_extended.period.body": "تعرض صفحة الخطة والفوترة تاريخ الانتهاء الجديد.",
+ "notification.subscription.trial_extended.period.title": "تم تمديد اشتراكك حتى {date}",
  "notification.subscription.trial_extended.title": "تم تمديد فترتك التجريبية حتى {date}",
  "notification.support.reply.title": "رد من الدعم · #{ticket}",
  "notification.unreadServer": "{count} غير مقروءة",

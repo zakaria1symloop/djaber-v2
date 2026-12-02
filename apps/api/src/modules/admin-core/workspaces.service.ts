@@ -453,10 +453,11 @@ export class AdminWorkspacesService {
       const tx = db as Tx;
       await tx.subscription.update({ where: { id: sub.id }, data: { currentPeriodEnd: until, ...(sub.status === 'trial' ? { trialEndsAt: until } : {}) } });
       await TenantContext.runAs(id, () => this.subs.emitWorkspace(tx, id));
-      // tester report 22/10 UX-020: the Owner is told (in-app + e-mail) that the trial now ends later
-      if (sub.status === 'trial') {
+      // tester report 22/10 UX-020: the Owner is told (in-app + e-mail) that the trial now ends later; UX-120 (owner decision 02/12): a
+      // paid period too
+      {
         const day = algiersDay(until);
-        await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'subscription_trial_extended', workspaceId: id, target: { owner: true }, key: `subscription_trial_extended:${sub.id}:${until.getTime()}`, data: { until: until.toISOString(), date: `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}` } }));
+        await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'subscription_trial_extended', workspaceId: id, target: { owner: true }, key: `subscription_trial_extended:${sub.id}:${until.getTime()}`, data: { until: until.toISOString(), date: `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`, ...(sub.status === 'trial' ? {} : { kind: 'period' }) } }));
       }
     });
     await this.tenants.invalidate(id);

@@ -251,7 +251,7 @@ One row per value of the Prisma enum `NotificationType` (56 values). The `type` 
 | `credits.pack_purchased` | Credit pack credited (Chargily checkout or store IAP) | ● | ● | — | — | `/settings/credits` |
 | `credits.granted` | Credits added by the platform (admin grant; the e-mail is its own flow) | ● | — | — | — | `/settings/credits` |
 | `credits.removed` | Credits removed by the platform (admin correction, with its reason; the e-mail is its own flow — tester log 26/10 UX-040) | ● | — | — | — | `/settings/credits` |
-| `subscription.trial_extended` | Trial extended by the platform (new end date) | ● | ● | — | — | `/settings/billing` |
+| `subscription.trial_extended` | Trial or paid period extended by the platform (new end date; a paid period says « abonnement » — UX-120, owner decision 02/12) | ● | ● | — | — | `/settings/billing` |
 | `credits.negative` | Store refund made the balance negative — AI blocked (PCK-03) | ● | ● | ● | fixed text `customer.unavailable` | `/settings/credits` |
 | `invoice.unpaid` | Renewal invoice unpaid: J0 and J+3 of dunning (D49; + SMS when enabled) | ● | ● | ● | — | `/settings/billing` |
 | `workspace.suspended` | Admin suspended the workspace (ADM-02) | ● | ● | ● | — | `/home` |

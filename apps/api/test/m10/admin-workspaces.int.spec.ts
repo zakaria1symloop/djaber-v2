@@ -1,5 +1,6 @@
 // M10 (api-a) — ADM-02 workspaces (list filters, detail + tabs, suspend / reactivate, change plan, extend, create for a client,
 // schedule / cancel deletion, force-release channel AT-CHN-08, AT-DEL-05) and ADM-03 users + ADM-16 deletion requests (AT-DEL-03).
+import { renderNotification } from '../../src/modules/notifications/notification.catalog';
 import { randomUUID } from 'node:crypto';
 import { rawPrisma as db } from '@djaber/db';
 import { asOperator, asOwner, asPlatform, createUser } from '../support/actors';
@@ -127,6 +128,22 @@ describe('ADM-02 workspaces list & detail', () => {
     const row = await db.outbox.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: `subscription_trial_extended:${sub.id}:${until.getTime()}` } });
     const day = new Date(until.getTime() + 3_600_000).toISOString().slice(0, 10);
     expect(JSON.stringify(row.payload)).toContain(`${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`);
+  });
+
+  it('UX-120 extending a paid period tells the Owner too, as « abonnement » (trial text unchanged)', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const end = new Date(Date.now() + 20 * 86_400_000);
+    const starter = await db.plan.findUniqueOrThrow({ where: { slug: 'starter' } });
+    const sub = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId } });
+    await db.subscription.update({ where: { id: sub.id }, data: { planId: starter.id, status: 'active', billingCycle: 'monthly', trialEndsAt: null, currentPeriodEnd: end } });
+    await sa.post(`/admin/workspaces/${owner.workspaceId}/extend`, { days: 30, reason: REASON }).expect(200);
+    const until = new Date(end.getTime() + 30 * 86_400_000);
+    const row = await db.outbox.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: `subscription_trial_extended:${sub.id}:${until.getTime()}` } });
+    expect(JSON.stringify(row.payload)).toContain('"kind":"period"');
+    const d = { date: '31/01/2027' };
+    expect(renderNotification('subscription_trial_extended', { ...d, kind: 'period' }, 'fr').title).toBe("Votre abonnement est prolongé jusqu'au 31/01/2027");
+    expect(renderNotification('subscription_trial_extended', d, 'fr').title).toBe("Votre essai est prolongé jusqu'au 31/01/2027");
   });
 
   it('create a workspace for a client (owner created + invite link, plan, trial months, initial credits); duplicate owner ⇒ 422 ACCOUNT_OWNS_WORKSPACE; idempotent replay', async () => {

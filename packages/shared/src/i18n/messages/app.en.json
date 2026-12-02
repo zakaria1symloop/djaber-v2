@@ -6685,7 +6685,7 @@
  "notifications.type.credits_granted": "Credits added",
  "notifications.type.credits_removed": "Credits removed",
  "notifications.type.platform_admin": "Message from Djaber",
- "notifications.type.subscription_trial_extended": "Trial extended",
+ "notifications.type.subscription_trial_extended": "Trial or subscription extended",
  "notifications.type.credits_negative": "Negative credit balance",
  "notifications.type.invoice_unpaid": "Unpaid invoice",
  "notifications.type.workspace_suspended": "Workspace suspended",
