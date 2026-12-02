@@ -329,7 +329,7 @@ function PlanAction({ cta, plan, owner, onChange, onCancel, switchCycle, current
       return (
         <Button className="w-full" variant={cta.direction === 'downgrade' ? 'secondary' : 'primary'} onClick={onChange} disabled={!owner} disabledReason={ownerReason} data-testid={testid} data-cta={cta.direction}>
           {/* full-test 15/11 SETTINGS-15: the current plan in the other cycle reads « Passer à l'annuel / au mensuel » */}
-          {switchCycle ? t(switchCycle === 'yearly' ? 'billing.plan.cta.toYearly' : 'billing.plan.cta.toMonthly') : t('action.upgrade', { plan: plan.name })}
+          {switchCycle ? t(switchCycle === 'yearly' ? 'billing.plan.cta.toYearly' : 'billing.plan.cta.toMonthly') : t(cta.direction === 'downgrade' ? 'billing.plan.cta.downgrade' : 'action.upgrade', { plan: plan.name })}
         </Button>
       );
   }

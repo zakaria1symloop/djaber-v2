@@ -42,6 +42,12 @@ export type NotificationInput = {
 };
 /** The product ids of two events of one group, without duplicates (pure — notification.catalog.spec). */
 export const mergeGroupIds = (a: unknown, b: unknown): string[] => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].filter((x): x is string => typeof x === 'string'))];
+/** The products of a group, named (UX-128): the first 10, then « … ». Ids without a known name (older rows) are left out. */
+export const groupNames = (ids: string[], nameById: unknown): string => {
+  const by = (nameById && typeof nameById === 'object' ? nameById : {}) as Record<string, string>;
+  const names = ids.map((id) => by[id]).filter((n): n is string => typeof n === 'string' && n !== '');
+  return names.slice(0, 10).join(', ') + (ids.length > Math.min(names.length, 10) && names.length ? ' …' : '');
+};
 export type FanoutRecipient = { id: string; email: string; locale: AppLocale };
 /** A delivery channel beyond the in-app row (e-mail, push): called once per notification row, after it is stored. */
 export type NotificationChannel = {
@@ -119,7 +125,8 @@ export class NotificationProducer implements OnModuleInit {
             for (const r of grouped) {
               const prev = (r.data ?? {}) as Record<string, unknown>;
               const productIds = mergeGroupIds(prev.productIds, n.data.productIds);
-              const data = { ...prev, ...n.data, productIds: productIds.slice(0, 200), count: productIds.length, key: prev.key, group: n.group };
+              const nameById = { ...((prev.nameById ?? {}) as object), ...((n.data.nameById ?? {}) as object) };
+              const data = { ...prev, ...n.data, productIds: productIds.slice(0, 200), count: productIds.length, nameById, names: groupNames(productIds, nameById), key: prev.key, group: n.group };
               const body = { ...((r.body ?? {}) as Record<string, unknown>), params: data };
               if (productIds.length === mergeGroupIds(prev.productIds, []).length) continue;
               grown.push(await tx.notification.update({ where: { id: r.id }, data: { data: data as object, body: body as object, readAt: null, createdAt: new Date() } }));

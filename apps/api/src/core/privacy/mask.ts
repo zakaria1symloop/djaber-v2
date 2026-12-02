@@ -18,6 +18,9 @@ export const maskName = (n: string | null | undefined): string => {
 /** Phone-like digit runs inside a text (≥ 8 digits) are masked too. */
 export const maskText = (t: string | null | undefined): string | null => (t ? t.replace(/(\+?\d[\d .-]{7,}\d)/g, (m) => maskPhone(m.replace(/[ .-]/g, '')) ?? m) : t ?? null);
 
+/** Links of a text (a parcel's public tracking page…) are not opened from a list read without a reason (UX-118). */
+export const maskLinks = (t: string | null | undefined): string | null => (t ? t.replace(/\b(?:https?:\/\/|www\.)\S+/gi, '••••') : t ?? null);
+
 /** The request is a platform admin looking at a workspace through « Se connecter en tant que » (read-only session). */
 export const impersonating = (): boolean => !!TenantContext.maybe()?.impersonation;
 

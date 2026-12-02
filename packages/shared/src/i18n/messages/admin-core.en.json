@@ -1008,6 +1008,7 @@
  "admin.viewers.products.note": "Click → read-only product record (gallery, description, validation history) · “Open in Moderation” if pending.",
  "admin.viewers.products.title": "Products ({count}) · read-only",
  "admin.viewers.reason.body": "Every open is logged (viewer.open) with this reason. Customer data masked.",
+ "admin.viewers.reason.bodyProduct": "Every product opened is logged (viewer.open) with this reason, asked once per visit.",
  "admin.viewers.reason.submit": "Open read-only",
  "admin.viewers.reason.title": "Reason for opening",
  "admin.viewers.thread.maskedNote": "Masking: phone 05•• •• •• 56, partial name; “Show” (super admin, reason) · no composer · export forbidden.",

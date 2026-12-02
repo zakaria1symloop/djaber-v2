@@ -17,7 +17,7 @@ import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { algiersClock, algiersDay } from '../../core/time/algiers';
 import { AdminNotifier } from '../notifications/admin-notifier.service';
-import { NotificationProducer } from '../notifications/notification.producer';
+import { NotificationProducer, groupNames } from '../notifications/notification.producer';
 import { imageToken } from './approved-content';
 import { autoRejectedIn } from './moderation-message';
 import { ModerationPrescreenService, type BannedHit, type PrescreenResult } from './moderation-prescreen.service';
@@ -135,7 +135,7 @@ export class ModerationHookService implements OnModuleInit {
   /** Product goes live with the approved snapshot; product.updated + moderation.updated + grouped `product.approved`. */
   async markApproved(tx: Tx, item: Pick<ModerationItem, 'id' | 'workspaceId' | 'productId' | 'snapshot'>, o: { notify: boolean }) {
     if (!item.productId) return;
-    await tx.product.update({ where: { id: item.productId }, data: { moderationStatus: 'approved', approvedSnapshot: item.snapshot as Prisma.InputJsonValue } });
+    const product = await tx.product.update({ where: { id: item.productId }, data: { moderationStatus: 'approved', approvedSnapshot: item.snapshot as Prisma.InputJsonValue } });
     await this.emitProduct(tx, item.workspaceId, item.productId, 'approved');
     if (o.notify) {
       await this.notifications.emit(tx, {
@@ -145,7 +145,8 @@ export class ModerationHookService implements OnModuleInit {
         // journey 16/11 J05-15: one event per product, grouped per day (the count of the day's notification grows)
         key: `product_approved:${item.workspaceId}:${algiersDay()}:${item.productId}`,
         group: `product_approved:${item.workspaceId}:${algiersDay()}`,
-        data: { productIds: [item.productId], count: 1 },
+        // 03 §15 « listing the products » (UX-128): the names, kept per product so the day's notification can grow
+        data: { productIds: [item.productId], count: 1, nameById: { [item.productId]: product.name }, names: product.name },
       });
     }
   }
@@ -383,7 +384,9 @@ export class ModerationHookService implements OnModuleInit {
         await tx.$executeRaw`
           UPDATE "Product" p SET "moderationStatus" = 'approved'::"ModerationStatusProduct", "approvedSnapshot" = m."snapshot"
           FROM "ModerationItem" m WHERE m."id" = p."moderationItemId" AND p."workspaceId" = ${ws}::uuid AND p."id" = ANY(${approvedIds}::uuid[])`;
-        await this.notifications.emit(tx, { type: 'product_approved', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `product_approved:${ws}:${algiersDay()}:${approved[0]!.item.id}`, group: `product_approved:${ws}:${algiersDay()}`, data: { productIds: approvedIds.slice(0, 200), count: approvedIds.length } });
+        const named = await tx.product.findMany({ where: { id: { in: approvedIds.slice(0, 200) } }, select: { id: true, name: true } });
+        const nameById = Object.fromEntries(named.map((p) => [p.id, p.name]));
+        await this.notifications.emit(tx, { type: 'product_approved', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `product_approved:${ws}:${algiersDay()}:${approved[0]!.item.id}`, group: `product_approved:${ws}:${algiersDay()}`, data: { productIds: approvedIds.slice(0, 200), count: approvedIds.length, nameById, names: groupNames(approvedIds, nameById) } });
       }
       if (approved.length < scored.length) await this.emitQueue(tx);
     }

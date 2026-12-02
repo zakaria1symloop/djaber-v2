@@ -329,8 +329,10 @@ describe('ADM-09 audit · ADM-17 viewers · ADM-01 overview', () => {
     // products viewer
     const prod = await db.product.create({ data: { workspaceId: owner.workspaceId, sku: `V-${randomUUID().slice(0, 6)}`, name: 'Parfum Oud', price: 4500, moderationStatus: 'approved' } });
     expect((await support.get(`/admin/products?workspaceId=${owner.workspaceId}`).expect(200)).body.data[0]).toMatchObject({ id: prod.id, moderationStatus: 'approved', aiStatus: 'proposed' });
-    expect((await support.get(`/admin/products/${prod.id}`).expect(200)).body.data).toMatchObject({ id: prod.id, variants: [], images: [] });
-    expect(await lastAudit('viewer.open', prod.id)).toBeTruthy();
+    // UX-118: every open is logged with a reason, products too
+    expect((await support.get(`/admin/products/${prod.id}`).expect(422)).body.error.code).toBe('ADMIN_REASON_REQUIRED');
+    expect((await support.get(`/admin/products/${prod.id}?reason=${encodeURIComponent(reason)}`).expect(200)).body.data).toMatchObject({ id: prod.id, variants: [], images: [] });
+    expect(await lastAudit('viewer.open', prod.id)).toMatchObject({ reason });
     // journey J13r-8: a new product still pending is EXCLU (the AI does not offer it); a variant product shows its range
     const pending = await db.product.create({ data: { workspaceId: owner.workspaceId, sku: `V-${randomUUID().slice(0, 6)}`, name: 'Coque silicone', price: 2200, moderationStatus: 'pending' } });
     await db.productVariant.createMany({ data: [{ workspaceId: owner.workspaceId, productId: pending.id, name: 'S', price: 1650 }, { workspaceId: owner.workspaceId, productId: pending.id, name: 'L', price: 2090 }] });

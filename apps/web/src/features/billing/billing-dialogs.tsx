@@ -177,7 +177,7 @@ export function ChangePlanDialog({ open, plan, cycle: initialCycle, sub, onClose
               <span className="me-2 rounded-[4px] border border-accent-starred/60 px-1.5 py-0.5 ts-label-micro text-accent-starred">{t('billing.change.downgrade.label')}</span>
               {t('billing.change.downgrade.text', { from: sub.plan.name, to: plan.name, date: formatDate(p.effectiveAt, locale) })}{' '}
               {p.pausedResources.length
-                ? t('billing.change.downgrade.paused', { list: p.pausedResources.map((r) => r.name).join(', '), plan: plan.name })
+                ? t('billing.change.downgrade.paused', { list: p.pausedResources.map((r) => r.name).join(', '), count: p.pausedResources.length, plan: plan.name })
                 : t('billing.change.downgrade.none', { plan: plan.name })}
             </EstimateBox>
           ) : (
@@ -192,7 +192,7 @@ export function ChangePlanDialog({ open, plan, cycle: initialCycle, sub, onClose
                 : p.prorataDays
                 ? t('billing.change.preview.prorata', { now: formatNumber(p.amountNow), days: p.prorataDays, next: formatNumber(p.nextAmount), date: formatDate(p.nextAt, locale), credits: formatNumber(p.creditsNow), creditsN: p.creditsNow })
                 : t('billing.change.preview.now', { now: formatNumber(p.amountNow), next: formatNumber(p.nextAmount), date: formatDate(p.nextAt, locale), credits: formatNumber(p.creditsNow) })}
-              {p.pausedResources.length ? ` ${t('billing.change.downgrade.paused', { list: p.pausedResources.map((r) => r.name).join(', '), plan: plan.name })}` : ''}
+              {p.pausedResources.length ? ` ${t('billing.change.downgrade.paused', { list: p.pausedResources.map((r) => r.name).join(', '), count: p.pausedResources.length, plan: plan.name })}` : ''}
             </EstimateBox>
           )
         ) : null}

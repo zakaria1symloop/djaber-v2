@@ -73,7 +73,7 @@ describe('team notifications', () => {
     const producer = app.app.get(NotificationProducer);
     const day = new Date().toISOString().slice(0, 10);
     const group = `product_approved:${owner.workspaceId}:${day}`;
-    const ev = (id: string) => ({ type: 'product_approved' as const, workspaceId: owner.workspaceId, target: { owner: true as const }, key: `${group}:${id}`, group, data: { productIds: [id], count: 1 } });
+    const ev = (id: string) => ({ type: 'product_approved' as const, workspaceId: owner.workspaceId, target: { owner: true as const }, key: `${group}:${id}`, group, data: { productIds: [id], count: 1, nameById: { [id]: 'P' + id.slice(0, 4) }, names: 'P' + id.slice(0, 4) } });
     const [p1, p2] = [randomUUID(), randomUUID()];
     await producer.deliver(ev(p1));
     const row = async () => db.notification.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, userId: owner.userId, type: 'product_approved' } });
@@ -84,6 +84,7 @@ describe('team notifications', () => {
     expect(grown.readAt).toBeNull();
     expect(grown.createdAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
     expect((grown.data as any).count).toBe(2);
+    expect((grown.data as any).names).toBe(`P${p1.slice(0, 4)}, P${p2.slice(0, 4)}`);
     await db.notification.update({ where: { id: grown.id }, data: { readAt: old, createdAt: old } });
     expect(await producer.deliver(ev(p2))).toBe(0);
     expect((await row()).readAt).toEqual(old);

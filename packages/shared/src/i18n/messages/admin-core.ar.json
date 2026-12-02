@@ -1008,6 +1008,7 @@
  "admin.viewers.products.note": "نقر ← بطاقة المنتج للقراءة (المعرض، الوصف، سجل التحقق) · « فتح في الإشراف » إذا كان معلقًا.",
  "admin.viewers.products.title": "المنتجات ({count}) · قراءة",
  "admin.viewers.reason.body": "يُسجَّل كل فتح (viewer.open) مع هذا السبب. بيانات العميل مخفية.",
+ "admin.viewers.reason.bodyProduct": "يُسجَّل كل منتج يُفتح (viewer.open) مع هذا السبب، ويُطلب مرة واحدة في كل زيارة.",
  "admin.viewers.reason.submit": "الفتح للقراءة فقط",
  "admin.viewers.reason.title": "سبب الفتح",
  "admin.viewers.thread.maskedNote": "الإخفاء: الهاتف 05•• •• •• 56، اسم جزئي؛ « إظهار » (مشرف عام، سبب) · لا محرّر · التصدير ممنوع.",

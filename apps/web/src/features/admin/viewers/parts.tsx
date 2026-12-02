@@ -181,14 +181,25 @@ export function ProductsViewer({ workspaceId, sheet, onOpen }: { workspaceId: st
   );
 }
 
+/** UX-118: every open is logged with a reason — asked once per visit of the page, sent with each product opened. */
 function ProductSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
   const t = useT();
   const f = useFormats();
-  const q = useAdminGet<AdminViewerProductDto>(id ? `/admin/products/${id}` : null);
+  const [draft, setDraft] = useState('');
+  const [reason, setReason] = useState<string | null>(null);
+  const q = useAdminGet<AdminViewerProductDto>(id && reason ? `/admin/products/${id}?reason=${encodeURIComponent(reason)}` : null);
   const p = q.data;
   return (
-    <SideSheet open={!!id} onClose={onClose} title={p?.name ?? t('common.loading')} subtitle={p ? `${p.sku ?? '—'} · ${p.category ?? '—'}` : undefined} closeLabel={t('action.close')}>
-      {q.isPending ? (
+    <SideSheet open={!!id} onClose={onClose} title={p?.name ?? (reason ? t('common.loading') : t('admin.viewers.reason.title'))} subtitle={p ? `${p.sku ?? '—'} · ${p.category ?? '—'}` : undefined} closeLabel={t('action.close')}>
+      {!reason ? (
+        <div className="flex flex-col gap-3" data-testid="viewer-product-reason">
+          <p className="ts-label-meta text-text-muted">{t('admin.viewers.reason.bodyProduct')}</p>
+          <ReasonField value={draft} onChange={setDraft} />
+          <Button variant="primary" className="w-fit" disabled={!reasonOk(draft)} onClick={() => setReason(draft.trim())} data-testid="viewer-product-open">
+            {t('admin.viewers.reason.submit')}
+          </Button>
+        </div>
+      ) : q.isPending ? (
         <ListSkeleton rows={5} columns={2} label={t('common.loading')} />
       ) : q.isError || !p ? (
         <AdminQueryError error={q.error} onRetry={() => void q.refetch()} />

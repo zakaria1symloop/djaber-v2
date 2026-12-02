@@ -35,7 +35,7 @@ export const assertUuid = (id: string) => {
   return id;
 };
 
-export { maskName, maskPhone, maskText } from '../../core/privacy/mask';
+export { maskLinks, maskName, maskPhone, maskText } from '../../core/privacy/mask';
 export const maskEmail = (e: string): string => {
   const [u, d] = e.split('@');
   return `${(u ?? '').slice(0, 1)}•••@${d ?? ''}`;

@@ -1008,6 +1008,7 @@
  "admin.viewers.products.note": "Clic → fiche produit en lecture (galerie, description, historique de validation) · « Ouvrir dans Modération » si en attente.",
  "admin.viewers.products.title": "Produits ({count}) · lecture",
  "admin.viewers.reason.body": "Chaque ouverture est journalisée (viewer.open) avec cette raison. Données client masquées.",
+ "admin.viewers.reason.bodyProduct": "Chaque produit ouvert est journalisé (viewer.open) avec cette raison, demandée une fois par visite.",
  "admin.viewers.reason.submit": "Ouvrir en lecture seule",
  "admin.viewers.reason.title": "Raison de l'ouverture",
  "admin.viewers.thread.maskedNote": "Masquage : téléphone 05•• •• •• 56, nom partiel ; « Afficher » (super admin, raison) · pas de composer · export interdit.",

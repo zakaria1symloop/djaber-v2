@@ -587,6 +587,7 @@
  "notification.payment.failed.title": "Paiement échoué #{number}",
  "notification.payment.received.title": "Paiement reçu #{number}",
  "notification.platform.announcement.title": "{title}",
+ "notification.product.approved.body": "{names}",
  "notification.product.approved.title": "Produits validés aujourd'hui : {count}",
  "notification.product.changes_requested.message.body": "Message du modérateur : « {message} »",
  "notification.product.changes_requested.title": "Modifications demandées : {name}",

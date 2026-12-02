@@ -144,6 +144,7 @@
 "billing.plan.badge.trial",
 "billing.plan.billedYearly",
 "billing.plan.cta.current",
+"billing.plan.cta.downgrade",
 "billing.plan.cta.free",
 "billing.plan.cta.toMonthly",
 "billing.plan.cta.toYearly",

@@ -184,7 +184,7 @@ export const NOTIFICATION_PARAMS: Record<NotificationType, readonly string[]> = 
   order_assigned: ['number'],
   conversation_assigned: ['client'],
   channel_approved: ['page'],
-  product_approved: ['count'],
+  product_approved: ['count', 'names'],
   product_rejected: ['name'],
   product_changes_requested: ['name'],
   agent_name_approved: ['name'],

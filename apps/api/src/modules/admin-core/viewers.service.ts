@@ -21,7 +21,7 @@ import { TokenService } from '../../core/auth/token.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { OutboxService } from '../../core/outbox/outbox.service';
-import { DAY, adminLocale, assertUuid, iso, maskName, maskPhone, maskText, requireReason, userRef, userSelect, type AdminActor } from './admin.util';
+import { DAY, adminLocale, assertUuid, iso, maskLinks, maskName, maskPhone, maskText, requireReason, userRef, userSelect, type AdminActor } from './admin.util';
 
 @Injectable()
 export class AdminViewersService {
@@ -44,7 +44,7 @@ export class AdminViewersService {
       customer: { name: unmasked ? c.client?.name ?? '—' : maskName(c.client?.name), phone: unmasked ? c.client?.phone ?? null : maskPhone(c.client?.phone) },
       status: c.status,
       lastMessageAt: iso(c.lastMessageAt),
-      lastMessagePreview: unmasked ? c.lastMessagePreview : maskText(c.lastMessagePreview),
+      lastMessagePreview: unmasked ? c.lastMessagePreview : maskText(maskLinks(c.lastMessagePreview)),
     };
   }
   private readonly convInclude = { workspace: { select: { id: true, name: true } }, channel: { select: { id: true, name: true, platform: true } }, client: { select: { name: true, phone: true } } } as const;
@@ -118,12 +118,13 @@ export class AdminViewersService {
     return page(rows.map((p) => this.productRow(p)), total, q);
   }
 
-  /** `GET /admin/products/:id` — audited `viewer.open` (reason optional for products). */
-  async openProduct(id: string, reason: string | undefined, actor: AdminActor): Promise<AdminViewerProductDto> {
+  /** `GET /admin/products/:id?reason=` — audited `viewer.open` with the reason (04 §17: every open — UX-118). */
+  async openProduct(id: string, reasonIn: string | undefined, actor: AdminActor): Promise<AdminViewerProductDto> {
+    const reason = requireReason(reasonIn ?? '');
     assertUuid(id);
     const p = await prisma.product.findFirst({ where: { id }, include: { workspace: { select: { id: true, name: true } }, images: { orderBy: { sortOrder: 'asc' } }, category: { select: { name: true } }, variants: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' } }, moderationItems: { orderBy: { submittedAt: 'desc' }, take: 20 } } });
     if (!p) throw notFound();
-    await this.log(actor, p.workspaceId, 'viewer.open', 'Product', id, { masked: true }, reason?.trim() || null);
+    await this.log(actor, p.workspaceId, 'viewer.open', 'Product', id, { masked: true }, reason);
     return {
       ...this.productRow(p),
       description: p.description,
