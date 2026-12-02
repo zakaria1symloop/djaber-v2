@@ -12,6 +12,7 @@
  "admin.ai.calc.rate": "سعر الصرف USD ← DA",
  "admin.ai.calc.recoValue": "{count, plural, zero {# رصيد} one {رصيد واحد} two {رصيدان} few {# أرصدة} many {# رصيدًا} other {# رصيد}}",
  "admin.ai.calc.simulate": "محاكاة",
+ "admin.ai.calc.stale": "أجرِ المحاكاة بهذه القيم أولاً.",
  "admin.ai.calc.title": "حاسبة تسعير الأرصدة",
  "admin.ai.calc.tokens": "متوسط الرموز / رسالة",
  "admin.ai.calc.unit.reco": "التوصية للنص",

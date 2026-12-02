@@ -12,6 +12,7 @@
  "admin.ai.calc.rate": "USD → DA rate",
  "admin.ai.calc.recoValue": "{count, plural, one {# credit} other {# credits}}",
  "admin.ai.calc.simulate": "Simulate",
+ "admin.ai.calc.stale": "Simulate with these values first.",
  "admin.ai.calc.title": "Credit pricing calculator",
  "admin.ai.calc.tokens": "Average tokens / message",
  "admin.ai.calc.unit.reco": "text recommendation",

@@ -12,6 +12,7 @@
  "admin.ai.calc.rate": "Taux USD → DA",
  "admin.ai.calc.recoValue": "{count, plural, one {# crédit} other {# crédits}}",
  "admin.ai.calc.simulate": "Simuler",
+ "admin.ai.calc.stale": "Simulez d’abord avec ces valeurs.",
  "admin.ai.calc.title": "Calculateur de tarification des crédits",
  "admin.ai.calc.tokens": "Tokens moyens / message",
  "admin.ai.calc.unit.reco": "recommandation texte",

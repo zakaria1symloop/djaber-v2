@@ -52,7 +52,13 @@ export const useFormats = () => {
   return {
     locale,
     date: (iso: string | null | undefined) => (iso ? formatDate(iso, locale) : '—'),
-    short: (iso: string | null | undefined) => (iso ? formatDate(iso, locale).split(' ').slice(0, 2).join(' ') : '—'),
+    /** « 02 déc. » this year, « 12 févr. 2028 » otherwise (tester log UX-123: a period extended to 2028 read as this year) */
+    short: (iso: string | null | undefined) => {
+      if (!iso) return '—';
+      const full = formatDate(iso, locale).split(' ');
+      const thisYear = formatDate(new Date(), locale).split(' ').pop();
+      return (full[full.length - 1] === thisYear ? full.slice(0, 2) : full).join(' ');
+    },
     dateTime: (iso: string | null | undefined) => (iso ? formatDateTime(iso, locale) : '—'),
     /** "05 oct. 11:42" */
     shortTime: (iso: string | null | undefined) => {

@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { useConfirmAction } from '@/components/confirm-action';
 import { AdminPage, AdminQueryError } from '@/features/admin/admin-page';
 import { FailoverDialog, ModelDialog, PricingVersionDialog, ProviderKeyDialog, RouteDialog, testFailureOf } from '@/features/admin/ai/dialogs';
+import { calcErrors, calcNumber, type CalcForm } from '@/features/admin/ai/calculator';
 import { adminWrite, useAdminGet, useAdminInvalidate } from '@/features/admin/api';
 import { usePlatform } from '@/features/admin/platform';
 import { useFormats } from '@/features/admin/ui';
@@ -214,7 +215,10 @@ const r0 = (rows: AiRouteDto[] | undefined) => rows?.[0];
 function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdminGet<AiPricingDto>>; canWrite: boolean }) {
   const t = useT();
   const f = useFormats();
-  const [form, setForm] = useState({ usdToDzd: '', creditPriceDzd: '', avgTokensPerMessage: '', targetMarginPct: '' });
+  const [form, setForm] = useState<CalcForm>({ usdToDzd: '', creditPriceDzd: '', avgTokensPerMessage: '', targetMarginPct: '' });
+  // UX-125: the figures on screen are those of other values since the last edit; errors shown on the fields after « Simuler »
+  const [stale, setStale] = useState(false);
+  const [tried, setTried] = useState(false);
   const [sim, setSim] = useState<AiPricingSimulationDto | null>(null);
   const [version, setVersion] = useState(false);
   const simulate = useMutation({ mutationFn: (b: AiPricingSimulateInput) => adminWrite<AiPricingSimulationDto>('/admin/ai-pricing/simulate', 'POST', b) });
@@ -223,20 +227,34 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
     if (!base) return;
     setForm({ usdToDzd: String(base.input.usdToDzd), creditPriceDzd: String(base.input.creditPriceDzd).replace('.', ','), avgTokensPerMessage: String(base.input.avgTokensPerMessage), targetMarginPct: String(base.input.targetMarginPct) });
     setSim(base);
+    setStale(false);
   }, [base]);
-  const dec = (v: string) => Number(v.replace(/\s/g, '').replace(',', '.'));
-  const input = (): AiPricingSimulateInput => ({ usdToDzd: dec(form.usdToDzd), creditPriceDzd: dec(form.creditPriceDzd), avgTokensPerMessage: Math.trunc(dec(form.avgTokensPerMessage)), targetMarginPct: Math.trunc(dec(form.targetMarginPct)), ...(sim ? { costs: sim.input.costs } : {}) });
+  const dec = (v: string) => calcNumber(v) ?? 0;
+  const errors = calcErrors(form);
+  const errorOf = (k: keyof CalcForm) => {
+    const e = tried ? errors[k] : undefined;
+    return e ? t(e.key, { min: e.min ?? '', max: e.max ?? '' }) : undefined;
+  };
+  const input = (): AiPricingSimulateInput => ({ usdToDzd: dec(form.usdToDzd), creditPriceDzd: dec(form.creditPriceDzd), avgTokensPerMessage: dec(form.avgTokensPerMessage), targetMarginPct: dec(form.targetMarginPct), ...(sim ? { costs: sim.input.costs } : {}) });
   const run = async () => {
+    setTried(true);
+    if (Object.keys(errors).length) return;
     try {
       setSim(await simulate.mutateAsync(input()));
+      setStale(false);
     } catch (e) {
       toast({ tone: 'danger', message: errorMessage(e, t) });
     }
   };
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((x) => ({ ...x, [k]: e.target.value.replace(/[^\d.,\s]/g, '') }));
-  const text = sim?.rows.find((r) => r.capability === 'text');
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = e.target.value.replace(/[^\d.,\s-]/g, '');
+    setForm((x) => ({ ...x, [k]: v }));
+    setStale(true);
+  };
+  const shown = stale ? null : sim;
+  const text = shown?.rows.find((r) => r.capability === 'text');
   const tile = (cap: 'text' | 'vision' | 'transcription') => {
-    const r = sim?.rows.find((x) => x.capability === cap);
+    const r = shown?.rows.find((x) => x.capability === cap);
     if (!r) return <OpsKpiTile value="—" />;
     return (
       <OpsKpiTile
@@ -257,16 +275,16 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
       ) : (
         <div className="flex flex-col gap-4">
           <div className="grid gap-3 md:grid-cols-4">
-            <Field label={t('admin.ai.calc.rate')} htmlFor="c-rate">
+            <Field label={t('admin.ai.calc.rate')} htmlFor="c-rate" error={errorOf('usdToDzd')}>
               <Input id="c-rate" inputMode="decimal" dir="ltr" value={form.usdToDzd} onChange={set('usdToDzd')} />
             </Field>
-            <Field label={t('admin.ai.calc.price')} htmlFor="c-price" hint={typeof sim?.impliedCreditPriceDzd === 'number' ? t('admin.ai.calc.implied', { price: fmtDec(sim.impliedCreditPriceDzd, f.locale) }) : undefined}>
+            <Field label={t('admin.ai.calc.price')} htmlFor="c-price" error={errorOf('creditPriceDzd')} hint={typeof sim?.impliedCreditPriceDzd === 'number' ? t('admin.ai.calc.implied', { price: fmtDec(sim.impliedCreditPriceDzd, f.locale) }) : undefined}>
               <Input id="c-price" inputMode="decimal" dir="ltr" value={form.creditPriceDzd} onChange={set('creditPriceDzd')} />
             </Field>
-            <Field label={t('admin.ai.calc.tokens')} htmlFor="c-tokens">
+            <Field label={t('admin.ai.calc.tokens')} htmlFor="c-tokens" error={errorOf('avgTokensPerMessage')}>
               <Input id="c-tokens" inputMode="numeric" dir="ltr" value={form.avgTokensPerMessage} onChange={set('avgTokensPerMessage')} />
             </Field>
-            <Field label={t('admin.ai.calc.margin')} htmlFor="c-margin">
+            <Field label={t('admin.ai.calc.margin')} htmlFor="c-margin" error={errorOf('targetMarginPct')}>
               <Input id="c-margin" inputMode="numeric" dir="ltr" value={form.targetMarginPct} onChange={set('targetMarginPct')} />
             </Field>
           </div>
@@ -274,7 +292,7 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
             {tile('text')}
             {tile('vision')}
             {tile('transcription')}
-            <OpsKpiTile data-sim="recommendation" context={sim ? t('admin.ai.calc.ctx.reco', { price: fmtDec(sim.creditPriceForTargetDzd, f.locale), margin: form.targetMarginPct }) : undefined} value={text ? t('admin.ai.calc.recoValue', { count: text.recommendedCredits }) : '—'} unit={t('admin.ai.calc.unit.reco')} />
+            <OpsKpiTile data-sim="recommendation" context={shown ? t('admin.ai.calc.ctx.reco', { price: fmtDec(shown.creditPriceForTargetDzd, f.locale), margin: form.targetMarginPct }) : undefined} value={text ? t('admin.ai.calc.recoValue', { count: text.recommendedCredits }) : '—'} unit={t('admin.ai.calc.unit.reco')} />
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <FrameNote className="min-w-0 flex-1">{t('admin.ai.calc.note')}</FrameNote>
@@ -282,7 +300,7 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
               {t('admin.ai.calc.simulate')}
             </Button>
             {canWrite && sim ? (
-              <Button variant="primary" onClick={() => setVersion(true)}>
+              <Button variant="primary" onClick={() => setVersion(true)} disabledReason={stale ? t('admin.ai.calc.stale') : undefined}>
                 {t('admin.ai.pricing.versionCta')}
               </Button>
             ) : null}
