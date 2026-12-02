@@ -6230,6 +6230,7 @@
  "stock.adjust.out": "Out",
  "stock.adjust.outHint": "− quantity",
  "stock.adjust.preview": "Result: {name} goes from {from} to {to}. A “{type}” movement will be recorded with the reason and your name.",
+ "stock.adjust.previewBackorder": "Result: {name} goes from {from} to {to} — below zero, accepted because this product is sold out of stock. A “{type}” movement will be recorded with the reason and your name.",
  "stock.adjust.previewBlocked": "Result: {name} goes from {from} to {to} (blocked). A “{type}” movement will be recorded with the reason and your name.",
  "stock.adjust.product": "PRODUCT",
  "stock.adjust.productPlaceholder": "Choose a product…",

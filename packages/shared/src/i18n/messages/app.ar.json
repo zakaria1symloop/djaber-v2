@@ -6230,6 +6230,7 @@
  "stock.adjust.out": "إخراج",
  "stock.adjust.outHint": "− كمية",
  "stock.adjust.preview": "النتيجة: {name} ينتقل من {from} إلى {to}. ستُسجَّل حركة «{type}» مع السبب واسمك.",
+ "stock.adjust.previewBackorder": "النتيجة: {name} ينتقل من {from} إلى {to} — أقل من الصفر، مقبول لأن هذا المنتج يُباع حتى عند نفاد المخزون. ستُسجَّل حركة «{type}» مع السبب واسمك.",
  "stock.adjust.previewBlocked": "النتيجة: {name} ينتقل من {from} إلى {to} (محظور). ستُسجَّل حركة «{type}» مع السبب واسمك.",
  "stock.adjust.product": "المنتج",
  "stock.adjust.productPlaceholder": "اختر منتجًا…",

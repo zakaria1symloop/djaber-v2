@@ -86,7 +86,9 @@ export function AdjustStockDialog({
   const qty = quantity === '' ? null : Number(quantity);
   const after = current !== null && qty !== null ? adjustedStock(current, type, qty) : null;
   const zero = qty !== null && (type === 'set' ? current !== null && qty === current : qty === 0);
-  const insufficient = type === 'out' && after !== null && after < 0;
+  // client list L76 (02/12): a product sold at zero stock goes below 0 on an adjustment too — no « Stock insuffisant », no « Forcer »
+  const backorder = (detail.data?.sellOutOfStock ?? false) && (detail.data?.trackStock ?? true);
+  const insufficient = type === 'out' && after !== null && after < 0 && !backorder;
   const missingVariant = hasVariants && !selected;
   const invalid = !target || missingVariant || qty === null || zero || !reason || (insufficient && !force);
 
@@ -236,7 +238,7 @@ export function AdjustStockDialog({
 
         {target && current !== null && after !== null && !zero ? (
           <p className="ts-label-meta text-text-muted" data-testid="adjust-preview">
-            {t(insufficient && !force ? 'stock.adjust.previewBlocked' : 'stock.adjust.preview', {
+            {t(insufficient && !force ? 'stock.adjust.previewBlocked' : backorder && after < 0 && after < current ? 'stock.adjust.previewBackorder' : 'stock.adjust.preview', {
               // J07-11: a variant is named with its product (« Pull laine · S passe de 9 à 8 »)
               name: selected ? `${target.name} · ${selected.name}` : target.name,
               from: formatNumber(current),

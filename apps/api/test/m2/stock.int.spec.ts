@@ -144,6 +144,9 @@ describe('POST /stock/adjustments', () => {
     expect((await adjust(owner, { productId: '018f0000-0000-7000-8000-000000000000', type: 'in', quantity: 1, reason: 'other' }).expect(404)).body.error.code).toBe('NOT_FOUND');
     const audit = await eventually(() => db.auditLog.findFirst({ where: { workspaceId: owner.workspaceId, action: 'stock.adjust', entityId: out.body.data.id } }));
     expect(audit).toMatchObject({ entity: 'StockMovement', actorId: owner.userId });
+    // client list L76 (02/12): a product sold out of stock goes below 0 on a manual « Sortie » without « Forcer »
+    const backorder = await createProduct(owner, { name: 'Veste rupture', stock: 2, sellOutOfStock: true });
+    expect((await adjust(owner, { productId: backorder.id, type: 'out', quantity: 5, reason: 'loss' }).expect(201)).body.data).toMatchObject({ before: 2, after: -3 });
   });
 
   it('Idempotency-Key required; replay returns the stored movement once; roles (Admin+) and cross-workspace 404', async () => {
