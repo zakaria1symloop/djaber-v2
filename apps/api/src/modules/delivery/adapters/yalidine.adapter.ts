@@ -127,7 +127,8 @@ export class YalidineAdapter implements CourierAdapter {
         has_exchange: false,
       },
     ];
-    const res = checkStatus(await this.http({ method: 'POST', url: `${this.base}/parcels/`, headers: this.headers(c), body }));
+    // 03/12: Guepex answers 401 « Your account is disabled and cannot create new parcels » to good keys of a disabled account
+    const res = checkStatus(await this.http({ method: 'POST', url: `${this.base}/parcels/`, headers: this.headers(c), body }), { said: true });
     const j = (res.json ?? {}) as Record<string, unknown>;
     const holder = (j.data && typeof j.data === 'object' ? j.data : j) as Record<string, Record<string, unknown>>;
     const row = holder[input.orderNumber] ?? Object.values(holder)[0];

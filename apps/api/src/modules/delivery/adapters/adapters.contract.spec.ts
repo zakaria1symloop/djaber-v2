@@ -348,12 +348,14 @@ describe('Yalidine (05-integrations §2.4)', () => {
   });
   // 03/12: a shop's « Yalidine » keys were Guepex keys — refused by api.yalidine.app, accepted by api.guepex.app (answers recorded)
   it('Guepex: the same API on api.guepex.app — the account host picks the adapter; keys of the other host ⇒ 401 « API ID and/or Token are wrong » = credentials refused', async () => {
-    const r = replay(f, 'test_wrong_keys', 'test_guepex_ok', 'centers_guepex');
+    const r = replay(f, 'test_wrong_keys', 'test_guepex_ok', 'centers_guepex', 'create_account_disabled');
     expect(await new YalidineAdapter(r.transport).testCredentials(f.credentials)).toMatchObject({ ok: false, code: 'COURIER_CREDENTIALS_INVALID' });
     const guepex = new YalidineAdapter(r.transport, GUEPEX_BASE);
     expect(await guepex.testCredentials(f.credentials)).toMatchObject({ ok: true, wilayasServed: 1 });
     expect(r.seen[1]!.headers).toMatchObject({ 'X-API-ID': 'yal-id-112233', 'X-API-TOKEN': 'yal-token-445566' });
     expect(await guepex.listStopdesks(f.credentials, 16)).toEqual([{ id: '160101', name: 'Agence Sacré-Cœur [Guepex]', wilayaId: 16, communeName: 'Alger Centre', address: '116 Didouche Mourad, Sacré Cœur, Alger' }]);
+    // good keys of an account Guepex disabled: reading works, the parcel is refused with Guepex's own sentence (kept)
+    await expect(guepex.createShipment(f.credentials, input())).rejects.toMatchObject({ kind: 'auth', message: 'Your account is disabled and cannot create new parcels' });
     r.done();
     // the live registry holds one adapter per host; the account's baseUrl picks it
     const urls: string[] = [];

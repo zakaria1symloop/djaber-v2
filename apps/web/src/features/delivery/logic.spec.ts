@@ -272,5 +272,8 @@ describe('courierRefusalText', () => {
   });
   it('03/12 CMD-1044: refused keys are the account’s — never « Courier: "HTTP 401". Fix it above »', () => {
     expect(courierRefusalText(t, { code: 'COURIER_CREDENTIALS_INVALID', message: 'HTTP 401', field: null })).toEqual({ short: 'send.keysRefusedShort', long: 'send.keysRefused', block: 'send.keysRefusedShort' });
+    // the courier's own sentence says why (Guepex, account disabled)
+    const said = 'Your account is disabled and cannot create new parcels';
+    expect(courierRefusalText(t, { code: 'COURIER_CREDENTIALS_INVALID', message: said, field: null })).toEqual({ short: said, long: `send.keysRefused send.courierSaid(${said})`, block: `send.keysRefusedShort send.courierSaid(${said})` });
   });
 });

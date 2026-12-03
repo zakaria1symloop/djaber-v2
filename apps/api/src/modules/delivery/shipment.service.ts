@@ -331,6 +331,8 @@ export class ShipmentService implements OnModuleInit {
       result = await adapter.createShipment(this.accounts.open(account), input);
     } catch (e) {
       if (!isCourierError(e)) throw e;
+      // 03/12 CMD-1042 « Yalidine unavailable: shipment queued »: the reason (timeout, HTTP 503…) was nowhere to be read
+      this.log.warn(`create-parcel ${claimed.id} attempt ${claimed.attempts} · ${account.provider}${account.baseUrl ? ` ${account.baseUrl}` : ''} · ${e.kind}: ${e.message.slice(0, 200)}`);
       if (e.kind === 'unavailable') return this.retryLater(claimed);
       if (e.kind === 'auth') {
         await prisma.$transaction((db) => this.accounts.flagCredentials(db as Tx, account.id));

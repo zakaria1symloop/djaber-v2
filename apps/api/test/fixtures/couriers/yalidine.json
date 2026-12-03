@@ -455,6 +455,22 @@
           ]
         }
       }
+    },
+    "create_account_disabled": {
+      "request": {
+        "method": "POST",
+        "url": "https://api.guepex.app/v1/parcels/"
+      },
+      "response": {
+        "status": 401,
+        "json": {
+          "error": {
+            "message": "Your account is disabled and cannot create new parcels",
+            "code": 401,
+            "description": "Unauthorized"
+          }
+        }
+      }
     }
   }
 }
