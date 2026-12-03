@@ -123,6 +123,37 @@ describe('courier accounts (DLV-03)', () => {
     expect((await owner.patch(`/delivery/couriers/${zr.id}`, { platform: 'guepex' }).expect(422)).body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { platform: 'validation.invalid' } });
   });
 
+  // 03/12 CMD-1044 « Courier: "HTTP 401" »: the account had stayed on Yalidine while its keys came from guepex.app
+  it('the test finds the host of the keys: Guepex keys saved as Yalidine are moved to Guepex (name follows); never onto a host the shop already uses, never under parcels in flight', async () => {
+    const owner = await asOwner(app);
+    const keys = { apiId: 'gpx-id-778899', apiToken: 'guepex-token-001122' };
+    const a = (await owner.post('/delivery/couriers', { provider: 'yalidine', credentials: keys }).expect(201)).body.data;
+    expect(a).toMatchObject({ platform: 'yalidine', displayName: 'Yalidine' });
+    expect((await owner.post(`/delivery/couriers/${a.id}/test`).expect(200)).body.data).toMatchObject({
+      ok: true,
+      error: null,
+      hostSwitched: 'guepex',
+      wilayasServed: 58,
+      account: { platform: 'guepex', baseUrl: 'https://api.guepex.app', displayName: 'Guepex', credentialHints: { apiToken: '••••1122' }, lastTest: { ok: true } },
+    });
+    expect(await db.auditLog.findFirst({ where: { workspaceId: owner.workspaceId, action: 'courier.test', entityId: a.id }, orderBy: { at: 'desc' }, select: { after: true } })).toMatchObject({ after: { ok: true, platform: 'guepex' } });
+    // already on the right host: nothing moves
+    expect((await owner.post(`/delivery/couriers/${a.id}/test`).expect(200)).body.data).toMatchObject({ ok: true, hostSwitched: null, account: { platform: 'guepex' } });
+
+    // the shop already has its Guepex account: refused, stays on Yalidine
+    const b = (await owner.post('/delivery/couriers', { provider: 'yalidine', credentials: keys }).expect(201)).body.data;
+    expect((await owner.post(`/delivery/couriers/${b.id}/test`).expect(200)).body.data).toMatchObject({ ok: false, error: 'COURIER_CREDENTIALS_INVALID', message: null, hostSwitched: null, account: { platform: 'yalidine', lastTest: { ok: false } } });
+    await owner.delete(`/delivery/couriers/${b.id}`).expect(200);
+
+    // the edit dialog sends the name it shows: an unchanged default name still follows the host
+    expect((await owner.patch(`/delivery/couriers/${a.id}`, { platform: 'yalidine', displayName: 'Guepex' }).expect(200)).body.data).toMatchObject({ platform: 'yalidine', displayName: 'Yalidine' });
+    // parcels in flight on Yalidine: refused, not moved
+    await seedFees(app, owner.workspaceId);
+    const { order } = await confirmedOrder(owner);
+    await send(owner, order, { courierAccountId: a.id }).expect(202);
+    expect((await owner.post(`/delivery/couriers/${a.id}/test`).expect(200)).body.data).toMatchObject({ ok: false, error: 'COURIER_CREDENTIALS_INVALID', hostSwitched: null, account: { platform: 'yalidine' } });
+  });
+
   it('test connection: ok + latency / rejected (COURIER_CREDENTIALS_INVALID) / unreachable (COURIER_UNAVAILABLE), stored on the account', async () => {
     const owner = await asOwner(app);
     const zr = await addCourier(owner, 'zrexpress');

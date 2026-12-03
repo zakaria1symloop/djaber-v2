@@ -302,12 +302,14 @@ export class CourierAccountService {
       }
     }
     // the default name follows the host (« Yalidine » ⇒ « Guepex »); a name the merchant typed stays
-    const renamed = hostChanged && !input.displayName && Object.values(YALIDINE_HOSTS).some((h) => h.name === before.displayName) ? YALIDINE_HOSTS[input.platform!].name : null;
+    // (the edit dialog sends the name it shows: the unchanged name is not one the merchant typed)
+    const typedName = input.displayName && input.displayName !== before.displayName ? input.displayName : null;
+    const renamed = hostChanged && !typedName && Object.values(YALIDINE_HOSTS).some((h) => h.name === before.displayName) ? YALIDINE_HOSTS[input.platform!].name : null;
     try {
       await prisma.$transaction(async (db) => {
         const tx = db as Tx;
         const data: Prisma.CourierAccountUncheckedUpdateInput = {
-            ...(input.displayName ? { displayName: input.displayName } : renamed ? { displayName: renamed } : {}),
+            ...(renamed ? { displayName: renamed } : input.displayName ? { displayName: input.displayName } : {}),
             ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
             ...(input.credentials ? { credentials: this.seal(input.credentials as Record<string, string>), baseUrl, lastTestedAt: null, lastTestOk: null, lastTestLatencyMs: null, lastTestError: null } : {}),
             ...(input.sender
@@ -336,7 +338,7 @@ export class CourierAccountService {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw conflict({ provider: before.provider, baseUrl });
       throw e;
     }
-    await this.auditCourier('courier.update', id, { displayName: input.displayName ?? renamed ?? undefined, isActive: input.isActive, isDefault: input.isDefault, sender: input.sender, credentialsChanged: !!input.credentials, webhookSecretChanged: !!input.webhookSecret, ...(hostChanged ? { platform: input.platform } : {}) }, { displayName: before.displayName, isActive: before.isActive, isDefault: before.isDefault, ...(hostChanged ? { platform: platformOf(before.provider, before.baseUrl) } : {}) });
+    await this.auditCourier('courier.update', id, { displayName: renamed ?? input.displayName ?? undefined, isActive: input.isActive, isDefault: input.isDefault, sender: input.sender, credentialsChanged: !!input.credentials, webhookSecretChanged: !!input.webhookSecret, ...(hostChanged ? { platform: input.platform } : {}) }, { displayName: before.displayName, isActive: before.isActive, isDefault: before.isDefault, ...(hostChanged ? { platform: platformOf(before.provider, before.baseUrl) } : {}) });
     return this.get(id);
   }
 
@@ -359,16 +361,37 @@ export class CourierAccountService {
   async test(id: string): Promise<CourierTestResultView> {
     const a = await this.load(id);
     const adapter = this.adapters.get(a.provider, a.baseUrl);
-    const r = await adapter.testCredentials(a.creds);
+    let r = await adapter.testCredentials(a.creds);
+    // 03/12 (CMD-1044 « Courier: "HTTP 401" »): the account was left on Yalidine while its keys are Guepex's — each host
+    // answers 401 to the other's keys. A refused Yalidine test asks the other host once (same read-only call); keys it
+    // accepts move the account there (same path as the dialog's choice: never under parcels in flight, nor onto a host the
+    // shop already has an account on)
+    let hostSwitched: YalidinePlatform | null = null;
+    if (!r.ok && r.code === 'COURIER_CREDENTIALS_INVALID' && a.provider === 'yalidine') {
+      const other: YalidinePlatform = platformOf(a.provider, a.baseUrl) === 'guepex' ? 'yalidine' : 'guepex';
+      const [inFlight, taken] = await Promise.all([
+        prisma.shipment.count({ where: { courierAccountId: id, status: { in: [...IN_FLIGHT] } } }),
+        prisma.courierAccount.count({ where: { provider: 'yalidine', baseUrl: YALIDINE_HOSTS[other].baseUrl, id: { not: id } } }),
+      ]);
+      if (!inFlight && !taken) {
+        const there = await this.adapters.get('yalidine', YALIDINE_HOSTS[other].baseUrl).testCredentials(a.creds);
+        if (there.ok) {
+          await this.update(id, { platform: other });
+          r = there;
+          hostSwitched = other;
+        }
+      }
+    }
     const at = new Date();
     await prisma.courierAccount.update({
       where: { id },
       data: { lastTestedAt: at, lastTestOk: r.ok, lastTestLatencyMs: r.latencyMs ?? null, lastTestError: r.ok ? null : r.code },
     });
-    await this.auditCourier('courier.test', id, { ok: r.ok, error: r.ok ? null : r.code });
+    await this.auditCourier('courier.test', id, { ok: r.ok, error: r.ok ? null : r.code, ...(hostSwitched ? { platform: hostSwitched } : {}) });
     return {
       at: at.toISOString(),
       ok: r.ok,
+      hostSwitched,
       latencyMs: r.latencyMs ?? null,
       error: r.ok ? null : r.code,
       // a bare transport status (« HTTP 401 ») is no sentence for a shop screen (UX-059): without it the screen says

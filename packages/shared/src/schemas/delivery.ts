@@ -274,7 +274,14 @@ export type UpdateCourierAccountInput = z.infer<typeof UpdateCourierAccountSchem
 /** Last connection test (stored on the account). `error` = `COURIER_CREDENTIALS_INVALID` | `COURIER_UNAVAILABLE`. */
 export type CourierTestView = { at: string; ok: boolean; latencyMs: number | null; error: 'COURIER_CREDENTIALS_INVALID' | 'COURIER_UNAVAILABLE' | null };
 /** `POST /delivery/couriers/:id/test` (provider called with a 10 s timeout — the one allowed synchronous courier call). */
-export type CourierTestResultView = CourierTestView & { message: string | null; accountName: string | null; wilayasServed: number | null; account: CourierAccountView };
+export type CourierTestResultView = CourierTestView & {
+  message: string | null;
+  accountName: string | null;
+  wilayasServed: number | null;
+  /** Yalidine (03/12): the keys were refused on the account's host and accepted on the other one — the account now uses it */
+  hostSwitched: YalidinePlatform | null;
+  account: CourierAccountView;
+};
 /** api-contract §3.8 `CourierAccountDto` (+ masked hints, webhook URL, actions). */
 export type CourierAccountView = {
   id: string;

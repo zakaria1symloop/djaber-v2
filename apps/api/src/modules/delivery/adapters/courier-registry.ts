@@ -19,7 +19,7 @@ export const createCourierAdapters = (env: CourierEnv, transport: CourierTranspo
   const fake = new FakeCourierBackend();
   const manual = new ManualAdapter();
   if (env.COURIER_DRIVER !== 'live') {
-    return { driver: 'fake' as const, fake, adapters: { zrexpress: new FakeCourierAdapter('zrexpress', fake), ecotrack: new FakeCourierAdapter('ecotrack', fake), yalidine: new FakeCourierAdapter('yalidine', fake), manual } as Record<CourierProvider, CourierAdapter>, zrApp: new FakeCourierAdapter('zrexpress', fake, ZR_APP_CAPABILITIES) as CourierAdapter, guepex: new FakeCourierAdapter('yalidine', fake) as CourierAdapter };
+    return { driver: 'fake' as const, fake, adapters: { zrexpress: new FakeCourierAdapter('zrexpress', fake), ecotrack: new FakeCourierAdapter('ecotrack', fake), yalidine: new FakeCourierAdapter('yalidine', fake), manual } as Record<CourierProvider, CourierAdapter>, zrApp: new FakeCourierAdapter('zrexpress', fake, ZR_APP_CAPABILITIES) as CourierAdapter, guepex: new FakeCourierAdapter('yalidine', fake, undefined, 'guepex') as CourierAdapter };
   }
   const local = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
   if (local && !env.COURIER_ALLOW_LIVE) {

@@ -192,6 +192,9 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
  */
 export function courierRefusalText(t: Translate, e: { code?: string | null; message?: string | null; field?: unknown } | null | undefined): { short: string; long: string; block: string } {
   const code = e?.code ?? 'COURIER_VALIDATION';
+  // 03/12 CMD-1044 (« Courier: "HTTP 401". Fix it above then resend. »): refused keys are the account's, not the parcel's —
+  // nothing to fix in the dialog; the courier's bare status is no sentence
+  if (code === 'COURIER_CREDENTIALS_INVALID') return { short: t('send.keysRefusedShort'), long: t('send.keysRefused'), block: t('send.keysRefusedShort') };
   const raw = (e?.message ?? '').trim();
   const fallback = raw || t(`error.${code}`, { message: '' });
   if (code !== 'COURIER_VALIDATION') return { short: fallback, long: fallback, block: fallback };

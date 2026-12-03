@@ -5,6 +5,7 @@
 //
 // Built-in behaviour:
 //  - credentials containing `invalid` ⇒ COURIER_CREDENTIALS_INVALID; containing `down` ⇒ COURIER_UNAVAILABLE;
+//  - Yalidine keys containing `guepex` are Guepex's: refused (401) by the Yalidine host, accepted by the Guepex one (03/12);
 //  - a commune named `Inconnue…` / `Invalid…` ⇒ validation error on the `commune` field (AT-DLV-02);
 //  - tracking numbers `<ZR|ECO|YAL>-<n>` (n = per-process counter; the same `shipmentId` always gets the same number);
 //  - a new parcel reads the provider's "created" raw status until scripted (`setStatus`, `sequence`);
@@ -16,6 +17,8 @@ import { normalizeRaw, mapCourierStatus } from './status-maps';
 import { parseYalidineWebhook } from './yalidine.adapter';
 
 type Provider = 'zrexpress' | 'ecotrack' | 'yalidine';
+/** the other host of a provider's API (Yalidine's on api.guepex.app) */
+type FakeHost = 'guepex' | null;
 export type FakeOp = 'test' | 'create' | 'track' | 'cancel' | 'label' | 'rates' | 'retry' | 'stopdesks';
 type Parcel = { provider: Provider; account: string; tracking: string; raw: string; at: string; script: string[]; shipmentId: string };
 export type FakeCall = { provider: Provider; op: FakeOp; account: string; at: number; count: number };
@@ -91,9 +94,10 @@ export class FakeCourierBackend {
   }
 
   // --- behaviour ------------------------------------------------------------------------------------------------------------
-  test(provider: Provider, c: AnyCredentials): TestResult {
+  test(provider: Provider, c: AnyCredentials, host: FakeHost = null): TestResult {
     const all = Object.values(c).join(' ').toLowerCase();
     if (all.includes('invalid')) return { ok: false, code: 'COURIER_CREDENTIALS_INVALID', message: 'Accès refusé', latencyMs: 42 };
+    if (provider === 'yalidine' && host !== 'guepex' && all.includes('guepex')) return { ok: false, code: 'COURIER_CREDENTIALS_INVALID', message: 'HTTP 401', latencyMs: 42 };
     if (all.includes('down')) return { ok: false, code: 'COURIER_UNAVAILABLE', message: 'HTTP 503', latencyMs: 10_000 };
     this.record(provider, 'test', c);
     return { ok: true, latencyMs: 42, accountName: `Compte ${provider}`, wilayasServed: 58 };
@@ -158,6 +162,7 @@ export class FakeCourierAdapter implements CourierAdapter {
     private readonly backend: FakeCourierBackend,
     /** another platform of the provider (ZR Express new platform) */
     capabilities: AdapterCapabilities = PROVIDER_CAPABILITIES[provider],
+    private readonly host: FakeHost = null,
   ) {
     this.capabilities = capabilities;
     const cap = this.capabilities;
@@ -174,7 +179,7 @@ export class FakeCourierAdapter implements CourierAdapter {
   }
 
   async testCredentials(c: AnyCredentials) {
-    return this.backend.test(this.provider, c);
+    return this.backend.test(this.provider, c, this.host);
   }
   async createShipment(c: AnyCredentials, input: CreateShipmentInput) {
     return this.backend.create(this.provider, c, input, this.capabilities.stopdesks);

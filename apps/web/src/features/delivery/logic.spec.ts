@@ -270,4 +270,7 @@ describe('courierRefusalText', () => {
     expect(courierRefusalText(t, { code: 'COURIER_VALIDATION', message: 'Refused', field: 'other' })).toEqual({ short: 'Refused', long: 'send.courierRefused(Refused)', block: 'Refused' });
     expect(courierRefusalText(t, { code: 'COURIER_UNAVAILABLE', message: null })).toEqual({ short: 'error.COURIER_UNAVAILABLE()', long: 'error.COURIER_UNAVAILABLE()', block: 'error.COURIER_UNAVAILABLE()' });
   });
+  it('03/12 CMD-1044: refused keys are the account’s — never « Courier: "HTTP 401". Fix it above »', () => {
+    expect(courierRefusalText(t, { code: 'COURIER_CREDENTIALS_INVALID', message: 'HTTP 401', field: null })).toEqual({ short: 'send.keysRefusedShort', long: 'send.keysRefused', block: 'send.keysRefusedShort' });
+  });
 });

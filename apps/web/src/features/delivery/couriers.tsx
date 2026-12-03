@@ -45,12 +45,23 @@ function courierState(c: CourierAccount, t: TFunction): { label: string; tone: T
  * Result line of a connection test. Full-test DELIVERY-05: the merchant reads a sentence (« Identifiants transporteur
  * refusés · vérifiez clé API + ID tenant »), never the code, and the hint names the credentials of THIS account.
  */
-export function testView(r: Pick<TestResult, 'ok' | 'latencyMs' | 'error' | 'message' | 'accountName' | 'wilayasServed'>, t: TFunction, credentials?: string): { state: CourierTestState; label: string; detail: string } {
+export function testView(
+  r: Pick<TestResult, 'ok' | 'latencyMs' | 'error' | 'message' | 'accountName' | 'wilayasServed'> & Partial<Pick<TestResult, 'hostSwitched'>>,
+  t: TFunction,
+  credentials?: string,
+): { state: CourierTestState; label: string; detail: string } {
   if (r.ok)
     return {
       state: 'ok',
       label: t('couriers.test.ok', { ms: r.latencyMs ?? '—' }),
-      detail: [r.accountName ? t('couriers.test.account', { name: r.accountName }) : null, r.wilayasServed ? t('couriers.test.wilayas', { count: r.wilayasServed }) : null].filter(Boolean).join(' · '),
+      // 03/12: Yalidine keys refused on the account's host and accepted on the other one — the account moved there
+      detail: [
+        r.hostSwitched ? t('couriers.test.hostSwitched', { name: t(`couriers.platform.${r.hostSwitched}.name`) }) : null,
+        r.accountName ? t('couriers.test.account', { name: r.accountName }) : null,
+        r.wilayasServed ? t('couriers.test.wilayas', { count: r.wilayasServed }) : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
     };
   if (r.error === 'COURIER_UNAVAILABLE') return { state: 'unreachable', label: t('couriers.test.unreachable'), detail: `${t('error.COURIER_UNAVAILABLE', { message: '' })} · ${t('couriers.test.unreachableHint')}` };
   const hint = r.message ?? (credentials ? t('couriers.test.rejectedHintFor', { credentials: credentials.toLowerCase() }) : t('couriers.test.rejectedHint'));
@@ -376,6 +387,13 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
       const r = await deliveryApi.testCourier(c.id);
       setTest(withHostHint(testView(r, t, credentialsLabel(c.provider, c.platform, t)), r.account ?? c, r, t));
       if (r.account) onSaved(r.account);
+      // the test moved the account to the other host: the dialog follows (else the next save would move it back)
+      if (r.hostSwitched && r.account) {
+        const moved = r.account;
+        setPlatform(r.hostSwitched);
+        setCurrent(moved);
+        setF((x) => (x.displayName.trim() === c.displayName ? { ...x, displayName: moved.displayName } : x));
+      }
       return r.ok;
     } catch (e) {
       setTest({ state: 'unreachable', label: t('couriers.test.unreachable'), detail: refusal(e, t) });

@@ -90,7 +90,7 @@ export function SendToCourierDialog({
     setTouched(false);
     const e = initialError ?? null;
     const msg = e ? (e.message ?? t(`error.${e.code}`, { message: '' })) : '';
-    setBanner(e ? { tone: 'danger', text: e.code === 'COURIER_VALIDATION' ? courierRefusalText(t, e).long : msg } : null);
+    setBanner(e ? { tone: 'danger', text: e.code === 'COURIER_VALIDATION' || e.code === 'COURIER_CREDENTIALS_INVALID' ? courierRefusalText(t, e).long : msg } : null);
     const f = e ? courierErrorField(e.field) : null;
     setFields(e && f ? { [f]: msg } : {});
     setPendingId(null);
@@ -126,7 +126,7 @@ export function SendToCourierDialog({
       const code = err?.code ?? parcel.lastError ?? 'COURIER_UNAVAILABLE';
       if (code === 'COURIER_UNAVAILABLE' && parcel.status === 'pending') return; // queued: shown below, retries running
       const f = courierErrorField(err?.field);
-      setBanner({ tone: 'danger', text: courierRefusalText(t, { code: 'COURIER_VALIDATION', message: err?.message ?? t(`error.${code}`, { message: '' }), field: err?.field }).long });
+      setBanner({ tone: 'danger', text: courierRefusalText(t, { code: code === 'COURIER_CREDENTIALS_INVALID' ? code : 'COURIER_VALIDATION', message: err?.message ?? t(`error.${code}`, { message: '' }), field: err?.field }).long });
       if (f) setFields({ [f]: `${err?.message ?? t(`error.${code}`, { message: '' })}` });
       setPendingId(null);
       void refresh({ orderId: order.id });
