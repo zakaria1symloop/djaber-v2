@@ -15,7 +15,8 @@ const path = require('path');
 const dns = require('dns').promises;
 const crypto = require('crypto');
 
-const BASE = 'https://api.yalidine.app/v1';
+// the account's host: Yalidine, or Guepex (same API, account baseUrl https://api.guepex.app — 03/12)
+const hostOf = (a) => (a.baseUrl === 'https://api.guepex.app' ? 'https://api.guepex.app/v1' : 'https://api.yalidine.app/v1');
 const root = process.env.APP_DIR || process.cwd();
 const envFile = [path.join(root, '.env'), path.join(root, 'apps/api/.env')].find((f) => fs.existsSync(f));
 if (!envFile) {
@@ -65,11 +66,13 @@ const shape = (v) => {
 (async () => {
   console.log('== driver', { COURIER_DRIVER: env.COURIER_DRIVER || 'fake (default)', ENCRYPTION_KEYS: keys.size ? `${keys.size} key(s)` : 'MISSING' });
   if (!/^live$/i.test(env.COURIER_DRIVER ?? '')) console.log('!! COURIER_DRIVER is not "live": the « Tester » button is simulated, Yalidine is never called.');
-  try {
-    const ips = await dns.lookup('api.yalidine.app', { all: true });
-    console.log('== DNS api.yalidine.app →', ips.map((a) => a.address).join(', '));
-  } catch (e) {
-    console.log('!! DNS api.yalidine.app failed:', e.code || e.message);
+  for (const host of ['api.yalidine.app', 'api.guepex.app']) {
+    try {
+      const ips = await dns.lookup(host, { all: true });
+      console.log(`== DNS ${host} →`, ips.map((a) => a.address).join(', '));
+    } catch (e) {
+      console.log(`!! DNS ${host} failed:`, e.code || e.message);
+    }
   }
 
   const shop = process.argv[2];
@@ -82,7 +85,8 @@ const shape = (v) => {
   if (!accounts.length) console.log('   none: the account was never saved (the dialog refused it before any test). Note the message the dialog shows.');
 
   for (const a of accounts) {
-    console.log(`\n-- ${a.workspace?.name ?? a.workspaceId} · « ${a.displayName} » · created ${t(a.createdAt)} · ${a.isActive ? 'active' : 'inactive'}${a.isDefault ? ' · default' : ''}`);
+    const BASE = hostOf(a);
+    console.log(`\n-- ${a.workspace?.name ?? a.workspaceId} · « ${a.displayName} » · ${BASE} · created ${t(a.createdAt)} · ${a.isActive ? 'active' : 'inactive'}${a.isDefault ? ' · default' : ''}`);
     console.log(`   last test ${t(a.lastTestedAt)} ${a.lastTestOk === null ? '(never)' : a.lastTestOk ? `ok ${a.lastTestLatencyMs ?? ''} ms` : `FAILED ${a.lastTestError ?? ''}`}`);
     let creds;
     try {

@@ -74,11 +74,15 @@ test('AT-DLV-01 (couriers) — test states: refused credentials (COURIER_CREDENT
   await page.locator('[data-testid="courier-provider-card"][data-courier="yalidine"]').getByRole('button').click();
   const d = page.getByTestId('courier-dialog');
   await expect(d).toHaveAttribute('data-provider', 'yalidine');
+  // 03/12: the same API on two hosts — Yalidine by default, Guepex on demand
+  await expect(d).toContainText('Guepex (guepex.app)');
   await page.locator('#cr-apiId').fill('invalid-id');
   await page.locator('#cr-apiToken').fill('invalid-token');
   await page.getByTestId('courier-dialog-test').click();
   await expect(d.getByTestId('courier-test')).toHaveAttribute('data-state', 'rejected', { timeout: 30_000 });
   await expect(d.getByTestId('courier-test')).toContainText(errText('COURIER_CREDENTIALS_INVALID'));
+  // keys refused on Yalidine's host: the other host is named
+  await expect(d.getByTestId('courier-test')).toContainText('clés créées sur Guepex');
   // the account exists (saved before the test): the dialog stays in edit mode
   await page.getByRole('button', { name: 'Annuler' }).click();
   await expect(page.locator('[data-testid="courier-card"][data-courier="yalidine"]')).toContainText(/identifiants refusés/i);

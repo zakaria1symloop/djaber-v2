@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseListState } from '@/lib/list-state';
 import { foldGeo, geoFilter, timelineOrder } from './logic';
-import { bulkRowState, courierErrorField, courierHint, courierRefusalText, credentialErrors, daysLabel, daysSince, deliveryBlockState,isHttpsUrl, parcelSteps, parseWeight, shipmentStatusKey, shipmentTone, syncUntil, syncWait, waitLabel, withCourierSetup, withSyncWait } from './logic';
+import { bulkRowState, courierErrorField, courierHint, otherHostHint, courierRefusalText, credentialErrors, daysLabel, daysSince, deliveryBlockState,isHttpsUrl, parcelSteps, parseWeight, shipmentStatusKey, shipmentTone, syncUntil, syncWait, waitLabel, withCourierSetup, withSyncWait } from './logic';
 import { currentTab, DELIVERY_LIST, deliveryChips, panelFilterCount, shipmentsQuery, TAB_PRESETS } from './overview-spec';
 
 const params = (q: string) => new URLSearchParams(q);
@@ -247,6 +247,16 @@ describe('journey 16/11 J05-3 / J05-17 — geo search and parcel timeline', () =
 });
 
 // tester log 23/11 UX-074: a courier refusal that names a field is said in the shop's words; the courier's sentence is the detail
+describe('03/12 — Yalidine keys refused: the other host is named', () => {
+  const t = (k: string, p?: Record<string, string | number>) => (p ? `${k}(${JSON.stringify(p)})` : k);
+  it('Yalidine ⇒ Guepex, Guepex ⇒ Yalidine, other couriers ⇒ nothing', () => {
+    expect(otherHostHint({ provider: 'yalidine', platform: 'yalidine' }, t)).toBe('couriers.test.otherHost({"name":"couriers.platform.guepex.name"})');
+    expect(otherHostHint({ provider: 'yalidine', platform: null }, t)).toBe('couriers.test.otherHost({"name":"couriers.platform.guepex.name"})');
+    expect(otherHostHint({ provider: 'yalidine', platform: 'guepex' }, t)).toBe('couriers.test.otherHost({"name":"couriers.platform.yalidine.name"})');
+    expect(otherHostHint({ provider: 'zrexpress', platform: 'app' }, t)).toBeNull();
+  });
+});
+
 describe('courierRefusalText', () => {
   const t = (key: string, p: Record<string, string | number> = {}) => `${key}${Object.keys(p).length ? `(${Object.values(p).join('|')})` : ''}`;
   it('a refused phone: which field, where to fix it (the order page: the dialog has no phone field), then the courier text', () => {

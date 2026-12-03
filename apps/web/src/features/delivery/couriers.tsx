@@ -4,7 +4,7 @@
 // default / active, test: en cours ≤ 10 s / OK latency + wilayas / refusé COURIER_CREDENTIALS_INVALID / injoignable
 // COURIER_UNAVAILABLE — save allowed) and "Supprimer le transporteur" (blocked COURIER_HAS_ACTIVE_SHIPMENTS → Désactiver).
 // States: skeleton · [E] no account (provider cards with "+ Ajouter") · cards · 403 without `delivery.manage`.
-import { formatNumber, formatPhoneDz, type AppLocale, type ZrPlatform } from '@djaber/shared';
+import { formatNumber, formatPhoneDz, type AppLocale, type CourierPlatform, type YalidinePlatform } from '@djaber/shared';
 import { Button, Card, Checkbox, ConfirmDialog, CourierCard, CourierTestResult, Dialog, EmptyState, Field, FormAlert, Input, Ltr, PhoneInput, SegmentedControl, Skeleton, Switch, toast, type CourierTestState, type Tone } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Truck } from 'lucide-react';
@@ -27,7 +27,7 @@ import { COURIER_ACTION } from './action-keys';
 import { deliveryApi, deliveryKeys, useCourierProviders, useCouriers, useGeoWilayas } from './api';
 import type { CourierAccount, CourierInput, CourierPatch, CourierProvider, CourierProviderInfo, CourierTestResult as TestResult } from './contracts';
 import { WilayaCombobox, wilayaLabel } from './geo';
-import { credentialErrors } from './logic';
+import { credentialErrors, otherHostHint } from './logic';
 import { formatPhoneOnBlur, phonePreviewLine } from '@/lib/phone';
 
 type ProviderKey = CourierProvider | 'manual';
@@ -68,8 +68,14 @@ export function lastTestView(c: Pick<CourierAccount, 'lastTest' | 'provider' | '
 }
 
 const yes = (v: boolean) => (v ? '✓' : '✗');
+/** Platform the dialog starts on: ZR Express' new platform, Yalidine's own host. */
+const defaultPlatform = (provider: ProviderKey): CourierPlatform => (provider === 'yalidine' ? 'yalidine' : 'app');
+const withHostHint = (v: { state: CourierTestState; label: string; detail: string }, c: Pick<CourierAccount, 'provider' | 'platform'>, r: Pick<TestResult, 'ok' | 'error'>, t: TFunction) => {
+  const hint = !r.ok && r.error === 'COURIER_CREDENTIALS_INVALID' ? otherHostHint(c, t) : null;
+  return hint ? { ...v, detail: `${v.detail} · ${hint}` } : v;
+};
 /** Card meta "TOKEN + KEY" — per platform for ZR Express. */
-const credentialsLabel = (provider: string, platform: ZrPlatform | null | undefined, t: TFunction) => t(provider === 'zrexpress' && platform !== 'procolis' ? 'couriers.credentials.zrexpress_app' : `couriers.credentials.${provider}`);
+const credentialsLabel = (provider: string, platform: CourierPlatform | null | undefined, t: TFunction) => t(provider === 'zrexpress' && platform !== 'procolis' ? 'couriers.credentials.zrexpress_app' : `couriers.credentials.${provider}`);
 
 export function CouriersPage() {
   const t = useT();
@@ -104,7 +110,7 @@ export function CouriersPage() {
     setTests((m) => ({ ...m, [c.id]: { state: 'testing', label: t('couriers.test.testing'), detail: t('couriers.test.testingHint') } }));
     try {
       const r = await deliveryApi.testCourier(c.id);
-      setTests((m) => ({ ...m, [c.id]: testView(r, t, credentialsLabel(c.provider, c.platform, t)) }));
+      setTests((m) => ({ ...m, [c.id]: withHostHint(testView(r, t, credentialsLabel(c.provider, c.platform, t)), c, r, t) }));
       if (r.account) write(r.account);
     } catch (e) {
       setTests((m) => ({ ...m, [c.id]: { state: 'unreachable', label: t('couriers.test.unreachable'), detail: refusal(e, t) } }));
@@ -306,7 +312,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
   const typed = useTypedFlag(open);
   const [provider, setProvider] = useState<ProviderKey>(initial);
   // ZR Express: new platform (API key + tenant id) or Procolis (token + key)
-  const [platform, setPlatform] = useState<ZrPlatform>(account?.platform ?? 'app');
+  const [platform, setPlatform] = useState<CourierPlatform>(account?.platform ?? defaultPlatform(initial));
   const [f, setF] = useState<Form>(() => formOf(account, existing));
   const [current, setCurrent] = useState<CourierAccount | null>(account);
   const [touched, setTouched] = useState(false);
@@ -316,7 +322,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
   const [test, setTest] = useState<{ state: CourierTestState; label: string; detail?: string } | null>(null);
   useOnOpen(open, () => {
     setProvider(account?.provider ?? initial);
-    setPlatform(account?.platform ?? 'app');
+    setPlatform(account?.platform ?? defaultPlatform(account?.provider ?? initial));
     setF(formOf(account, existing));
     setCurrent(account);
     setTouched(false);
@@ -332,6 +338,8 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
   const credErr = provider === 'manual' ? {} : credentialErrors(fields.map((x) => ({ name: x.key, secret: x.type === 'secret', url: x.type === 'url' })), f.creds, editing);
   const err = (k: string) => (touched ? (credErr[k] ? t(credErr[k]!) : undefined) : undefined) ?? (serverFields[k] ? (t.has(serverFields[k]!) ? t(serverFields[k]!, { max: '', min: '' }) : serverFields[k]) : undefined);
   const set = (p: Partial<Form>) => setF((x) => ({ ...x, ...p }));
+  // Yalidine ⇄ Guepex on an existing account: the saved keys move to the other host (sent with the next save / test)
+  const hostChanged = !!current && current.provider === 'yalidine' && !!current.platform && platform !== current.platform;
   const taken = !current && provider !== 'manual' && provider !== 'ecotrack' && existing.some((c) => c.provider === provider && (!plat || (c.platform ?? 'procolis') === platform));
 
   const save = async (): Promise<CourierAccount | null> => {
@@ -344,8 +352,8 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
     const sender = { name: f.senderName.trim() || null, phone: f.senderPhone.trim() || null, address: f.senderAddress.trim() || null, wilayaId: f.senderWilayaId };
     try {
       const saved = current
-        ? await deliveryApi.updateCourier(current.id, { displayName: f.displayName.trim() || null, sender, isDefault: f.isDefault, isActive: f.isActive, ...(anyCred ? { credentials: creds as CourierPatch['credentials'] } : {}) })
-        : await deliveryApi.createCourier({ provider, credentials: creds, displayName: f.displayName.trim() || null, sender, isDefault: f.isDefault, isActive: f.isActive } as CourierInput);
+        ? await deliveryApi.updateCourier(current.id, { displayName: f.displayName.trim() || null, sender, isDefault: f.isDefault, isActive: f.isActive, ...(anyCred ? { credentials: creds as CourierPatch['credentials'] } : {}), ...(hostChanged ? { platform: platform as YalidinePlatform } : {}) })
+        : await deliveryApi.createCourier({ provider, credentials: creds, displayName: f.displayName.trim() || null, sender, isDefault: f.isDefault, isActive: f.isActive, ...(provider === 'yalidine' ? { platform: platform as YalidinePlatform } : {}) } as CourierInput);
       setCurrent(saved);
       set({ creds: {} });
       setTouched(false);
@@ -366,7 +374,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
     setTest({ state: 'testing', label: t('couriers.test.testing'), detail: t('couriers.test.testingHint') });
     try {
       const r = await deliveryApi.testCourier(c.id);
-      setTest(testView(r, t, credentialsLabel(c.provider, c.platform, t)));
+      setTest(withHostHint(testView(r, t, credentialsLabel(c.provider, c.platform, t)), r.account ?? c, r, t));
       if (r.account) onSaved(r.account);
       return r.ok;
     } catch (e) {
@@ -376,7 +384,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
   };
   const onTest = async () => {
     setBusy('test');
-    const c = Object.values(f.creds).some((v) => v.trim()) || !current ? await save() : current;
+    const c = Object.values(f.creds).some((v) => v.trim()) || !current || hostChanged ? await save() : current;
     if (c) await runTest(c);
     setBusy(null);
   };
@@ -431,6 +439,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
             value={provider}
             onChange={(p) => {
               setProvider(p);
+              setPlatform(defaultPlatform(p));
               set({ creds: {} });
               setTouched(false);
               setTest(null);
@@ -445,16 +454,19 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
         ) : (
           <>
             {info?.platforms?.length ? (
-              current ? (
+              // ZR Express keeps its platform (other fields); a Yalidine account may move to Guepex and back (same keys)
+              current && provider !== 'yalidine' ? (
                 <p className="ts-label-micro !normal-case text-text-muted">{t('couriers.platform.current', { name: t(`couriers.platform.${platform}`) })}</p>
               ) : (
-                <SegmentedControl<ZrPlatform>
-                  label={t('couriers.platform')}
+                <SegmentedControl<CourierPlatform>
+                  label={t(provider === 'yalidine' ? 'couriers.platform.yalidineLabel' : 'couriers.platform')}
                   value={platform}
                   onChange={(p) => {
                     setPlatform(p);
-                    set({ creds: {} });
-                    setTouched(false);
+                    if (!current) {
+                      set({ creds: {} });
+                      setTouched(false);
+                    }
                     setTest(null);
                     setServerFields({});
                     setError(null);

@@ -393,6 +393,68 @@
           ]
         }
       }
+    },
+    "test_wrong_keys": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.yalidine.app/v1/wilayas/"
+      },
+      "response": {
+        "status": 401,
+        "json": {
+          "error": {
+            "message": "API ID and/or Token are wrong",
+            "code": 401,
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "test_guepex_ok": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.guepex.app/v1/wilayas/"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "has_more": false,
+          "total_data": 58,
+          "data": [
+            {
+              "id": 1,
+              "name": "Adrar",
+              "zone": 4,
+              "is_deliverable": 1
+            }
+          ]
+        }
+      }
+    },
+    "centers_guepex": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.guepex.app/v1/centers/?wilaya_id=16"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "has_more": false,
+          "total_data": 1,
+          "data": [
+            {
+              "center_id": 160101,
+              "name": "Agence Sacré-Cœur [Guepex]",
+              "address": "116 Didouche Mourad, Sacré Cœur, Alger",
+              "gps": "36.7635831801555,3.0471151913967005",
+              "commune_id": 1601,
+              "commune_name": "Alger Centre",
+              "wilaya_id": 16,
+              "wilaya_name": "Alger"
+            }
+          ]
+        }
+      }
     }
   }
 }

@@ -204,6 +204,13 @@ export function courierRefusalText(t: Translate, e: { code?: string | null; mess
 }
 
 /** Row 109: several couriers connected — the one proposed (the default of « Livraison › Transporteurs », else the first) and the choice. */
+/**
+ * 03/12: keys created on guepex.app are refused by Yalidine's host (and the other way round): a refused Yalidine account
+ * names the other host; null for the other couriers.
+ */
+export const otherHostHint = (c: { provider: string; platform: string | null }, t: Translate): string | null =>
+  c.provider === 'yalidine' ? t('couriers.test.otherHost', { name: t(`couriers.platform.${c.platform === 'guepex' ? 'yalidine' : 'guepex'}.name`) }) : null;
+
 export const courierHint = (t: Translate, active: readonly { displayName: string; isDefault: boolean }[]): string => {
   const def = active.find((c) => c.isDefault);
   return t(def ? 'send.couriersHint' : 'send.couriersHintNoDefault', { count: active.length, name: def?.displayName ?? '' });

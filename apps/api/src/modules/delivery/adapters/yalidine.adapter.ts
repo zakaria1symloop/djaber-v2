@@ -11,13 +11,19 @@
 // developer): `declared_value` ≤ 150 000 and `address` are required, the reason of a failed attempt is only in the parcel's
 // history (`histories/?tracking=…&status=…`, read in one call per batch), quotas 5 / s, 50 / min, 1 000 / h, 10 000 / day
 // (429 ⇒ unavailable, retried later). The docs have no webhook section: the parser stays, unused until Yalidine offers one.
+// 03/12, first real calls (read-only, a shop's Guepex keys): `wilayas` (58 rows), `centers` (center_id, name, address,
+// commune_name, wilaya_name), `fees` (top-level `per_commune` with express_home / express_desk) and `parcels` (tracking,
+// last_status, date_last_status, label https…) answer as read here; wrong keys ⇒ 401 `{ error: { message: « API ID and/or
+// Token are wrong » } }`. Guepex = the same API on api.guepex.app: one adapter per host (`base`).
 import { timingSafeEqual } from 'node:crypto';
-import { normalizePhoneDz } from '@djaber/shared';
+import { GUEPEX_BASE_URL, normalizePhoneDz } from '@djaber/shared';
 import { courierDate, checkStatus, fieldOfMessage, num, str, type CourierTransport } from './http';
 import { CourierError, PROVIDER_CAPABILITIES, type AnyCredentials, type CourierAdapter, type CreateShipmentInput, type Stopdesk, type TestResult, type TrackResult, type WebhookEvent } from './courier-adapter';
 import { mapCourierStatus, yalidineReason } from './status-maps';
 
 export const YALIDINE_BASE = 'https://api.yalidine.app/v1';
+/** Guepex: the same API on its own host (03/12: a shop's Guepex keys are refused by api.yalidine.app « API ID and/or Token are wrong »). */
+export const GUEPEX_BASE = `${GUEPEX_BASE_URL}/v1`;
 export const YALIDINE_MAX_PRICE = 150_000;
 /** The `last_status` values of a failed attempt, whose reason sits in the history. */
 const FAILED_STATUSES = ['Tentative échouée', 'Echèc livraison'];
@@ -61,7 +67,11 @@ export class YalidineAdapter implements CourierAdapter {
   readonly provider = 'yalidine' as const;
   readonly driver = 'live' as const;
   readonly capabilities = PROVIDER_CAPABILITIES.yalidine;
-  constructor(private readonly http: CourierTransport) {}
+  /** `base` = the API root of the account's host: Yalidine (default) or Guepex */
+  constructor(
+    private readonly http: CourierTransport,
+    private readonly base: string = YALIDINE_BASE,
+  ) {}
 
   private headers(c: AnyCredentials) {
     return { 'X-API-ID': str(c.apiId), 'X-API-TOKEN': str(c.apiToken), Accept: 'application/json' };
@@ -70,7 +80,7 @@ export class YalidineAdapter implements CourierAdapter {
   async testCredentials(c: AnyCredentials): Promise<TestResult> {
     const t0 = Date.now();
     try {
-      const res = checkStatus(await this.http({ method: 'GET', url: `${YALIDINE_BASE}/wilayas/`, headers: this.headers(c) }));
+      const res = checkStatus(await this.http({ method: 'GET', url: `${this.base}/wilayas/`, headers: this.headers(c) }));
       const data = (res.json as { data?: unknown[] } | null)?.data;
       if (res.status === 200 && Array.isArray(data)) return { ok: true, latencyMs: Date.now() - t0, wilayasServed: data.length };
       return { ok: false, code: 'COURIER_CREDENTIALS_INVALID', message: `HTTP ${res.status}`, latencyMs: Date.now() - t0 };
@@ -117,7 +127,7 @@ export class YalidineAdapter implements CourierAdapter {
         has_exchange: false,
       },
     ];
-    const res = checkStatus(await this.http({ method: 'POST', url: `${YALIDINE_BASE}/parcels/`, headers: this.headers(c), body }));
+    const res = checkStatus(await this.http({ method: 'POST', url: `${this.base}/parcels/`, headers: this.headers(c), body }));
     const j = (res.json ?? {}) as Record<string, unknown>;
     const holder = (j.data && typeof j.data === 'object' ? j.data : j) as Record<string, Record<string, unknown>>;
     const row = holder[input.orderNumber] ?? Object.values(holder)[0];
@@ -136,14 +146,14 @@ export class YalidineAdapter implements CourierAdapter {
   }
 
   async track(c: AnyCredentials, trackingNumber: string): Promise<TrackResult> {
-    const res = checkStatus(await this.http({ method: 'GET', url: `${YALIDINE_BASE}/parcels/${encodeURIComponent(trackingNumber)}`, headers: this.headers(c) }), { notFound: true });
+    const res = checkStatus(await this.http({ method: 'GET', url: `${this.base}/parcels/${encodeURIComponent(trackingNumber)}`, headers: this.headers(c) }), { notFound: true });
     const row = ((res.json as { data?: Record<string, unknown>[] } | null)?.data ?? [])[0];
     if (!row) throw new CourierError('not_found', 'unknown tracking');
     return (await this.withReasons(c, [this.toTrack(row)]))[0]!;
   }
 
   async trackMany(c: AnyCredentials, trackingNumbers: string[]): Promise<TrackResult[]> {
-    const res = checkStatus(await this.http({ method: 'GET', url: `${YALIDINE_BASE}/parcels/?tracking=${trackingNumbers.map(encodeURIComponent).join(',')}`, headers: this.headers(c) }));
+    const res = checkStatus(await this.http({ method: 'GET', url: `${this.base}/parcels/?tracking=${trackingNumbers.map(encodeURIComponent).join(',')}`, headers: this.headers(c) }));
     return this.withReasons(c, ((res.json as { data?: Record<string, unknown>[] } | null)?.data ?? []).filter((r) => str(r.tracking) && str(r.last_status)).map((r) => this.toTrack(r)));
   }
 
@@ -157,7 +167,7 @@ export class YalidineAdapter implements CourierAdapter {
     if (!failed.length) return list;
     const why = new Map<string, string>();
     try {
-      const url = `${YALIDINE_BASE}/histories/?tracking=${failed.map(encodeURIComponent).join(',')}&status=${FAILED_STATUSES.map(encodeURIComponent).join(',')}&fields=tracking,status,reason,date_status&page_size=1000`;
+      const url = `${this.base}/histories/?tracking=${failed.map(encodeURIComponent).join(',')}&status=${FAILED_STATUSES.map(encodeURIComponent).join(',')}&fields=tracking,status,reason,date_status&page_size=1000`;
       const res = checkStatus(await this.http({ method: 'GET', url, headers: this.headers(c) }));
       for (const r of (res.json as { data?: Row[] } | null)?.data ?? []) {
         const t = str(obj(r).tracking);
@@ -176,7 +186,7 @@ export class YalidineAdapter implements CourierAdapter {
   async getLabel(c: AnyCredentials, trackingNumber: string, labelUrl?: string | null) {
     let url = labelUrl ?? null;
     if (!url) {
-      const res = checkStatus(await this.http({ method: 'GET', url: `${YALIDINE_BASE}/parcels/${encodeURIComponent(trackingNumber)}`, headers: this.headers(c) }), { notFound: true });
+      const res = checkStatus(await this.http({ method: 'GET', url: `${this.base}/parcels/${encodeURIComponent(trackingNumber)}`, headers: this.headers(c) }), { notFound: true });
       url = str(((res.json as { data?: Record<string, unknown>[] } | null)?.data ?? [])[0]?.label) || null;
     }
     if (!url || !/^https:\/\//.test(url)) throw new CourierError('label_unavailable', 'no label');
@@ -186,7 +196,7 @@ export class YalidineAdapter implements CourierAdapter {
   }
 
   private async centers(c: AnyCredentials, wilayaId: number): Promise<Row[]> {
-    const res = checkStatus(await this.http({ method: 'GET', url: `${YALIDINE_BASE}/centers/?wilaya_id=${wilayaId}`, headers: this.headers(c) }));
+    const res = checkStatus(await this.http({ method: 'GET', url: `${this.base}/centers/?wilaya_id=${wilayaId}`, headers: this.headers(c) }));
     return ((res.json as { data?: Row[] } | null)?.data ?? []).filter((r) => r && typeof r === 'object');
   }
 
@@ -199,7 +209,7 @@ export class YalidineAdapter implements CourierAdapter {
    * rate is the lowest commune price (the courier's « à partir de »). An older answer (`data[0].home_fee`) is read too.
    */
   async getRates(c: AnyCredentials, fromWilayaId: number, toWilayaId: number) {
-    const res = checkStatus(await this.http({ method: 'GET', url: `${YALIDINE_BASE}/fees/?from_wilaya_id=${fromWilayaId}&to_wilaya_id=${toWilayaId}`, headers: this.headers(c) }));
+    const res = checkStatus(await this.http({ method: 'GET', url: `${this.base}/fees/?from_wilaya_id=${fromWilayaId}&to_wilaya_id=${toWilayaId}`, headers: this.headers(c) }));
     const j = obj(res.json);
     const perCommune = Object.values(obj(j.per_commune ?? obj(j.data).per_commune)).map(obj);
     const low = (k: string, alt?: string) => {
@@ -212,7 +222,7 @@ export class YalidineAdapter implements CourierAdapter {
   }
 
   async cancel(c: AnyCredentials, trackingNumber: string) {
-    const res = checkStatus(await this.http({ method: 'DELETE', url: `${YALIDINE_BASE}/parcels/${encodeURIComponent(trackingNumber)}`, headers: this.headers(c) }));
+    const res = checkStatus(await this.http({ method: 'DELETE', url: `${this.base}/parcels/${encodeURIComponent(trackingNumber)}`, headers: this.headers(c) }));
     const list = Array.isArray(res.json) ? res.json : ((obj(res.json).data as unknown[] | undefined) ?? []);
     const row = obj(list.find((r) => str(obj(r).tracking) === trackingNumber) ?? list[0]);
     // only a parcel still « En préparation » can be deleted

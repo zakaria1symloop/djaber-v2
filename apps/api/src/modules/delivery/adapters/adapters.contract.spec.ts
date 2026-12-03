@@ -4,11 +4,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
-import { capabilitiesOf, ZR_APP_CAPABILITIES, type CreateShipmentInput } from './courier-adapter';
-import { createCourierAdapters } from './courier-registry';
+import { GUEPEX_BASE_URL } from '@djaber/shared';
+import type { ConfigService } from '../../../core/config/config.service';
+import { capabilitiesOf, platformOf, yalidinePlatformOf, ZR_APP_CAPABILITIES, type CreateShipmentInput } from './courier-adapter';
+import { CourierAdapters, createCourierAdapters } from './courier-registry';
 import { EcotrackAdapter } from './ecotrack.adapter';
 import type { CourierTransport, HttpRequest } from './http';
-import { parseYalidineWebhook, YalidineAdapter } from './yalidine.adapter';
+import { GUEPEX_BASE, parseYalidineWebhook, YALIDINE_BASE, YalidineAdapter } from './yalidine.adapter';
 import { ZrExpressAppAdapter } from './zrexpress-app.adapter';
 import { ZrExpressAdapter } from './zrexpress.adapter';
 
@@ -343,6 +345,31 @@ describe('Yalidine (05-integrations §2.4)', () => {
     // the newest history row of the failed parcel gives the reason (one histories call for the batch)
     expect(res[1]).toMatchObject({ description: 'Client ne répond pas', location: 'Bab Ezzouar' });
     r.done();
+  });
+  // 03/12: a shop's « Yalidine » keys were Guepex keys — refused by api.yalidine.app, accepted by api.guepex.app (answers recorded)
+  it('Guepex: the same API on api.guepex.app — the account host picks the adapter; keys of the other host ⇒ 401 « API ID and/or Token are wrong » = credentials refused', async () => {
+    const r = replay(f, 'test_wrong_keys', 'test_guepex_ok', 'centers_guepex');
+    expect(await new YalidineAdapter(r.transport).testCredentials(f.credentials)).toMatchObject({ ok: false, code: 'COURIER_CREDENTIALS_INVALID' });
+    const guepex = new YalidineAdapter(r.transport, GUEPEX_BASE);
+    expect(await guepex.testCredentials(f.credentials)).toMatchObject({ ok: true, wilayasServed: 1 });
+    expect(r.seen[1]!.headers).toMatchObject({ 'X-API-ID': 'yal-id-112233', 'X-API-TOKEN': 'yal-token-445566' });
+    expect(await guepex.listStopdesks(f.credentials, 16)).toEqual([{ id: '160101', name: 'Agence Sacré-Cœur [Guepex]', wilayaId: 16, communeName: 'Alger Centre', address: '116 Didouche Mourad, Sacré Cœur, Alger' }]);
+    r.done();
+    // the live registry holds one adapter per host; the account's baseUrl picks it
+    const urls: string[] = [];
+    const live = createCourierAdapters({ NODE_ENV: 'production', COURIER_DRIVER: 'live', COURIER_ALLOW_LIVE: false }, async (req) => {
+      urls.push(req.url);
+      return { status: 200, json: { data: [] }, bytes: Buffer.from('{"data":[]}'), contentType: 'application/json' };
+    });
+    await live.guepex.testCredentials(f.credentials);
+    await live.adapters.yalidine.testCredentials(f.credentials);
+    expect(urls).toEqual(['https://api.guepex.app/v1/wilayas/', 'https://api.yalidine.app/v1/wilayas/']);
+    const registry = new CourierAdapters({ all: { NODE_ENV: 'production', COURIER_DRIVER: 'live', COURIER_ALLOW_LIVE: false } } as unknown as ConfigService);
+    expect((registry.get('yalidine', GUEPEX_BASE_URL) as unknown as { base: string }).base).toBe(GUEPEX_BASE);
+    expect((registry.get('yalidine', '') as unknown as { base: string }).base).toBe(YALIDINE_BASE);
+    expect(capabilitiesOf('yalidine', GUEPEX_BASE_URL)).toEqual(capabilitiesOf('yalidine', ''));
+    expect([yalidinePlatformOf('yalidine', GUEPEX_BASE_URL), yalidinePlatformOf('yalidine', ''), yalidinePlatformOf('zrexpress', GUEPEX_BASE_URL)]).toEqual(['guepex', 'yalidine', null]);
+    expect([platformOf('zrexpress', ''), platformOf('yalidine', GUEPEX_BASE_URL), platformOf('ecotrack', 'https://x.ecotrack.dz')]).toEqual(['procolis', 'guepex', null]);
   });
   // official API docs (Guepex = same API, 29/11): the reason of a failed attempt is only in the parcel's history
   it('track: a failed attempt reads its reason (« Commune erronée » ⇒ address); a refused history call (429) keeps the status; docs statuses mapped', async () => {

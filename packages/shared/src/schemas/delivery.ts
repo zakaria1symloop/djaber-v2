@@ -168,6 +168,16 @@ export const ZR_APP_CREDENTIAL_FIELDS = ['apiKey', 'tenantId'] as const;
 /** The two ZR Express platforms: `app` = api.zrexpress.app (account `baseUrl` = `ZR_APP_BASE_URL`), `procolis` = procolis.com (`baseUrl` ''). */
 export type ZrPlatform = 'app' | 'procolis';
 export const ZR_APP_BASE_URL = 'https://api.zrexpress.app';
+/**
+ * Yalidine runs the same API on two hosts (03/12, a shop's keys refused by api.yalidine.app were Guepex keys): `yalidine` =
+ * api.yalidine.app (account `baseUrl` ''), `guepex` = api.guepex.app (account `baseUrl` = `GUEPEX_BASE_URL`). Same fields
+ * (API ID + token), same statuses; the keys of one host are refused by the other.
+ */
+export type YalidinePlatform = 'yalidine' | 'guepex';
+export const YALIDINE_PLATFORMS = ['yalidine', 'guepex'] as const satisfies readonly YalidinePlatform[];
+export const GUEPEX_BASE_URL = 'https://api.guepex.app';
+/** Platform of a courier account: ZR Express (`app` / `procolis`) or Yalidine (`yalidine` / `guepex`). */
+export type CourierPlatform = ZrPlatform | YalidinePlatform;
 export type CourierCredentialField = 'token' | 'key' | 'baseUrl' | 'apiId' | 'apiToken' | 'apiKey' | 'tenantId';
 /** What a provider can do (adapter `capabilities`, api-contract `CourierAccountDto.capabilities`). */
 export type CourierCapabilities = { parcel: boolean; tracking: boolean; label: boolean; rates: boolean; stopdesk: boolean; cancel: boolean; retry: boolean; webhook: boolean; batchTrack: boolean };
@@ -185,8 +195,11 @@ export type CourierProviderView = {
   portalUrl: string | null;
   /** courier label PDF offered by the provider (else the Djaber label is printed — ZR Express Procolis, manual) */
   labelSource: 'courier' | 'djaber';
-  /** ZR Express only: the platform picked in the dialog (first = default: the new one); the fields above stay Procolis'. */
-  platforms?: { key: ZrPlatform; name: string; fields: CourierProviderField[]; capabilities: CourierCapabilities; portalUrl: string | null; labelSource: 'courier' | 'djaber' }[];
+  /**
+   * ZR Express: the platform picked in the dialog (first = default: the new one); the fields above stay Procolis'.
+   * Yalidine: `yalidine` (first) or `guepex`, same fields.
+   */
+  platforms?: { key: CourierPlatform; name: string; fields: CourierProviderField[]; capabilities: CourierCapabilities; portalUrl: string | null; labelSource: 'courier' | 'djaber' }[];
   /**
    * Tester report 25/10 UX-009 (« the orders do not appear in ZR Express »): the server runs the simulated courier driver
    * (`COURIER_DRIVER=fake`) — nothing reaches the courier, the connection test and the tracking numbers are simulated.
@@ -238,7 +251,8 @@ export const CreateCourierAccountSchema = z.discriminatedUnion(
     // new platform (apiKey + tenantId) or Procolis (token + key); the platform is stored as the account `baseUrl`
     z.object({ provider: z.literal('zrexpress'), credentials: ZrAnyCredentialsSchema, ...accountCommon }).strict(),
     z.object({ provider: z.literal('ecotrack'), credentials: EcotrackCredentialsSchema, ...accountCommon }).strict(),
-    z.object({ provider: z.literal('yalidine'), credentials: YalidineCredentialsSchema, ...accountCommon }).strict(),
+    // `platform`: the host of the keys (Yalidine by default, Guepex = api.guepex.app), stored as the account `baseUrl`
+    z.object({ provider: z.literal('yalidine'), platform: z.enum(YALIDINE_PLATFORMS).optional(), credentials: YalidineCredentialsSchema, ...accountCommon }).strict(),
   ],
   { errorMap: () => ({ message: 'validation.required' }) },
 );
@@ -251,6 +265,8 @@ export const UpdateCourierAccountSchema = z
   .object({
     ...accountCommon,
     credentials: z.union([ZrCredentialsSchema, ZrAppCredentialsSchema, EcotrackCredentialsSchema, YalidineCredentialsSchema]).optional(),
+    /** Yalidine accounts only: move the keys to the other host (keys of Guepex saved as Yalidine); refused while parcels are in flight */
+    platform: z.enum(YALIDINE_PLATFORMS).optional(),
   })
   .strict();
 export type UpdateCourierAccountInput = z.infer<typeof UpdateCourierAccountSchema>;
@@ -265,8 +281,8 @@ export type CourierAccountView = {
   provider: CourierProviderName;
   displayName: string;
   baseUrl: string;
-  /** ZR Express platform of the account (`app` when `baseUrl` = `ZR_APP_BASE_URL`); null for the other providers */
-  platform: ZrPlatform | null;
+  /** ZR Express (`app` when `baseUrl` = `ZR_APP_BASE_URL`, else `procolis`) or Yalidine (`guepex` when `baseUrl` = `GUEPEX_BASE_URL`, else `yalidine`); null for EcoTrack */
+  platform: CourierPlatform | null;
   isActive: boolean;
   isDefault: boolean;
   sender: { name: string | null; phone: string | null; address: string | null; wilayaId: number | null };

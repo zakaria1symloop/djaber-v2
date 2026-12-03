@@ -3,7 +3,7 @@
 // Every provider error leaves the adapter as a `CourierError` (05 §2.1 last paragraph).
 // ZR Express runs two platforms under the one provider: Procolis (token + key) and the new api.zrexpress.app (API key +
 // tenant id); the account's `baseUrl` tells them apart (`ZR_APP_BASE_URL` = new platform) — see `capabilitiesOf`.
-import { getMessages, ZR_APP_BASE_URL, type AppLocale, type CourierCapabilities, type FailureReasonCode, type ShipmentStatusName, type ZrPlatform } from '@djaber/shared';
+import { getMessages, GUEPEX_BASE_URL, ZR_APP_BASE_URL, type AppLocale, type CourierPlatform, type YalidinePlatform, type CourierCapabilities, type FailureReasonCode, type ShipmentStatusName, type ZrPlatform } from '@djaber/shared';
 
 export type CourierProvider = 'zrexpress' | 'ecotrack' | 'yalidine' | 'manual';
 export type CourierCredentials = {
@@ -121,6 +121,10 @@ export const ZR_APP_CAPABILITIES: AdapterCapabilities = { cancel: true, label: t
 
 /** ZR Express platform of an account (null for the other providers). */
 export const zrPlatformOf = (provider: string, baseUrl: string | null | undefined): ZrPlatform | null => (provider !== 'zrexpress' ? null : baseUrl === ZR_APP_BASE_URL ? 'app' : 'procolis');
+/** Yalidine host of an account: Guepex (`baseUrl` = `GUEPEX_BASE_URL`, same API and capabilities) or Yalidine; null for the other providers. */
+export const yalidinePlatformOf = (provider: string, baseUrl: string | null | undefined): YalidinePlatform | null => (provider !== 'yalidine' ? null : baseUrl === GUEPEX_BASE_URL ? 'guepex' : 'yalidine');
+/** Platform of an account (ZR Express or Yalidine), null for EcoTrack / manual. */
+export const platformOf = (provider: string, baseUrl: string | null | undefined): CourierPlatform | null => zrPlatformOf(provider, baseUrl) ?? yalidinePlatformOf(provider, baseUrl);
 /** Capabilities of an account: per provider, and per platform for ZR Express. */
 export const capabilitiesOf = (provider: string, baseUrl?: string | null): AdapterCapabilities =>
   zrPlatformOf(provider, baseUrl) === 'app' ? ZR_APP_CAPABILITIES : PROVIDER_CAPABILITIES[provider as CourierProvider];
