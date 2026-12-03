@@ -48,6 +48,14 @@ const NO_PHOTO: Record<Loc, { one: string; many: string; offer: string }> = {
   arabizi: { one: 'Ma 3andnach tsawer ta3ou f had lwaqt', many: 'Ma 3andnach tsawer ta3hom f had lwaqt', offer: ', bessah nqder n9ollek ga3 les détails' },
   en: { one: "We don't have a photo of this product yet", many: "We don't have photos of these products yet", offer: ', but I can give you all the details' },
 };
+/** UX-142 (03/12): the line that goes with the photos the server sends instead of a « no photo » the product contradicts. */
+const PHOTOS_HERE: Record<Loc, (name: string) => string> = {
+  fr: (n) => `Voici les photos de ${n}.`,
+  ar: (n) => `هاهي التصاور تاع ${n}.`,
+  arabizi: (n) => `Hak tsawer ta3 ${n}.`,
+  en: (n) => `Here are the photos of ${n}.`,
+};
+export const photosHereText = (name: string, lang: AiLanguage | string | undefined): string => PHOTOS_HERE[locOf(lang)](name);
 /**
  * journey retest R7-2 (17/11): the reply to a photo request when no photo is sent and the products concerned are known to have
  * none (N9: « ab3athli tswira ta3 la robe kabyle brodée … » got the details and the card without a word on the photo — the

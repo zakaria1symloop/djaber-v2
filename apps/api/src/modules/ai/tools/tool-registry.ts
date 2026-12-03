@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { HANDOFF_REASONS, isPhoneDz, normalizePhoneDz, orderRemaining, WILAYA_COUNT } from '@djaber/shared';
 import { prisma, TenantContext, type Agent, type Prisma } from '@djaber/db';
 import { FAQ_CANDIDATE_INSIGHT_AT } from '../ai.constants';
-import { CatalogueService, nearestId, type CatalogueProduct } from '../catalogue.service';
+import { CatalogueService, nearestId, sellingPrice, type CatalogueProduct } from '../catalogue.service';
+import { foreignPhones } from '../turn-context.service';
 import { stockWord } from '../prompt/sections/catalogue';
 import type { AiToolDef } from '../provider/ai.gateway';
 import { customerBlockedResult, ORDER_TOOLS, PAYMENT_LINK_TOOL, type CancellableOrder, type CreateOrderRequest, type OrderTools, type PaymentLinkTool, type ToolResult } from './order-tools';
@@ -792,7 +793,9 @@ export class ToolRegistry {
       ctx.conversationId ? prisma.conversation.findUnique({ where: { id: ctx.conversationId }, select: { context: true } }) : null,
     ]);
     const said = conv ? contextOf(conv).customer : undefined;
-    const own = [...new Set([client?.phone, client?.phone2, said?.phone, said?.phone2].map((p) => (p ? normalizePhoneDz(p) : null)).filter((p): p is string => !!p && isPhoneDz(p)))];
+    // UX-137: a phone of another client of the shop, kept by mistake as the customer's, never opens that client's orders as own
+    const foreign = await foreignPhones(ctx.clientId, [said?.phone, said?.phone2]);
+    const own = [...new Set([client?.phone, client?.phone2, said?.phone, said?.phone2].map((p) => (p ? normalizePhoneDz(p) : null)).filter((p): p is string => !!p && isPhoneDz(p) && !foreign.has(p)))];
     const byPhone = (p: string[]): Prisma.OrderWhereInput[] => (p.length ? [{ clientPhone: { in: p } }, { clientPhone2: { in: p } }] : []);
     // a phone / tracking number the customer typed: exactly those orders; otherwise the customer's own orders
     const asked: Prisma.OrderWhereInput[] = [...byPhone(phone ? [phone] : []), ...(tracking ? [{ shipments: { some: { trackingNumber: { equals: tracking, mode: 'insensitive' as const } } } }] : [])];
@@ -897,7 +900,8 @@ export class ToolRegistry {
         if (a.type === 'up_sell' || productIds.includes(a.id) || offered.has(a.id)) continue;
         const rec = await this.oneProduct(ctx.agent, a.id, false);
         const inStock = !!rec && (rec.stock === null || rec.stock > 0 || rec.sellOutOfStock || rec.variants.some((v) => v.stock > 0));
-        if (inStock) return { suggest: { id: a.id, name: a.name, price: a.price } };
+        // UX-139: the price it is sold at (its variants'), with the stock left after the unconfirmed orders
+        if (inStock) return { suggest: { id: a.id, name: a.name, price: sellingPrice(rec) } };
       }
     }
     return {};

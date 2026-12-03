@@ -375,7 +375,8 @@ describe('knowledge: FAQ and insights', () => {
     const page = await connectedPage(owner, app);
     const agent = await linkedAgent(owner.workspaceId, [page.id]);
     await createProduct(owner, { name: 'Robe satin bordeaux', price: 4500 });
-    expect((await get(owner, agent.id)).lastActiveAt).toBeNull();
+    const before = await get(owner, agent.id);
+    expect(before.lastActiveAt).toBeNull();
     const a = newSender();
     for (const [sender, text] of [[a, 'Bonjour, la robe satin ?'], [a, 'bonsoir'], [newSender(), 'Je veux un remboursement']] as const) {
       const { conversation } = await receive(app, page, sender, { text });
@@ -399,7 +400,10 @@ describe('knowledge: FAQ and insights', () => {
     await new Promise((r) => setTimeout(r, 5));
     const { conversation } = await receive(app, page, newSender(), { text: 'Bonjour' });
     await answer(app, owner.workspaceId, conversation.id);
-    expect(Date.parse((await get(owner, agent.id)).lastActiveAt)).toBeGreaterThan(Date.parse(first));
+    const after = await get(owner, agent.id);
+    expect(Date.parse(after.lastActiveAt)).toBeGreaterThan(Date.parse(first));
+    // UX-143: replies are no edit — « edited … ago » and the version stay where the last settings change left them
+    expect({ updatedAt: after.updatedAt, version: after.version }).toEqual({ updatedAt: before.updatedAt, version: before.version });
   });
 
   it('readiness checklist, export, preset update', async () => {

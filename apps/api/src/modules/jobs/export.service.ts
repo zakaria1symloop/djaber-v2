@@ -9,6 +9,7 @@ import { StorageService } from '../../core/storage/storage.service';
 import { money, renderGdsDocument } from '../gds/gds-document.pdf';
 import { JobService } from './job.service';
 import { exportDateTime } from './export-cells';
+import { localFileName } from './export-file-name';
 import { writeTable, type TableColumn, type TableFormat } from './table-file';
 import { isDateCell, type Cell } from './xlsx';
 import { logoBytes } from '../uploads/logo-bytes';
@@ -114,7 +115,7 @@ export class ExportService implements OnModuleInit {
       const upload = await prisma.upload.create({
         data: { workspaceId: t.workspaceId, storageKey: key, url: key, mime: file.mime, size: file.body.length, kind: 'export', createdById: job.createdById! },
       });
-      return { resultUploadId: upload.id, result: { ...(p.label ?? {}), kind: p.kind, rows: table.rows.length, format: file.ext, fileName: `${table.fileName}.${file.ext}`, size: file.body.length } };
+      return { resultUploadId: upload.id, result: { ...(p.label ?? {}), kind: p.kind, rows: table.rows.length, format: file.ext, fileName: `${localFileName(table.fileName, locale)}.${file.ext}`, size: file.body.length } };
     });
   }
 }

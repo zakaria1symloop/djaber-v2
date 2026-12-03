@@ -21,18 +21,18 @@ import { absentFields, canonicalTool, TOOL_DEFS, ToolRegistry, type ToolRunConte
 import { allowedHandoffReasons, complaintIn, establishedReasons, HANDOFF_REFUSED_MARK, productAsk, fieldOnlyMessage, handoffReason, handoffRefusedInstruction, judgeHandoff, messageHandoffReasons, orderDetailsMessage, orderStatusAsk, placeCandidate, type HandoffRefusal, asksTeam } from './handoff-judge';
 import { offCatalogueWords, productNamedIn, productsNamedIn, productWanted, productWords } from './product-named';
 import { AUTO_FIX_RULES, checkReply, enforceReply, feeSentence, FIELD_QUESTIONS, greetingOnly, guardInstruction, priceQuestionOnly, numbersIn, orderClaimsIn, owedQuotes, quoteFacts, stripMarkdown, withoutUnrelatedCards, withToolResults, type CataloguePrice, type CatalogueStock, type GuardFacts, type GuardOutcome, type GuardViolation } from './reply-guard';
-import { recapDroppedText, asksDelivery, asksSomething, blockedOrderText, confirmRequest, deliveryAnswer, orderConfirmationText, pendingRecap, recapReply, serverRecapAsked, withoutRecapClaims } from './tools/order-confirmation-text';
+import { recapDroppedText, isRecapDroppedText, yesAfterDropText, asksDelivery, asksSomething, blockedOrderText, confirmRequest, deliveryAnswer, orderConfirmationText, pendingRecap, recapReply, serverRecapAsked, withoutRecapClaims } from './tools/order-confirmation-text';
 import { recapDroppedBy, recapRefused, asksCancel, cancelAsked, cancelledAsked, cancelledNumber, confirmation, lastCancelled, phonesIn, placedNumbers, recapPending, recapYesArgs } from './tools/order-confirmation';
 import { matchWilaya, namedVariant } from './tools/tool-registry';
 import { offCatalogueWordsOf, placeIndex, placeNamedIn, placeOnlyMessage, wilayaIn, withoutPlaceNames, type PlaceIndex } from './tools/place-index';
 import { contextOf } from '../messaging/messaging.presenter';
-import { asksAddress, fillerMessage, handoffKind, handoffReply, handoffSystemLineShown, limitHandoffReply, cancelledReply, cancelClaimed, cancelQuestion, modeQuestionAt, noPhotoReply, noPhotoSaid, openingSaid, photoAsked, substitutionLine, withArabicCurrency, withArabicWords, withArabiziWords, withAskedPrice, withBothFees, withModeFees, withOneNowWord, withOrderStatusWording, withoutNameInPriceSlot, withoutPresenceTalk, withoutQuickReply, withoutStrayYes, withPlaceFacts, withAskedFacts, withoutBookingOffer, withOneStopdeskOffer, withoutRefusals, withSingleSpaces, withoutUnrelatedOffer, teamSaid, teamOnlyKind, withNotServed, withoutNotedSteps, withoutOrderStepAsk, withCustomerScriptName, choiceQuestion, withSpacedAmounts, withoutNotedOpening, withoutFalseApology, withPendingProductWording, withThanksFirst, withoutRepeatedNotServed, type PlaceProduct } from './reply-fixes';
+import { asksAddress, fillerMessage, handoffKind, handoffReply, handoffSystemLineShown, limitHandoffReply, cancelledReply, cancelClaimed, cancelQuestion, modeQuestionAt, noPhotoReply, noPhotoSaid, photosHereText, openingSaid, photoAsked, substitutionLine, withArabicCurrency, withArabicWords, withArabiziWords, withAskedPrice, withBothFees, withModeFees, withOneNowWord, withOrderStatusWording, withoutNameInPriceSlot, withoutPresenceTalk, withoutQuickReply, withoutStrayYes, withPlaceFacts, withAskedFacts, withoutBookingOffer, withOneStopdeskOffer, withoutRefusals, withSingleSpaces, withoutUnrelatedOffer, teamSaid, teamOnlyKind, withNotServed, withoutNotedSteps, withoutOrderStepAsk, withCustomerScriptName, choiceQuestion, withSpacedAmounts, withoutNotedOpening, withoutFalseApology, withPendingProductWording, withThanksFirst, withoutRepeatedNotServed, type PlaceProduct } from './reply-fixes';
 import { bareYes as bareYesWords, serverTextLanguage, systemLocale } from './language';
 import { orderLimitOf, quantityAbove, type OrderLimit, type QuantityContext, nameNumbersOf } from './order-limit';
 import { msaRegister, MSA_NOTE, withMsaWording } from './msa';
 import { ownOrderNote, withCourierNames, withoutLaterTalk, withoutServiceDelivery, withOwnOrderMax, type OwnOrderLimit } from './client-rules';
 import { foldText } from './tools/wilaya-aliases';
-import { foldGuard, splitSentences } from './reply-guard';
+import { foldGuard, shelfNamed, splitSentences } from './reply-guard';
 
 /**
  * journey retest R11-5 (17/11): asked once when the answer and its format retry both failed the reply schema and nothing could be
@@ -1000,6 +1000,8 @@ export class AiRunService implements OnModuleInit {
     // client row 89 (02/12): the customer refuses the recap that waits (« لا لا نلغي الطلبية ديالي ») — the server drops that recap, whatever the
     // model does; no tool of an older order is offered on that message
     const refusal = !yesOrder && (pendingBefore || recapShownLast) ? recapRefused(said, { recapShownLast }) : null;
+    // UX-134 (03/12): a plain yes to the server's answer to a refused recap (« واش تحب في بلاصتها؟ ») — nothing to confirm, no older order
+    const yesAfterDrop = !yesOrder && !pendingBefore && plainYesNow && isRecapDroppedText(lastAiText);
     const withheld = (name: string) =>
       (!!refusal && (name === 'cancel_order' || name === 'lookup_order')) || (name === 'handoff_to_human' && (noHandoff || !reasons.length)) || (name === 'create_order' && (noPhone || noPlace || noStreet || noAddressHere || !!takesGone || greetOnly || priceOnly)) || (name === 'cancel_order' && noCancel) || (name === 'lookup_order' && (noLookup || confirmingYes)) || (name === 'add_faq_candidate' && noFaq);
     // every tool of the turn, in its fixed order (AI_STABLE_TOOLS: sent on each step so the cached prefix stays the same)
@@ -1292,7 +1294,7 @@ export class AiRunService implements OnModuleInit {
         text = withoutServiceDelivery(text, { customerText: said, services: (req.guard?.cataloguePrices ?? []).filter((p) => !delivered.includes(p)), delivered, current: serviceOnly, next: output.customer?.name ? (noPhone ? 'clientPhone' : null) : 'clientName' }, textLang);
         // remark R2 (02/12)
         text = withOwnOrderMax(text, said, ownLimits, textLang);
-        return { ...plain, reply: withPhotoAnswer(output, text) };
+        return { ...plain, ...withPhotosInstead(output, withPhotoAnswer(output, text)) };
       }
       // journey retest R12-4: the lead-in kept before the server recap gets the same narrow wording fixes (N3 T2 « Livraison à domicile »)
       const r = recapReply(withArabicCurrency(withArabiziWords(plain.reply, textLang)), recap, textLang, req.toolCtx.customerText);
@@ -1327,6 +1329,25 @@ export class AiRunService implements OnModuleInit {
       const concerned = shown.length ? shown : [...new Set(found)];
       if (!concerned.length || !concerned.every((id) => (f.noPhoto ?? []).includes(id))) return text;
       return noPhotoReply(text, concerned.length, textLang);
+    };
+    /**
+     * UX-142 (03/12): « QA 23/11 photos » then « حبيت نشوف الصور » ⇒ « Ma 3andnach tsawer ta3ou f had lwaqt » (once in two Playground tries) —
+     * the product has 4 approved photos. A photo request answered « no photo » with none sent, about ONE product the agent knows to have
+     * photos (its cards, this turn's search / get_product, else the product named by the reply or by the customer's last messages): the
+     * server sends its photos with one short line instead.
+     */
+    const withPhotosInstead = (output: AiReplyOutput, text: string): { reply: string; productPhotos?: string[] } => {
+      if (!req.guard || !photoAsked(req.toolCtx.customerText ?? '') || !noPhotoSaid(text)) return { reply: text };
+      const f = factsNow(output);
+      if (f.photoSent !== false || !f.shelf?.length) return { reply: text };
+      const shown = [...new Set([...(output.productCards ?? []), ...(output.productPhotos ?? [])])];
+      const found = [...new Set(executed.flatMap((t) => (['search_products', 'get_product'].includes(canonicalTool(t.name)) ? productIdsOf(t.result) : [])))];
+      const recent = (req.toolCtx.customerHistory ?? '').split('\n').slice(-3).reverse();
+      const named = [text, req.toolCtx.customerText ?? '', ...recent].map((t) => shelfNamed(t, f.shelf).map((p) => p.id));
+      const concerned = [shown, found, ...named].find((ids) => ids.length) ?? [];
+      const product = concerned.length === 1 ? f.shelf.find((p) => p.id === concerned[0]) : undefined;
+      if (!product || (f.noPhoto ?? []).includes(product.id)) return { reply: text };
+      return { reply: photosHereText(product.name, textLang), productPhotos: [product.id] };
     };
     /**
      * journey retest R13-1 (18/11): a reply that sells a product — its product cards, the server recap of this turn, or the name of a
@@ -1560,6 +1581,13 @@ export class AiRunService implements OnModuleInit {
         const yes = await placeYes();
         if (yes && serverDone()) return ok(serverOutput());
         if (yes) messages.push({ role: 'assistant', content: '', toolCalls: [yes.call] }, { role: 'tool', toolCallId: yes.call.id, name: yes.call.name, result: yes.done.result });
+      }
+    }
+    if (yesAfterDrop && !forcedHandoff) {
+      const m = await this.serverModel();
+      if (m) {
+        model = m;
+        return ok(serverOutput(yesAfterDropText(textLang)));
       }
     }
     // journey retest R20-3 (18/11): a plain yes to a question offering two products or more — one short « which one? », no model call

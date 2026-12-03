@@ -1,7 +1,7 @@
 // What a turn needs besides the conversation: the agent's knowledge (FAQ, catalogue slice), the workspace texts and the
 // model the platform routes this agent to (R-H). Shared by the reply job and the playground so both build the same prompt.
 import { Injectable } from '@nestjs/common';
-import type { AppLocale } from '@djaber/shared';
+import { isPhoneDz, normalizePhoneDz, type AppLocale } from '@djaber/shared';
 import { DEFAULT_SYSTEM_MESSAGES, prisma, TenantContext, type Agent } from '@djaber/db';
 import { CatalogueService } from './catalogue.service';
 import { formalArabic, systemLocale, type AiLanguage } from './language';
@@ -29,6 +29,32 @@ export const knownCustomer = (c: KnownClient, said: PromptContext['customer']): 
   return Object.keys(out).length ? out : null;
 };
 
+/**
+ * UX-137 (03/12): a phone the customer gave that belongs to ANOTHER client of the shop (a number typed to look for someone
+ * else's order, 01/12) is not theirs — it came back two days later as « الهاتف: 0554… » in the recap of their own order. The
+ * conversation's client keeps its own phones; any other client's phone is left out (the agent asks for the number instead).
+ */
+export async function foreignPhones(clientId: string | null | undefined, phones: (string | null | undefined)[]): Promise<Set<string>> {
+  const asked = [...new Set(phones.map((p) => (p ? normalizePhoneDz(p) : null)).filter((p): p is string => !!p && isPhoneDz(p)))];
+  if (!asked.length) return new Set();
+  const others = await prisma.client.findMany({
+    where: { deletedAt: null, ...(clientId ? { id: { not: clientId } } : {}), OR: [{ phone: { in: asked } }, { phone2: { in: asked } }] },
+    select: { phone: true, phone2: true },
+    take: 20,
+  });
+  const own = clientId ? await prisma.client.findFirst({ where: { id: clientId }, select: { phone: true, phone2: true } }) : null;
+  const mine = new Set([own?.phone, own?.phone2].filter((p): p is string => !!p).map(normalizePhoneDz));
+  return new Set(asked.filter((p) => !mine.has(p) && others.some((o) => [o.phone, o.phone2].some((x) => x && normalizePhoneDz(x) === p))));
+}
+
+/** What the customer said, without a phone that belongs to another client (UX-137). */
+export const withoutForeignPhones = (said: PromptContext['customer'], foreign: Set<string>): PromptContext['customer'] => {
+  if (!said || !foreign.size) return said;
+  const out = { ...said };
+  for (const k of ['phone', 'phone2'] as const) if (out[k] && foreign.has(normalizePhoneDz(out[k]!))) delete out[k];
+  return Object.keys(out).length ? out : null;
+};
+
 @Injectable()
 export class TurnContextService {
   constructor(
@@ -52,13 +78,14 @@ export class TurnContextService {
 
   async load(agent: Agent, o: { text: string; lastProductIds?: string[]; lang: AiLanguage; forcedLanguage?: boolean; unclearStreak?: number; now?: Date; clientId?: string | null; customer?: PromptContext['customer']; chosen?: PromptContext['chosen'] }): Promise<TurnContext> {
     const now = o.now ?? new Date();
-    const [ws, faqs, catalogue, model, client] = await Promise.all([
+    const [ws, faqs, catalogue, model, client, foreign] = await Promise.all([
       prisma.workspace.findUniqueOrThrow({ where: { id: TenantContext.workspaceId() }, select: { name: true, locale: true, freeDeliveryThreshold: true, systemMessages: true, senderWilaya: { select: { nameFr: true } } } }),
       prisma.agentFaq.findMany({ where: { agentId: agent.id, isActive: true }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }], select: { question: true, answer: true } }),
       // the chosen products stay in the slice (CURRENT ORDER names them)
       this.catalogue.slice(agent, { text: o.text, lastProductIds: [...new Set([...(o.chosen ?? []).map((c) => c.productId), ...(o.lastProductIds ?? [])])] }),
       this.modelOf(agent),
       o.clientId ? prisma.client.findFirst({ where: { id: o.clientId, deletedAt: null }, select: { name: true, phone: true, phone2: true, isPlaceholder: true, addresses: { orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }], take: 1, select: { address: true, communeText: true, wilaya: { select: { nameFr: true } }, commune: { select: { nameFr: true } } } } } }) : null,
+      foreignPhones(o.clientId, [o.customer?.phone, o.customer?.phone2]),
     ]);
     const a = promptAgentOf(agent);
     // a text the workspace never customised falls back to the platform default (D43), like the texts sent by the messaging module
@@ -78,7 +105,7 @@ export class TurnContextService {
         now,
         outOfHours: isOutOfHours(a.businessHours, now),
         unclearStreak: o.unclearStreak ?? 0,
-        customer: knownCustomer(client, o.customer),
+        customer: knownCustomer(client, withoutForeignPhones(o.customer, foreign)),
         chosen: o.chosen ?? null,
       },
       model,

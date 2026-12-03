@@ -37,7 +37,8 @@ export function useOrdersJob() {
         started: t('toast.jobStarted'),
         progress: (job) => (kind === 'export' ? t('toast.export.progress', { entity, pct: job.progress, rows: formatNumber(job.total ?? 0) }) : t('orders.print.progress', { pct: job.progress })),
         done: (job) => ({
-          message: kind === 'export' ? t('toast.export.done', { file: t('orders.export.file') }) : t('orders.print.done'),
+          // UX-141 (03/12): the name of the file really saved (« orders.xlsx » was announced for a CSV)
+          message: kind === 'export' ? t('toast.export.done', { file: jobFileName(job) ?? t('orders.export.file') }) : t('orders.print.done'),
           action: job.resultUrl ? { label: kind === 'export' ? t('action.download') : t('action.open'), onClick: () => downloadUrl(job.resultUrl!, jobFileName(job)) } : undefined,
         }),
         failed: (job, error) => (job?.error ? job.error.message : refusal(error, t)),

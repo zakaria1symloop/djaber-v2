@@ -78,6 +78,11 @@ describe('notification catalogue', () => {
     // row 23 (client list 29/11): one product and its 3 variants are not 4 products
     expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 1, variants: 3, skipped: 0 }, 'fr').title).toBe('Import terminé · 1 produit et 3 variantes importés · lignes ignorées : 0');
     expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 32, variants: 1, skipped: 2 }, 'en').title).toBe('Import finished · 32 products and 1 variant imported · rows skipped: 2');
+    // UX-140 (03/12): no skipped row ⇒ no « download the error report » line (the end screen of that import has no report either)
+    expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 1, variants: 3, skipped: 0 }, 'en').body).toBe('');
+    expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 4, skipped: 0 }, 'ar').body).toBe('');
+    expect(renderNotification('job_finished', { label: 'x', name: 'order-import-commit', kind: 'import', imported: 1, skipped: 0 }, 'fr').body).toBe('');
+    expect(renderNotification('job_finished', { label: 'x', name: 'order-import-commit', kind: 'import', imported: 1, skipped: 3 }, 'en').body).toBe('Download the error report to fix the skipped rows (3).');
     // member roles are shown with their label
     expect(renderNotification('member_role_changed', { role: 'admin' }, 'fr').title).toBe(`Votre rôle est maintenant ${getMessages('fr')['enum.Membership.role.admin']}`);
     expect(renderNotification('member_joined', { name: 'Amine Benali', role: 'operator' }, 'en').title).toContain(getMessages('en')['enum.Membership.role.operator']);

@@ -6,7 +6,7 @@ import { AiRunService, type TurnRequest } from './ai-run.service';
 import { FakeAiGateway } from './provider/fake-ai.gateway';
 import { buildGuardFacts } from './reply-guard';
 import type { RoutedModel } from './routing.service';
-import { orderRecapText, pendingRecap } from './tools/order-confirmation-text';
+import { orderRecapText, pendingRecap, recapDroppedText, yesAfterDropText } from './tools/order-confirmation-text';
 import { hasDraft, latestRecap, placedOrderNamed, recapPending, recapRefused, recapYesArgs, type OrderCallHistory } from './tools/order-confirmation';
 import { TOOL_DEFS, ToolRegistry, type ToolRunContext } from './tools/tool-registry';
 
@@ -147,5 +147,24 @@ describe('client row 89 — a refused recap is dropped, nothing else', () => {
     // named ⇒ the order itself (here a TEST order of the session)
     const placed: OrderCallHistory = [{ name: 'create_order', result: { ok: true, number: 'TEST-8354', simulated: true, total: 7300, items: [] }, at: ago(30) }, ...HISTORY];
     expect(await registry.execute('cancel_order', { orderNumber: 'TEST-8354' }, { ...ctx, customerText: 'annule la commande TEST-8354', customerHistory: 'annule la commande TEST-8354', orderHistory: placed })).toMatchObject({ ok: true, candidates: [{ number: 'TEST-8354' }] });
+  });
+
+  // UX-134 (03/12, Lella test 1): « ايه » to « واش تحب في بلاصتها؟ » ⇒ « تحب نلغي طلبية Satin dress لي سجلناها (TEST-4178)… ؟ »
+  it.each([
+    ['ايه', 'ar'],
+    ['oui', 'fr'],
+    ['wah', 'arabizi'],
+    ['yes', 'en'],
+  ] as const)('a plain yes to the answer of the refused recap (« %s ») chooses nothing and names no older order', async (said, lang) => {
+    const dropped: OrderCallHistory = [{ name: 'create_order', result: { ok: true, number: 'TEST-4178', simulated: true, total: 2400, items: [] }, at: ago(10) }, ...HISTORY, { name: 'cancel_order', result: { ok: true, recapDropped: true, nothingOrdered: true }, at: ago(1) }];
+    const { r, gateway, execute } = await turnOf(said, lang, { lastAi: recapDroppedText(lang, null), orderHistory: dropped, answers: [{ reply: 'ما فهمتش مليح. تحب نلغي طلبية Satin dress لي سجلناها (TEST-4178)؟', intent: 'TRACKING' }] });
+    expect(gateway.calls).toHaveLength(0);
+    expect(execute).not.toHaveBeenCalled();
+    expect(r.output.reply).toBe(yesAfterDropText(lang));
+    expect(r.output.reply).not.toMatch(/TEST-|CMD-/);
+  });
+  it('a yes to anything else is not that case', async () => {
+    const { gateway } = await turnOf('ايه', 'ar', { lastAi: 'واش تحب المقاس S ؟', orderHistory: [...HISTORY, { name: 'cancel_order', result: { ok: true, recapDropped: true, nothingOrdered: true }, at: ago(1) }], answers: [{ reply: 'مليح', intent: 'SALE' }] });
+    expect(gateway.calls).toHaveLength(1);
   });
 });

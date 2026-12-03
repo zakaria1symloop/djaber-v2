@@ -29,6 +29,25 @@ const ARABIC = /[؀-ۿ]/;
 /** a tracking number, a date, an order number: never cut at its hyphen between two lines (a link may be) */
 const isCode = (s: string) => s.length <= 28 && /\d/.test(s) && /[-/]/.test(s) && !/\s|:\/\//.test(s);
 
+const LATIN = new RegExp(`[${LETTER}]`);
+/**
+ * UX-135 (03/12): a French reply that names a product in Arabic (« Website Development (تصميم وتطوير مواقع إلكترونية) ») is a
+ * French text — one Arabic letter used to make every Latin run an island, and `dir="auto"` (which skips the islands) then
+ * found only the Arabic name and laid the whole French message out right to left. The words decide: a text is Arabic when
+ * it has at least as many Arabic words as Latin ones; a link or a code with digits (« 16-NDDY… », « TEST-8329 ») counts for
+ * neither, so an Arabic message with a long tracking link stays Arabic.
+ */
+export const isArabicText = (text: string): boolean => {
+  if (!ARABIC.test(text)) return false;
+  let arabic = 0;
+  let latin = 0;
+  for (const w of text.split(/\s+/)) {
+    if (ARABIC.test(w)) arabic++;
+    else if (LATIN.test(w) && !/\d|:\/\//.test(w)) latin++;
+  }
+  return arabic >= latin;
+};
+
 /** `text` split into plain parts and `<bdi dir="ltr">` islands (one per match of `re`). */
 const isolate = (text: string, re: RegExp): ReactNode => {
   const out: ReactNode[] = [];
@@ -47,11 +66,11 @@ const isolate = (text: string, re: RegExp): ReactNode => {
 };
 
 /**
- * `text` with, in an Arabic-script text, every Latin run, link, time, date, code and number in a `<bdi dir="ltr">`
+ * `text` with, in an Arabic-script text (most of its letters Arabic), every Latin run, link, time, date, code and number in a `<bdi dir="ltr">`
  * (CLAUDE.md rule 7); in another text, its number groups only.
  */
 export function isolateNumbers(text: string): ReactNode {
-  if (ARABIC.test(text)) return isolate(text, RUNS);
+  if (isArabicText(text)) return isolate(text, RUNS);
   if (!/\d[ \u00a0\u202f.,]\d/.test(text)) return text;
   return isolate(text, NUMBERS);
 }

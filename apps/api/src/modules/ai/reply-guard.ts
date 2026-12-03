@@ -686,8 +686,12 @@ const nameKeys = (name: string): string[] => {
   while (words.length && /\d|^(?:ml|cl|l|cm|mm|m|g|kg|x)$/u.test(words[words.length - 1]!)) words.pop();
   return [...new Set([full, ...(words.length >= 2 ? [words.join(' ')] : [])])].filter((k) => k.length >= 4);
 };
-/** UX-080: a list this long is given whole; a longer catalogue is summed up by the model. */
-export const LIST_MAX = 15;
+/**
+ * UX-080: a list this long is given whole; a longer catalogue is summed up by the model.
+ * UX-136 (03/12): 15 left the shop of 18 products without the server's check — the list forgot « service product with no stock » once
+ * in three, while the prompt asks for every product (PRODUCT_LIST).
+ */
+export const LIST_MAX = 30;
 const LIST_ASK = new RegExp(
   [
     String.raw`(?:quels?|quelles?|c['\s]*est\s+quoi|montre[zr]?(?:\s+moi)?|liste(?:\s+de)?|tous?|toute?s?)\s+(?:(?:sont\s+)?(?:les|vos|tes|des)\s+)?(?:produits?|articles?)`,
@@ -846,6 +850,11 @@ export const listKeys = (name: string): string[] => {
   const inside = [...name.matchAll(/[(（[]([^)）\]]*)[)）\]]/gu)].map((m) => m[1]!);
   return [...new Set([name, outside, ...inside].flatMap((n) => nameKeys(n)))];
 };
+/** UX-142: the products of the shelf a text names (by the same keys as a list). */
+export const shelfNamed = (text: string, shelf: readonly ShelfProduct[] | undefined): ShelfProduct[] => {
+  const t = ` ${plainWords(text)} `;
+  return (shelf ?? []).filter((p) => p.keys.some((k) => t.includes(` ${k} `)));
+};
 /** UX-080: the listable products the text does not name. */
 export const listMissing = (text: string, listable: NonNullable<GuardFacts['listable']>): NonNullable<GuardFacts['listable']> => {
   const t = ` ${plainWords(text)} `;
@@ -1001,7 +1010,7 @@ export function guardInstruction(violations: GuardViolation[], facts: GuardFacts
     if (zero.length) lines.push(`- NOT IN STOCK NOW: ${zero.join(', ')} ${zero.length > 1 ? 'are' : 'is'} at stock 0 (orderable only when the customer asks for it, with a longer delay): never offer, suggest or list it as an alternative — offer only products that are in stock.`);
   }
   if (rules.includes('photo_claim'))
-    lines.push('- NO PHOTO IS SENT with this answer: never say « voici les photos », « here are the pictures », « hak tsawer », « هاهي التصاور ». When the product has no photo (PHOTO:none, imageUrl null), say the shop has no photo of it for now (« ma 3andnach tsawer ta3ou f had lwaqt », « ما عندناش تصاور تاعو درك », « nous n\'avons pas encore de photo de ce produit ») and describe it in words.');
+    lines.push('- NO PHOTO IS SENT with this answer: never say « voici les photos », « here are the pictures », « hak tsawer », « هاهي التصاور » without sending them. When the product has photos (its line has no PHOTO:none), send them: put its ID in "productPhotos" (UX-142: never say it has none). Only when the product has no photo (PHOTO:none, imageUrl null), say the shop has no photo of it for now (« ma 3andnach tsawer ta3ou f had lwaqt », « ما عندناش تصاور تاعو درك », « nous n\'avons pas encore de photo de ce produit ») and describe it in words.');
   if (rules.includes('invented_problem'))
     lines.push("- NO TECHNICAL PROBLEM: nothing failed on the shop's side — never say there is a technical problem, an error or a bug. A tool that refused a call or asked for a field is no problem: ask the customer for what is missing in one short question.");
   if (rules.includes('confirm_without_recap'))

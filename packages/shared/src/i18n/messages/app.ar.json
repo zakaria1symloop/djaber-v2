@@ -3886,7 +3886,7 @@
  "notifPrefs.subtitle": "الإشعارات داخل التطبيق مفعّلة دائماً. البريد والإشعار الفوري حسب النوع. صوت المتصفح اختياري.",
  "notifPrefs.title": "تفضيلات الإشعارات (أنت)",
  "notifPrefs.pushSoon": "الإشعارات الفورية: خاصة بتطبيق الجوال، متاح قريبًا.",
- "notification.job.finished.importVariants.body": "نزّل تقرير الأخطاء لتصحيح الأسطر ({skipped}).",
+ "notification.job.finished.importVariants.body": "{skipped, plural, =0 {} other {نزّل تقرير الأخطاء لتصحيح الأسطر (#).}}",
  "notification.job.finished.importVariants.title": "انتهى الاستيراد · تم استيراد {imported, plural, zero {# منتج} one {منتج واحد} two {منتجين} few {# منتجات} many {# منتجًا} other {# منتج}} و{variants, plural, one {متغيّر واحد} two {متغيّرين} few {# متغيّرات} many {# متغيّرًا} other {# متغيّر}} · الأسطر المتجاهَلة: {skipped}",
  "notifications.allRead": "تم تعليم كل الإشعارات كمقروءة",
  "notifications.empty.description": "ستظهر الإشعارات الجديدة هنا.",

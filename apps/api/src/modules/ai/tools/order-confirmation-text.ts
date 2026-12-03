@@ -302,6 +302,23 @@ const DROPPED: Record<Loc, { none: string; kept: (n: string) => string }> = {
   en: { none: 'No problem, nothing has been ordered. What would you like instead?', kept: (n) => `No problem, nothing has changed: your order ${n} stays as it is. What would you like?` },
 };
 export const recapDroppedText = (lang: AiLanguage | string | undefined, replaces: string | null): string => (replaces ? DROPPED[locOf(lang)].kept(replaces) : DROPPED[locOf(lang)].none);
+/** Is this AI message the server's answer to a refused recap (any language)? */
+export const isRecapDroppedText = (text: string | null | undefined): boolean => {
+  const t = (text ?? '').trim();
+  return !!t && Object.values(DROPPED).some((d) => d.none === t || d.kept(' ').split(' ').every((part) => t.includes(part)));
+};
+/**
+ * UX-134 (03/12, Lella test 1 / line 89): « ايه » to « واش تحب في بلاصتها؟ » (the answer to the refused recap) made the model offer to
+ * cancel an older order (« تحب نلغي طلبية Satin dress لي سجلناها (TEST-4178) … ؟ »). A plain yes there chooses nothing: nothing is
+ * ordered, no older order is named, the customer is asked which product they want.
+ */
+const AFTER_DROP: Record<Loc, string> = {
+  fr: 'Rien n’est commandé pour l’instant. Quel produit souhaitez-vous ?',
+  ar: 'حاليا ما راك طالب والو. واش من منتوج تحب؟',
+  arabizi: 'Dorka ma rak taleb walou. Wach men produit t7ebb?',
+  en: 'Nothing is ordered for now. Which product would you like?',
+};
+export const yesAfterDropText = (lang: AiLanguage | string | undefined): string => AFTER_DROP[locOf(lang)];
 
 /** Latin digits, thousands separators dropped: the numbers a text writes. */
 const numbersOf = (text: string) => new Set([...text.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/(?<=\d)[ .,\u00a0\u202f](?=\d{3}(?!\d))/g, '').matchAll(/\d+/g)].map((m) => m[0]));

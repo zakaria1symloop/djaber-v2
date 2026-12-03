@@ -31,7 +31,15 @@ describe('isolateNumbers', () => {
     expect(html('طلبك رقم #CMD-1042 وتخفيض -10%')).toBe('طلبك رقم <bdi dir="ltr" class="whitespace-nowrap">#CMD-1042</bdi> وتخفيض <bdi dir="ltr" class="whitespace-nowrap">-10%</bdi>');
   });
   it('the amounts, lists and Latin words of an Arabic recap keep their islands', () => {
-    expect(html('- 2 × T-Shirt (red) : 1 500 دج')).toBe('- <bdi dir="ltr">2</bdi> × <bdi dir="ltr">T-Shirt</bdi> <bdi dir="ltr">(red)</bdi> : <bdi dir="ltr">1 500</bdi> دج');
+    expect(html('ملخص الطلبية:\n- 2 × T-Shirt (red) : 1 500 دج')).toBe('ملخص الطلبية:\n- <bdi dir="ltr">2</bdi> × <bdi dir="ltr">T-Shirt</bdi> <bdi dir="ltr">(red)</bdi> : <bdi dir="ltr">1 500</bdi> دج');
     expect(html('المجموع: 14 000 دج، على 10:30')).toBe('المجموع: <bdi dir="ltr">14 000</bdi> دج، على <bdi dir="ltr">10:30</bdi>');
+  });
+  // UX-135 (03/12): a French confirmation naming a product in Arabic was laid out right to left (« .DA 30 000 : Total »)
+  it('a French text with an Arabic product name stays a French text: only its number groups are islands', () => {
+    expect(html('✅ Votre commande TEST-8329 est bien enregistrée\n- Website Development (تصميم وتطوير مواقع إلكترونية) × 1 : 30 000 DA\nTotal : 30 000 DA.')).toBe(
+      '✅ Votre commande TEST-<bdi dir="ltr">8329</bdi> est bien enregistrée\n- Website Development (تصميم وتطوير مواقع إلكترونية) × <bdi dir="ltr">1</bdi> : <bdi dir="ltr">30 000</bdi> DA\nTotal : <bdi dir="ltr">30 000</bdi> DA.',
+    );
+    // an Arabic reply that starts with a Latin product name is still Arabic
+    expect(html('Recette H-15 T-shirt متوفر بـ 2 000 دج، واش تحب المقاس؟')).toBe('<bdi dir="ltr">Recette H-15 T-shirt</bdi> متوفر بـ <bdi dir="ltr">2 000</bdi> دج، واش تحب المقاس؟');
   });
 });

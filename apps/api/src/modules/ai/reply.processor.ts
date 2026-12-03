@@ -7,7 +7,7 @@
 // leaves through the outbox → `meta-send` path like every other message.
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Job } from 'bullmq';
-import { CREDIT_COST } from '@djaber/shared';
+import { CREDIT_COST, normalizePhoneDz } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Agent, type AiRun, type Channel, type Conversation, type Message, type Tx } from '@djaber/db';
 import { AppException } from '../../core/errors/app.exception';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
@@ -94,6 +94,18 @@ export const silentTurnText = (tools: readonly { name: string; result: unknown }
 export const mergeCustomer = (stored: ConversationContext['customer'], turn: ConversationContext['customer']): ConversationContext['customer'] => {
   const out = { ...(stored ?? {}) } as Record<string, string>;
   for (const [k, v] of Object.entries(turn ?? {})) if (typeof v === 'string' && v.trim()) out[k] = v.trim().slice(0, 500);
+  return Object.keys(out).length ? out : undefined;
+};
+
+/**
+ * UX-137 (03/12): a phone the customer typed to look for an order (lookup_order `phone`) is that order's phone, not theirs —
+ * the model wrote it in `customer` and it was reused in the recap of their own order two days later.
+ */
+export const withoutLookupPhones = (said: ConversationContext['customer'], tools: { name: string; args?: Record<string, unknown> }[]): ConversationContext['customer'] => {
+  const looked = new Set(tools.filter((t) => canonicalTool(t.name) === 'lookup_order' && typeof t.args?.phone === 'string').map((t) => normalizePhoneDz(t.args!.phone as string)));
+  if (!said || !looked.size) return said;
+  const out = { ...said };
+  for (const k of ['phone', 'phone2'] as const) if (out[k] && looked.has(normalizePhoneDz(out[k]!))) delete out[k];
   return Object.keys(out).length ? out : undefined;
 };
 
@@ -516,12 +528,14 @@ export class ReplyProcessor implements OnModuleInit {
         unclearStreak: out.status === 'UNCLEAR' ? streak : 0,
         aiUnavailable: null,
         // A4: what the customer gave is kept, a later turn only adds or corrects (an empty value never erases)
-        customer: mergeCustomer(contextOf(latest).customer, out.customer),
+        customer: mergeCustomer(contextOf(latest).customer, withoutLookupPhones(out.customer, turn.tools)),
         // full-test 15/11 AI-CHAT-05: the chosen product(s) stay until an order is placed (CURRENT ORDER)
         chosen: nextChosen(recapDroppedThisTurn(turn.tools) ? null : contextOf(latest).chosen, out.cart, placedThisTurn(turn.tools.map((t) => ({ name: canonicalTool(t.name), result: t.result })))),
       };
       await tx.conversation.update({ where: { id: conv.id }, data: { lastAiIntent: intentOf(out.intent), agentId: agent.id, context: context as Prisma.InputJsonValue } });
-      await tx.agent.update({ where: { id: agent.id }, data: { lastActiveAt: new Date() } });
+      // UX-143 (03/12): a reply is activity, not an edit — written without Prisma's @updatedAt, so « V13 · edited … ago » keeps the
+      // time of the last real change of the agent's settings
+      await tx.$executeRaw`UPDATE "Agent" SET "lastActiveAt" = now() WHERE "id" = ${agent.id}::uuid AND "workspaceId" = ${conv.workspaceId}::uuid`;
 
       // §10 handoff & insights
       const customerMessage = batch.plain || '[image]';

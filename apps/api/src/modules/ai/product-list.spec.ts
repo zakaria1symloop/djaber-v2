@@ -63,7 +63,7 @@ describe('UX-080 the product list the customer asks for', () => {
     expect(checkReply(two, facts('je cherche une robe'))).toEqual([]);
     expect(checkReply('On a Satin dress à 2 000 DA. Tu la veux en rouge ou en vert ?', facts('quels produits vous avez'))).toEqual([]);
     expect(checkReply(two, facts('quels produits vous avez', 'fr', { catalogueFull: false }))).toEqual([]);
-    const many = Array.from({ length: 16 }, (_, i) => ({ id: `m${i}`, name: `Article numero ${i + 1}`, price: 1000 + i, stock: 5 }));
+    const many = Array.from({ length: 31 }, (_, i) => ({ id: `m${i}`, name: `Article numero ${i + 1}`, price: 1000 + i, stock: 5 }));
     expect(facts('quels produits vous avez', 'fr', { products: many }).listable).toBeUndefined();
   });
 
@@ -108,5 +108,15 @@ describe('UX-080 live 24/11: a reply that is itself the list counts as one, what
   });
   it('two products named for a question that is no list request stay as they are', () => {
     expect(checkReply('On a QA 23/11 photos à 5 000 DA et Satin dress à 2 000 DA.', facts('je cherche un cadeau'))).toEqual([]);
+  });
+
+  // UX-136 (03/12, H-07: 18 products that can be ordered): « واش عندكم من منتوجات ؟ » ⇒ 17 named, the service left out
+  it('a shop of 18 products: the one the list forgot is added', () => {
+    const shop: P[] = [...Array.from({ length: 17 }, (_, i) => ({ id: `s${i}`, name: `Produit numero ${i + 1}`, price: 1000 + i * 100, stock: 5 })), { id: 'svc', name: 'service product with no stock', price: 2000, stock: null }];
+    const f = facts('واش عندكم من منتوجات ؟', 'ar', { products: shop });
+    expect(f.listable).toHaveLength(18);
+    const reply = `عندنا: ${shop.slice(0, 17).map((p) => `${p.name} بـ ${p.price} دج`).join('، ')}.`;
+    expect(checkReply(reply, f)).toContainEqual({ rule: 'list_incomplete', sentence: 0 });
+    expect(enforceReply(reply, checkReply(reply, f), f, { hasCards: false }).reply).toContain('service product with no stock');
   });
 });

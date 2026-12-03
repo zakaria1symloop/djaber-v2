@@ -956,7 +956,7 @@ test('AT-MSG-08 / AT-MSG-05 every message type and author is rendered; skipped-w
   await expect(m('t-file')).toContainText('240 Ko');
   await expect(m('t-location').getByRole('link')).toContainText('El Eulma');
   await expect(m('t-sticker').getByRole('img', { name: 'Sticker' })).toBeVisible();
-  await expect(m('t-postback')).toContainText('Postback : « Voir le catalogue »');
+  await expect(m('t-postback')).toContainText('Bouton : « Voir le catalogue »');
   await expect(m('t-cards').getByRole('listitem')).toHaveCount(2);
   await expect(m('t-cards')).toContainText('La Robe satin');
   await expect(m('t-cards')).toContainText(/4\s900\sDA/);

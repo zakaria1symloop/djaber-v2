@@ -131,6 +131,30 @@ describe('R7-2 — a photo request for a product without a photo is answered « 
   });
 });
 
+// UX-142 (03/12): « QA 23/11 photos » then « حبيت نشوف الصور » ⇒ « Ma 3andnach tsawer ta3ou f had lwaqt » — the product has 4 approved photos
+describe('UX-142 — « no photo » about a product that has photos: the server sends them', () => {
+  const product = (id: string, name: string, imageUrl: string | null) => ({ id, name, sku: id.toUpperCase(), price: 5000, oldPrice: null, hasVariants: false, variants: [], also: [], description: null, stock: 9, sellOutOfStock: false, imageUrl });
+  const run = async (customerText: string, history: string, replies: string[], products = [product('qa', 'QA 23/11 photos', 'https://cdn/qa.webp'), product('robe', 'Robe kabyle brodée', null)]) => {
+    const gateway = new FakeAiGateway();
+    gateway.script('reply', ...replies.map((reply) => ({ reply, intent: 'INFO' })));
+    const tools = { defsFor: async () => [TOOL_DEFS.get_product], forcedHandoff: () => null, execute: jest.fn() } as unknown as ToolRegistry;
+    const svc = new AiRunService(gateway, routing as never, tools, {} as never, {} as never, {} as never);
+    const guard = buildGuardFacts({ lang: 'arabizi', products, shopTexts: [], freeDeliveryThreshold: null, agentName: null, shopName: 'test shop', customerText, answeredBefore: true, freshStart: false });
+    const r = await svc.turn(turnReq(customerText, history, { guard }));
+    if (!r.ok) throw new Error('turn failed');
+    return r.output;
+  };
+  it('the product named just before ⇒ its photos, with one short line', async () => {
+    const out = await run('حبيت نشوف الصور', 'QA 23/11 photos\nحبيت نشوف الصور', ['Ma 3andnach tsawer ta3ou f had lwaqt', 'Ma 3andnach tsawer ta3ou f had lwaqt']);
+    expect(out.productPhotos).toEqual(['qa']);
+    expect(out.reply).toBe('Hak tsawer ta3 QA 23/11 photos.');
+  });
+  it('a product without a photo, or no product the server can tell, keeps the answer', async () => {
+    expect((await run('ab3athli tsawer ta3 robe kabyle brodée', 'ab3athli tsawer ta3 robe kabyle brodée', ['Ma 3andnach tsawer ta3ha f had lwaqt.', 'Ma 3andnach tsawer ta3ha f had lwaqt.'])).productPhotos ?? []).toEqual([]);
+    expect((await run('ab3athli tsawer', 'ab3athli tsawer', ['Ma 3andnach tsawer f had lwaqt.', 'Ma 3andnach tsawer f had lwaqt.'])).productPhotos ?? []).toEqual([]);
+  });
+});
+
 describe('R7-3 — odd wording; a filler message gets the pending question only', () => {
   it('N11 T3 « للحين », « تتشحن » ⇒ « درك », « تخرج » (flagged like the other wrong darija words)', () => {
     const n11 = 'ما عندناش رقم تتبع للحين، وبمجرد ما تتشحن راح نعطيك الرقم.';

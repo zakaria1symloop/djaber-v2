@@ -201,7 +201,9 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
           <LocationAttachment href={mapsHref(location.lat, location.lng)} label={location.label ?? t('inbox.media.location')} openLabel={t('inbox.media.openMap')} />
         ) : null}
         {m.type === 'postback' ? (
-          <PostbackBubble label={t('inbox.postback')} value={m.payload?.postback ?? m.payload?.quickReply ?? m.text ?? ''} />
+          // UX-138 (03/12): the button the customer pressed and its product (« اطلب الان · Robe »), stored as the text — the raw
+          // payload (`ORDER:<uuid>`) only when there is no text
+          <PostbackBubble label={t('inbox.postback')} value={m.text || m.payload?.quickReply || m.payload?.postback || ''} />
         ) : hasText ? (
           <BubbleText>{m.text}</BubbleText>
         ) : m.payload?.unsupported ? (

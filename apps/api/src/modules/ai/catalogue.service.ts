@@ -10,6 +10,18 @@ import { productNamedIn } from './product-named';
 
 export type AgentScope = Pick<Agent, 'id' | 'sellAllProducts' | 'catalogScope' | 'scopeCategoryIds'>;
 export type CatalogueVariant = { id: string; name: string; price: number; stock: number };
+
+/**
+ * UX-139 (03/12): the price a suggestion quotes. A product with variants is sold at its variants' prices — its own `price` field
+ * can be an old or default value (« Recette H-15 T-shirt » suggested at 3 000 DA, sold 2 000 DA as S / Noir; « testing banned
+ * words in variants 2 » suggested at 2 000 DA, listed at 20 000 DA): the lowest price of the variants that can be sold, else of
+ * all its variants.
+ */
+export const sellingPrice = (p: { price: number; hasVariants: boolean; sellOutOfStock: boolean; stock: number | null; variants: Pick<CatalogueVariant, 'price' | 'stock'>[] }): number => {
+  if (!p.hasVariants || !p.variants.length) return p.price;
+  const sellable = p.variants.filter((v) => p.stock === null || p.sellOutOfStock || v.stock > 0);
+  return Math.min(...(sellable.length ? sellable : p.variants).map((v) => v.price));
+};
 export type CatalogueProduct = {
   id: string;
   name: string;
@@ -117,14 +129,20 @@ export class CatalogueService {
       const recos = await prisma.recommendation.findMany({
         where: { productId: { in: rows.map((r) => r.id) }, isActive: true, recommended: agent ? this.scopeWhere(agent) : VISIBLE },
         orderBy: { score: 'desc' },
-        include: { recommended: { select: { id: true, name: true, description: true, price: true, moderationStatus: true, approvedSnapshot: true } } },
+        include: {
+          recommended: {
+            select: { id: true, name: true, description: true, price: true, moderationStatus: true, approvedSnapshot: true, hasVariants: true, trackStock: true, sellOutOfStock: true, variants: { where: { isActive: true, deletedAt: null }, select: { id: true, name: true, price: true, stock: true } } },
+          },
+        },
       });
       for (const r of recos) {
         const list = also.get(r.productId) ?? [];
         // the approved name and price while a change of the recommended product waits for moderation (UX-038)
         const shown = approvedFields(r.recommended);
         // PV-DJABER-01 R8 / CDC §6.6.2 « max 3 suggestions »: up to 3 pairs per product, each with its type (cross-sell / up-sell)
-        if (list.length < 3) list.push({ id: r.recommended.id, name: shown.name, price: shown.price, reason: r.reason, type: r.type });
+        const rec = r.recommended;
+        const price = sellingPrice({ price: shown.price, hasVariants: rec.hasVariants, sellOutOfStock: rec.trackStock && rec.sellOutOfStock, stock: rec.trackStock ? 0 : null, variants: approvedVariants(rec, rec.variants) });
+        if (list.length < 3) list.push({ id: rec.id, name: shown.name, price, reason: r.reason, type: r.type });
         also.set(r.productId, list);
       }
     }

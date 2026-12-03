@@ -98,7 +98,7 @@ function Journal() {
         started: t('toast.jobStarted'),
         progress: (job) => t('toast.export.progress', { entity, pct: job.progress, rows: formatNumber(job.total ?? 0) }),
         done: (job) => ({
-          message: t('toast.export.done', { file: t('movements.export.file') }),
+          message: t('toast.export.done', { file: jobFileName(job) ?? t('movements.export.file') }), // UX-141: the file really saved
           action: job.resultUrl ? { label: t('action.download'), onClick: () => downloadUrl(job.resultUrl!, jobFileName(job)) } : undefined,
         }),
         failed: (job, error) => (job?.error?.message ? job.error.message : errorMessage(error, t)),
