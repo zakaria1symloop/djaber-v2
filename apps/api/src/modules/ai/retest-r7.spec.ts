@@ -160,6 +160,11 @@ describe('UX-142 — « no photo » about a product that has photos: the server 
     const ignored = await run('حبيت نشوف الصور', 'QA 23/11 photos\nحبيت نشوف الصور', ['T7ebb nsajjlek commande bih?', 'T7ebb nsajjlek commande bih?']);
     expect(ignored.productPhotos).toEqual(['qa']);
     expect(ignored.reply).toBe('Hak tsawer ta3 QA 23/11 photos. T7ebb nsajjlek commande bih?');
+    // server diag 06/12 08:55:30Z: « photo_claim → photo_claim (stripped) » — « here are the photos » twice with none sent, the claim
+    // dropped by the guard, « تحب نسجلك طلبية بيه؟ » left alone: the gallery goes out with the line
+    const claimed = await run('حبيت نشوف الصور', 'QA 23/11 photos\nحبيت نشوف الصور', ['Hak tsawer ta3 QA 23/11 photos. T7ebb nsajjlek commande bih?', 'Hak tsawer ta3ou. T7ebb nsajjlek commande bih?']);
+    expect(claimed.productPhotos).toEqual(['qa']);
+    expect(claimed.reply).toContain('Hak tsawer ta3 QA 23/11 photos.');
   });
 });
 
