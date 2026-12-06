@@ -294,7 +294,7 @@ export function ExtendDialog({ ws, open, onClose }: { ws: Ws | null; open: boole
   const [days, setDays] = useState<'7' | '30' | 'date' | 'correction'>('7');
   const [until, setUntil] = useState('');
   const [reason, setReason] = useState('');
-  // UX-122: old date → new date shown first, a second click saves
+  // UX-122: old date → new date shown first, a second click saves; UX-144 (03/12): a date brought back says « corrected », not « extended »
   const [confirming, setConfirming] = useState(false);
   const detail = useAdminGet<AdminWorkspaceDetailDto>(open && ws ? `/admin/workspaces/${ws.id}` : null);
   const s = useAdminSubmit(onClose);
@@ -327,7 +327,7 @@ export function ExtendDialog({ ws, open, onClose }: { ws: Ws | null; open: boole
       disabled={!reasonOk(reason) || !plan?.ok}
       pending={s.pending}
       error={s.errors.form}
-      onSubmit={() => !confirming ? setConfirming(true) : void s.run(() => adminWrite(`/admin/workspaces/${ws.id}/extend`, 'POST', body), ['days', 'until', 'reason'], t('admin.ws.extend.done'), { ADMIN_REASON_REQUIRED: 'reason' })}
+      onSubmit={() => !confirming ? setConfirming(true) : void s.run(() => adminWrite(`/admin/workspaces/${ws.id}/extend`, 'POST', body), ['days', 'until', 'reason'], days === 'correction' && plan ? t('admin.ws.extend.corrected', { date: f.date(plan.to) }) : t('admin.ws.extend.done'), { ADMIN_REASON_REQUIRED: 'reason' })}
     >
       <div role="radiogroup" aria-label={t('admin.ws.extend.title')} className="flex flex-col gap-2.5">
         {([...(['7', '30', 'date'] as const), ...(role === 'super_admin' ? (['correction'] as const) : [])]).map((d) => (

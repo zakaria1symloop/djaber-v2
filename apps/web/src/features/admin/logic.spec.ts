@@ -119,6 +119,8 @@ describe('admin reasons and coded values (full-test 15/11 ADMIN-05 / ADMIN-19)',
     'credits.reason.pack': 'Pack de {credits} crédits',
     'admin.subs.provider.chargily': 'Chargily (CIB / Edahabia)',
     'couriers.provider.zrexpress': 'ZR Express',
+    'credits.reason.planChange': 'Changement de plan : crédits restants de l’ancien plan',
+    'adminSupport.plan.starter': 'Starter',
   };
   const t = Object.assign((key: string, p?: Record<string, unknown>) => (messages[key] ?? key).replace(/\{(\w+)\}/g, (_, k: string) => String(p?.[k] ?? '')), { has: (key: string) => key in messages });
   it('an admin menu speaks about the account, not to the merchant', () => {
@@ -129,6 +131,9 @@ describe('admin reasons and coded values (full-test 15/11 ADMIN-05 / ADMIN-19)',
     expect(ledgerReason(t as never, 'renewal', 'renewal', 300)).toBeNull();
     expect(ledgerReason(t as never, 'pack_purchase', 'pack:pack-500', 500)).toBe('Pack de 500 crédits');
     expect(ledgerReason(t as never, 'grant', 'Geste commercial après incident', 50)).toBe('Geste commercial après incident');
+    // UX-146 (03/12): never the stored « plan_change:starter »
+    expect(ledgerReason(t as never, 'adjustment', 'plan_change:starter', -1500)).toBe('Changement de plan : crédits restants de l’ancien plan · Starter');
+    expect(ledgerReason(t as never, 'adjustment', 'plan_change:business', -1500)).toBe('Changement de plan : crédits restants de l’ancien plan · business');
     expect(paymentMethodLabel(t as never, 'chargily')).toBe('Chargily (CIB / Edahabia)');
     expect(courierLabel(t as never, 'zrexpress')).toBe('ZR Express');
   });

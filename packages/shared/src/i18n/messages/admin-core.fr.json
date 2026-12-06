@@ -1086,6 +1086,7 @@
  "admin.ws.entity": "espace",
  "admin.ws.extend.confirm": "Confirmer",
  "admin.ws.extend.confirmText": "Ancienne date : {from} → nouvelle date : {to} ({days, plural, one {# jour} other {# jours}}). Vérifiez, puis confirmez.",
+ "admin.ws.extend.corrected": "Date de fin corrigée : {date}.",
  "admin.ws.extend.done": "Période prolongée.",
  "admin.ws.extend.opt.30": "+30 jours",
  "admin.ws.extend.opt.7": "+7 jours",

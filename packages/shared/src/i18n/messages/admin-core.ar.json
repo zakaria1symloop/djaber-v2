@@ -1086,6 +1086,7 @@
  "admin.ws.entity": "مساحة",
  "admin.ws.extend.confirm": "تأكيد",
  "admin.ws.extend.confirmText": "التاريخ القديم: {from} ← التاريخ الجديد: {to} ({days, plural, other {# يوم}}). تحقّق ثم أكّد.",
+ "admin.ws.extend.corrected": "تم تصحيح تاريخ النهاية: {date}.",
  "admin.ws.extend.done": "تم تمديد الفترة.",
  "admin.ws.extend.opt.30": "+30 يومًا",
  "admin.ws.extend.opt.7": "+7 أيام",

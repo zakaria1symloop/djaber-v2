@@ -115,5 +115,11 @@ export function ledgerReason(t: TFunction, action: string, reason: string | null
   if (prefix === 'upgrade') return t.has('credits.reason.upgrade') ? t('credits.reason.upgrade') : rest;
   if (prefix === 'promo' || prefix === 'referral') return t.has(`credits.reason.${prefix}`) ? t(`credits.reason.${prefix}`, { code: rest }) : rest;
   if (prefix === 'admin') return rest.replace(/^[a-z_]+:/, '').trim() || null;
+  // UX-146 (03/12): « plan_change:starter » — the credits of the plan left behind, with that plan's name
+  if (prefix === 'plan_change') {
+    const base = t.has('credits.reason.planChange') ? t('credits.reason.planChange') : null;
+    const plan = rest && t.has(`adminSupport.plan.${rest}`) ? t(`adminSupport.plan.${rest}`) : rest;
+    return [base, plan].filter(Boolean).join(' · ') || null;
+  }
   return reason;
 }

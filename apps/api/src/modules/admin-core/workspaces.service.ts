@@ -48,6 +48,17 @@ import { DAY, STATE_REFUSED, assertUuid, iso, freePlanName, offered, pickLocal, 
 const ROW_SORTS = ['createdAt', 'name'] as const;
 type CreditFig = { planNet: number; planLimit: number; planUsed: number; pack: number; packTotal?: number };
 
+/**
+ * UX-145: how the subscription is paid, as the subscriptions list and the merchant's page say it — its provider; for a manual
+ * subscription, the manual method of its last payment when there is one (CCP, BaridiMob, cash…).
+ */
+export const subscriptionMethod = (provider: string, lastPay: { provider: string; raw: unknown } | null): string | null => {
+  if (provider === 'none') return null;
+  if (provider !== 'manual') return provider;
+  const manual = lastPay?.provider === 'manual' ? (lastPay.raw as { manual?: { method?: string } } | null)?.manual?.method : undefined;
+  return manual ?? 'manual';
+};
+
 @Injectable()
 export class AdminWorkspacesService {
   constructor(
@@ -251,7 +262,9 @@ export class AdminWorkspacesService {
       prisma.user.findFirst({ where: { memberships: { some: { workspaceId: id } }, lastSeenPlatform: 'web' }, orderBy: { lastLoginAt: 'desc' }, select: { lastLoginAt: true } }),
       prisma.deviceToken.findFirst({ where: { user: { memberships: { some: { workspaceId: id } } } }, orderBy: { lastSeenAt: 'desc' }, select: { lastSeenAt: true } }),
     ]);
-    const lastPay = sub ? await prisma.billingPayment.findFirst({ where: { workspaceId: id, status: 'paid' }, orderBy: { paidAt: 'desc' } }) : null;
+    // UX-145 (03/12): the subscription's own payments — the shop's last payment can be a credit pack paid by card (« Chargily » on a
+    // subscription paid by hand: « Manual » in the subscriptions list and « paiement manuel » on the merchant's page)
+    const lastPay = sub ? await prisma.billingPayment.findFirst({ where: { workspaceId: id, subscriptionId: sub.id, status: 'paid' }, orderBy: { paidAt: 'desc' } }) : null;
     const f = (await this.creditFigures([id])).get(id);
     const limit = row!.credits.limit;
     return {
@@ -264,7 +277,7 @@ export class AdminWorkspacesService {
       suspendNote: w.suspendNote,
       deletionScheduledAt: iso(w.deletionScheduledAt),
       assistedOnboarding: w.assistedOnboarding,
-      subscription: sub ? { id: sub.id, planName: pickLocal(sub.plan.name), cycle: sub.billingCycle, appliedPrice: sub.appliedPrice, currentPeriodEnd: sub.currentPeriodEnd.toISOString(), trialEndsAt: iso(sub.trialEndsAt), dunningStage: sub.dunningStage, method: (lastPay?.raw as { manual?: { method?: string } } | null)?.manual?.method ?? (lastPay ? lastPay.provider : null) } : null,
+      subscription: sub ? { id: sub.id, planName: pickLocal(sub.plan.name), cycle: sub.billingCycle, appliedPrice: sub.appliedPrice, currentPeriodEnd: sub.currentPeriodEnd.toISOString(), trialEndsAt: iso(sub.trialEndsAt), dunningStage: sub.dunningStage, method: subscriptionMethod(sub.provider, lastPay) } : null,
       creditsDetail: { plan: Math.max(0, f?.planNet ?? 0), packs: Math.max(0, f?.pack ?? 0), packsBought, lastGrant: grant ? { credits: grant.credits, reason: grant.reason, at: grant.createdAt.toISOString() } : null },
       channels,
       agents,

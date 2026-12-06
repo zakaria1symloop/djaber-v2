@@ -1086,6 +1086,7 @@
  "admin.ws.entity": "workspace",
  "admin.ws.extend.confirm": "Confirm",
  "admin.ws.extend.confirmText": "Old date: {from} → new date: {to} ({days, plural, one {# day} other {# days}}). Check it, then confirm.",
+ "admin.ws.extend.corrected": "End date corrected: {date}.",
  "admin.ws.extend.done": "Period extended.",
  "admin.ws.extend.opt.30": "+30 days",
  "admin.ws.extend.opt.7": "+7 days",
