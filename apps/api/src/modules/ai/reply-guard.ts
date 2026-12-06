@@ -316,6 +316,7 @@ const COUNT_TAIL = new RegExp(String.raw`^\s*(?:$|[.!?؟،,;:)…]|${UNIT}${E}|l
 const SIZE_BEFORE = /(?<![\p{L}\p{N}])(?:taille|pointure|size|mesure|numero|n°|no|modele|model|ref|reference|la|le|en|مقاس|قياس|المقاس|القياس|نمره|رقم|t)\s*$/u;
 
 const STOCK_WORD = /^\s*(?:left|remaining|available|in\s+stock)(?![\p{L}])/u;
+const PRICE_TAIL = new RegExp(String.raw`^(?:[\s.,\u00a0\u202f]\d{3})*\s*${CURRENCY}${E}`, 'u');
 type StockPattern ={ re: RegExp; tail: 'free' | 'not_stock' | 'count' };
 const P = (src: string, tail: StockPattern['tail']): StockPattern => ({ re: new RegExp(src, 'gu'), tail });
 const STOCK_PATTERNS: StockPattern[] = [
@@ -356,6 +357,9 @@ export const stockCounts = (folded: string): number[] => {
       const at = m.index! + m[0].lastIndexOf(m[1]!);
       const tail = folded.slice(at + m[1]!.length);
       if (SIZE_BEFORE.test(folded.slice(0, at))) continue;
+      // UX-136 retest (06/12, server diag 10:33:46Z « stock_count=2000 »): « service product with no stock: 2 000 دج » — a number followed by a
+      // currency is a price, never a stock count (the product's own name holds « stock »)
+      if (PRICE_TAIL.test(tail)) continue;
       // « only 2 days left », « the 2 remaining colours »: the word after « left / remaining » counts too
       const after = STOCK_WORD.exec(tail);
       if (p.tail === 'not_stock' && (NOT_STOCK.test(tail) || (after && NOT_STOCK.test(tail.slice(after[0].length))))) continue;
@@ -619,13 +623,7 @@ export function checkReply(reply: string, facts: GuardFacts): GuardViolation[] {
   if (greetingOnly(facts.customerText)) for (const i of greetingPushes(parts)) out.push({ rule: 'greeting_push', sentence: i });
   // UX-080: « quels produits vous avez ? » answered with a list that leaves products out (H-07: 7 named, 3 forgotten — a service, a product
   // sold beyond its stock, a product whose name put the model off): the server adds them
-  if (facts.listable?.length) {
-    const missing = listMissing(reply, facts.listable);
-    const named = facts.listable.length - missing.length;
-    // asked for in words, or a reply that is itself the list (three or more of the shop's products, at least half of them)
-    // client row 93 (02/12): and one product named out of two or three (« wash 3ankoum comme produits svp » ⇒ the T-shirt only)
-    if (missing.length && ((listAsked(facts.customerText) && (named >= 2 || (named === 1 && facts.listable.length <= 3))) || (named >= 3 && named * 2 >= facts.listable.length))) out.push({ rule: 'list_incomplete', sentence: 0 });
-  }
+  if (facts.listable?.length && listMissing(reply, facts.listable).length && isListReply(reply, facts)) out.push({ rule: 'list_incomplete', sentence: 0 });
   // client row 93 (02/12): « et les vest? » answered with no product
   if (familyMissing(reply, facts).length) out.push({ rule: 'family_missing', sentence: 0 });
   // client row 94 (02/12): an alternative of another category than the out-of-stock product
@@ -854,6 +852,15 @@ export const listKeys = (name: string): string[] => {
 export const shelfNamed = (text: string, shelf: readonly ShelfProduct[] | undefined): ShelfProduct[] => {
   const t = ` ${plainWords(text)} `;
   return (shelf ?? []).filter((p) => p.keys.some((k) => t.includes(` ${k} `)));
+};
+/**
+ * UX-080: the reply is the product list — asked for in words, or itself a list (three or more of the shop's products, at least half of
+ * them); client row 93 (02/12): and one product named out of two or three (« wash 3ankoum comme produits svp » ⇒ the T-shirt only).
+ */
+export const isListReply = (reply: string, facts: Pick<GuardFacts, 'listable' | 'customerText'>): boolean => {
+  if (!facts.listable?.length) return false;
+  const named = facts.listable.length - listMissing(reply, facts.listable).length;
+  return (listAsked(facts.customerText) && (named >= 2 || (named === 1 && facts.listable.length <= 3))) || (named >= 3 && named * 2 >= facts.listable.length);
 };
 /** UX-080: the listable products the text does not name. */
 export const listMissing = (text: string, listable: NonNullable<GuardFacts['listable']>): NonNullable<GuardFacts['listable']> => {
@@ -1163,7 +1170,9 @@ export function enforceReply(reply: string, violations: GuardViolation[], facts:
     text = lead.length > 1 && !stripGreeting(lead[0]!, facts.agentName).trim() ? `${lead[0]!.trim()} ${fee} ${lead.slice(1).join('').trim()}` : `${fee}${text ? ` ${text}` : ''}`;
   }
   // UX-080: the products the list left out, before its closing question (« Lequel te plaît ? »)
-  if (violations.some((v) => v.rule === 'list_incomplete') && facts.listable?.length) {
+  // UX-136 retest (06/12): a sentence of the list dropped by another rule (« stock_count » on « service product with no stock: 2 000 دج »)
+  // takes its product out of the list: the products the text no longer names come back as for a list that forgot them
+  if (facts.listable?.length && (violations.some((v) => v.rule === 'list_incomplete') || (drop.size > 0 && isListReply(reply, facts)))) {
     const left = listMissing(text, facts.listable);
     if (left.length && left.length < facts.listable.length) {
       const also = alsoSentence(left, facts.lang, facts.shopLocale);

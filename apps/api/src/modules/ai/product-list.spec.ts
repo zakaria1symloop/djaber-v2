@@ -1,7 +1,7 @@
 // Houssem live 23/11 UX-080 (client list L55 / L93): « quels produits vous avez » (H-07, 16:20) ⇒ 7 products named and 3 left out —
 // the service « Website Development », « Recette H-22 produit B » (stock 0, sold beyond its stock) and « Recette H-26 à refuser »
 // (20 in stock). The list the customer asks for names every product that can be ordered; the server adds the ones left out.
-import { alsoSentence, buildGuardFacts, checkReply, enforceReply, listAsked, unavailableOffers, splitSentences } from './reply-guard';
+import { alsoSentence, buildGuardFacts, checkReply, enforceReply, foldGuard, listAsked, stockCounts, unavailableOffers, splitSentences } from './reply-guard';
 import type { AiLanguage } from './language';
 
 type P = { id: string; name: string; price: number; stock: number | null; sellOutOfStock?: boolean; hasVariants?: boolean; variants?: { id: string; name: string; price: number; stock: number }[] };
@@ -119,4 +119,20 @@ describe('UX-080 live 24/11: a reply that is itself the list counts as one, what
     expect(checkReply(reply, f)).toContainEqual({ rule: 'list_incomplete', sentence: 0 });
     expect(enforceReply(reply, checkReply(reply, f), f, { hasCards: false }).reply).toContain('service product with no stock');
   });
+// UX-136 retest (06/12, server diag 10:33:46Z: guard « stock_count=2000 → stock_count=2000 (stripped) »): the line « service product with
+  // no stock: 2 000 دج » was read as « 2 000 in stock » and dropped — the list check had run before the drop
+  it('a price after « stock » in a product name is no stock count; a list line dropped by another rule comes back', () => {
+    for (const t of ['service product with no stock: 2 000 دج', 'service product with no stock: 2000 DA', 'Stock : 2 000 DA']) expect([t, stockCounts(foldGuard(t))]).toEqual([t, []]);
+    expect(stockCounts(foldGuard('Stock : 12'))).toContain(12);
+    const shop: P[] = [...Array.from({ length: 17 }, (_, i) => ({ id: 's' + i, name: 'Produit numero ' + (i + 1), price: 1000 + i * 100, stock: 5 })), { id: 'svc', name: 'service product with no stock', price: 2000, stock: null }];
+    const f = facts('واش عندكم من منتوجات ؟', 'ar', { products: shop });
+    const reply = ['هاذو المنتوجات اللي عندنا:', ...shop.map((p) => '- ' + p.name + ': ' + p.price + ' دج'), 'واش حبيت تشوف منهم؟'].join('\n');
+    expect(checkReply(reply, f).map((v) => v.rule)).not.toContain('stock_count');
+    // whatever rule drops the service's line, it comes back
+    const at = splitSentences(reply).findIndex((x) => x.includes('service product'));
+    expect(at).toBeGreaterThan(-1);
+    const fixed = enforceReply(reply, [{ rule: 'stock_count', sentence: at, value: 2000 }], f, { hasCards: false }).reply;
+    expect(fixed).toContain('service product with no stock');
+  });
 });
+
