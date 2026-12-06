@@ -12,9 +12,17 @@ import type { PromptContext } from '../prompt.types';
 // mainly in Arabic, for a product the shop sells beyond its stock
 export const stockWord = (stock: number | null, sellOutOfStock = false): string => (stock === null ? 'service' : stock > 0 ? 'in stock' : sellOutOfStock ? 'orderable' : 'out of stock');
 
+/** The variants a customer can order: in stock, or every one of a product sold beyond its stock / not tracked; none ⇒ all of them. */
+export const sellableVariants = <V extends { stock: number }>(p: { stock: number | null; sellOutOfStock: boolean; variants: V[] }): V[] => {
+  const sellable = p.variants.filter((v) => p.stock === null || p.sellOutOfStock || v.stock > 0);
+  return sellable.length ? sellable : p.variants;
+};
+
 export const productBlock = (p: CatalogueProduct, n: number, descriptionMax: number): string => {
   // a product with variants is sold through one of them only: its price is the variants' range, never the base price
-  const prices = p.variants.map((v) => v.price);
+  // retest 03/12 (R3): « من 1100 إلى 2 000 دج » for Recette H-15 T-shirt, its 1 100 DA variant sold out — the range of the variants that can
+  // be sold (in stock, sold beyond stock or not tracked), else of all of them
+  const prices = sellableVariants(p).map((v) => v.price);
   const [min, max] = [Math.min(...prices), Math.max(...prices)];
   const price = !p.hasVariants ? `${p.price} DA${p.oldPrice && p.oldPrice > p.price ? ` (was ${p.oldPrice} DA)` : ''}` : !prices.length ? 'no variant available' : min === max ? `${min} DA` : `${min}-${max} DA by variant`;
   // journey retest R6-2 (17/11): « Hak tsawer ta3 la robe kabyle brodée » for a product with no photo — the line says it has none

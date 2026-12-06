@@ -42,6 +42,7 @@ import { GUARD_MARK } from './ai.constants';
 import { detectLanguage, fixGluedWords, gluedWordIn, fixMoroccan, frenchSentenceIn, languageSwitched, moroccanIn, replyLanguage, SCRIPT_GLUE, serverTextLanguage, withoutArabicValues, withoutFieldWords, withoutLatinValues, wrongDarijaIn, type AiLanguage } from './language';
 import type { CatalogueProduct } from './catalogue.service';
 import type { PromptContext } from './prompt/prompt.types';
+import { sellableVariants } from './prompt/sections/catalogue';
 import { productNamedIn, productWanted } from './product-named';
 import { TOOL_ALIASES, TOOL_DEFS } from './tools/tool-registry';
 import { confirmation, phonesIn } from './tools/order-confirmation';
@@ -1384,12 +1385,12 @@ export function buildGuardFacts(i: GuardFactsInput): GuardFacts {
   // UX-080: what the shop sells — everything but the out-of-stock products, when the prompt holds the whole (short) catalogue
   const sold = i.products.filter((p) => !out.includes(p) && (!p.hasVariants || p.variants.length));
   const listable = i.catalogueFull && sold.length >= 2 && sold.length <= LIST_MAX ? sold.map((p) => {
-    const variantPrices = p.hasVariants ? p.variants.map((v) => v.price) : [];
+    const variantPrices = p.hasVariants ? sellableVariants({ stock: p.stock ?? null, sellOutOfStock: !!p.sellOutOfStock, variants: p.variants }).map((v) => v.price) : [];
     return { keys: listKeys(p.name), name: p.name, price: variantPrices.length ? Math.min(...variantPrices) : p.price, from: variantPrices.length > 1 && Math.min(...variantPrices) !== Math.max(...variantPrices) };
   }).filter((p) => p.keys.length) : [];
   // client rows 93 / 94 (02/12)
   const shelf: ShelfProduct[] = i.products.filter((p) => p.id).map((p) => {
-    const variantPrices = p.hasVariants ? p.variants.map((v) => v.price) : [];
+    const variantPrices = p.hasVariants ? sellableVariants({ stock: p.stock ?? null, sellOutOfStock: !!p.sellOutOfStock, variants: p.variants }).map((v) => v.price) : [];
     return { id: p.id!, name: p.name, keys: nameKeys(p.name), family: familyOf(p.name, p.category), category: p.category, also: p.also.map((a) => a.id).filter(Boolean), out: out.includes(p) || (p.hasVariants && !p.variants.length), price: variantPrices.length ? Math.min(...variantPrices) : p.price, from: variantPrices.length > 1 && Math.min(...variantPrices) !== Math.max(...variantPrices) };
   });
   // journey retest R4-2: a name typed in Arabic script (« سمير بن علي ») is no Arabic message — an Arabic reply to a French customer is a switch
