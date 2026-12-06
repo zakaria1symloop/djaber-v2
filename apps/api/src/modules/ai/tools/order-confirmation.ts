@@ -220,6 +220,23 @@ export const phonesIn = (text: string): Set<string> => {
 /** A message line giving one more number (« et aussi 0770… », « deuxième numéro ») — its phone is a second phone, not a correction. */
 const ANOTHER_PHONE = /(?<![\p{L}])(?:aussi|autre|deuxieme|2eme|second|seconde|egalement|also|another|other|kamen|kaman|zada|zadan|زاده|زادة|كمان|ثاني|الثاني|اخر|آخر|و?رقم\s+ثاني)(?![\p{L}])/u;
 /**
+ * UX-137 (06/12): a message that looks for an order (« je cherche ma commande, numero 0554… », « وين راهي الطلبية تاعي … », « wach sra f
+ * la commande … ») — its number is the phone the order was placed with (the customer's or someone else's), not the phone of a new order.
+ */
+const LOOK_WORDS = /(?<![\p{L}])(?:cherch\p{L}*|recherch\p{L}*|suivi|suivre|track\p{L}*|where|status|statut|etat|ou est|ou en est|w[ae]?ch sra|win rah?i|fin rah?i|وين|فين|واش صرا|راهي|نحوس|نقلب|حال[ةه]|تتبع)(?![\p{L}])/u;
+const ORDER_WORDS = /(?<![\p{L}])(?:commandes?|cmd|colis|orders?|parcels?|komand|كوموند|الكوموند|(?:ال)?طلبي[ةه]|(?:ال)?طلب|طلبيتي|كولي)(?![\p{L}])/u;
+export const looksForOrder = (line: string): boolean => {
+  const t = norm(line);
+  return LOOK_WORDS.test(t) && ORDER_WORDS.test(t);
+};
+/** UX-137: the phones the customer typed only in messages looking for an order (never in another message). */
+export const lookupOnlyPhones = (history: string): Set<string> => {
+  const looked = new Set<string>();
+  const other = new Set<string>();
+  for (const line of history.split(/\n+/)) for (const ph of phonesIn(line)) (looksForOrder(line) ? looked : other).add(ph);
+  return new Set([...looked].filter((ph) => !other.has(ph)));
+};
+/**
  * journey re-run J04r-1 (18/11): the phone of the customer's latest message giving exactly one valid number (« 0698765 » then
  * « 0698765432 » ⇒ 0698765432), unless that message adds a second number — the last valid phone the customer gave wins. Null when none.
  */
@@ -227,7 +244,8 @@ export const latestPhone = (history: string): string | null => {
   const lines = history.split(/\n+/);
   for (let k = lines.length - 1; k >= 0; k--) {
     const phones = [...phonesIn(lines[k]!)];
-    if (!phones.length) continue;
+    // UX-137: the number of a message looking for an order is not the customer's new phone
+    if (!phones.length || looksForOrder(lines[k]!)) continue;
     if (phones.length !== 1 || ANOTHER_PHONE.test(norm(lines[k]!))) return null;
     return phones[0]!;
   }

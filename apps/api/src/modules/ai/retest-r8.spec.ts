@@ -157,6 +157,20 @@ describe('R8-3 (Major) — the variant the customer named wins', () => {
     expect(namedVariant(sizes, 'Oran, cité 1000 logements bloc 42')).toBeNull();
     expect(namedVariant(sizes, 'nheb nechri l robe, ana f Blida')).toBeNull();
   });
+  // UX-147 (06/12, Houssem R4 step 1): « الأخضر » after the « اطلب الآن » button ⇒ the recap said « Satin dress (red) »
+  it('a colour named in another language names the variant of that colour', () => {
+    const satin = [{ id: 'r', name: 'red' }, { id: 'g', name: 'green' }];
+    expect(namedVariant(satin, 'نحب نشوف satin dress\nاطلب الآن · Satin dress QA\nالأخضر\nالدار')?.id).toBe('g');
+    expect(namedVariant(satin, 'je la veux en rouge')?.id).toBe('r');
+    expect(namedVariant(satin, 'nheb l 5dar')?.id).toBe('g');
+    expect(namedVariant([{ id: 'v', name: 'Vert' }, { id: 'n', name: 'Noir' }], 'the green one please')?.id).toBe('v');
+    // two colours, an address, or a variant that is more than a colour (size + colour): no choice made by the server
+    expect(namedVariant(satin, 'الأحمر ولا الأخضر؟')).toBeNull();
+    expect(namedVariant(satin, 'Alger, cité les Verts bloc 4')).toBeNull();
+    const sized = [{ id: 'sn', name: 'S / Noir' }, { id: 'mn', name: 'M / Noir' }];
+    expect(namedVariant(sized, 'en noir')).toBeNull();
+    expect(namedVariant(sized, 'taille S noir')?.id).toBe('sn');
+  });
   it('N1 T2: the call carries Noir ⇒ the server recap says « Marron »; the « oui » with Noir again ⇒ the Marron order', async () => {
     const t2 = (await registry([SAC]).prepareOrder(CALL, ctx(N1[1]!, N1.slice(0, 1)))) as Prepared;
     expect((t2.result!.recap as { items: unknown[] }).items).toEqual([{ name: 'Sac à main cuir', variant: 'Marron', quantity: 1, unitPrice: 6900 }]);

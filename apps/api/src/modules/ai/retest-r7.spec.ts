@@ -134,9 +134,9 @@ describe('R7-2 — a photo request for a product without a photo is answered « 
 // UX-142 (03/12): « QA 23/11 photos » then « حبيت نشوف الصور » ⇒ « Ma 3andnach tsawer ta3ou f had lwaqt » — the product has 4 approved photos
 describe('UX-142 — « no photo » about a product that has photos: the server sends them', () => {
   const product = (id: string, name: string, imageUrl: string | null) => ({ id, name, sku: id.toUpperCase(), price: 5000, oldPrice: null, hasVariants: false, variants: [], also: [], description: null, stock: 9, sellOutOfStock: false, imageUrl });
-  const run = async (customerText: string, history: string, replies: string[], products = [product('qa', 'QA 23/11 photos', 'https://cdn/qa.webp'), product('robe', 'Robe kabyle brodée', null)]) => {
+  const run = async (customerText: string, history: string, replies: string[], products = [product('qa', 'QA 23/11 photos', 'https://cdn/qa.webp'), product('robe', 'Robe kabyle brodée', null)], cards: string[] = []) => {
     const gateway = new FakeAiGateway();
-    gateway.script('reply', ...replies.map((reply) => ({ reply, intent: 'INFO' })));
+    gateway.script('reply', ...replies.map((reply) => ({ reply, intent: 'INFO', productCards: cards })));
     const tools = { defsFor: async () => [TOOL_DEFS.get_product], forcedHandoff: () => null, execute: jest.fn() } as unknown as ToolRegistry;
     const svc = new AiRunService(gateway, routing as never, tools, {} as never, {} as never, {} as never);
     const guard = buildGuardFacts({ lang: 'arabizi', products, shopTexts: [], freeDeliveryThreshold: null, agentName: null, shopName: 'test shop', customerText, answeredBefore: true, freshStart: false });
@@ -152,6 +152,14 @@ describe('UX-142 — « no photo » about a product that has photos: the server 
   it('a product without a photo, or no product the server can tell, keeps the answer', async () => {
     expect((await run('ab3athli tsawer ta3 robe kabyle brodée', 'ab3athli tsawer ta3 robe kabyle brodée', ['Ma 3andnach tsawer ta3ha f had lwaqt.', 'Ma 3andnach tsawer ta3ha f had lwaqt.'])).productPhotos ?? []).toEqual([]);
     expect((await run('ab3athli tsawer', 'ab3athli tsawer', ['Ma 3andnach tsawer f had lwaqt.', 'Ma 3andnach tsawer f had lwaqt.'])).productPhotos ?? []).toEqual([]);
+  });
+  // retest 06/12 (R7 KO 4 of 6): the card sent beside « Ma 3andnach tsawer » (Playground try 3), the request ignored (Messenger 09:55:27)
+  it('a card beside « no photo », or a reply that ignores the request: the gallery goes out', async () => {
+    const card = await run('حبيت نشوف الصور', 'QA 23/11 photos\nحبيت نشوف الصور', ['QA 23/11 photos b 5 000 DA. Ma 3andnach tsawer ta3ou f had lwaqt.', 'Ma 3andnach tsawer ta3ou f had lwaqt.'], undefined, ['qa']);
+    expect([card.productPhotos, card.productCards, card.reply]).toEqual([['qa'], [], 'Hak tsawer ta3 QA 23/11 photos.']);
+    const ignored = await run('حبيت نشوف الصور', 'QA 23/11 photos\nحبيت نشوف الصور', ['T7ebb nsajjlek commande bih?', 'T7ebb nsajjlek commande bih?']);
+    expect(ignored.productPhotos).toEqual(['qa']);
+    expect(ignored.reply).toBe('Hak tsawer ta3 QA 23/11 photos. T7ebb nsajjlek commande bih?');
   });
 });
 

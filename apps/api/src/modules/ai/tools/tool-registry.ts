@@ -20,8 +20,9 @@ import { PROVIDER_NAMES } from '../../delivery/adapters/courier-adapter';
 import type { OwnOrderLimit } from '../client-rules';
 import type { CatalogueStock } from '../reply-guard';
 import { articleless, fold, foldText, WILAYA_ALIASES } from './wilaya-aliases';
+import { colourKeys } from './colour-words';
 import { handoffReason, handoffRefusedInstruction, judgeHandoff } from '../handoff-judge';
-import { storedOrderArgs, recapPending, recapRefused, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
+import { storedOrderArgs, recapPending, recapRefused, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, lookupOnlyPhones, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
 import { asksSomething, withoutPlaceSegments } from './order-confirmation-text';
 
 export type ToolName = 'search_products' | 'get_product' | 'check_availability' | 'quote_delivery' | 'create_order' | 'cancel_order' | 'lookup_order' | 'handoff_to_human' | 'add_faq_candidate' | 'create_payment_link';
@@ -471,8 +472,14 @@ const variantsNamedIn = (variants: { id: string; name: string }[], line: string)
     const key = placeFold(v.name);
     if (!key) continue;
     const long = key.replace(/\s/g, '').length >= 3 && /\p{L}/u.test(key);
+    // UX-147 (06/12): a variant that is a colour (« green », « vert », « أخضر ») is named by that colour in any language (« الأخضر »)
+    const colour = colourKeys(v.name);
     const hit = segments.some((seg) => {
       const f = ` ${placeFold(seg)} `;
+      if (colour.size === 1 && !f.includes(` ${key} `)) {
+        const said = colourKeys(seg);
+        return said.size === 1 && said.has([...colour][0]!) && key.split(' ').every((w) => colourKeys(w).size > 0 || f.includes(` ${w} `));
+      }
       if (!f.includes(` ${key} `)) return false;
       if (long) return true;
       // « M », « XL », « 42 »: only right after a size word
@@ -1069,6 +1076,12 @@ export class ToolRegistry {
     // asked for first, before the address and the other checks — the model used to get a format error and guess again
     if (!isPhoneDz(phone)) return fail(known && known.size === 0 ? { ok: false, error: { code: 'VALIDATION', field: 'clientPhone', missing: true, example: EXAMPLES.clientPhone }, say: 'ask the customer for this value (one question); never invent it' } : invalid('clientPhone', EXAMPLES.clientPhone));
     if (known && !known.has(phone)) return ask('clientPhone');
+    // UX-137 (06/12): a number the customer typed only to look for an order (« je cherche ma commande, numero 0554… ») is the phone of
+    // that order — another customer's here — never the phone of this one unless it is on their client record or an order being changed
+    if (ctx.customerHistory !== undefined && !kept.has('clientPhone') && lookupOnlyPhones(ctx.customerHistory).has(phone)) {
+      const record = ctx.clientId ? await prisma.client.findUnique({ where: { id: ctx.clientId }, select: { phone: true, phone2: true } }) : null;
+      if (![record?.phone, record?.phone2].some((p) => p && normalizePhoneDz(p) === phone)) return ask('clientPhone');
+    }
     let phone2 = d.secondPhone ? normalizePhoneDz(d.secondPhone) : null;
     if (phone2 && !isPhoneDz(phone2)) return fail(invalid('secondPhone', EXAMPLES.secondPhone));
     // journey retest R4-6: « Nadia Kaci, 0661234568 ou 0770998877 » — the other number is kept as the second phone (the model

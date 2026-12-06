@@ -10,7 +10,7 @@ import { cancelClaimed, cancelledReply, cancelQuestion } from './reply-fixes';
 import { buildGuardFacts } from './reply-guard';
 import type { RoutedModel } from './routing.service';
 import { orderRecapText, pendingRecap } from './tools/order-confirmation-text';
-import { cancelledAsked, cancelledBefore, lastCancelled, latestPhone, phonesIn, simulatedOrderStates, simulatedOrders, type OrderCallHistory } from './tools/order-confirmation';
+import { cancelledAsked, cancelledBefore, lastCancelled, latestPhone, looksForOrder, lookupOnlyPhones, phonesIn, simulatedOrderStates, simulatedOrders, type OrderCallHistory } from './tools/order-confirmation';
 import { resetPlaceIndex } from './tools/place-index';
 import { otherPhoneGiven, TOOL_DEFS, ToolRegistry, type ToolRunContext } from './tools/tool-registry';
 
@@ -50,6 +50,15 @@ describe('J04r-1 (Blocker) — a wrong phone then the right one: the right one i
     expect(latestPhone('0661234567\net aussi 0770998877')).toBeNull();
     expect(latestPhone('0661234568 ou 0770998877')).toBeNull();
     expect(latestPhone('bonjour')).toBeNull();
+    // UX-137 (06/12, Houssem R4 step 3): « je cherche ma commande, numero 0554… » (another customer's order) then « نحب product 1 … » ⇒ the
+    // recap had « الهاتف: 0554… » — the number typed to look for an order is no new phone of the customer
+    for (const t of ['je cherche ma commande, , numero 0554123456', 'وين راهي الطلبية تاعي 0554123456', 'wach sra f la commande ta3i 0554123456', 'suivi de ma commande 0554123456', 'where is my order 0554123456']) expect([t, looksForOrder(t)]).toEqual([t, true]);
+    for (const t of ['Karim 0661234567 Alger', 'نحب نطلب satin dress، 0661234567', 'non c’est 0770998877', 'Je passe commande : Karim 0661234567 Alger']) expect([t, looksForOrder(t)]).toEqual([t, false]);
+    const history = 'نحب نشوف satin dress\n0512345678\nje cherche ma commande, , numero 0554123456\nنحب product 1 مقاس s لون noir واحدة';
+    expect(latestPhone(history)).toBe('0512345678');
+    expect([...lookupOnlyPhones(history)]).toEqual(['0554123456']);
+    // typed again in an order message: the customer's own choice
+    expect([...lookupOnlyPhones(`${history}\nالهاتف تاعي 0554123456`)]).toEqual([]);
     expect(otherPhoneGiven('0661234568 ou 0770998877\nBlida', '0661234568')).toBe('0770998877');
   });
 
@@ -82,6 +91,25 @@ describe('J04r-1 (Blocker) — a wrong phone then the right one: the right one i
   it('the model copying an earlier number: the last one the customer gave goes into the recap', async () => {
     const r = await registry().prepareOrder(args('0661234567'), ctx([P5_T1.replace('0698765', '0661234567'), 'non pardon, mon numéro c’est 0770998877'], 'oui'));
     expect((r as { result: { recap?: { clientPhone?: string } } }).result.recap?.clientPhone).toBe('0770998877');
+  });
+
+  // UX-137 (06/12): the reproduction — the customer's own number first, then another customer's number typed to look for an order
+  it('a number typed to look for an order never goes into the recap: the customer’s number stays, or the phone is asked', async () => {
+    const own = [P5_T1.replace('0698765', '0512345678'), 'je cherche ma commande, , numero 0554123456'];
+    // the model gives the customer's number: kept (the last-phone rule no longer takes the looked-up one)
+    const kept = await registry().prepareOrder(args('0512345678'), ctx(own, 'نحب product 1 مقاس s لون noir واحدة'));
+    expect((kept as { result: { recap?: { clientPhone?: string } } }).result.recap?.clientPhone).toBe('0512345678');
+    // the model copies the looked-up number: the customer's own typed number wins
+    const back = await registry().prepareOrder(args('0554123456'), ctx(own, 'نحب product 1 مقاس s لون noir واحدة'));
+    expect((back as { result: { recap?: { clientPhone?: string } } }).result.recap?.clientPhone).toBe('0512345678');
+    // Ilyess: his number is only on his client record (never typed) — the looked-up number is refused and the phone asked
+    jest.spyOn(prisma.client, 'findUnique').mockResolvedValue({ phone: '0512345678', phone2: null } as never);
+    const reg = registry();
+    const record = (history: string[], said: string) => ({ ...ctx(history, said), clientId: '01a1ef58-0000-7000-8000-0000000c11e7' });
+    const asked = await reg.prepareOrder(args('0554123456'), record([P5_T1.replace(' 0698765', ''), 'je cherche ma commande, , numero 0554123456'], 'نحب product 1 مقاس s لون noir واحدة'));
+    expect((asked as { result: Record<string, unknown> }).result).toMatchObject({ ok: false, error: { code: 'VALIDATION', field: 'clientPhone', missing: true } });
+    const recordPhone = await reg.prepareOrder(args('0512345678'), record([P5_T1.replace(' 0698765', ''), 'je cherche ma commande, , numero 0554123456'], 'نحب product 1 مقاس s لون noir واحدة'));
+    expect((recordPhone as { result: { recap?: { clientPhone?: string } } }).result.recap?.clientPhone).toBe('0512345678');
   });
 
   it('a number the customer never wrote is still asked for', async () => {

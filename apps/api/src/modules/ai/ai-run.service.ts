@@ -32,7 +32,7 @@ import { orderLimitOf, quantityAbove, type OrderLimit, type QuantityContext, nam
 import { msaRegister, MSA_NOTE, withMsaWording } from './msa';
 import { ownOrderNote, withCourierNames, withoutLaterTalk, withoutServiceDelivery, withOwnOrderMax, type OwnOrderLimit } from './client-rules';
 import { foldText } from './tools/wilaya-aliases';
-import { foldGuard, shelfNamed, splitSentences } from './reply-guard';
+import { foldGuard, photoClaim, shelfNamed, splitSentences } from './reply-guard';
 
 /**
  * journey retest R11-5 (17/11): asked once when the answer and its format retry both failed the reply schema and nothing could be
@@ -1334,20 +1334,27 @@ export class AiRunService implements OnModuleInit {
      * UX-142 (03/12): « QA 23/11 photos » then « حبيت نشوف الصور » ⇒ « Ma 3andnach tsawer ta3ou f had lwaqt » (once in two Playground tries) —
      * the product has 4 approved photos. A photo request answered « no photo » with none sent, about ONE product the agent knows to have
      * photos (its cards, this turn's search / get_product, else the product named by the reply or by the customer's last messages): the
-     * server sends its photos with one short line instead.
+     * server sends its photos with one short line instead (retest 06/12: whatever the reply said, when no gallery goes out).
      */
-    const withPhotosInstead = (output: AiReplyOutput, text: string): { reply: string; productPhotos?: string[] } => {
-      if (!req.guard || !photoAsked(req.toolCtx.customerText ?? '') || !noPhotoSaid(text)) return { reply: text };
+    const withPhotosInstead = (output: AiReplyOutput, text: string): { reply: string; productPhotos?: string[]; productCards?: string[] } => {
+      // UX-142 retest (06/12): also when the reply sent the product's card (one picture, « Ma 3andnach tsawer » beside it) or ignored the
+      // request (« تحب نسجلك طلبية بيه؟ » with no photo, Messenger 09:55): a photo request gets the gallery unless one goes out already
+      if (!req.guard || !photoAsked(req.toolCtx.customerText ?? '') || (output.productPhotos ?? []).length) return { reply: text };
       const f = factsNow(output);
-      if (f.photoSent !== false || !f.shelf?.length) return { reply: text };
-      const shown = [...new Set([...(output.productCards ?? []), ...(output.productPhotos ?? [])])];
+      if (!f.shelf?.length || (f.galleries ?? []).length) return { reply: text };
+      const shown = [...new Set(output.productCards ?? [])];
       const found = [...new Set(executed.flatMap((t) => (['search_products', 'get_product'].includes(canonicalTool(t.name)) ? productIdsOf(t.result) : [])))];
       const recent = (req.toolCtx.customerHistory ?? '').split('\n').slice(-3).reverse();
       const named = [text, req.toolCtx.customerText ?? '', ...recent].map((t) => shelfNamed(t, f.shelf).map((p) => p.id));
       const concerned = [shown, found, ...named].find((ids) => ids.length) ?? [];
       const product = concerned.length === 1 ? f.shelf.find((p) => p.id === concerned[0]) : undefined;
       if (!product || (f.noPhoto ?? []).includes(product.id)) return { reply: text };
-      return { reply: photosHereText(product.name, textLang), productPhotos: [product.id] };
+      // its card goes out with a reply that does not deny the photos: the card shows its picture (journey retest R7-2)
+      if (shown.includes(product.id) && !noPhotoSaid(text)) return { reply: text };
+      const here = photosHereText(product.name, textLang);
+      // « no photo » is replaced; a reply that already announces the photos keeps its words; any other reply follows the line
+      const reply = noPhotoSaid(text) ? here : splitSentences(text).some(photoClaim) ? text : [here, text.trim()].filter(Boolean).join(' ');
+      return { reply, productPhotos: [product.id], ...(shown.includes(product.id) ? { productCards: shown.filter((id) => id !== product.id) } : {}) };
     };
     /**
      * journey retest R13-1 (18/11): a reply that sells a product — its product cards, the server recap of this turn, or the name of a
