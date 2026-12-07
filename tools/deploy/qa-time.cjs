@@ -111,12 +111,12 @@ async function expireInvite(w) {
 async function restore(w) {
   const s = await subOf(w);
   if (!s) return console.log('No current subscription.');
-  const shifts = await db.auditLog.findMany({ where: { entityId: s.id, action: { in: ['qa.time_shift', 'qa.time_restore'] } }, orderBy: { createdAt: 'asc' } });
+  const shifts = await db.auditLog.findMany({ where: { entityId: s.id, action: { in: ['qa.time_shift', 'qa.time_restore'] } }, orderBy: { at: 'asc' } });
   const lastRestore = shifts.filter((r) => r.action === 'qa.time_restore').pop();
-  const first = shifts.find((r) => r.action === 'qa.time_shift' && (!lastRestore || r.createdAt > lastRestore.createdAt));
+  const first = shifts.find((r) => r.action === 'qa.time_shift' && (!lastRestore || r.at > lastRestore.at));
   if (!first) return console.log('No date moved by this script since the last restore: nothing to put back.');
   const back = new Date(first.before.currentPeriodEnd);
-  const made = (await openInvoices(s.id)).filter((i) => i.createdAt >= first.createdAt);
+  const made = (await openInvoices(s.id)).filter((i) => i.createdAt >= first.at);
   console.log(`${w.name}: end of period ${day(s.currentPeriodEnd)} → ${day(back)}; status ${s.status} → active; stage ${s.dunningStage ?? '—'} → none; renewal invoices made during the test voided: ${made.map((i) => i.number).join(', ') || 'none'}.`);
   if (!YES) return console.log('Run again with --yes to do it.');
   await db.$transaction(async (tx) => {
