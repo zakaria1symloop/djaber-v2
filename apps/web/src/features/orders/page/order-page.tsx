@@ -26,7 +26,7 @@ import { OrderStatusPill } from '../ui';
 import { useOrderActions } from '../use-order-actions';
 import { OrderDeliveryBlock } from '@/features/delivery/order-block';
 import { useParcelActions } from '@/features/delivery/use-parcel-actions';
-import { CallsBlock, ClientBlock, contactOf, HistoryBlock, ItemsBlock, itemsOf, itemsPatch, NotesBlock, PaymentBlock, type ContactDraft, type ItemsDraft } from './blocks';
+import { CallsBlock, ClientBlock, contactOf, HistoryBlock, ItemsBlock, itemsOf, itemsPatch, NotesBlock, PaymentBlock, type ContactDraft, type ItemsDraft, ReviewBlock } from './blocks';
 
 /** Same rule as the server (PATCH items): new / confirmed / preparing, not sent. */
 const itemsEditable = (o: Pick<Order, 'status' | 'deliveryStatus'>): boolean => ['new', 'confirmed', 'preparing'].includes(o.status) && o.deliveryStatus === 'not_sent';
@@ -232,6 +232,7 @@ export function OrderPage({ id }: { id: string }) {
         </div>
         <div className="flex min-w-0 flex-col gap-5">
           <HistoryBlock order={order} />
+          <ReviewBlock order={order} />
           <div id="calls" className="min-w-0 scroll-mt-6">
             <CallsBlock order={order} onLog={actionState(order.actions, ORDER_ACTION.logCall, t).enabled || actionState(order.actions, ORDER_ACTION.call, t).enabled ? () => actions.run('log_call', order) : undefined} />
           </div>

@@ -89,7 +89,7 @@ export const defaultDraft = (): AgentDraft => ({
   outOfStockBehavior: 'suggest_alternative',
   showMissingVariants: true,
   policies: {},
-  capabilities: { replyText: true, imageRecognition: true, voiceTranscription: true, takeOrders: true, quoteDelivery: true, crossSell: false },
+  capabilities: { replyText: true, imageRecognition: true, voiceTranscription: true, takeOrders: true, quoteDelivery: true, crossSell: false, reviewRequest: true },
   orderFields: ORDER_FIELDS.map((f) => ({ key: f.key, locked: f.locked, required: f.locked || f.key === 'commune' || f.key === 'address' })),
   // PV 28/10: no quantity limit by default (empty = ∞); the amount keeps its 50 000 DA suggestion
   maxQtyPerOrder: null,

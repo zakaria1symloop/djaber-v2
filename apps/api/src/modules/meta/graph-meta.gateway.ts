@@ -265,7 +265,7 @@ export class GraphMetaGateway implements MetaGateway {
 
   // --- messaging --------------------------------------------------------------------------------------------------------
   private static messageBody(m: MetaOutgoing): Json {
-    if (m.kind === 'text') return { text: m.text };
+    if (m.kind === 'text') return m.quickReplies?.length ? { text: m.text, quick_replies: m.quickReplies.slice(0, 13).map((q) => ({ content_type: 'text', title: q.title.slice(0, 20), payload: q.payload })) } : { text: m.text };
     if (m.kind === 'attachment') return { attachment: { type: m.type, payload: { url: m.url, is_reusable: true } } };
     return {
       attachment: {

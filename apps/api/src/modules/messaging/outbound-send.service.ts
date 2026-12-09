@@ -176,7 +176,7 @@ export class OutboundSendService implements OnModuleInit {
     conversationId: string,
     key: string,
     params: Record<string, string | number> = {},
-    o: { kind?: SendKind; oncePer24h?: boolean; tx?: Tx; author?: 'system' | 'human'; authorUserId?: string | null; patch?: Prisma.ConversationUncheckedUpdateInput; /** the language of the AI turn being answered (journey 16/11 J04-2) */ lang?: string } = {},
+    o: { kind?: SendKind; oncePer24h?: boolean; tx?: Tx; author?: 'system' | 'human'; authorUserId?: string | null; patch?: Prisma.ConversationUncheckedUpdateInput; /** the language of the AI turn being answered (journey 16/11 J04-2) */ lang?: string; /** stored with the text (PV-DJABER-02 D5: quick-reply buttons) */ payload?: Record<string, unknown> } = {},
   ): Promise<MessageRow | null> {
     const run = async (tx: Tx) => {
       const conv = await tx.conversation.findFirst({ where: { id: conversationId } });
@@ -191,7 +191,7 @@ export class OutboundSendService implements OnModuleInit {
       if (!template) return null;
       const text = formatMessage(template, { shop: ws.name, ...params }, locale);
       const patch: Prisma.ConversationUncheckedUpdateInput = { ...(o.patch ?? {}), context: { ...((o.patch?.context as object | undefined) ?? {}), lastSystemTextAt: { ...(ctx.lastSystemTextAt ?? {}), [key]: now.toISOString() } } as Prisma.InputJsonValue };
-      const { message } = await this.store(tx, conversationId, { author: o.author ?? 'system', kind: o.kind ?? 'system', text, payload: { templateKey: key }, authorUserId: o.authorUserId ?? null }, { patch, now });
+      const { message } = await this.store(tx, conversationId, { author: o.author ?? 'system', kind: o.kind ?? 'system', text, payload: { templateKey: key, ...(o.payload ?? {}) }, authorUserId: o.authorUserId ?? null }, { patch, now });
       return message;
     };
     return o.tx ? run(o.tx) : prisma.$transaction((tx) => run(tx as Tx));
@@ -222,7 +222,8 @@ export class OutboundSendService implements OnModuleInit {
       parts.push({ kind: 'attachment', type, url: a.url });
     }
     // UX-109 / PV-DJABER-01 R6: numbers keep their order in an Arabic message (« 2 000 » never « 0002 »)
-    if (m.text) parts.push({ kind: 'text', text: bidiSafeNumbers(m.text) });
+    const buttons = ((m.payload ?? null) as { quickReplyButtons?: { title: string; payload: string }[] } | null)?.quickReplyButtons;
+    if (m.text) parts.push({ kind: 'text', text: bidiSafeNumbers(m.text), ...(buttons?.length ? { quickReplies: buttons } : {}) });
     // PV 09/11: one generic template — picture, name, variants and price, « Commander » / « Plus de photos » buttons —
     // instead of a picture and a text line per product, without any button
     const payload = (m.payload ?? null) as { cards?: MessageCardView[]; locale?: 'fr' | 'ar' | 'en'; gallery?: boolean } | null;

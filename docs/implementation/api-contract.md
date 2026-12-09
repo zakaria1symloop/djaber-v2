@@ -341,6 +341,7 @@ type OrderDto = OrderListItemDto & {
   history: { at: string; effectiveAt: string | null; actor: { type: string; name: string }; field: string; from: string | null; to: string; reason: string | null }[]; // journey J05r-5: a date value (`callbackAt`) is always the ISO instant, never a localized text — the clients format it; `assigneeId` values are the member's name
   shipments: ShipmentDto[]; orderNotes: { id: string; author: UserRef; body: string; createdAt: string }[]; sheetsSynced: boolean;
   confirmedAt: string | null; shippedAt: string | null; deliveredAt: string | null; cancelledAt: string | null; version: number;
+  review: { rating: number | null; askedAt: string | null; pending: boolean; answeredAt: string | null } | null; // PV-DJABER-02 D5: null until asked (or kept for the next message)
 };
 type OrderItemDto = { id: string; product: ProductRef; variantId: string | null; productName: string; variantName: string | null; sku: string | null; unitPrice: Money; costPrice: Money | null; quantity: number; discount: Money; total: Money; stockWarning: 'last_unit'|'insufficient'|'backorder'|null };  // on what is left once this order has its units (a `new` order only reserves); `backorder` = sold beyond stock (J02-6)
 type CreateOrderDto = {

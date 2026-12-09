@@ -511,6 +511,28 @@ export function HistoryBlock({ order }: { order: Order }) {
   );
 }
 
+/* ---------- AVIS DU CLIENT (PV-DJABER-02 D5) ---------- */
+/** The customer's review after delivery: the 1–5 rating, or that it was asked / will be asked at the customer's next message. */
+export function ReviewBlock({ order }: { order: Order }) {
+  const t = useT();
+  const locale = useLocaleCode() as AppLocale;
+  const r = order.review;
+  if (!r) return null;
+  const stars = r.rating ? `${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}` : null;
+  return (
+    <OrderBlock label={t('orders.review.title')} data-testid="review-block">
+      {r.rating && stars ? (
+        <p className="ts-body">
+          <span aria-hidden className="text-accent-money">{stars}</span> <Ltr>{t('orders.review.rating', { rating: r.rating })}</Ltr>
+          {r.answeredAt ? <span className="ts-label-meta text-text-muted"> · {t('orders.review.answeredAt', { date: formatDate(r.answeredAt, locale) })}</span> : null}
+        </p>
+      ) : (
+        <p className="ts-label-meta text-text-muted">{r.askedAt ? t('orders.review.waiting', { date: formatDate(r.askedAt, locale) }) : t('orders.review.pending')}</p>
+      )}
+    </OrderBlock>
+  );
+}
+
 /* ---------- APPELS ---------- */
 export function CallsBlock({ order, onLog }: { order: Order; onLog?: () => void }) {
   const t = useT();

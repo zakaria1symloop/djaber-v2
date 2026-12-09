@@ -80,7 +80,7 @@ export const AgentPoliciesSchema = z
   .object({ delivery: text(AGENT_POLICY_MAX).optional(), payment: text(AGENT_POLICY_MAX).optional(), returns: text(AGENT_POLICY_MAX).optional(), hours: text(AGENT_POLICY_MAX).optional() })
   .strict();
 export const AgentCapabilitiesSchema = z
-  .object({ replyText: z.boolean(), imageRecognition: z.boolean(), voiceTranscription: z.boolean(), takeOrders: z.boolean(), quoteDelivery: z.boolean(), crossSell: z.boolean() })
+  .object({ replyText: z.boolean(), imageRecognition: z.boolean(), voiceTranscription: z.boolean(), takeOrders: z.boolean(), quoteDelivery: z.boolean(), crossSell: z.boolean(), /** PV-DJABER-02 D5: review asked after delivery (absent = on) */ reviewRequest: z.boolean().optional() })
   .strict();
 export const AgentOrderFieldSchema = z.object({ key: z.enum(ORDER_FIELD_KEYS), required: z.boolean(), locked: z.boolean().optional() }).strict();
 export const AgentHandoffRuleSchema = z.object({ kind: z.enum(HANDOFF_RULE_KINDS), enabled: z.boolean() }).strict();

@@ -476,3 +476,73 @@ describe('create_order (04-ai-pipeline §4.2)', () => {
     expect(strip(b.body.data)).toEqual(strip(a.body.data));
   });
 });
+
+// PV-DJABER-02 D5 (CDC §12.1, §2.3): the review after delivery — asked with five buttons inside Meta's 24 h window, else at the
+// customer's next message; the answer (a button or a bare digit) is saved on the order, thanked, and not answered by the AI.
+describe('review after delivery (PV-DJABER-02 D5)', () => {
+  const placedOrder = async (s: Shop, sender: string) => {
+    await recap(s, sender);
+    fakeAi(app).script('reply', { toolCalls: [{ ...createCall(s), id: `call_${sender}` }] }, { reply: 'OK', intent: 'SALE' });
+    const done = await turn(s, sender, 'oui');
+    await resetAi();
+    return { id: lastResult(done.runs).orderId as string, conversationId: done.conversationId };
+  };
+  const reviewAsks = async (conversationId: string) => (await outMessages(conversationId)).filter((m) => (m.payload as { templateKey?: string } | null)?.templateKey === 'reviewAsk');
+
+  it('inside the window: the question with 5 buttons; the tap is saved and thanked, no AI turn; a second tap changes nothing', async () => {
+    const s = await shop();
+    const sender = newSender();
+    const { id, conversationId } = await placedOrder(s, sender);
+    await s.owner.post(`/orders/${id}/deliver`, {}).expect(200);
+    await work(app, [s.owner.workspaceId]);
+    const asks = await reviewAsks(conversationId);
+    expect(asks).toHaveLength(1);
+    expect((asks[0]!.payload as { quickReplyButtons: { title: string; payload: string }[] }).quickReplyButtons.map((b) => b.payload)).toEqual([1, 2, 3, 4, 5].map((n) => `REVIEW:${id}:${n}`));
+    expect((await s.owner.get(`/orders/${id}`).expect(200)).body.data.review).toMatchObject({ rating: null, pending: false, askedAt: expect.any(String) });
+    const runsBefore = (await runsOf(conversationId)).length;
+    await receive(app, s.page, sender, { text: '4 ⭐', quick_reply: { payload: `REVIEW:${id}:4` } });
+    await answer(app, s.owner.workspaceId, conversationId);
+    expect(await db.order.findUniqueOrThrow({ where: { id } })).toMatchObject({ reviewRating: 4, reviewAnsweredAt: expect.any(Date) });
+    expect((await runsOf(conversationId)).length).toBe(runsBefore);
+    const thanks = (await outMessages(conversationId)).filter((m) => (m.payload as { templateKey?: string } | null)?.templateKey === 'reviewThanks');
+    expect(thanks).toHaveLength(1);
+    // a second tap: the first rating stays, no second thanks
+    await receive(app, s.page, sender, { text: '2 ⭐', quick_reply: { payload: `REVIEW:${id}:2` } });
+    await answer(app, s.owner.workspaceId, conversationId);
+    expect(await db.order.findUniqueOrThrow({ where: { id } })).toMatchObject({ reviewRating: 4 });
+    expect((await outMessages(conversationId)).filter((m) => /^reviewThanks/.test((m.payload as { templateKey?: string } | null)?.templateKey ?? ''))).toHaveLength(1);
+    expect((await s.owner.get(`/orders/${id}`).expect(200)).body.data.review).toMatchObject({ rating: 4, answeredAt: expect.any(String) });
+  });
+
+  it('window closed at delivery: asked after the reply to the next message; a bare « 2 » answers it', async () => {
+    const s = await shop();
+    const sender = newSender();
+    const { id, conversationId } = await placedOrder(s, sender);
+    await db.conversation.update({ where: { id: conversationId }, data: { lastCustomerMessageAt: new Date(Date.now() - 2 * 86_400_000) } });
+    await s.owner.post(`/orders/${id}/deliver`, {}).expect(200);
+    await work(app, [s.owner.workspaceId]);
+    expect(await reviewAsks(conversationId)).toHaveLength(0);
+    expect((await s.owner.get(`/orders/${id}`).expect(200)).body.data.review).toMatchObject({ pending: true, askedAt: null });
+    fakeAi(app).script('reply', { reply: 'Bonjour, comment puis-je vous aider ?', intent: 'GREETING' });
+    await turn(s, sender, 'salam');
+    const asks = await reviewAsks(conversationId);
+    expect(asks).toHaveLength(1);
+    const out = await outMessages(conversationId);
+    expect(out.findIndex((m) => m.id === asks[0]!.id)).toBeGreaterThan(out.findIndex((m) => m.author === 'ai' && m.text === 'Bonjour, comment puis-je vous aider ?'));
+    await resetAi();
+    await receive(app, s.page, sender, { text: '2' });
+    await answer(app, s.owner.workspaceId, conversationId);
+    expect(await db.order.findUniqueOrThrow({ where: { id } })).toMatchObject({ reviewRating: 2, reviewPendingAt: null });
+    expect((await outMessages(conversationId)).some((m) => (m.payload as { templateKey?: string } | null)?.templateKey === 'reviewThanksLow')).toBe(true);
+  });
+
+  it('an agent with the option off asks nothing', async () => {
+    const s = await shop({ capabilities: { replyText: true, imageRecognition: true, voiceTranscription: true, takeOrders: true, quoteDelivery: true, crossSell: true, reviewRequest: false } });
+    const sender = newSender();
+    const { id, conversationId } = await placedOrder(s, sender);
+    await s.owner.post(`/orders/${id}/deliver`, {}).expect(200);
+    await work(app, [s.owner.workspaceId]);
+    expect(await reviewAsks(conversationId)).toHaveLength(0);
+    expect((await s.owner.get(`/orders/${id}`).expect(200)).body.data.review).toBeNull();
+  });
+});

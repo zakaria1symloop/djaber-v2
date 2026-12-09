@@ -7019,5 +7019,17 @@
  "billing.cancel.products": "{count, plural, one {# produit} other {# produits}} pour {max, plural, one {# autorisé} other {# autorisés}} : ils restent visibles, aucun nouveau ne peut être créé.",
  "billing.paused.n.pages": "{n, plural, one {# page} other {# pages}}",
  "billing.paused.n.agents": "{n, plural, one {# agent} other {# agents}}",
- "billing.paused.n.members": "{n, plural, one {# membre en lecture seule} other {# membres en lecture seule}}"
+ "billing.paused.n.members": "{n, plural, one {# membre en lecture seule} other {# membres en lecture seule}}",
+ "customer.reviewAsk": "Votre commande #{number} est bien livrée. Comment s’est passée votre expérience ? Donnez une note de 1 à 5 (5 = très satisfait).",
+ "customer.reviewThanks": "Merci pour votre avis !",
+ "customer.reviewThanksLow": "Merci pour votre avis. Nous sommes désolés que tout ne se soit pas bien passé : l’équipe de la boutique en tiendra compte.",
+ "agents.capabilities.reviewRequest": "Demander un avis après la livraison",
+ "agents.capabilities.reviewRequest.hint": "une note de 1 à 5, une fois par commande livrée",
+ "agents.capability.short.reviewRequest": "Avis",
+ "agents.capability.tag.reviewRequest": "avis",
+ "orders.review.title": "Avis du client",
+ "orders.review.rating": "{rating} / 5",
+ "orders.review.answeredAt": "le {date}",
+ "orders.review.waiting": "Demandé le {date} · pas encore de réponse",
+ "orders.review.pending": "Sera demandé au prochain message du client (la fenêtre Messenger de 24 h était fermée à la livraison)"
 }

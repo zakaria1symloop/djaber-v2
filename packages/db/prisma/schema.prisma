@@ -2903,6 +2903,13 @@ model Order {
   cancelledAt        DateTime?
   cancelReason       CancelReason?
   cancelNote         String?
+  /// PV-DJABER-02 D5 (CDC §12.1, §2.3): review asked after delivery — 1 to 5, the customer's answer on Messenger / Instagram
+  reviewRating       Int?
+  /// when the question was sent (inside Meta's 24 h window)
+  reviewAskedAt      DateTime?
+  /// delivered while the 24 h window was closed: the question waits for the customer's next message
+  reviewPendingAt    DateTime?
+  reviewAnsweredAt   DateTime?
   version            Int                @default(1)
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
@@ -2939,6 +2946,7 @@ model Order {
   @@index([workspaceId, confirmedAt])
   @@index([workspaceId, shippedAt])
   @@index([workspaceId, deliveredAt])
+  @@index([workspaceId, reviewAnsweredAt])
   @@index([workspaceId, cancelledAt])
   @@index([conversationId])
 }

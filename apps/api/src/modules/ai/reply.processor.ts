@@ -22,6 +22,7 @@ import { BatchingService, type AiReplyJob } from '../messaging/batching.service'
 import { ConversationService } from '../messaging/conversation.service';
 import { attachmentsOf, contextOf, type ConversationContext } from '../messaging/messaging.presenter';
 import { OutboundSendService } from '../messaging/outbound-send.service';
+import { OrderReviewService } from '../messaging/order-review.service';
 import { CARD_POSTBACK } from '../messaging/product-card';
 import { containsBlockedWord } from '../messaging/safety.service';
 import { withinWindow } from '../messaging/window-rules';
@@ -138,6 +139,7 @@ export class ReplyProcessor implements OnModuleInit {
     private readonly batching: BatchingService,
     private readonly conversations: ConversationService,
     private readonly outbound: OutboundSendService,
+    private readonly reviews: OrderReviewService,
     private readonly notifications: NotificationProducer,
     @Inject(META_GATEWAY) private readonly meta: MetaGateway,
     private readonly crossSell: CrossSellService,
@@ -239,6 +241,8 @@ export class ReplyProcessor implements OnModuleInit {
       batch = await this.batch(conv, d.batchKey, agent, already?.startedAt);
     }
     if (!batch) return 'skipped:batch';
+    // PV-DJABER-02 D5: a batch that only rates a delivered order was answered when it came in (thanks sent): nothing for the AI
+    if (batch.messages.length && batch.messages.every((m) => (m.payload as { reviewAnswer?: unknown } | null)?.reviewAnswer !== undefined)) return 'noop';
     if (!batch.text.trim() && !batch.images.length) return 'empty';
 
     // 04-ai-pipeline §12: the AI never sends outside the 24 h window (and never with a tag)
@@ -515,6 +519,8 @@ export class ReplyProcessor implements OnModuleInit {
       // §16: the text first, then ≤ 5 cards as their own message
       if (replyText && cards.length) await this.outbound.sendCards(conv.id, cards, { tx, aiRunId: run.id, author: 'ai', kind: 'ai' });
       for (const id of galleries) await this.outbound.sendCards(conv.id, [id], { tx, aiRunId: run.id, author: 'ai', kind: 'ai', gallery: true });
+      // PV-DJABER-02 D5: a review question kept while the 24 h window was closed goes out after this reply (the customer just wrote)
+      if (!blocked && status !== 'handoff') await this.reviews.askPending(tx, conv.id);
       // REC-03: the cross-sell suggestions of a sent reply count as impressions (≤ 3, active rules only)
       if (replyId && out.recommendations?.length) await this.crossSell.impressions(tx, conv.id, out.recommendations);
 

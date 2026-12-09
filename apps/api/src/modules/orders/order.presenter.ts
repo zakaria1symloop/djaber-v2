@@ -351,6 +351,7 @@ export const presentOrder = (o: OrderDetailRow, extras: DetailExtras, ctx: Prese
     shippedAt: o.shippedAt?.toISOString() ?? null,
     deliveredAt: o.deliveredAt?.toISOString() ?? null,
     cancelledAt: o.cancelledAt?.toISOString() ?? null,
+    review: o.reviewAskedAt || o.reviewPendingAt || o.reviewAnsweredAt ? { rating: o.reviewRating ?? null, askedAt: o.reviewAskedAt?.toISOString() ?? null, pending: !!o.reviewPendingAt && !o.reviewAskedAt, answeredAt: o.reviewAnsweredAt?.toISOString() ?? null } : null,
     createdAt: o.createdAt.toISOString(),
     updatedAt: o.updatedAt.toISOString(),
   };

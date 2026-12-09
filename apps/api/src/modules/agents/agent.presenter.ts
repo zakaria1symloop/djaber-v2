@@ -3,7 +3,7 @@
 import { HANDOFF_RULE_KINDS, ORDER_FIELD_KEYS, ORDER_FIELDS_LOCKED, type AgentCapabilities, type AgentHandoffRule, type AgentMetrics, type AgentOrderField, type AgentPolicies, type AgentWizardFields } from '@djaber/shared';
 import type { Agent, Prisma } from '@djaber/db';
 
-export const DEFAULT_CAPABILITIES: AgentCapabilities = { replyText: true, imageRecognition: true, voiceTranscription: true, takeOrders: true, quoteDelivery: true, crossSell: true };
+export const DEFAULT_CAPABILITIES: AgentCapabilities = { replyText: true, imageRecognition: true, voiceTranscription: true, takeOrders: true, quoteDelivery: true, crossSell: true, reviewRequest: true };
 export const DEFAULT_ORDER_FIELDS: AgentOrderField[] = ORDER_FIELD_KEYS.map((key) => ({ key, required: key !== 'phone2' && key !== 'note', locked: ORDER_FIELDS_LOCKED.includes(key) }));
 export const DEFAULT_HANDOFF_RULES: AgentHandoffRule[] = HANDOFF_RULE_KINDS.map((kind) => ({ kind, enabled: true }));
 export const EMPTY_METRICS: AgentMetrics = { conversations: 0, handledWithoutHuman: 0, orders: 0, confirmedPct: 0, delivered: 0, avgLatencyMs: 0, p95LatencyMs: 0, credits: 0, satisfaction: null };

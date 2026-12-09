@@ -12,6 +12,7 @@ import { algiersDay } from '../../core/time/algiers';
 import { StockService } from '../catalog/stock.service';
 import { ClientAggregatesService } from '../clients/client-aggregates.service';
 import { OutboundSendService } from '../messaging/outbound-send.service';
+import { OrderReviewService } from '../messaging/order-review.service';
 import { CrossSellService } from '../recommendations/cross-sell.service';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { orderPublic, orderSummary } from './order.presenter';
@@ -32,6 +33,7 @@ export class OrderEffects implements OnModuleInit {
     private readonly outbound: OutboundSendService,
     private readonly registry: ProcessorRegistry,
     private readonly crossSell: CrossSellService,
+    private readonly reviews: OrderReviewService,
   ) {}
 
   onModuleInit() {
@@ -223,6 +225,11 @@ export class OrderEffects implements OnModuleInit {
     const conv = await tx.conversation.findFirst({ where: { id: order.conversationId, deletedAt: null }, select: { id: true } });
     if (!conv) return null;
     return this.outbound.sendSystemText(conv.id, key, params, { tx, kind: 'transactional' });
+  }
+
+  /** PV-DJABER-02 D5: the review question after the « livrée » text (now inside the 24 h window, else at the customer's next message). */
+  askReview(tx: Tx, order: Pick<Order, 'id' | 'number' | 'conversationId' | 'reviewAskedAt' | 'reviewAnsweredAt'>) {
+    return this.reviews.askAfterDelivery(tx, order);
   }
 
   /** A thread event on the order's conversation (never sent): order created / cancelled / address updated … */

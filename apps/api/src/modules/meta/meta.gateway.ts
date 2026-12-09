@@ -26,7 +26,8 @@ export type MetaInstagramToken = { accessToken: string; expiresInSec: number | n
 export type MetaMessagingType = 'RESPONSE' | 'MESSAGE_TAG';
 export type MetaTag = 'HUMAN_AGENT' | 'POST_PURCHASE_UPDATE';
 export type MetaOutgoing =
-  | { kind: 'text'; text: string }
+  /** PV-DJABER-02 D5: quick-reply buttons under the text (Messenger and Instagram, at most 13; the tap comes back as `quick_reply.payload`) */
+  | { kind: 'text'; text: string; quickReplies?: { title: string; payload: string }[] }
   | { kind: 'attachment'; type: 'image' | 'audio' | 'video' | 'file'; url: string }
   /** MSG-07 product cards: generic template, one element per product / picture, postback buttons (PV 09/11) */
   | { kind: 'generic'; elements: { title: string; subtitle?: string; imageUrl?: string; buttons: { title: string; payload: string }[] }[] };

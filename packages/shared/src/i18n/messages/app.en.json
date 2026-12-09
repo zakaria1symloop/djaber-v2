@@ -7019,5 +7019,17 @@
  "billing.cancel.products": "{count, plural, one {# product} other {# products}} for {max} allowed: they stay visible, no new one can be created.",
  "billing.paused.n.pages": "{n, plural, one {# page} other {# pages}}",
  "billing.paused.n.agents": "{n, plural, one {# agent} other {# agents}}",
- "billing.paused.n.members": "{n, plural, one {# read-only member} other {# read-only members}}"
+ "billing.paused.n.members": "{n, plural, one {# read-only member} other {# read-only members}}",
+ "customer.reviewAsk": "Your order #{number} has been delivered. How was your experience? Rate it from 1 to 5 (5 = very satisfied).",
+ "customer.reviewThanks": "Thank you for your review!",
+ "customer.reviewThanksLow": "Thank you for your review. We are sorry things did not go well: the shop's team will take it into account.",
+ "agents.capabilities.reviewRequest": "Ask for a review after delivery",
+ "agents.capabilities.reviewRequest.hint": "a 1-to-5 rating, once per delivered order",
+ "agents.capability.short.reviewRequest": "Review",
+ "agents.capability.tag.reviewRequest": "review",
+ "orders.review.title": "Customer review",
+ "orders.review.rating": "{rating} / 5",
+ "orders.review.answeredAt": "on {date}",
+ "orders.review.waiting": "Asked on {date} · no answer yet",
+ "orders.review.pending": "Will be asked at the customer’s next message (the 24 h Messenger window was closed at delivery)"
 }

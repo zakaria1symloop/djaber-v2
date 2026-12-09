@@ -455,6 +455,10 @@ export type MessagePayloadView = {
   postback?: string;
   quickReply?: string;
   quickReplies?: string[];
+  /** PV-DJABER-02 D5: buttons sent under the text (review question) / the rating a customer message gave / the order a review question is about */
+  quickReplyButtons?: { title: string; payload: string }[];
+  reviewAnswer?: number;
+  reviewOrderId?: string;
   /** shared position (`type = location`) */
   location?: { lat: number; lng: number; label?: string | null };
   /** Instagram story reply / mention */

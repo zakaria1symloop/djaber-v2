@@ -180,6 +180,7 @@ export class OrderWorkflowService implements OnModuleInit {
       if (plan.customerText === 'orderShipped') {
         if (opt.trackingNumber) await this.effects.customerText(tx, o, 'orderShipped', { number: o.number, tracking: opt.trackingNumber, courier: 'Livraison' });
       } else await this.effects.customerText(tx, o, plan.customerText, { number: o.number });
+      if (plan.customerText === 'orderDelivered') await this.effects.askReview(tx, o);
     }
     if (to === 'cancelled') await this.effects.threadEvent(tx, o, 'order_cancelled', { orderId: o.id, number: o.number, reason: data.cancelReason });
     if (to === 'cancelled') await this.effects.recoReverse(tx, o.id);

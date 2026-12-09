@@ -523,6 +523,8 @@ export type OrderView = Omit<OrderListItemView, 'items'> & {
   shippedAt: string | null;
   deliveredAt: string | null;
   cancelledAt: string | null;
+  /** PV-DJABER-02 D5: the customer's review after delivery — asked (now or at the next message) and the 1–5 rating once answered */
+  review: { rating: number | null; askedAt: string | null; pending: boolean; answeredAt: string | null } | null;
   createdAt: string;
   updatedAt: string;
 };

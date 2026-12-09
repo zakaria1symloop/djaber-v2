@@ -28,6 +28,7 @@ import { detectLanguage, type AiLanguage } from '../ai/language';
 import { attachmentsOf, contextOf, messageInclude, type ConversationContext, type StoredAttachment } from './messaging.presenter';
 import { CARD_POSTBACK } from './product-card';
 import { OutboundSendService } from './outbound-send.service';
+import { OrderReviewService } from './order-review.service';
 import { containsBlockedWord, SafetyService } from './safety.service';
 
 type Postback = Extract<ParsedInbound, { kind: 'postback' }>;
@@ -54,6 +55,7 @@ export class InboundProcessor implements OnModuleInit {
     private readonly resolver: ConversationResolver,
     private readonly safety: SafetyService,
     private readonly outbound: OutboundSendService,
+    private readonly reviews: OrderReviewService,
     private readonly conversations: ConversationService,
     private readonly batching: BatchingService,
     private readonly credits: CreditService,
@@ -202,6 +204,8 @@ export class InboundProcessor implements OnModuleInit {
       });
       await tx.channel.update({ where: { id: channel.id }, data: { lastSeenAt: new Date() } });
       const blocked = (await this.safety.index(tx)).has(updated, updated.client?.phone);
+      // PV-DJABER-02 D5: the answer to the review question (a « 4 ⭐ » button or a bare « 4 ») is saved and thanked here, whatever the AI's state
+      if (msg && !blocked) await this.reviews.answer(tx, updated, message);
 
       for (let index = 0; index < attachments.length; index++) {
         if (!attachments[index]!.pending) continue;

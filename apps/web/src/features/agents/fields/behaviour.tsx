@@ -73,7 +73,8 @@ export function BehaviourFields({ draft: d, set, errors, readOnly, badge, inTunn
           <ToggleRow
             key={k}
             name={k}
-            checked={d.capabilities[k]}
+            // PV-DJABER-02 D5: an agent saved before the review option has none — it is on
+            checked={d.capabilities[k] ?? k === 'reviewRequest'}
             // answering text messages is what an agent does: the switch stays on
             disabled={readOnly || k === 'replyText'}
             onChange={(on) => set({ capabilities: { ...d.capabilities, [k]: on } })}

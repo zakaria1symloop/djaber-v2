@@ -7019,5 +7019,17 @@
  "billing.cancel.products": "عدد المنتجات {count} والمسموح به {max}: تبقى ظاهرة ولا يمكن إنشاء منتج جديد.",
  "billing.paused.n.pages": "{n, plural, zero {لا صفحات} one {صفحة واحدة} two {صفحتان} few {# صفحات} many {# صفحة} other {# صفحة}}",
  "billing.paused.n.agents": "{n, plural, zero {لا وكلاء} one {وكيل واحد} two {وكيلان} few {# وكلاء} many {# وكيلًا} other {# وكيل}}",
- "billing.paused.n.members": "{n, plural, zero {لا أعضاء} one {عضو واحد للقراءة فقط} two {عضوان للقراءة فقط} few {# أعضاء للقراءة فقط} many {# عضوًا للقراءة فقط} other {# عضو للقراءة فقط}}"
+ "billing.paused.n.members": "{n, plural, zero {لا أعضاء} one {عضو واحد للقراءة فقط} two {عضوان للقراءة فقط} few {# أعضاء للقراءة فقط} many {# عضوًا للقراءة فقط} other {# عضو للقراءة فقط}}",
+ "customer.reviewAsk": "تم تسليم طلبيتك رقم #{number}. كيف كانت تجربتك معنا؟ قيّمها من 1 إلى 5 (5 = راضٍ جدًا).",
+ "customer.reviewThanks": "شكرًا على رأيك!",
+ "customer.reviewThanksLow": "شكرًا على رأيك. نعتذر لأن الأمور لم تكن كما يجب، وسيأخذ فريق المتجر ملاحظتك بعين الاعتبار.",
+ "agents.capabilities.reviewRequest": "طلب رأي الزبون بعد التسليم",
+ "agents.capabilities.reviewRequest.hint": "تقييم من 1 إلى 5، مرة واحدة لكل طلبية مُسلَّمة",
+ "agents.capability.short.reviewRequest": "الرأي",
+ "agents.capability.tag.reviewRequest": "رأي",
+ "orders.review.title": "رأي الزبون",
+ "orders.review.rating": "{rating} / 5",
+ "orders.review.answeredAt": "يوم {date}",
+ "orders.review.waiting": "طُلب يوم {date} · لم يردّ بعد",
+ "orders.review.pending": "سيُطلب عند الرسالة القادمة للزبون (نافذة ماسنجر 24 ساعة كانت مغلقة عند التسليم)"
 }

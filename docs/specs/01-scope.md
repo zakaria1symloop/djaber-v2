@@ -30,7 +30,7 @@ Djaber is a **multi-tenant SaaS**: a merchant signs up, connects Facebook/Instag
 | COD collection | collected ÷ delivered value | Analytics › Orders |
 | Delivery performance | delivered / failed / returned per courier, avg days | Analytics › Delivery (P2) |
 
-NPS (CDC) is out — no survey channel (D22).
+NPS (CDC) as a 0–10 survey is out — no survey channel (D22); the post-delivery review is in as a 1–5 rating (PV-DJABER-02 D5, 09/12, ORD review).
 
 ## 4. Scope
 
@@ -68,7 +68,7 @@ NPS (CDC) is out — no survey channel (D22).
 | ERP/accounting connectors, WooCommerce/PrestaShop plugins, Zapier, OAuth 2.0 for partners, sandbox env, code samples | CDC §8.2/8.4/8.5 — covered by public API + webhooks + Swagger only |
 | SMS channel | CDC optional; no provider |
 | NPS surveys, A/B testing of recommendations, birthday/loyalty offers, customer preference memory (sizes/colours) | CDC §6.6/§6.7 — no data source; preferences deferred (P3 candidate) |
-| Abandoned-cart reminder, post-delivery review request | Meta 24 h policy: no tag allows promotional messages (D22) |
+| Abandoned-cart reminder outside the 24 h window | Meta 24 h policy: no tag allows promotional messages (D22; the 1 h / 23 h reminders and the post-delivery review inside the window are in — PV-DJABER-01 D4, PV-DJABER-02 D5) |
 | Multi-currency | DZD only `[CDC §3.3]` |
 | Microservices split, Elasticsearch, Google Vision, MongoDB | Modular monolith + worker, Postgres trigram search, multimodal LLM (07) |
 | CDN for static assets, PM2/Grafana | Replaced by the hosting platform's CDN and Pino/Sentry (07) |
