@@ -6,11 +6,16 @@
 //   restore               the end date before the first move, the subscription back to « active » with no renewal stage, the renewal
 //                         invoices made during the test voided
 //   status                what the shop has now (subscription, open renewal invoices, pending invitations)
+//   window-close <id>     a conversation (or the conversation of an order) of a test shop: the customer's last message is moved to 25 h
+//                         ago, so Djaber sees Meta's 24 h window as closed (review after delivery E4: marked « Livrée » now ⇒ the
+//                         question waits for the customer's next message). The next customer message puts the window back by itself.
+//                         Djaber only sends less: Meta's real window is not changed.
 // Usage, from the repo root on the server (cd /opt/djaber/v2):
 //   node ~/qa-time.cjs status <shop words…>
 //   node ~/qa-time.cjs renewal j-7 <shop words…> [--yes]
 //   node ~/qa-time.cjs expire-invite someone@example.com <shop words…> [--yes]
 //   node ~/qa-time.cjs restore <shop words…> [--yes]
+//   node ~/qa-time.cjs window-close <conversation or order id> [--yes]
 // Without --yes nothing changes: it says what would be done. Only the shops of QA_SHOPS (default « over 9000 » and « test's shop H-07 »)
 // are accepted; every change is written in the audit log (action qa.time_shift / qa.invite_expired / qa.time_restore).
 const fs = require('fs');
@@ -22,17 +27,20 @@ const YES = process.argv.includes('--yes');
 const [cmd, ...rest] = args;
 const usage = () => {
   console.error('usage (from the repo root): node ~/qa-time.cjs status|renewal <j-7|j0|j+3>|expire-invite <email>|restore <shop words…> [--yes]');
+  console.error('                         node ~/qa-time.cjs window-close <conversation or order id> [--yes]');
   process.exit(1);
 };
 if (!cmd) usage();
 const step = cmd === 'renewal' ? rest.shift() : null;
 const email = cmd === 'expire-invite' ? (rest.shift() ?? '').trim().toLowerCase() : null;
+const targetId = cmd === 'window-close' ? (rest.shift() ?? '').trim().toLowerCase() : null;
 if (cmd === 'renewal' && !['j-7', 'j0', 'j+3'].includes(step ?? '')) usage();
 if (cmd === 'expire-invite' && !/^[^@\s]+@[^@\s]+$/.test(email ?? '')) usage();
-if (!['status', 'renewal', 'expire-invite', 'restore'].includes(cmd)) usage();
+if (cmd === 'window-close' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(targetId ?? '')) usage();
+if (!['status', 'renewal', 'expire-invite', 'restore', 'window-close'].includes(cmd)) usage();
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const terms = rest.map(norm).filter(Boolean);
-if (!terms.length) usage();
+if (!terms.length && cmd !== 'window-close') usage();
 const ALLOWED = (process.env.QA_SHOPS || "over 9000|test's shop H-07").split('|').map(norm).filter(Boolean);
 
 const root = process.env.APP_DIR || process.cwd();
@@ -127,7 +135,25 @@ async function restore(w) {
   console.log('DONE: the shop is back to its normal dates.');
 }
 
+async function windowClose() {
+  const order = await db.order.findFirst({ where: { id: targetId }, select: { number: true, conversationId: true } });
+  const convId = order ? order.conversationId : targetId;
+  if (order && !convId) return console.log(`Order #${order.number} has no conversation (made by hand or imported): nothing to move.`);
+  const c = await db.conversation.findFirst({ where: { id: convId, deletedAt: null }, select: { id: true, workspaceId: true, lastCustomerMessageAt: true, client: { select: { name: true } }, workspace: { select: { name: true } } } });
+  if (!c) return console.log(`No conversation or order with the id ${targetId}.`);
+  if (!ALLOWED.includes(norm(c.workspace.name))) return console.log(`« ${c.workspace.name} » is not a QA test shop (allowed: ${(process.env.QA_SHOPS || "over 9000|test's shop H-07").split('|').join(', ')}). Nothing changed.`);
+  const past = new Date(Date.now() - 25 * 3_600_000);
+  console.log(`${c.workspace.name} · conversation of ${c.client?.name ?? 'the customer'}${order ? ` (order #${order.number})` : ''}: customer's last message ${day(c.lastCustomerMessageAt)} → ${day(past)} (window closed for Djaber).`);
+  if (!YES) return console.log('Run again with --yes to do it.');
+  await db.$transaction(async (tx) => {
+    await tx.conversation.update({ where: { id: c.id }, data: { lastCustomerMessageAt: past } });
+    await tx.auditLog.create({ data: { workspaceId: c.workspaceId, actorType: 'system', action: 'qa.window_closed', entity: 'Conversation', entityId: c.id, before: { lastCustomerMessageAt: c.lastCustomerMessageAt?.toISOString() ?? null }, after: { lastCustomerMessageAt: past.toISOString(), via: 'tools/deploy/qa-time.cjs' }, reason: 'QA test shop: customer silent > 24 h tested at once (review after delivery, test E4)' } });
+  });
+  console.log('DONE. Now mark the order « Livrée » in Djaber: no question goes out. Then the customer writes on Messenger: the agent answers, then the question with the 5 buttons.');
+}
+
 (async () => {
+  if (cmd === 'window-close') return windowClose();
   const w = await shop();
   if (!w) return;
   if (cmd === 'status') return status(w);
