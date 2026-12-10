@@ -219,6 +219,8 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
   // UX-125: the figures on screen are those of other values since the last edit; errors shown on the fields after « Simuler »
   const [stale, setStale] = useState(false);
   const [tried, setTried] = useState(false);
+  // U125 (09/12): a field's error shows as soon as it is edited, not only after « Simulate »
+  const [touched, setTouched] = useState<Partial<Record<keyof CalcForm, boolean>>>({});
   const [sim, setSim] = useState<AiPricingSimulationDto | null>(null);
   const [version, setVersion] = useState(false);
   const simulate = useMutation({ mutationFn: (b: AiPricingSimulateInput) => adminWrite<AiPricingSimulationDto>('/admin/ai-pricing/simulate', 'POST', b) });
@@ -232,7 +234,7 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
   const dec = (v: string) => calcNumber(v) ?? 0;
   const errors = calcErrors(form);
   const errorOf = (k: keyof CalcForm) => {
-    const e = tried ? errors[k] : undefined;
+    const e = tried || touched[k] ? errors[k] : undefined;
     return e ? t(e.key, { min: e.min ?? '', max: e.max ?? '' }) : undefined;
   };
   const input = (): AiPricingSimulateInput => ({ usdToDzd: dec(form.usdToDzd), creditPriceDzd: dec(form.creditPriceDzd), avgTokensPerMessage: dec(form.avgTokensPerMessage), targetMarginPct: dec(form.targetMarginPct), ...(sim ? { costs: sim.input.costs } : {}) });
@@ -247,8 +249,10 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
     }
   };
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
-    const v = e.target.value.replace(/[^\d.,\s-]/g, '');
+    // U125: a letter is kept and answered « Invalid value » (it was removed without a word: « 12abc » → « 12 »)
+    const v = e.target.value;
     setForm((x) => ({ ...x, [k]: v }));
+    setTouched((x) => ({ ...x, [k]: true }));
     setStale(true);
   };
   const shown = stale ? null : sim;

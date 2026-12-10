@@ -124,8 +124,8 @@ export class ImportService implements OnModuleInit {
   private async context(tx: Tx) {
     const t = TenantContext.get();
     const [products, variants, units, categories, slots] = await Promise.all([
-      tx.product.findMany({ where: { deletedAt: null }, select: { id: true, sku: true, trackStock: true, sellOutOfStock: true, hasVariants: true } }),
-      tx.productVariant.findMany({ where: { deletedAt: null }, select: { productId: true, name: true, sku: true } }),
+      tx.product.findMany({ where: { deletedAt: null }, select: { id: true, sku: true, trackStock: true, sellOutOfStock: true, hasVariants: true, stock: true } }),
+      tx.productVariant.findMany({ where: { deletedAt: null }, select: { productId: true, name: true, sku: true, stock: true } }),
       tx.unit.findMany({ where: { OR: [{ workspaceId: null }, { workspaceId: t.workspaceId }] }, select: { id: true, name: true, abbreviation: true, isSystem: true } }),
       tx.category.findMany({ where: { deletedAt: null }, select: { id: true, name: true } }),
       this.limits.productSlots(tx),
@@ -135,9 +135,13 @@ export class ImportService implements OnModuleInit {
     for (const p of products) existingSkus.set(p.sku, 'product');
     // client list L78: the variants of each product, so that an update re-imports them by name
     const variantsOf = new Map<string, Map<string, string | null>>();
-    for (const v of variants) variantsOf.set(v.productId, (variantsOf.get(v.productId) ?? new Map()).set(v.name.toLowerCase(), v.sku));
+    const stocksOf = new Map<string, Map<string, number>>();
+    for (const v of variants) {
+      variantsOf.set(v.productId, (variantsOf.get(v.productId) ?? new Map()).set(v.name.toLowerCase(), v.sku));
+      stocksOf.set(v.productId, (stocksOf.get(v.productId) ?? new Map()).set(v.name.toLowerCase(), v.stock));
+    }
     const existingProducts = new Map<string, ExistingProduct>(
-      products.map((p) => [p.sku, { trackStock: p.trackStock, sellOutOfStock: p.sellOutOfStock, hasVariants: p.hasVariants, variants: variantsOf.get(p.id) ?? new Map() }]),
+      products.map((p) => [p.sku, { trackStock: p.trackStock, sellOutOfStock: p.sellOutOfStock, hasVariants: p.hasVariants, variants: variantsOf.get(p.id) ?? new Map(), stock: p.stock, variantStocks: stocksOf.get(p.id) ?? new Map() }]),
     );
     const unitIds = new Map<string, string>();
     for (const u of units) {
@@ -430,10 +434,13 @@ export class ImportService implements OnModuleInit {
       };
       if (needsReview(before, after)) review.add(before.id);
     }
+    // QA 09/12 test 34: products already waiting before the import are not « sent to review » by it (« 29 products awaiting review »
+    // after an import that changed nothing read as if the import had sent them)
+    const waitingBefore = review.size ? new Set((await tx.product.findMany({ where: { id: { in: [...review] }, moderationStatus: 'pending' }, select: { id: true } })).map((p) => p.id)) : new Set<string>();
     await this.moderation.resubmitMany(tx, [...review], 'import');
     // recette 09/11 UX-044: the result screen says how many products of THIS import wait for validation (the banner
     // showed the shop's total only, which read as if the import had created 6 products to review)
-    const touched = [...created.map((p) => p.id), ...review];
+    const touched = [...created.map((p) => p.id), ...[...review].filter((id) => !waitingBefore.has(id))];
     const pendingReview = touched.length ? await tx.product.count({ where: { id: { in: touched }, moderationStatus: 'pending' } }) : 0;
     // row 23 (client list 29/11): products and variants are counted apart (« 1 produit et 3 variantes »)
     const variants = rows.filter((r) => r.variantOf !== undefined).length;

@@ -4,9 +4,9 @@
 // variants is read in full so that the caller gets its variants (variant required on purchases and sales).
 import { formatNumber } from '@djaber/shared';
 import { Ltr, PickerSearch, useComboboxList } from '@djaber/ui';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { catalogKeys } from '@/features/catalog/api';
+import { catalogApi, catalogKeys } from '@/features/catalog/api';
 import type { Product, ProductListItem } from '@/features/catalog/contracts';
 import { orderFormApi, useProductSearch } from '@/features/orders/form/api';
 import { useT } from '@/lib/i18n';
@@ -67,6 +67,8 @@ export function ProductPicker({
   id = 'gds-product-search',
   /** a product never purchasable / sellable here is listed greyed with its reason */
   refuse,
+  /** QA 09/12 tests 35 / 36: a report filter also finds the hidden and archived products (their sales stay in the report) */
+  anyStatus = false,
 }: {
   onPick: (p: PickedProduct) => void;
   placeholder?: string;
@@ -74,6 +76,7 @@ export function ProductPicker({
   invalid?: boolean;
   id?: string;
   refuse?: (p: ProductListItem) => string | null;
+  anyStatus?: boolean;
 }) {
   const t = useT();
   const ws = useWorkspaceId();
@@ -84,8 +87,18 @@ export function ProductPicker({
   const [dismissed, setDismissed] = useState(false);
   const [busy, setBusy] = useState(false);
   const open = (focused || q.trim().length > 0) && !dismissed && !disabled;
-  const results = useProductSearch(q, open);
-  const rows = (results.data?.rows ?? []).filter((p) => !p.archived);
+  const activeOnly = useProductSearch(q, open && !anyStatus);
+  const term = q.trim();
+  const everyStatus = useQuery({
+    queryKey: [ws, 'products', 'list', { q: term, form: true, anyStatus: true }],
+    queryFn: () => catalogApi.products({ q: term, pageSize: 25, status: ['active', 'inactive', 'archived'] }),
+    enabled: !!ws && open && anyStatus,
+    staleTime: 10_000,
+  });
+  const results = anyStatus ? everyStatus : activeOnly;
+  const rows = (results.data?.rows ?? []).filter((p) => anyStatus || !p.archived);
+  // QA 09/12 test 35: the list stops at 25 — say so, and that typing finds the others
+  const more = (results.data?.total ?? 0) > rows.length ? (results.data?.total ?? 0) : 0;
   const list = useComboboxList({
     count: rows.length,
     open,
@@ -133,7 +146,7 @@ export function ProductPicker({
       {open ? (
         <ul id={list.listId} role="listbox" tabIndex={-1} aria-label={t('orderForm.items.results')} className="max-h-72 divide-y divide-line-hairline overflow-y-auto rounded-card border border-line-edge bg-ink-surface" data-testid="gds-product-results">
           {results.isPending ? <li role="option" aria-disabled="true" aria-selected={false} className="px-3 py-2.5 text-[13px] text-text-muted">{t('common.loading')}</li> : null}
-          {!results.isPending && rows.length === 0 ? <li role="option" aria-disabled="true" aria-selected={false} className="px-3 py-2.5 text-[13px] text-text-muted">{t('orderForm.items.noResults')}</li> : null}
+          {!results.isPending && rows.length === 0 ? <li role="option" aria-disabled="true" aria-selected={false} className="px-3 py-2.5 text-[13px] text-text-muted">{t(anyStatus ? 'gds.picker.noResultsAny' : 'orderForm.items.noResults')}</li> : null}
           {rows.map((p, i) => {
             const reason = refuse?.(p) ?? null;
             return (
@@ -145,6 +158,7 @@ export function ProductPicker({
                       <Ltr>{p.sku}</Ltr>
                       {p.hasVariants ? ` · ${p.variantSummary ?? t('orderForm.items.withVariants')}` : p.trackStock && p.stock !== null ? ` · ${t('orderForm.items.stock', { count: formatNumber(p.stock) })}` : ` · ${t('orderForm.items.service')}`}
                       {reason ? ` · ${reason}` : ''}
+                      {anyStatus && p.archived ? ` · ${t('gds.picker.archived')}` : anyStatus && !p.isActive ? ` · ${t('gds.picker.hidden')}` : ''}
                     </span>
                   </span>
                   {/* journey J02-3: the variants' range, never the unsold base price */}
@@ -153,6 +167,11 @@ export function ProductPicker({
               </li>
             );
           })}
+          {more ? (
+            <li role="none" className="px-3 py-2 ts-label-micro !normal-case text-text-muted" data-testid="gds-product-more">
+              {t('gds.picker.more', { shown: formatNumber(rows.length), total: formatNumber(more) })}
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </div>

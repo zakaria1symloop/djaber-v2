@@ -180,7 +180,7 @@
   "PROMO_ALREADY_USED": "الرمز مستخدم مسبقًا في هذه المساحة.",
   "PROMO_EXPIRED": "انتهت صلاحية رمز الخصم.",
   "PROMO_INVALID": "رمز الخصم غير معروف.",
-  "PROMO_LIMIT_REACHED": "نفد الرمز (بلغ حد الاستخدام).",
+  "PROMO_LIMIT_REACHED": "لم يعد هذا الرمز صالحًا: استُعملت كل مرّاته (قد تكون الأخيرة محجوزة لدفعة لم تكتمل بعد).",
   "PROMO_MOBILE_SUBSCRIPTION_FORBIDDEN": "خصومات الاشتراك تُطبّق عبر الويب.",
   "PROMO_NOT_STACKABLE": "يوجد خصم نشط: لا يمكن الجمع بين الرموز.",
   "PROMO_PLAN_MISMATCH": "الرمز صالح فقط لـ {plans}.",

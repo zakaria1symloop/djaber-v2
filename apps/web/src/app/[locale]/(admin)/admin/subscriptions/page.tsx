@@ -3,7 +3,7 @@
 // "Enregistrer un paiement manuel". KPIs · tabs Abonnements · Factures · Paiements manuels · Packs de crédits (`?tab=`)
 // · filters per tab in the URL · row `Actions ⌄` from the server descriptors.
 import type { AdminInvoiceRowDto, AdminPackPurchaseRowDto, AdminPaymentRowDto, AdminSubscriptionKpis, AdminSubscriptionRowDto, PlanAdminDto } from '@djaber/shared';
-import { ActionsMenu, Button, OpsKpiStrip, OpsKpiTile, Pill, PillTabs, type Column } from '@djaber/ui';
+import { ActionsMenu, Button, OpsKpiStrip, OpsKpiTile, Pill, PillTabs, toast, type Column } from '@djaber/ui';
 import { useMemo, useState } from 'react';
 import { AdminPage } from '@/features/admin/admin-page';
 import { useAdminGet, useAdminList } from '@/features/admin/api';
@@ -13,7 +13,9 @@ import { SUBSCRIPTIONS_LIST } from '@/features/admin/specs';
 import { AccountingExportDialog, ManualPaymentDialog, RecordPaymentDialog, SubscriptionActionDialog, SubscriptionDialog, type InvoiceRef, type SubAction } from '@/features/admin/subscriptions/dialogs';
 import { AdminPill, Money, ShortDate, useFormats } from '@/features/admin/ui';
 import { ChangePlanDialog } from '@/features/admin/workspaces/dialogs';
+import { openPdf } from '@/features/billing/api';
 import { toMenuActions } from '@/lib/actions';
+import { apiBlob } from '@/lib/api';
 import { compactAmount } from '@/lib/money';
 import { useT } from '@/lib/i18n';
 import type { ApiQuery } from '@/lib/list-state';
@@ -92,7 +94,7 @@ export default function AdminSubscriptionsPage() {
   const nextPayment = (s: AdminSubscriptionRowDto) => {
     if (s.status === 'trial') return t('admin.subs.next.trial', { date: f.short(s.trialEndsAt ?? s.currentPeriodEnd) });
     if (s.unpaidInvoice) return t('admin.subs.next.overdue', { date: f.short(s.unpaidInvoice.dueAt), amount: f.money(s.unpaidInvoice.remaining) });
-    if (s.status === 'expired' || s.status === 'cancelled') return t('admin.subs.next.ended', { date: f.short(s.currentPeriodEnd) });
+    if (s.status === 'expired' || s.status === 'cancelled') return t('admin.subs.next.ended', { date: f.short(s.endedAt ?? s.currentPeriodEnd) });
     return t('admin.subs.next.due', { date: f.short(s.currentPeriodEnd), amount: f.money(s.nextAmount ?? s.appliedPrice) });
   };
   const subMenu = (s: AdminSubscriptionRowDto) => {
@@ -159,7 +161,15 @@ export default function AdminSubscriptionsPage() {
     <ActionsMenu
       label={t('action.actions')}
       heading={i.number}
-      actions={toMenuActions(i.actions, { mark_paid: { label: t('admin.subs.action.mark_paid'), onSelect: () => setPay({ id: i.id, number: i.number, amount: i.amount, remaining: i.remaining, workspace: i.workspace }), hidden: !write } }, t)}
+      actions={toMenuActions(
+        i.actions,
+        {
+          // UX-152: every invoice opens its PDF (the menu dropped the server's `pdf` action: paid invoices had no menu at all)
+          pdf: { label: t('admin.subs.action.pdf'), onSelect: () => void openPdf(() => apiBlob(`/admin/invoices/${i.id}/pdf`), `${i.number}.pdf`).catch(() => toast({ tone: 'danger', message: t('admin.subs.pdfError') })) },
+          mark_paid: { label: t('admin.subs.action.mark_paid'), onSelect: () => setPay({ id: i.id, number: i.number, amount: i.amount, remaining: i.remaining, workspace: i.workspace }), hidden: !write },
+        },
+        t,
+      )}
     />
   );
   const payColumns: Column<AdminPaymentRowDto>[] = [

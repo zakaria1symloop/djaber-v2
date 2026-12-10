@@ -337,6 +337,9 @@ export class AdminBillingCatalogService {
         currentPeriodEnd: s.currentPeriodEnd.toISOString(),
         trialEndsAt: iso(s.trialEndsAt),
         cancelAtPeriodEnd: s.cancelAtPeriodEnd,
+        // UX-153 (07/12): « Cancel now » keeps the paid period's end, so a subscription stopped on 06/12 read « ended on 01 Jan 2027 »;
+        // an ended row stopped at its cancellation (stopped now), else at its period's end — never after it was last changed
+        endedAt: live ? null : (s.status === 'cancelled' && !s.cancelAtPeriodEnd && s.cancelledAt ? s.cancelledAt : new Date(Math.min(s.currentPeriodEnd.getTime(), s.updatedAt.getTime()))).toISOString(),
         lastPayment: pay ? { method, label: raw.data?.card_last4 ? `${method?.toUpperCase()} ••${raw.data.card_last4}` : null, at: iso(pay.paidAt) } : null,
         unpaidInvoice: inv ? { id: inv.id, number: inv.number, amount: inv.amount, remaining, dueAt: iso(inv.dueAt) } : null,
         actions: offered([
@@ -358,8 +361,11 @@ export class AdminBillingCatalogService {
 
   async subscriptions(q: AdminSubscriptionsQuery, actor: AdminActor) {
     const and: Prisma.SubscriptionWhereInput[] = [];
-    // one row per workspace: its current subscription, or its last one when none is current
-    and.push({ OR: [{ status: { in: [...CURRENT_STATUSES] } }, { status: { in: ['expired', 'cancelled'] }, workspace: { subscriptions: { none: { status: { in: [...CURRENT_STATUSES] }, NOT: { plan: { slug: 'free' } } } } } }] });
+    // one row per workspace: its current subscription, or its last one when none is current — S-1 (QA 07/12): every ended
+    // subscription of such a workspace was listed (68 rows for 66 shops), each with the shop's unpaid invoice
+    const lastEnded = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT DISTINCT ON ("workspaceId") id FROM "Subscription" WHERE status IN ('expired', 'cancelled') ORDER BY "workspaceId", "createdAt" DESC, id DESC`;
+    and.push({ OR: [{ status: { in: [...CURRENT_STATUSES] } }, { id: { in: lastEnded.map((r) => r.id) }, workspace: { subscriptions: { none: { status: { in: [...CURRENT_STATUSES] }, NOT: { plan: { slug: 'free' } } } } } }] });
     if (q.status?.length) and.push({ status: { in: q.status as never } });
     else and.push({ NOT: { plan: { slug: 'free' } } });
     if (q.planSlug?.length) and.push({ plan: { slug: { in: q.planSlug } } });
@@ -540,6 +546,15 @@ export class AdminBillingCatalogService {
     return page(out, total, q);
   }
 
+  /** UX-152 (QA 07/12): the PDF of any invoice — the merchant's document — from Subscriptions & invoices › Invoices › Actions › PDF. */
+  async invoicePdf(id: string): Promise<{ body: Buffer; fileName: string }> {
+    assertUuid(id);
+    const inv = await prisma.invoice.findUnique({ where: { id }, select: { id: true, workspaceId: true } });
+    if (!inv) throw notFound();
+    const lang = adminLocale(); // read before `runAs` replaces the context
+    return TenantContext.runAs(inv.workspaceId, () => this.invoices.pdf(inv.id, lang));
+  }
+
   async payments(q: { page: number; pageSize: number; provider?: string[]; status?: string[]; from?: string; to?: string; q?: string }): Promise<Page<AdminPaymentRowDto>> {
     const where: Prisma.BillingPaymentWhereInput = {
       provider: { in: (q.provider?.length ? q.provider : ['manual']) as never },
@@ -594,15 +609,20 @@ export class AdminBillingCatalogService {
 
   private async packKpis(): Promise<AdminPacksKpis> {
     const since = new Date(Date.now() - 30 * DAY);
-    const [byChannel, net, active, expiring, granted, buyers, totalWs] = await Promise.all([
+    const now = new Date();
+    const [byChannel, net, live, granted, buyers, totalWs] = await Promise.all([
       prisma.creditPackPurchase.groupBy({ by: ['channel'], where: { status: 'credited', createdAt: { gte: since } }, _count: { _all: true } }),
       prisma.invoice.aggregate({ where: { kind: 'credit_pack', status: 'paid', paidAt: { gte: since } }, _sum: { amount: true } }),
-      prisma.promoCode.count({ where: { isActive: true, OR: [{ validTo: null }, { validTo: { gt: new Date() } }] } }),
-      prisma.promoCode.count({ where: { isActive: true, validTo: { gt: new Date(), lt: new Date(Date.now() + 7 * DAY) } } }),
-      prisma.creditLedger.aggregate({ where: { action: 'grant', kind: 'credit', grantedById: { not: null }, createdAt: { gte: since } }, _sum: { credits: true } }),
+      prisma.promoCode.findMany({ where: { isActive: true, OR: [{ validTo: null }, { validTo: { gt: now } }] }, select: { maxUses: true, validTo: true, _count: { select: { redemptions: true } } } }),
+      // UX-155 (07/12): « Goodwill gestures + referrals » — the admin's grants AND the referral credits (system grants, `referral:<code>`)
+      prisma.creditLedger.aggregate({ where: { action: 'grant', kind: 'credit', createdAt: { gte: since }, OR: [{ grantedById: { not: null } }, { reason: { startsWith: 'referral:' } }] }, _sum: { credits: true } }),
       prisma.creditPackPurchase.groupBy({ by: ['workspaceId'], where: { status: 'credited', createdAt: { gte: since } } }),
       prisma.workspace.count({ where: { deletedAt: null } }),
     ]);
+    // UX-155: « Active codes » = the codes the table shows ACTIVE — a code whose uses are all taken is USED, not counted
+    const usable = live.filter((p) => p.maxUses === null || p._count.redemptions < p.maxUses);
+    const active = usable.length;
+    const expiring = usable.filter((p) => p.validTo && p.validTo.getTime() < now.getTime() + 7 * DAY).length;
     const web = byChannel.find((c) => c.channel === 'web')?._count._all ?? 0;
     const total = byChannel.reduce((n, c) => n + c._count._all, 0);
     return { packsSold30d: { total, web, mobile: total - web }, netDzd30d: net._sum.amount ?? 0, activeCodes: active, codesExpiringThisWeek: expiring, creditsGranted30d: granted._sum.credits ?? 0, buyingWorkspacesPct: totalWs ? Math.round((buyers.length / totalWs) * 100) : 0 };

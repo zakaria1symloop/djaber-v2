@@ -1,7 +1,11 @@
 // PV-DJABER-02 D5 (CDC §12.1 « demande d'avis après la livraison », §2.3 satisfaction) — the customer rates a delivered order from 1 to 5.
-// - At delivery: inside Meta's 24 h window, the question follows the « livrée » text, with five quick-reply buttons (`REVIEW:<orderId>:<n>`);
-//   the window closed, the question waits and is asked once at the customer's next message (delivery less than 30 days old).
-// - The answer — a button, or a bare « 4 » / « ٤ » right after the question — is saved on the order, thanked, and the AI does not answer it.
+// - At delivery: inside Meta's 24 h window, the question — it says « livrée » itself — replaces the « livrée » text, with five quick-reply
+//   buttons (`REVIEW:<orderId>:<n>`); the window closed, the question waits and is asked once at the customer's next message (delivery
+//   less than 30 days old), after the reply to that message.
+// - Messenger shows the buttons only under the last message (QA 09/12 E1 / E4: a « livrée » text or an AI reply that reached Meta
+//   36–180 ms after the question hid them): the question is sent once the conversation's earlier messages are sent (`waitFor`).
+// - The answer — a button, or a short answer right after the question (« 4 », « ٤ », « تقييم ٤ », « note 4 », « ⭐⭐⭐⭐ ») — is saved on
+//   the order, thanked, and the AI does not answer it.
 // - An agent whose `capabilities.reviewRequest` is false asks nothing (the option is on by default).
 import { Injectable } from '@nestjs/common';
 import { Prisma, type Conversation, type Message, type Order, type Tx } from '@djaber/db';
@@ -12,7 +16,10 @@ const PENDING_DAYS = 30;
 /** a bare answer counts only while the question is fresh */
 const ANSWER_DAYS = 7;
 export const REVIEW_PAYLOAD = /^REVIEW:([0-9a-f-]{36}):([1-5])$/i;
-const DIGIT_ANSWER = /^\s*([1-5١-٥])\s*(?:⭐+|★+|\/\s*5|sur\s*5|من\s*5)?\s*$/iu;
+// QA 09/12 E1: « تقييم ٤ » was not taken (the AI then said « thanks for the rating 4 », nothing saved): a rating word may come first
+const DIGIT_ANSWER =
+  /^\s*(?:(?:تقييمي|تقييم|نقطة|نعطيك|نعطي|ma\s+note|note|je\s+donne|je\s+mets|my\s+rating|rating|i\s+give|rate)\s*:?\s*)?([1-5١-٥])\s*(?:⭐+|★+|\/\s*5|sur\s*5|من\s*5|نجوم|نجمات|نجمة|étoiles?|stars?)?\s*[.!]*\s*$/iu;
+const STARS_ANSWER = /^\s*(⭐{1,5}|★{1,5})\s*$/u;
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 
 export const reviewButtons = (orderId: string) => [1, 2, 3, 4, 5].map((n) => ({ title: `${n} ⭐`, payload: `REVIEW:${orderId}:${n}` }));
@@ -21,6 +28,8 @@ export const ratingOf = (m: Pick<Message, 'text' | 'payload'>): { orderId: strin
   const qr = (m.payload as { quickReply?: unknown } | null)?.quickReply;
   const hit = typeof qr === 'string' ? REVIEW_PAYLOAD.exec(qr) : null;
   if (hit) return { orderId: hit[1]!.toLowerCase(), rating: Number(hit[2]) };
+  const stars = STARS_ANSWER.exec(m.text ?? '');
+  if (stars) return { orderId: null, rating: [...stars[1]!].length };
   const digit = DIGIT_ANSWER.exec(m.text ?? '');
   if (!digit) return null;
   const d = digit[1]!;
@@ -39,19 +48,30 @@ export class OrderReviewService {
   }
 
   private async ask(tx: Tx, conversationId: string, order: Pick<Order, 'id' | 'number'>) {
-    await this.outbound.sendSystemText(conversationId, 'reviewAsk', { number: order.number }, { tx, kind: 'transactional', payload: { quickReplyButtons: reviewButtons(order.id), reviewOrderId: order.id } });
+    // the messages still on their way to Meta (this turn's AI reply, its cards …) go first: the question must be the last one
+    const before = await tx.message.findMany({ where: { conversationId, direction: 'out', deliveryStatus: 'pending' }, select: { id: true }, take: 20 });
+    const waitFor = before.length ? { waitFor: before.map((m) => m.id) } : {};
+    await this.outbound.sendSystemText(conversationId, 'reviewAsk', { number: order.number }, { tx, kind: 'transactional', payload: { quickReplyButtons: reviewButtons(order.id), reviewOrderId: order.id, ...waitFor } });
     await tx.order.update({ where: { id: order.id }, data: { reviewAskedAt: new Date(), reviewPendingAt: null } });
   }
 
-  /** Right after the « livrée » text: asked now inside the 24 h window, else kept for the customer's next message. */
-  async askAfterDelivery(tx: Tx, order: ReviewOrder) {
-    if (!order.conversationId || order.reviewAskedAt || order.reviewAnsweredAt) return;
+  /**
+   * At delivery. Inside the 24 h window the question is asked now and true is returned: it says « livrée » itself and stands for the
+   * « livrée » text (QA 09/12: « livrée » said twice, and the later of the two hid the buttons). Window closed: kept for the customer's
+   * next message, false — the « livrée » text goes as before.
+   */
+  async askAfterDelivery(tx: Tx, order: ReviewOrder): Promise<boolean> {
+    if (!order.conversationId || order.reviewAskedAt || order.reviewAnsweredAt) return false;
     const conv = await tx.conversation.findFirst({ where: { id: order.conversationId, deletedAt: null }, select: { id: true, agentId: true, lastCustomerMessageAt: true } });
-    if (!conv || !(await this.wanted(tx, conv.agentId))) return;
+    if (!conv || !(await this.wanted(tx, conv.agentId))) return false;
     // a few minutes of margin: the question must not be the message that reaches Meta after the window closed
     const open = !!conv.lastCustomerMessageAt && Date.now() - conv.lastCustomerMessageAt.getTime() < DAY_MS - 10 * 60_000;
-    if (open) return this.ask(tx, conv.id, order);
+    if (open) {
+      await this.ask(tx, conv.id, order);
+      return true;
+    }
     await tx.order.update({ where: { id: order.id }, data: { reviewPendingAt: new Date() } });
+    return false;
   }
 
   /** The question that waited for the window: asked once, after the reply to the customer's new message. */

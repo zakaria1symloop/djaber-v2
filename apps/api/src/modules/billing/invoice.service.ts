@@ -1,7 +1,7 @@
 // BIL-03 / 04 §14 "Invoices" — numbering `F-<year>-<seq>` (one sequence for the platform, never reused), listing,
 // remaining amount (Σ paid BillingPayment rows), PDF (A4: workspace billing info, lines, total, payment reference).
 import { Injectable } from '@nestjs/common';
-import type { InvoiceDto, InvoicesQuery } from '@djaber/shared';
+import { formatNumber, type InvoiceDto, type InvoicesQuery } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Invoice, type InvoiceKind, type InvoiceStatus, type PaymentMethodBilling, type Tx } from '@djaber/db';
 import { notFound } from '../../core/errors/app.exception';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -62,6 +62,8 @@ export class InvoiceService {
     const params = { ...(line.params ?? {}) };
     if (typeof params.cycle === 'string' && (params.cycle === 'monthly' || params.cycle === 'yearly')) params.cycle = this.i18n.t(locale, `billingDoc.cycle.${params.cycle}`);
     if (typeof params.store === 'string' && (params.store === 'google_play' || params.store === 'app_store')) params.store = this.i18n.t(locale, `billingDoc.store.${params.store}`);
+    // UX-154: « Pack of 6 000 credits », never « 6000 »
+    if (typeof params.credits === 'number') params.credits = formatNumber(params.credits);
     return this.i18n.t(locale, line.key, params);
   }
 

@@ -11,6 +11,7 @@ import {
   FileAttachment,
   HandoffNote,
   ImageAttachment,
+  isolateNumbers,
   LocationAttachment,
   MessageBubble,
   PostbackBubble,
@@ -99,7 +100,9 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
     const s = systemText(m, t);
     return (
       <div className="mt-3 flex justify-center" data-message-id={m.id}>
-        {s.handoff ? <HandoffNote>{s.text}</HandoffNote> : <SystemEvent tone={s.warning ? 'warning' : undefined}>{s.text}</SystemEvent>}
+        {/* R112-1 (07/12): an Arabic system line (« … في الطريق · رقم التتبع 19-181CVMIYI8-ZR — https://… ») split the tracking number and the
+            link as the AI bubbles did before UX-112: the same LTR islands */}
+        {s.handoff ? <HandoffNote>{isolateNumbers(s.text)}</HandoffNote> : <SystemEvent tone={s.warning ? 'warning' : undefined}>{isolateNumbers(s.text)}</SystemEvent>}
       </div>
     );
   }

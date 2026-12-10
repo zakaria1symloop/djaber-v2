@@ -179,8 +179,11 @@ export class OrderWorkflowService implements OnModuleInit {
     if (plan.customerText && opt.notifyCustomer !== false) {
       if (plan.customerText === 'orderShipped') {
         if (opt.trackingNumber) await this.effects.customerText(tx, o, 'orderShipped', { number: o.number, tracking: opt.trackingNumber, courier: 'Livraison' });
+      } else if (plan.customerText === 'orderDelivered') {
+        // PV-DJABER-02 D5, QA 09/12 E1: the review question asked now says « livrée » itself and is the only message — the last one,
+        // so Messenger keeps its buttons; no question (window closed, option off, already rated) ⇒ the « livrée » text as before
+        if (!(await this.effects.askReview(tx, o))) await this.effects.customerText(tx, o, 'orderDelivered', { number: o.number });
       } else await this.effects.customerText(tx, o, plan.customerText, { number: o.number });
-      if (plan.customerText === 'orderDelivered') await this.effects.askReview(tx, o);
     }
     if (to === 'cancelled') await this.effects.threadEvent(tx, o, 'order_cancelled', { orderId: o.id, number: o.number, reason: data.cancelReason });
     if (to === 'cancelled') await this.effects.recoReverse(tx, o.id);

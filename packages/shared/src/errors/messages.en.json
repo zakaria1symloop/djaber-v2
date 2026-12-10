@@ -180,7 +180,7 @@
   "PROMO_ALREADY_USED": "Code already used on this workspace.",
   "PROMO_EXPIRED": "Promo code expired.",
   "PROMO_INVALID": "Unknown promo code.",
-  "PROMO_LIMIT_REACHED": "Code exhausted (usage limit reached).",
+  "PROMO_LIMIT_REACHED": "This code can no longer be used: its uses are taken (a payment still open may be holding the last one).",
   "PROMO_MOBILE_SUBSCRIPTION_FORBIDDEN": "Subscription discounts apply on the web.",
   "PROMO_NOT_STACKABLE": "A discount is already active: codes do not stack.",
   "PROMO_PLAN_MISMATCH": "Code valid only for {plans}.",

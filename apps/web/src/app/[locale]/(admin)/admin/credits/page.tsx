@@ -35,6 +35,8 @@ export default function AdminCreditsPage() {
   const [history, setHistory] = useState(false);
   const deactivate = useMutation({ mutationFn: (id: string) => adminWrite(`/admin/promo-codes/${id}/deactivate`, 'POST', {}) });
   const removePack = useMutation({ mutationFn: (id: string) => adminWrite(`/admin/credit-packs/${id}`, 'DELETE') });
+  // UX-116 (08/12): a bought pack is turned off from its menu, next to the greyed « Delete » (it was only in « Edit the pack »)
+  const togglePack = useMutation({ mutationFn: (p: CreditPackAdminDto) => adminWrite(`/admin/credit-packs/${p.id}`, 'PATCH', { isActive: !p.isActive }) });
   const k = packs.data?.meta?.kpis;
 
   const packState = (p: CreditPackAdminDto) =>
@@ -64,6 +66,24 @@ export default function AdminCreditsPage() {
         heading={p.name}
         actions={[
           { key: 'edit', label: t('admin.credits.pack.edit'), onSelect: () => setPack({ pack: p }) },
+          {
+            key: 'toggle',
+            label: t(p.isActive ? 'admin.credits.pack.deactivate' : 'admin.credits.pack.activate'),
+            onSelect: () =>
+              confirm.ask({
+                title: t(p.isActive ? 'admin.credits.pack.deactivateConfirm' : 'admin.credits.pack.activateConfirm', { name: p.name }),
+                description: t(p.isActive ? 'admin.credits.pack.deactivateNote' : 'admin.credits.pack.activateNote'),
+                confirmLabel: t(p.isActive ? 'admin.credits.pack.deactivate' : 'admin.credits.pack.activate'),
+                run: () =>
+                  togglePack
+                    .mutateAsync(p)
+                    .then(() => {
+                      void invalidate('/admin/credit-packs');
+                      toast(t(p.isActive ? 'admin.credits.pack.deactivated' : 'admin.credits.pack.activated', { name: p.name }));
+                    })
+                    .catch((e) => toast({ tone: 'danger', message: errorMessage(e, t) })),
+              }),
+          },
           ...(del
             ? [
                 {

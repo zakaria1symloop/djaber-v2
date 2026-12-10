@@ -18,11 +18,12 @@ describe('credit price calculator fields (UX-125)', () => {
     ['usdToDzd', '-135', 'validation.range'],
     ['creditPriceDzd', '0', 'validation.range'],
     ['avgTokensPerMessage', '0', 'validation.range'],
-    ['avgTokensPerMessage', '1800,5', 'validation.invalid'],
+    ['avgTokensPerMessage', '1800,5', 'admin.ai.calc.wholeNumber'],
+    ['avgTokensPerMessage', '12abc', 'validation.invalid'],
     ['targetMarginPct', '100', 'validation.range'],
     ['targetMarginPct', '150', 'validation.range'],
     ['targetMarginPct', '', 'validation.required'],
-    ['targetMarginPct', '60,7', 'validation.invalid'],
+    ['targetMarginPct', '60,7', 'admin.ai.calc.wholeNumber'],
   ] as const)('%s = « %s » ⇒ %s on that field only', (k, v, key) => {
     const e = calcErrors({ ...ok, [k]: v });
     expect(Object.keys(e)).toEqual([k]);

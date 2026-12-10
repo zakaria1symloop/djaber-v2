@@ -1,7 +1,7 @@
 // ADM-06 calculator fields (tester log UX-125): the same limits as `AiPricingSimulateSchema`, told on the field itself; a value is
 // never changed silently (a minus sign kept as typed, tokens and margin are whole numbers).
 export type CalcForm = { usdToDzd: string; creditPriceDzd: string; avgTokensPerMessage: string; targetMarginPct: string };
-export type CalcError = { key: 'validation.required' | 'validation.invalid' | 'validation.range'; min?: string; max?: string };
+export type CalcError = { key: 'validation.required' | 'validation.invalid' | 'validation.range' | 'admin.ai.calc.wholeNumber'; min?: string; max?: string };
 
 const LIMITS: Record<keyof CalcForm, { min: number; max: number; minLabel: string; int: boolean; aboveZero?: boolean }> = {
   usdToDzd: { min: 0, max: 10_000, minLabel: '0,01', int: false, aboveZero: true },
@@ -25,7 +25,9 @@ export const calcErrors = (form: CalcForm): Partial<Record<keyof CalcForm, CalcE
       continue;
     }
     const n = calcNumber(form[k]);
-    if (n === null || (l.int && !Number.isInteger(n))) out[k] = { key: 'validation.invalid' };
+    // U125 (09/12): a decimal where a whole number is expected says so (« Invalid value » did not)
+    if (n !== null && l.int && !Number.isInteger(n)) out[k] = { key: 'admin.ai.calc.wholeNumber' };
+    else if (n === null) out[k] = { key: 'validation.invalid' };
     else if (n < l.min || n > l.max || (l.aboveZero && n === 0)) out[k] = { key: 'validation.range', min: l.minLabel, max: String(l.max).replace(/\B(?=(\d{3})+$)/g, ' ') };
   }
   return out;

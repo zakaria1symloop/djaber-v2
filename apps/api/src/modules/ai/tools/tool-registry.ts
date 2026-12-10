@@ -813,12 +813,18 @@ export class ToolRegistry {
     if (simulated.length) return { orders: simulated };
     if (!who.length) return { orders: [] };
     const old = new Date(Date.now() - 30 * 86_400_000);
-    const rows = await prisma.order.findMany({
-      where: { OR: who, ...(number ? { number: { equals: number, mode: 'insensitive' } } : tracking ? {} : { NOT: { status: { in: ['delivered', 'cancelled', 'returned'] }, orderedAt: { lt: old } } }) },
-      orderBy: { orderedAt: 'desc' },
-      take: 5,
-      include: { shipments: { orderBy: { createdAt: 'desc' }, take: 1, include: { events: { orderBy: { at: 'desc' }, take: 1 } } }, items: true, wilaya: { select: { nameFr: true } }, commune: { select: { nameFr: true } } },
-    });
+    const include = { shipments: { orderBy: { createdAt: 'desc' as const }, take: 1, include: { events: { orderBy: { at: 'desc' as const }, take: 1 } } }, items: true, wilaya: { select: { nameFr: true } }, commune: { select: { nameFr: true } } };
+    // QA 09/12 test 37: only the 5 latest orders were read — the order placed a minute before (CMD-1053) and the older open ones
+    // (CMD-1027, 1018 …) were never named. Without a number: every open order (up to 15), then the 3 latest closed ones of 30 days.
+    const rows =
+      number || tracking
+        ? await prisma.order.findMany({ where: { OR: who, ...(number ? { number: { equals: number, mode: 'insensitive' } } : {}) }, orderBy: { orderedAt: 'desc' }, take: 5, include })
+        : (
+            await Promise.all([
+              prisma.order.findMany({ where: { OR: who, status: { notIn: ['delivered', 'cancelled', 'returned'] } }, orderBy: { orderedAt: 'desc' }, take: 15, include }),
+              prisma.order.findMany({ where: { OR: who, status: { in: ['delivered', 'cancelled', 'returned'] }, orderedAt: { gte: old } }, orderBy: { orderedAt: 'desc' }, take: 3, include }),
+            ])
+          ).flat();
     const web = this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '');
     return {
       orders: rows.map((o) => {
@@ -828,14 +834,21 @@ export class ToolRegistry {
         const here = !!ctx.conversationId && o.conversationId === ctx.conversationId;
         const mine = here || (!!ctx.clientId && o.clientId === ctx.clientId) || own.includes(o.clientPhone) || (!!o.clientPhone2 && own.includes(o.clientPhone2));
         const changeable = o.status === 'new' && o.deliveryStatus === 'not_sent';
+        // remark D9 (02/12): the courier's name, never its code (« zrexpress »)
+        const courierName = s ? (s.provider === 'manual' ? 'the shop itself (own delivery)' : PROVIDER_NAMES[s.provider]) : null;
+        // QA 09/12 test 37: a send the courier refused (CMD-1042: no parcel, no tracking number) or a cancelled parcel (CMD-1009) was
+        // told « confirmée avec Yalidine / تأكدت مع ZR Express » with a tracking link — no courier, number nor link for them
+        const gone = !!s && (s.status === 'cancelled' || (s.status === 'failed' && !s.trackingNumber));
         return {
           number: o.number,
           status: o.status,
           deliveryStatus: o.deliveryStatus,
-          // remark D9 (02/12): the courier's name, never its code (« zrexpress »)
-          courier: s ? (s.provider === 'manual' ? 'the shop itself (own delivery)' : PROVIDER_NAMES[s.provider]) : null,
-          trackingNumber: s?.trackingNumber ?? null,
-          trackingUrl: s?.publicTrackingToken ? `${web}/s/${s.publicTrackingToken}` : null,
+          courier: gone ? null : courierName,
+          trackingNumber: gone ? null : (s?.trackingNumber ?? null),
+          trackingUrl: !gone && s?.publicTrackingToken ? `${web}/s/${s.publicTrackingToken}` : null,
+          ...(gone
+            ? { parcel: s.status === 'cancelled' ? `The ${courierName} parcel was cancelled: nothing is on its way and there is no tracking. Say so; never say the order is confirmed with ${courierName}.` : `The send to ${courierName} did not go through: no parcel exists and there is no tracking yet; the order waits for the shop to send it. Never say it is confirmed with ${courierName}.` }
+            : {}),
           lastEvent: e ? { at: aiDateTime(e.at), label: shipmentEventLabel(e), location: e.location ?? null } : null,
           // journey J08v-4: what is left to pay = the shared « reste à encaisser » of the order pages (0 once cancelled / returned)
           ...(mine ? { total: o.total, leftToPay: orderRemaining(o) } : {}),
@@ -1250,7 +1263,7 @@ export class ToolRegistry {
     // content again in a later turn (C06: TEST-2998 then TEST-2283 on « oui c'est bon »)
     const placedNow = await this.placedThisRun(ctx);
     if (placedNow) return fail({ ok: false, error: { code: 'ORDER_ALREADY_PLACED', number: placedNow }, say: 'An order was already placed in this turn: confirm that one to the customer, never create another one now.' });
-    const before = orderedBefore(ctx.orderHistory, draft, Date.now(), core, { anotherAsked: anotherOrderAsked(ctx.customerText) });
+    const before = await this.stillOpen(ctx, orderedBefore(ctx.orderHistory, draft, Date.now(), core, { anotherAsked: anotherOrderAsked(ctx.customerText) }));
     if (before) return fail({ ok: false, error: { code: 'ORDER_ALREADY_PLACED', number: before }, say: `This order (same phone, wilaya and items) was already placed as ${before}: confirm it to the customer. To change its name or address, call create_order with replacesOrder=${before}. Create another order only when the customer clearly asks for an additional one.` });
     // client list L45 remark (Houssem 23/11): « Une partie de la commande … » for an order whose every unit is beyond the stock
     const beyondAll = beyondStock.length === items.length && beyondStock.every((b, k) => b.quantity >= items[k]!.quantity);
@@ -1365,6 +1378,18 @@ export class ToolRegistry {
   }
 
   /** The number of the order a `create_order` of this very run already placed, else null. */
+  /**
+   * QA 09/12 (D5 E1 / E2, H-07): CMD-1054 and CMD-1055 were DELIVERED minutes after they were placed; the same product ordered again
+   * was refused « already placed », the customer read « CMD-1055 مسجلة من قبل ✅ » and nothing was created. The same content counts
+   * as a repeat only while that order is still open (new, confirmed, preparing); a playground TEST-n order is checked as before.
+   */
+  private async stillOpen(ctx: ToolRunContext, number: string | null): Promise<string | null> {
+    if (!number || ctx.dryRun) return number;
+    // only an order found and closed (shipped, delivered, cancelled, returned) frees the same content; an unknown number still counts
+    const row = await prisma.order.findFirst({ where: { workspaceId: ctx.workspaceId, number: { equals: number, mode: 'insensitive' } }, select: { status: true } });
+    return row && !['new', 'confirmed', 'preparing'].includes(row.status) ? null : number;
+  }
+
   private async placedThisRun(ctx: ToolRunContext): Promise<string | null> {
     const calls = await prisma.aiToolCall.findMany({ where: { aiRunId: ctx.runId, name: 'create_order', executedAt: { not: null } }, select: { result: true } });
     const hit = calls.map((c) => c.result as { ok?: unknown; number?: unknown } | null).find((r) => r?.ok === true && typeof r.number === 'string');

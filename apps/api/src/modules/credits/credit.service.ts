@@ -114,8 +114,11 @@ export class CreditService implements OnModuleInit {
       const has = await tx.creditLedger.findFirst({ where: { workspaceId, bucket: 'plan', periodStart: period.start, kind: 'credit', action: { in: a.trial && first ? ['renewal', 'grant'] : ['renewal'] } }, select: { id: true } });
       if (!has) {
         const pack = await this.sum(tx, workspaceId, { bucket: 'pack' });
+        // QA 07/12 (referral test, holla): the first credits of a paid plan read « RENEWAL » with no detail — they are its start (a
+        // renewal moves the same subscription's period: « first » alone is true at every renewal, its earlier rows tell them apart)
+        const start = first && !a.trial && !a.key.startsWith('ws-') && !(await tx.creditLedger.findFirst({ where: { workspaceId, action: 'renewal', idempotencyKey: { startsWith: `renewal:${a.key}:` } }, select: { id: true } }));
         const r = await tx.creditLedger.createMany({
-          data: [{ workspaceId, periodStart: period.start, bucket: 'plan', action: 'renewal', kind: 'credit', credits: monthlyCredits, balanceAfter: monthlyCredits + pack, reason: 'renewal', idempotencyKey: `renewal:${a.key}:${period.start.toISOString()}` }],
+          data: [{ workspaceId, periodStart: period.start, bucket: 'plan', action: 'renewal', kind: 'credit', credits: monthlyCredits, balanceAfter: monthlyCredits + pack, reason: start ? 'planStart' : 'renewal', idempotencyKey: `renewal:${a.key}:${period.start.toISOString()}` }],
           skipDuplicates: true,
         });
         opened = r.count > 0;

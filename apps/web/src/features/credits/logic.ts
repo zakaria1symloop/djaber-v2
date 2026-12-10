@@ -91,6 +91,8 @@ export const grantSource = (r: Pick<LedgerRow, 'action' | 'detail'>): GrantSourc
 /** i18n key of the action pill of a row: a grant says its source (ESSAI, PROMO …), the other actions their action. */
 export const rowLabelKey = (r: Pick<LedgerRow, 'action' | 'detail'>): string | null => {
   const source = grantSource(r);
+  // QA 07/12: the first credits of a paid plan are its start, not a renewal
+  if (r.action === 'renewal' && r.detail === 'planStart') return 'enum.CreditLedger.planStart';
   return source ? `enum.CreditLedger.grant.${source}` : actionLabelKey(r.action);
 };
 

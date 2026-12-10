@@ -300,6 +300,24 @@ describe('client list L77 / L78: products export → import round trip', () => {
     expect(off.rows[0]!.errors).toEqual([{ field: 'trackStock', code: 'validation.invalid' }]);
   });
 
+  it('QA 09/12 test 34: the export re-imported — an unchanged negative stock passes, another negative figure is still refused', () => {
+    const products = new Map([
+      ['PRD-B', { trackStock: true, sellOutOfStock: false, hasVariants: false, variants: new Map<string, string | null>(), stock: -5, variantStocks: new Map<string, number>() }],
+      ['ROBE', { trackStock: true, sellOutOfStock: false, hasVariants: true, variants: new Map<string, string | null>([['s', 'ROBE-S']]), stock: null, variantStocks: new Map([['s', -2]]) }],
+    ]);
+    const existingSkus = new Map<string, 'product' | 'variant'>([['PRD-B', 'product'], ['ROBE', 'product'], ['ROBE-S', 'variant']]);
+    const head = ['SKU', 'Nom', 'Variante', 'SKU variante', 'Prix', 'Stock', 'Suivi du stock', 'Vente en rupture'];
+    const file = (b: string, s: string) => [
+      ['PRD-B', 'Produit B', '', '', '2000', b, 'Oui', 'Non'],
+      ['ROBE', 'Robe', '', '', '4000', '', 'Oui', 'Non'],
+      ['ROBE', 'Robe', 'S', 'ROBE-S', '4000', s, '', ''],
+    ];
+    expect(preview(head, file('-5', '-2'), { existingSkus, products }, true).rows.map((x) => x.errors)).toEqual([[], [], []]);
+    expect(preview(head, file('-6', '-3'), { existingSkus, products }, true).rows.map((x) => x.errors.map((e) => e.code))).toEqual([['validation.quantity'], ['validation.import_group'], ['validation.quantity']]);
+    // a new product never gets a negative stock without « Vente en rupture »
+    expect(preview(head, [['NEW', 'Neuf', '', '', '100', '-5', 'Oui', 'Non']], { existingSkus, products }, true).rows[0]!.errors.map((e) => e.code)).toEqual(['validation.quantity']);
+  });
+
   it('plan limit: one slot per product, its variants take none', () => {
     const r = preview(fr, [...robe, service], { freeSlots: 1, limit: 10, current: 9 });
     expect(r.rows.map((x) => x.ok)).toEqual([true, true, true, false]);

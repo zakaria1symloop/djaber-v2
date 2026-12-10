@@ -520,7 +520,8 @@ export function ReviewBlock({ order }: { order: Order }) {
   if (!r) return null;
   const stars = r.rating ? `${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}` : null;
   return (
-    <OrderBlock label={t('orders.review.title')} data-testid="review-block">
+    // QA 09/12 E4: the text touched the box border — the body padding of the other blocks
+    <OrderBlock label={t('orders.review.title')} bodyClassName="flex flex-col gap-1 p-4" data-testid="review-block">
       {r.rating && stars ? (
         <p className="ts-body">
           <span aria-hidden className="text-accent-money">{stars}</span> <Ltr>{t('orders.review.rating', { rating: r.rating })}</Ltr>

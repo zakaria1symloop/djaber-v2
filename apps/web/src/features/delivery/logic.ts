@@ -218,9 +218,12 @@ export function courierRefusalText(t: Translate, e: { code?: string | null; mess
 export const otherHostHint = (c: { provider: string; platform: string | null }, t: Translate): string | null =>
   c.provider === 'yalidine' ? t('couriers.test.otherHost', { name: t(`couriers.platform.${c.platform === 'guepex' ? 'yalidine' : 'guepex'}.name`) }) : null;
 
-export const courierHint = (t: Translate, active: readonly { displayName: string; isDefault: boolean }[]): string => {
+export const courierHint = (t: Translate, active: readonly { displayName: string; isDefault: boolean; provider?: string }[]): string => {
   const def = active.find((c) => c.isDefault);
-  return t(def ? 'send.couriersHint' : 'send.couriersHintNoDefault', { count: active.length, name: def?.displayName ?? '' });
+  // QA 09/12 test 31: the proposed courier read as its account label only (« "zr-api" is proposed ») — the courier first
+  const provider = def?.provider ? t(`couriers.provider.${def.provider}`) : '';
+  const name = !def ? '' : provider && !def.displayName.toLowerCase().includes(provider.toLowerCase()) ? `${provider} · ${def.displayName}` : def.displayName;
+  return t(def ? 'send.couriersHint' : 'send.couriersHintNoDefault', { count: active.length, name });
 };
 
 /** Field of the dialog that a `COURIER_VALIDATION { field }` error points at (05-integrations §2.1 CourierError.field). */

@@ -12,7 +12,7 @@ import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { MetricsService } from '../../core/metrics/metrics.service';
-import { META_SEND_PER_CHANNEL_RPS, takeSlot, throttleJob } from '../../core/queue/throttle';
+import { deferJob, META_SEND_PER_CHANNEL_RPS, takeSlot, throttleJob } from '../../core/queue/throttle';
 import { RedisService } from '../../core/redis/redis.provider';
 import { systemLocale } from '../ai/language';
 import { ChannelService } from '../channels/channel.service';
@@ -47,6 +47,8 @@ const SEND_ATTEMPTS = 5;
 /** FL-01 F-7: "any other error ⇒ retry 3×". */
 const UNKNOWN_ERROR_ATTEMPTS = 3;
 const DAY_MS = 86_400_000;
+/** longest wait of a message for the ones it must follow (`payload.waitFor`) */
+const WAIT_FOR_MAX_MS = 120_000;
 const WORKSPACE_KEYS = new Set(['handoff', 'out_of_hours', 'welcome']);
 
 @Injectable()
@@ -245,6 +247,14 @@ export class OutboundSendService implements OnModuleInit {
       const auth = channel.status === 'active' ? this.tokens.auth(channel) : null;
       if (!auth) return this.fail(m, conv, data, channel.status === 'needs_reconnect' ? 'PAGE_TOKEN_EXPIRED' : 'REPLY_CHANNEL_INACTIVE');
 
+      // PV-DJABER-02 D5 (QA 09/12 E4): the review question waits for the messages stored before it (the AI reply it follows), so it
+      // reaches Meta last and keeps its buttons; it never waits more than 2 min (a send stuck in retries). The job is put back in
+      // `delayed` (no attempt used); called outside BullMQ (tests) it is sent at once.
+      const waitFor = ((m.payload ?? null) as { waitFor?: unknown } | null)?.waitFor;
+      if (Array.isArray(waitFor) && waitFor.length && Date.now() - m.createdAt.getTime() < WAIT_FOR_MAX_MS) {
+        const ids = waitFor.filter((id): id is string => typeof id === 'string');
+        if (await prisma.message.count({ where: { id: { in: ids }, deliveryStatus: 'pending' } })) await deferJob(job, 700);
+      }
       const parts = OutboundSendService.partsOf(m);
       const doneKey = `send:${m.id}:parts`;
       let done = Number((await this.redis.client.get(doneKey)) ?? 0);

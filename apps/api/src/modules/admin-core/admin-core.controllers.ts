@@ -1,6 +1,6 @@
 // Platform admin core routes (06 "Platform admin" + §8.11, api-contract §3.13). Every route is `@Platform()` +
 // `@RequirePlatformRole` (keys of 01-nest-module-map §3.2); platform users need 2FA (TWO_FA_REQUIRED_FOR_ROLE).
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Put, Query, StreamableFile } from '@nestjs/common';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import {
@@ -510,6 +510,14 @@ export class AdminBillingCatalogController {
   @RequirePlatformRole('admin.billing.read')
   invoices(@Query() q: InvoicesQ, @Admin() a: AdminActor) {
     return this.billing.invoicesList(q, a);
+  }
+
+  /** UX-152: the invoice PDF in the admin (same document as `GET /billing/invoices/:id/pdf`). */
+  @Get('invoices/:id/pdf')
+  @RequirePlatformRole('admin.billing.read')
+  async invoicePdf(@Param('id') id: string) {
+    const f = await this.billing.invoicePdf(id);
+    return new StreamableFile(f.body, { type: 'application/pdf', disposition: `inline; filename="${f.fileName}"`, length: f.body.length });
   }
 
   @Get('payments')

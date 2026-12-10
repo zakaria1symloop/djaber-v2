@@ -17,8 +17,12 @@ describe('order review (D5)', () => {
     expect(ratingOf(msg('4/5'))).toEqual({ orderId: null, rating: 4 });
     expect(ratingOf(msg('2 sur 5'))).toEqual({ orderId: null, rating: 2 });
   });
+  it('QA 09/12 E1: a rating word before the digit, stars alone, « 4 نجوم » are ratings too', () => {
+    for (const [t, r] of [['تقييم ٤', 4], ['تقييمي 5', 5], ['note 3', 3], ['Note : 4/5', 4], ['je donne 5', 5], ['rating 2', 2], ['4 نجوم', 4], ['5 étoiles', 5], ['⭐⭐⭐⭐', 4], ['★★', 2], ['3.', 3]] as const)
+      expect([t, ratingOf(msg(t))]).toEqual([t, { orderId: null, rating: r }]);
+  });
   it('anything else is no rating (a quantity, a phone, 0 or 6, a sentence)', () => {
-    for (const t of ['6', '0', '10', '0555123456', 'ندي 4', 'je veux 4 pièces', 'merci', '']) expect([t, ratingOf(msg(t))]).toEqual([t, null]);
+    for (const t of ['6', '0', '10', '0555123456', 'ندي 4', 'je veux 4 pièces', 'merci', '', 'تقييم 6', '⭐⭐⭐⭐⭐⭐', 'note 4 pièces']) expect([t, ratingOf(msg(t))]).toEqual([t, null]);
     expect(ratingOf(msg('4', 'ORDER:' + ORDER))).toEqual({ orderId: null, rating: 4 });
   });
   it('the stored buttons go to Meta as quick replies under the text', () => {

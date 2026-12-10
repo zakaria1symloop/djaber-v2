@@ -480,14 +480,15 @@ describe('create_order (04-ai-pipeline §4.2)', () => {
 // PV-DJABER-02 D5 (CDC §12.1, §2.3): the review after delivery — asked with five buttons inside Meta's 24 h window, else at the
 // customer's next message; the answer (a button or a bare digit) is saved on the order, thanked, and not answered by the AI.
 describe('review after delivery (PV-DJABER-02 D5)', () => {
-  const placedOrder = async (s: Shop, sender: string) => {
+  const placedOrder = async (s: Shop, sender: string, call = `call_${sender}`) => {
     await recap(s, sender);
-    fakeAi(app).script('reply', { toolCalls: [{ ...createCall(s), id: `call_${sender}` }] }, { reply: 'OK', intent: 'SALE' });
+    fakeAi(app).script('reply', { toolCalls: [{ ...createCall(s), id: call }] }, { reply: 'OK', intent: 'SALE' });
     const done = await turn(s, sender, 'oui');
     await resetAi();
     return { id: lastResult(done.runs).orderId as string, conversationId: done.conversationId };
   };
   const reviewAsks = async (conversationId: string) => (await outMessages(conversationId)).filter((m) => (m.payload as { templateKey?: string } | null)?.templateKey === 'reviewAsk');
+  const delivered = async (conversationId: string) => (await outMessages(conversationId)).filter((m) => (m.payload as { templateKey?: string } | null)?.templateKey === 'orderDelivered');
 
   it('inside the window: the question with 5 buttons; the tap is saved and thanked, no AI turn; a second tap changes nothing', async () => {
     const s = await shop();
@@ -499,6 +500,9 @@ describe('review after delivery (PV-DJABER-02 D5)', () => {
     expect(asks).toHaveLength(1);
     expect((asks[0]!.payload as { quickReplyButtons: { title: string; payload: string }[] }).quickReplyButtons.map((b) => b.payload)).toEqual([1, 2, 3, 4, 5].map((n) => `REVIEW:${id}:${n}`));
     expect((await s.owner.get(`/orders/${id}`).expect(200)).body.data.review).toMatchObject({ rating: null, pending: false, askedAt: expect.any(String) });
+    // QA 09/12 E1: the question says « livrée » itself and is the only message — a « livrée » text sent after it hid the buttons
+    expect(await delivered(conversationId)).toHaveLength(0);
+    expect((await outMessages(conversationId)).at(-1)!.id).toBe(asks[0]!.id);
     const runsBefore = (await runsOf(conversationId)).length;
     await receive(app, s.page, sender, { text: '4 ⭐', quick_reply: { payload: `REVIEW:${id}:4` } });
     await answer(app, s.owner.workspaceId, conversationId);
@@ -522,18 +526,36 @@ describe('review after delivery (PV-DJABER-02 D5)', () => {
     await s.owner.post(`/orders/${id}/deliver`, {}).expect(200);
     await work(app, [s.owner.workspaceId]);
     expect(await reviewAsks(conversationId)).toHaveLength(0);
+    expect(await delivered(conversationId)).toHaveLength(1);
     expect((await s.owner.get(`/orders/${id}`).expect(200)).body.data.review).toMatchObject({ pending: true, askedAt: null });
     fakeAi(app).script('reply', { reply: 'Bonjour, comment puis-je vous aider ?', intent: 'GREETING' });
     await turn(s, sender, 'salam');
     const asks = await reviewAsks(conversationId);
     expect(asks).toHaveLength(1);
     const out = await outMessages(conversationId);
-    expect(out.findIndex((m) => m.id === asks[0]!.id)).toBeGreaterThan(out.findIndex((m) => m.author === 'ai' && m.text === 'Bonjour, comment puis-je vous aider ?'));
+    const reply = out.find((m) => m.author === 'ai' && m.text === 'Bonjour, comment puis-je vous aider ?')!;
+    expect(out.findIndex((m) => m.id === asks[0]!.id)).toBeGreaterThan(out.indexOf(reply));
+    // QA 09/12 E4: the question went to Meta 36 ms before the reply (buttons hidden) — it now waits for the reply's send
+    expect((asks[0]!.payload as { waitFor?: string[] }).waitFor).toContain(reply.id);
     await resetAi();
     await receive(app, s.page, sender, { text: '2' });
     await answer(app, s.owner.workspaceId, conversationId);
     expect(await db.order.findUniqueOrThrow({ where: { id } })).toMatchObject({ reviewRating: 2, reviewPendingAt: null });
     expect((await outMessages(conversationId)).some((m) => (m.payload as { templateKey?: string } | null)?.templateKey === 'reviewThanksLow')).toBe(true);
+  });
+
+  it('QA 09/12: the same product ordered again after a DELIVERED order gets a recap and a new order, never « already placed »', async () => {
+    const s = await shop();
+    const sender = newSender();
+    const first = await placedOrder(s, sender);
+    await s.owner.post(`/orders/${first.id}/deliver`, {}).expect(200);
+    await work(app, [s.owner.workspaceId]);
+    // the same content again (no « nouvelle commande » words): before, ORDER_ALREADY_PLACED with the delivered CMD number
+    // its own tool call (a call id already executed is replayed, AT-AI-05)
+    const again = await placedOrder(s, sender, `call_${sender}_again`);
+    expect(again.id).toBeDefined();
+    expect(again.id).not.toBe(first.id);
+    expect(await db.order.count({ where: { conversationId: first.conversationId } })).toBe(2);
   });
 
   it('an agent with the option off asks nothing', async () => {
@@ -543,6 +565,7 @@ describe('review after delivery (PV-DJABER-02 D5)', () => {
     await s.owner.post(`/orders/${id}/deliver`, {}).expect(200);
     await work(app, [s.owner.workspaceId]);
     expect(await reviewAsks(conversationId)).toHaveLength(0);
+    expect(await delivered(conversationId)).toHaveLength(1);
     expect((await s.owner.get(`/orders/${id}`).expect(200)).body.data.review).toBeNull();
   });
 });

@@ -288,7 +288,7 @@ function Ledger() {
   );
 }
 
-const CREDIT_REASONS = ['trial', 'renewal', 'dev'] as const;
+const CREDIT_REASONS = ['trial', 'renewal', 'planStart', 'dev'] as const;
 
 /**
  * full-test 15/11 SETTINGS-06: reasons the server writes as `prefix:value` codes (`pack:pack-500`, `upgrade:pro`,

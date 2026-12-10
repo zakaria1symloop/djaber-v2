@@ -179,6 +179,9 @@ describe('/delivery URL state', () => {
     const tr = (key: string, p?: Record<string, string | number>) => `${key}:${p?.count}:${p?.name}`;
     expect(courierHint(tr, [{ displayName: 'ZR', isDefault: false }, { displayName: 'Yalidine', isDefault: true }])).toBe('send.couriersHint:2:Yalidine');
     expect(courierHint(tr, [{ displayName: 'ZR', isDefault: false }, { displayName: 'Yalidine', isDefault: false }])).toBe('send.couriersHintNoDefault:2:');
+    // QA 09/12 test 31: an account label (« zr-api ») comes after the courier's name
+    const named = ((k: string, p?: Record<string, unknown>) => (k === 'couriers.provider.zrexpress' ? 'ZR Express' : `${k}:${p?.count ?? ''}:${p?.name ?? ''}`)) as never;
+    expect(courierHint(named, [{ displayName: 'zr-api', isDefault: true, provider: 'zrexpress' }, { displayName: 'Yalidine', isDefault: false, provider: 'yalidine' }])).toBe('send.couriersHint:2:ZR Express · zr-api');
   });
   it('the tab preset is merged into the panel filters (same keys of the shared DELIVERY_TABS)', () => {
     expect(shipmentsQuery({ q: 'amina', provider: ['zrexpress'] }, 'no_movement')).toEqual({ q: 'amina', provider: ['zrexpress'], lastEvent: 'gt5d_stale' });

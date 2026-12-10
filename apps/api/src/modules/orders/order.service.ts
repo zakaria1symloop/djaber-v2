@@ -384,7 +384,9 @@ export class OrderService implements OnModuleInit {
     // FL-02 F-4 duplicate guard
     const signature = (items: { productId: string; variantId: string | null; quantity: number }[]) => items.map((i) => `${i.productId}:${i.variantId ?? ''}:${i.quantity}`).sort().join('|');
     // Houssem live 23/11 UX-081: the order being replaced is no duplicate of its replacement (same phone and items, another address)
-    const recent = await prisma.order.findMany({ where: { clientPhone: req.clientPhone, status: { not: 'cancelled' }, ...(req.replaces ? { id: { not: req.replaces.id } } : {}), orderedAt: { gte: new Date(Date.now() - AI_ORDER_DUPLICATE_WINDOW_MIN * MIN) } }, include: { items: true }, orderBy: { orderedAt: 'desc' } });
+    // QA 09/12 (D5 E1 / E2): CMD-1055, DELIVERED a few minutes after it was placed, made the same product ordered again « CMD-1055 مسجلة
+    // من قبل ✅ » with nothing created — only an order still open (not yet shipped) can be the same order taken twice
+    const recent = await prisma.order.findMany({ where: { clientPhone: req.clientPhone, status: { in: ['new', 'confirmed', 'preparing'] }, ...(req.replaces ? { id: { not: req.replaces.id } } : {}), orderedAt: { gte: new Date(Date.now() - AI_ORDER_DUPLICATE_WINDOW_MIN * MIN) } }, include: { items: true }, orderBy: { orderedAt: 'desc' } });
     const duplicate = recent.find((o) => signature(o.items) === signature(req.items));
     if (duplicate) return this.toolResult(duplicate, duplicate.items, duplicate.number);
 

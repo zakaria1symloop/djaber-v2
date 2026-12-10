@@ -37,6 +37,7 @@ import {
   type ChartTone,
 } from '@djaber/ui';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronsUpDown, FileBarChart, Star } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { AppPage } from '@/components/app-page';
 import { OfflineBanner, Page404, QueryError } from '@/components/global-states';
@@ -45,7 +46,7 @@ import { dayLabel } from '@/features/analytics/format';
 import { Kpi } from '@/features/analytics/parts';
 import { ANALYTICS_PRESETS, customRangeError, periodQuery, todayAlgiers, type PeriodState } from '@/features/analytics/period';
 import { ListPagination } from '@/features/catalog/ui';
-import { useCategories } from '@/features/catalog/api';
+import { catalogApi, useCategories } from '@/features/catalog/api';
 import { flattenCategories } from '@/features/catalog/contracts';
 import { useChannels } from '@/features/channels/api';
 import { useSuppliers } from '@/features/gds/api';
@@ -59,7 +60,7 @@ import { useHere, withBack } from '@/lib/back';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { downloadUrl, isJobRunning, jobFileName, trackJob, useJob } from '@/lib/jobs';
 import { filterText, type ListSpec } from '@/lib/list-state';
-import { useSession } from '@/lib/session';
+import { useSession, useWorkspaceId } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 import { reportsApi, useReport, useReportsHub, type ReportApiQuery } from './api';
 import { useToggleFavorite } from './hub';
@@ -123,6 +124,16 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
   const planFeature = (workspace?.plan?.limits.features ?? []).includes('scheduled_reports');
   const [scheduling, setScheduling] = useState(false);
   const [pickedProduct, setPickedProduct] = useState<{ id: string; name: string } | null>(null);
+  const ws = useWorkspaceId();
+  // QA 09/12 test 36: after a reload the filter read « 1 selected » — the product of the URL is read back for its name
+  const urlProductId = filterText(s, 'productId');
+  const urlProduct = useQuery({
+    queryKey: [ws, 'products', 'list', { ids: [urlProductId], anyStatus: true }],
+    queryFn: () => catalogApi.products({ ids: [urlProductId], pageSize: 1, status: ['active', 'inactive', 'archived'] }),
+    enabled: !!ws && !!urlProductId && pickedProduct?.id !== urlProductId,
+    staleTime: 60_000,
+  });
+  const productName = pickedProduct?.id === urlProductId ? pickedProduct.name : (urlProduct.data?.rows.find((p) => p.id === urlProductId)?.name ?? null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const simple = workspace?.stockMode === 'simple';
@@ -242,11 +253,12 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
           </FilterDropdown>
         ) : null}
         {def?.filters.includes('productId') ? (
-          <FilterDropdown label={t('reports.filter.product', { value: filterText(s, 'productId') ? (pickedProduct?.id === filterText(s, 'productId') ? pickedProduct.name : t('reports.filter.one')) : t('reports.filter.all') })} count={filterText(s, 'productId') ? 1 : 0}>
+          <FilterDropdown label={t('reports.filter.product', { value: filterText(s, 'productId') ? (productName ?? t('reports.filter.one')) : t('reports.filter.all') })} count={filterText(s, 'productId') ? 1 : 0}>
             <div className="flex flex-col gap-2">
               {/* client list L85 / L87: the picked product is named in the filter (it said « un produit », as if the click did nothing) */}
               <ProductPicker
                 id="report-product"
+                anyStatus
                 onPick={(p) => {
                   setPickedProduct({ id: p.id, name: p.name });
                   list.setFilter('productId', p.id);

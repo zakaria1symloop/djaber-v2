@@ -293,13 +293,18 @@ function FailedList({ jobs, total, error, pending, onRetry, onOpen }: { jobs: Fa
               </span>
               <span className="block truncate ts-label-micro !normal-case text-accent-alert">{j.failedReason ?? '—'}</span>
             </span>
-            <span className="shrink-0 ts-label-meta text-accent-inbound">{t('adminHealth.dlq.replay')}</span>
+            {/* U127 (09/12): the row opens the detail (the Replay button is inside): it read « Replay » */}
+            <span className="shrink-0 ts-label-meta text-accent-inbound">{t('adminHealth.dlq.open')}</span>
           </button>
         </li>
       ))}
     </ul>
     <div className="flex items-center justify-between gap-3 ts-label-micro !normal-case text-text-muted">
-      <span data-testid="dlq-count">{t('adminHealth.dlq.count', { shown: formatNumber(shown.length), total: formatNumber(Math.max(total, jobs.length)) })}</span>
+      <span data-testid="dlq-count">
+        {t('adminHealth.dlq.count', { shown: formatNumber(shown.length), total: formatNumber(Math.max(total, jobs.length)) })}
+        {/* U127: « 104 of 249 » did not say the list keeps the latest failures of each queue */}
+        {all && total > jobs.length ? ` · ${t('adminHealth.dlq.kept')}` : ''}
+      </span>
       {jobs.length > FAILED_FIRST ? (
         <Button size="sm" variant="ghost" onClick={() => setAll(!all)} data-testid="dlq-all">
           {t(all ? 'adminHealth.dlq.less' : 'adminHealth.dlq.all')}

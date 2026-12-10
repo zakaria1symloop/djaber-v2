@@ -121,7 +121,14 @@ export function ChangePlanDialog({ open, plan, cycle: initialCycle, sub, onClose
     try {
       const r = await redeem.mutateAsync({ code: promo.code });
       await refresh();
-      toast({ tone: 'success', message: r.creditsAdded > 0 ? t('billing.promo.redeemed.credits', { count: formatNumber(r.creditsAdded), countN: r.creditsAdded }) : t('billing.promo.redeemed.trial', { date: r.trialEndsAt ? formatDate(r.trialEndsAt, locale) : '—' }) });
+      // UX-156 (07/12): a referral code gives nothing now (credits at the first plan payment, AT-PRM-02) — it read « Trial extended until - »
+      const message =
+        r.creditsAdded > 0
+          ? t('billing.promo.redeemed.credits', { count: formatNumber(r.creditsAdded), countN: r.creditsAdded })
+          : promo.referral
+            ? t('billing.promo.redeemed.referral', { count: formatNumber(promo.value) })
+            : t('billing.promo.redeemed.trial', { date: r.trialEndsAt ? formatDate(r.trialEndsAt, locale) : '—' });
+      toast({ tone: 'success', message });
       setPromo(null);
       setPromoText('');
     } catch (e) {
@@ -198,7 +205,7 @@ export function ChangePlanDialog({ open, plan, cycle: initialCycle, sub, onClose
         ) : null}
 
         {!downgrade ? (
-          <Field label={t('billing.change.promo.label')} htmlFor="promo-code" error={promoError ?? undefined} hint={promo ? `✓ ${promoLabel(promo, t)}${redeemable ? ` · ${t('billing.promo.redeemHint')}` : ''}` : t('billing.change.promo.hint')}>
+          <Field label={t('billing.change.promo.label')} htmlFor="promo-code" error={promoError ?? undefined} hint={promo ? (promo.referral ? `✓ ${t('billing.promo.referralHint', { value: formatNumber(promo.value) })}` : `✓ ${promoLabel(promo, t)}${redeemable ? ` · ${t('billing.promo.redeemHint')}` : ''}`) : t('billing.change.promo.hint')}>
             <div className="flex gap-2">
               <Input
                 id="promo-code"

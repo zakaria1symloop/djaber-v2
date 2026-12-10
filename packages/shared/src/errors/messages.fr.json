@@ -180,7 +180,7 @@
   "PROMO_ALREADY_USED": "Code déjà utilisé sur cet espace.",
   "PROMO_EXPIRED": "Code promo expiré.",
   "PROMO_INVALID": "Code promo inconnu.",
-  "PROMO_LIMIT_REACHED": "Code épuisé (limite d'utilisations atteinte).",
+  "PROMO_LIMIT_REACHED": "Ce code ne peut plus être utilisé : ses utilisations sont prises (un paiement encore ouvert peut retenir la dernière).",
   "PROMO_MOBILE_SUBSCRIPTION_FORBIDDEN": "Les remises d'abonnement s'appliquent sur le web.",
   "PROMO_NOT_STACKABLE": "Une remise est déjà active : les codes ne se cumulent pas.",
   "PROMO_PLAN_MISMATCH": "Code valable uniquement pour {plans}.",

@@ -75,7 +75,16 @@ export const parseFlag = (raw: string): boolean | null | undefined => {
 };
 
 /** A product of the catalogue a row may update (`updateExisting`), keyed by its SKU. */
-export type ExistingProduct = { trackStock: boolean; sellOutOfStock: boolean; hasVariants: boolean; /** lower-cased live variant name → its SKU */ variants: Map<string, string | null> };
+export type ExistingProduct = {
+  trackStock: boolean;
+  sellOutOfStock: boolean;
+  hasVariants: boolean;
+  /** lower-cased live variant name → its SKU */
+  variants: Map<string, string | null>;
+  /** stock of the product (no variants) and of each variant by lower-cased name: an unchanged negative stock re-imports (QA 09/12 test 34) */
+  stock?: number | null;
+  variantStocks?: Map<string, number>;
+};
 
 export type ImportContext = {
   /** live SKUs of the workspace → what holds them */
@@ -101,8 +110,12 @@ const BOUND = { money: CATALOG_MAX_MONEY, qty: CATALOG_MAX_QTY, weightGrams: 1_0
 /** What a variant row brings (the other cells repeat its product and are read on the product line). */
 const VARIANT_ROW_FIELDS = new Set<ImportField | null>(['variant', 'variantSku', 'price', 'costPrice', 'stock', 'minStock', 'isActive']);
 
-/** `negativeStock`: the product accepts orders at zero stock (L78), so its stock may be below 0. */
-const parseRow = (cell: (f: ImportField) => string, mapped: (f: ImportField) => boolean, negativeStock: boolean): { values: Values; errors: RowError[] } => {
+/**
+ * `negativeStock`: the product accepts orders at zero stock (L78), so its stock may be below 0. `currentStock`: the stock the updated
+ * product (or variant) has now — the same figure, even below 0, is no change and passes (QA 09/12 test 34: a forced exit left « −5 »,
+ * the export wrote it, the re-import of that file refused the row).
+ */
+const parseRow = (cell: (f: ImportField) => string, mapped: (f: ImportField) => boolean, negativeStock: boolean, currentStock: number | null = null): { values: Values; errors: RowError[] } => {
   const values: Values = {};
   const errors: RowError[] = [];
   const err = (field: ImportField, code: string, params?: Record<string, string | number>) => errors.push({ field, code, ...(params ? { params } : {}) });
@@ -174,7 +187,8 @@ const parseRow = (cell: (f: ImportField) => string, mapped: (f: ImportField) => 
     const weightRange = { min: 0, max: formatNumber(BOUND.weightGrams) };
     // client list L78: the stock of a product sold at zero stock may be below 0 (orders taken without stock)
     const min = f === 'stock' && negativeStock ? -BOUND.qty : 0;
-    if (n === null || n < min) err(f, f === 'weightGrams' ? 'validation.range' : 'validation.quantity', f === 'weightGrams' ? weightRange : undefined);
+    const unchanged = f === 'stock' && n !== null && currentStock !== null && n === currentStock;
+    if (n === null || (n < min && !unchanged)) err(f, f === 'weightGrams' ? 'validation.range' : 'validation.quantity', f === 'weightGrams' ? weightRange : undefined);
     else if (n > (f === 'weightGrams' ? BOUND.weightGrams : BOUND.qty)) err(f, f === 'weightGrams' ? 'validation.range' : 'validation.quantity_max', f === 'weightGrams' ? weightRange : undefined);
     values[f] = n ?? raw;
   }
@@ -284,8 +298,10 @@ export const buildPreview = (input: {
     const h = head[i]!;
     const f = flags(h);
     const cell = cellOf(cells);
-    const { values, errors: all } = parseRow(cell, mapped, f.negativeStock);
     const isProduct = h === i;
+    const variantName = grouping ? cell('variant').toLowerCase() : '';
+    const currentStock = !f.target ? null : variantName && (!isProduct || f.target.hasVariants) ? (f.target.variantStocks?.get(variantName) ?? null) : (f.target.stock ?? null);
+    const { values, errors: all } = parseRow(cell, mapped, f.negativeStock, currentStock);
     const variant = grouping && typeof values.variant === 'string' ? values.variant : null;
     // the cells of a variant row that describe the product are read on the product line
     const errors = isProduct ? all : all.filter((e) => VARIANT_ROW_FIELDS.has(e.field));

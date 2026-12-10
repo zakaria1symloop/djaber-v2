@@ -63,6 +63,26 @@ describe('lookup_order / cancel_order give the model Algiers times', () => {
     expect(JSON.stringify(out)).not.toContain('Sorti en livraison');
   });
 
+  it('QA 09/12 test 37: a refused send or a cancelled parcel has no courier, number nor link; every open order is read', async () => {
+    jest.spyOn(prisma.client, 'findUnique').mockResolvedValue({ phone: '0555123456', phone2: null } as never);
+    const base = { status: 'confirmed', deliveryStatus: 'not_sent', clientId: 'cl', clientPhone: '0555123456', clientPhone2: null, total: 4900, orderedAt, items: [] };
+    const find = jest.spyOn(prisma.order, 'findMany');
+    find.mockResolvedValueOnce([
+      { ...base, number: 'CMD-1042', shipments: [{ provider: 'yalidine', status: 'failed', trackingNumber: null, publicTrackingToken: 't1', events: [] }] },
+      { ...base, number: 'CMD-1009', shipments: [{ provider: 'zrexpress', status: 'cancelled', trackingNumber: '19-9D0OEX977R-ZR', publicTrackingToken: 't2', events: [] }] },
+      { ...base, number: 'CMD-1048', shipments: [{ provider: 'zrexpress', status: 'sent', trackingNumber: '19-AAA-ZR', publicTrackingToken: 't3', events: [] }] },
+    ] as never);
+    find.mockResolvedValueOnce([] as never);
+    const out = (await reg.execute('lookup_order', {}, ctx)) as { orders: Record<string, unknown>[] };
+    expect(out.orders[0]).toMatchObject({ number: 'CMD-1042', courier: null, trackingNumber: null, trackingUrl: null, parcel: expect.stringContaining('did not go through') });
+    expect(out.orders[1]).toMatchObject({ number: 'CMD-1009', courier: null, trackingNumber: null, trackingUrl: null, parcel: expect.stringContaining('was cancelled') });
+    expect(out.orders[2]).toMatchObject({ number: 'CMD-1048', courier: 'ZR Express', trackingNumber: '19-AAA-ZR', trackingUrl: 'https://app.example/s/t3' });
+    expect(out.orders[2]).not.toHaveProperty('parcel');
+    // the open orders (up to 15), then the closed ones of 30 days
+    expect(find.mock.calls[0]![0]).toMatchObject({ take: 15, where: { status: { notIn: ['delivered', 'cancelled', 'returned'] } } });
+    expect(find.mock.calls[1]![0]).toMatchObject({ take: 3, where: { status: { in: ['delivered', 'cancelled', 'returned'] } } });
+  });
+
   it('cancel_order candidates: orderedAt in Algeria time', async () => {
     jest.spyOn(prisma.order, 'findMany').mockResolvedValue([{ id: 'o1', number: 'CMD-2', total: 3000, status: 'new', orderedAt }] as never);
     jest.spyOn(prisma.order, 'findFirst').mockResolvedValue(null as never);

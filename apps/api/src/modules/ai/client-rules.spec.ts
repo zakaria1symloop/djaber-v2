@@ -271,7 +271,8 @@ describe('remark D9 — the courier’s name, never its code', () => {
     const find = jest.spyOn(prisma.order, 'findMany');
     const ctx = { workspaceId: 'w', agent: AGENT, conversationId: 'cv', clientId: 'cl', channelId: null, runId: 'r', callId: 'c', dryRun: false } as ToolRunContext;
     for (const [provider, name] of [['zrexpress', 'ZR Express'], ['ecotrack', 'EcoTrack'], ['yalidine', 'Yalidine'], ['manual', 'the shop itself (own delivery)']] as const) {
-      find.mockResolvedValue([order(provider)] as never);
+      // the open orders, then the closed ones of 30 days (QA 09/12 test 37: two reads)
+      find.mockResolvedValueOnce([order(provider)] as never).mockResolvedValueOnce([] as never);
       expect(await reg.execute('lookup_order', {}, ctx)).toMatchObject({ orders: [{ courier: name }] });
     }
   });

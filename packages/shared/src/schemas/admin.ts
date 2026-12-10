@@ -371,6 +371,8 @@ export type AdminSubscriptionRowDto = {
   currentPeriodEnd: string;
   trialEndsAt: string | null;
   cancelAtPeriodEnd: boolean;
+  /** UX-153: the day an ended (expired / cancelled) subscription really stopped — « Cancel now » keeps the paid period's end */
+  endedAt?: string | null;
   /** last payment method + masked card suffix when known (`CIB ••42`) */
   lastPayment: { method: string | null; label: string | null; at: string | null } | null;
   unpaidInvoice: { id: string; number: string; amount: number; remaining: number; dueAt: string | null } | null;

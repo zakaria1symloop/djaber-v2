@@ -674,7 +674,9 @@ describe('tools', () => {
     const t = await turn(s, sender, { text: 'où en sont mes commandes ?' });
     const calls = t.runs.at(-1)!.toolCalls.sort((a, b) => a.executedAt!.getTime() - b.executedAt!.getTime());
     const [mine, phone, tracking, invalid] = calls.map((c) => c.result as any);
-    expect(mine.orders).toEqual([expect.objectContaining({ number: 'CMD-4001', status: 'confirmed', total: 6600 })]);
+    // UX-137 (Houssem retest 06/12, later than PV 28/10): a phone held by ANOTHER client record of the shop never opens that client's
+    // orders as the customer's own — the order taken by phone is found when the customer gives its phone (as CMD-4002 below)
+    expect(mine.orders).toEqual([]);
     const parcel = { number: 'CMD-4002', status: 'shipped', deliveryStatus: 'in_transit', courier: 'Yalidine', trackingNumber: 'YAL-90210', trackingUrl: expect.stringMatching(new RegExp(`/s/tok-${o2.id}$`)) };
     expect(phone.orders).toEqual([expect.objectContaining(parcel)]);
     expect(tracking.orders).toEqual([expect.objectContaining(parcel)]);
