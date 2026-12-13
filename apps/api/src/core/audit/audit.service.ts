@@ -25,14 +25,23 @@ const PERSON_ACTORS = new Set<AuditEntry['actorType']>(['user', 'admin', 'api_ke
 
 const SECRET_KEYS = /password|secret|token|hash|credentials|recoveryCodes|totp/i;
 
-/** Removes secret-looking keys before a value is stored in the audit trail (07-non-functional: never log secrets). */
+/**
+ * Removes secret-looking keys before a value is stored in the audit trail (07-non-functional: never log secrets) and keeps only what
+ * JSON can hold. QA 10/12 PV3-1: a Prisma `Decimal` (the prices of an AI model) was walked into — its functions made the write of
+ * the audit row fail, so the change was saved, answered « Internal error », and left no trace.
+ */
 export const redact = (v: unknown, depth = 0): unknown => {
-  if (v === null || v === undefined || depth > 4) return v ?? null;
-  if (Array.isArray(v)) return v.slice(0, 50).map((x) => redact(x, depth + 1));
-  if (v instanceof Date) return v.toISOString();
+  if (v === null || v === undefined || typeof v === 'function' || typeof v === 'symbol') return null;
+  if (typeof v === 'bigint') return v.toString();
+  if (Array.isArray(v) && depth <= 4) return v.slice(0, 50).map((x) => redact(x, depth + 1));
+  // a value that writes itself to JSON (Date, Decimal, Buffer…)
+  if (typeof (v as { toJSON?: unknown }).toJSON === 'function') return (v as { toJSON: () => unknown }).toJSON();
+  if (depth > 4) return v;
   if (typeof v === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      // a key with no value is not a change (« updatedById: null » on a routing change, QA 10/12 R1)
+      if (val === undefined || typeof val === 'function') continue;
       out[k] = SECRET_KEYS.test(k) ? '[redacted]' : redact(val, depth + 1);
     }
     return out;

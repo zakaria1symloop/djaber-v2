@@ -186,7 +186,8 @@ export function DaySeparator({ children }: { children: React.ReactNode }) {
 /** "— Commande #CMD-1042 créée par l'IA · 10:58 —" */
 export function SystemEvent({ children, tone }: { children: React.ReactNode; tone?: 'warning' }) {
   return (
-    <div data-message="system" className={cn('mx-auto max-w-[90%] text-center ts-label-meta', tone === 'warning' ? 'text-accent-starred' : 'text-text-muted')}>
+    // F9 (10/12): `auto` — an Arabic line was laid out left to right in a French / English inbox
+    <div data-message="system" dir="auto" className={cn('mx-auto max-w-[90%] text-center ts-label-meta', tone === 'warning' ? 'text-accent-starred' : 'text-text-muted')}>
       <span aria-hidden>— </span>
       {children}
       <span aria-hidden> —</span>
@@ -198,7 +199,7 @@ export function HandoffNote({ children }: { children: React.ReactNode }) {
   return (
     <div data-message="handoff" className="mx-auto inline-flex max-w-[90%] items-center gap-2 self-center rounded-[4px] border border-accent-starred/40 px-2.5 py-1 ts-label-micro text-accent-starred">
       <Flag aria-hidden className="size-3 shrink-0" />
-      <span>{children}</span>
+      <span dir="auto">{children}</span>
     </div>
   );
 }

@@ -148,7 +148,7 @@ describe('R1-1 — a turn the AI did not answer is not counted in the 60 / h', (
       ttl: async () => 3600,
     };
     const { PlaygroundService } = await import('./playground.service');
-    const pg = new PlaygroundService({} as never, {} as never, {} as never, { client } as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const pg = new PlaygroundService({} as never, {} as never, {} as never, { client } as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     expect(await pg.countTurn('w1')).toBe(1);
     expect(await pg.countTurn('w1')).toBe(2);
     expect(await pg.uncountTurn('w1')).toBe(1);

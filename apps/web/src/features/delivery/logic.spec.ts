@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseListState } from '@/lib/list-state';
 import { foldGeo, geoFilter, timelineOrder } from './logic';
-import { bulkRowState, courierErrorField, courierHint, otherHostHint, courierRefusalText, credentialErrors, daysLabel, daysSince, deliveryBlockState,isHttpsUrl, parcelSteps, parseWeight, shipmentStatusKey, shipmentTone, syncUntil, syncWait, waitLabel, withCourierSetup, withSyncWait } from './logic';
+import { bulkRowState, courierErrorField, courierHint, courierName, otherHostHint, courierRefusalText, credentialErrors, daysLabel, daysSince, deliveryBlockState,isHttpsUrl, parcelSteps, parseWeight, shipmentStatusKey, shipmentTone, syncUntil, syncWait, waitLabel, withCourierSetup, withSyncWait } from './logic';
 import { currentTab, DELIVERY_LIST, deliveryChips, panelFilterCount, shipmentsQuery, TAB_PRESETS } from './overview-spec';
 
 const params = (q: string) => new URLSearchParams(q);
@@ -182,6 +182,14 @@ describe('/delivery URL state', () => {
     // QA 09/12 test 31: an account label (« zr-api ») comes after the courier's name
     const named = ((k: string, p?: Record<string, unknown>) => (k === 'couriers.provider.zrexpress' ? 'ZR Express' : `${k}:${p?.count ?? ''}:${p?.name ?? ''}`)) as never;
     expect(courierHint(named, [{ displayName: 'zr-api', isDefault: true, provider: 'zrexpress' }, { displayName: 'Yalidine', isDefault: false, provider: 'yalidine' }])).toBe('send.couriersHint:2:ZR Express · zr-api');
+  });
+  it('F8 (10/12): the courier before the account label, said once; Guepex keeps its own name', () => {
+    const tr = ((k: string) => ({ 'couriers.provider.zrexpress': 'ZR Express', 'couriers.provider.yalidine': 'Yalidine', 'couriers.platform.guepex.name': 'Guepex' })[k] ?? k) as never;
+    expect(courierName(tr, { displayName: 'zr-api', provider: 'zrexpress' })).toBe('ZR Express · zr-api');
+    expect(courierName(tr, { displayName: 'zr express', provider: 'zrexpress' })).toBe('zr express');
+    expect(courierName(tr, { displayName: 'Guepex', provider: 'yalidine', platform: 'guepex' })).toBe('Guepex');
+    expect(courierName(tr, { displayName: 'boutique', provider: 'yalidine', platform: 'guepex' })).toBe('Guepex · boutique');
+    expect(courierName(tr, null)).toBe('');
   });
   it('the tab preset is merged into the panel filters (same keys of the shared DELIVERY_TABS)', () => {
     expect(shipmentsQuery({ q: 'amina', provider: ['zrexpress'] }, 'no_movement')).toEqual({ q: 'amina', provider: ['zrexpress'], lastEvent: 'gt5d_stale' });

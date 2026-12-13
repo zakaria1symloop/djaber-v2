@@ -18,12 +18,12 @@ import { ChannelTokens } from '../channels/channel.util';
 import { MetaError } from '../meta/meta-errors';
 import { META_GATEWAY, type MetaGateway, type MetaProfile } from '../meta/meta.gateway';
 import { NotificationProducer } from '../notifications/notification.producer';
-import { CREDIT_COST } from '@djaber/shared';
 import { CreditService } from '../credits/credit.service';
 import { BatchingService } from './batching.service';
 import { ConversationResolver } from './conversation-resolver';
 import { ConversationService } from './conversation.service';
 import { parseInbound, previewOf, type ParsedInbound, type ParsedMessage, type StoredInbound } from './inbound-parser';
+import { plannedCost } from '../ai/ai.constants';
 import { detectLanguage, type AiLanguage } from '../ai/language';
 import { attachmentsOf, contextOf, messageInclude, type ConversationContext, type StoredAttachment } from './messaging.presenter';
 import { CARD_POSTBACK } from './product-card';
@@ -260,9 +260,9 @@ export class InboundProcessor implements OnModuleInit {
       await this.outbound.sendSystemText(conv.id, 'unsupportedMedia', {}, { oncePer24h: true });
       return;
     }
-    // step 8 — credit gate (per-turn cost = the highest of text 1 / voice 3 / image 5) and monthly conversation quota
+    // step 8 — credit gate (per-turn cost = the highest of text / voice / image at the shop's prices) and monthly conversation quota
     if (this.batching.enabled) {
-      const cost = Math.max(CREDIT_COST.text, hasAudio ? CREDIT_COST.voice : 0, hasImage && agent.imageRecognition ? CREDIT_COST.image : 0);
+      const cost = plannedCost({ hasAudio, hasImage: hasImage && agent.imageRecognition }, await this.credits.costs(channel.workspaceId));
       const balance = await this.credits.balance(channel.workspaceId);
       if (!balance.unlimited && balance.total < cost) {
         await this.conversations.aiUnavailable(conv.id, 'credits', { used: balance.planUsed, limit: balance.planLimit });

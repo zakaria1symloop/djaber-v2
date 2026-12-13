@@ -27,7 +27,7 @@ import {
   WorkspaceStatusValues,
 } from '../enums';
 import type { ActionDescriptor } from './common';
-import type { CreditPackDto, InvoiceDto, PlanPublicDto } from './billing';
+import { REFERRAL_PREFIX, type CreditPackDto, type InvoiceDto, type PlanPublicDto } from './billing';
 
 // --- constants ---------------------------------------------------------------------------------------------------------------
 /** D21-bis: a read-only impersonation session lasts 30 min. */
@@ -42,6 +42,9 @@ export const ADMIN_PERIODS = ['7d', '30d', '90d'] as const;
 export type AdminPeriod = (typeof ADMIN_PERIODS)[number];
 /** Preset prompt variables (ADM-07 "variables : {{shop_name}} {{catalog}} {{delivery_grid}} {{policies}} {{language}}"). */
 export const PRESET_PROMPT_VARIABLES = ['shop_name', 'catalog', 'delivery_grid', 'policies', 'language'] as const;
+/** The `{{…}}` of a preset prompt that Djaber does not know, as typed (UX-159: « {{prix}} », « {{Prénom}} »). */
+export const unknownPresetVariables = (prompt: string): string[] =>
+  [...new Set([...prompt.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)].map((m) => m[1]!))].filter((v) => !(PRESET_PROMPT_VARIABLES as readonly string[]).includes(v));
 /** Plan feature flags drawn on ADM-04 (`Plan.features`). */
 export const PLAN_FEATURES = ['voice_notes', 'image_recognition', 'google_sheets', 'couriers', 'api_keys', 'webhooks', 'advanced_stock', 'scheduled_reports', 'instagram', 'priority_support'] as const;
 
@@ -459,6 +462,8 @@ export const AdminCreatePromoSchema = z
   .strict()
   .superRefine((v, ctx) => {
     if (v.kind === 'percent_discount' && v.value > 100) ctx.addIssue({ code: 'custom', path: ['value'], message: 'validation.range' });
+    // F15 (10/12): a « −10 % » code named PARRAIN-… discounted the price and promised referral credits too — the prefix is the referral's
+    if (v.code.startsWith(REFERRAL_PREFIX) && v.kind !== 'credits') ctx.addIssue({ code: 'custom', path: ['code'], message: 'validation.referralPrefix' });
     if (v.target === 'workspace' && !v.targetWorkspaceId) ctx.addIssue({ code: 'custom', path: ['targetWorkspaceId'], message: 'validation.required' });
   });
 export type AdminCreatePromoInput = z.infer<typeof AdminCreatePromoSchema>;
@@ -513,7 +518,8 @@ export type AiProviderAdminDto = {
   keyAddedAt: string | null;
   lastTestedAt: string | null;
   lastTestOk: boolean | null;
-  models: { id: string; modelId: string; displayName: string; capabilities: string[] }[];
+  /** every model of the provider, the ones switched off last (`isActive: false`, PV3-2) */
+  models: { id: string; modelId: string; displayName: string; capabilities: string[]; isActive: boolean }[];
   health: { runs24h: number; errors24h: number; errorRatePct: number | null; thresholdPct: number; failoverActive: boolean };
 };
 /** `POST /admin/ai-providers/:key/test` → 200 `{ ok: true, latencyMs }`; failures are errors: 401 AI_PROVIDER_KEY_REJECTED {provider} · 503 AI_PROVIDER_UNREACHABLE {provider} · 422 AI_PROVIDER_NO_KEY. */
@@ -546,12 +552,15 @@ export type AdminUpdateAiModelInput = z.infer<typeof AdminUpdateAiModelSchema>;
 export type AiModelAdminDto = { id: string; provider: string; providerKey: string; modelId: string; displayName: string; capabilities: string[]; supportsTools: boolean; inputPricePerM: number; outputPricePerM: number; contextTokens: number | null; timeoutSec: number; failoverThresholdPct: number; isActive: boolean; usedBy: string[] };
 /** `DELETE /admin/ai-models/:id` (UX-032): `deactivated` = the model already served (AI runs / agents keep it), switched off instead. */
 export type AiModelDeleteDto = { outcome: 'deleted' | 'deactivated' };
-/** `PUT /admin/ai-routes/:capability` — `failoverActive: true` forces the fallback ("bascule"), `false` clears it. */
+/**
+ * `PUT /admin/ai-routes/:capability` — `failoverActive: true` forces the fallback ("bascule"), `false` clears it. `creditCost` is the price in
+ * force (`CreditPricing`, 04 §14): another value ⇒ 422 `fields.creditCost: validation.pricingVersion` (UX-160); editable for embeddings only.
+ */
 export const AdminPutAiRouteSchema = z
-  .object({ primaryModelId: id, fallbackModelId: id.nullable().optional(), creditCost: int(0, 1000), timeoutSec: int(1, 120).optional(), errorThresholdPct: int(1, 100).optional(), failoverActive: z.boolean().optional(), reason: reason.optional() })
+  .object({ primaryModelId: id, fallbackModelId: id.nullable().optional(), creditCost: int(0, 1000).optional(), timeoutSec: int(1, 120).optional(), errorThresholdPct: int(1, 100).optional(), failoverActive: z.boolean().optional(), reason: reason.optional() })
   .strict();
 export type AdminPutAiRouteInput = z.infer<typeof AdminPutAiRouteSchema>;
-export type AiRouteDto = { capability: 'text' | 'vision' | 'transcription' | 'embeddings'; primary: { modelId: string; label: string; provider: string }; fallback: { modelId: string; label: string; provider: string } | null; realCostUsdPer1k: number; credits: number; marginPct: number | null; state: 'ok' | 'failover' | 'degraded'; failoverSince: string | null; timeoutSec: number; errorThresholdPct: number };
+export type AiRouteDto = { capability: 'text' | 'vision' | 'transcription' | 'embeddings'; primary: { modelId: string; label: string; provider: string }; fallback: { modelId: string; label: string; provider: string } | null; realCostUsdPer1k: number; credits: number; /** false: the primary model has no price, so no cost and no margin */ priced: boolean; marginPct: number | null; state: 'ok' | 'failover' | 'degraded'; /** why the route is not « OK » */ issue: 'no_model' | 'primary_off' | 'no_fallback' | null; failoverSince: string | null; timeoutSec: number; errorThresholdPct: number };
 /** `GET /admin/ai-pricing` — the current grid, the routes and the computed figures of the calculator. */
 export type AiPricingDto = { current: CreditPricingDto | null; routes: AiRouteDto[]; simulation: AiPricingSimulationDto };
 /** `POST /admin/ai-pricing/simulate` — calculator (nothing saved). */
@@ -569,7 +578,7 @@ export type AiPricingSimulationDto = {
   input: AiPricingSimulateInput & { costs: { text: number; image: number; voice: number; order: number } };
   /** implied price of a credit from the Pro plan (price / monthly credits), for the hint under the price field */
   impliedCreditPriceDzd: number | null;
-  rows: { capability: 'text' | 'vision' | 'transcription'; credits: number; revenueDzd: number; realCostDzd: number; marginPct: number; belowTarget: boolean; recommendedCredits: number; unit: 'message' | 'image' | 'note' }[];
+  rows: { capability: 'text' | 'vision' | 'transcription'; credits: number; revenueDzd: number; realCostDzd: number; marginPct: number; priced: boolean; belowTarget: boolean; recommendedCredits: number; unit: 'message' | 'image' | 'note' }[];
   /** price of a credit that keeps the target margin on the text route */
   creditPriceForTargetDzd: number;
 };

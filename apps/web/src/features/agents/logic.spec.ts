@@ -178,6 +178,8 @@ describe('checklist and summary', () => {
     expect(monthlyCreditEstimate(d, 1200)).toBe(1700);
     expect(creditsPerConversation({ capabilities: { ...d.capabilities, imageRecognition: false, voiceTranscription: false } })).toBe(1);
     expect(monthlyCreditEstimate(d, 100)).toBe(140);
+    // UX-160: at the prices of the shop's credit period
+    expect(creditsPerConversation(d, { text: 2, image: 10, voice: 4, order: 0 })).toBe(2.7);
   });
   it('applies the emoji level to the preview', () => {
     expect(previewReply('Salam 👋 kayna', 'none')).toBe('Salam kayna');

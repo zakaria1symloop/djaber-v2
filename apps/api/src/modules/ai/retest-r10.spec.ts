@@ -72,7 +72,7 @@ describe('R10-1 (Major) — a playground answer stuck on its way is asked again 
   const turn = (sessionId: string) => ({ turnId: 'run-1', sessionId, reply: 'Voici le récapitulatif …', latencyMs: 9367 });
   const service = (isTest: boolean, queue?: unknown) => {
     const redis = fakeRedis();
-    const pg = new PlaygroundService({} as never, { isTest, get: () => 'redis://127.0.0.1:63799' } as never, (queue ?? {}) as never, { client: redis.client } as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const pg = new PlaygroundService({} as never, { isTest, get: () => 'redis://127.0.0.1:63799' } as never, (queue ?? {}) as never, { client: redis.client } as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     jest.spyOn(prisma.agent, 'findFirst').mockResolvedValue({ id: 'agent-1' } as never);
     return { pg, redis };
   };

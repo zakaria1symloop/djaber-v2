@@ -6,7 +6,7 @@
 // Every write is idempotent on `idempotencyKey` (`run:<id>:reserve|debit|unreserve|release`), so a retried job never
 // debits twice. Callers must be inside the workspace's tenant context.
 import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
-import { CREDIT_COST, type CreditLedgerRowDto, type CreditsCalculatorDto, type CreditsDto, type CreditsUpdatedEvent, type LedgerQuery } from '@djaber/shared';
+import { CREDIT_COST, type CreditCosts, type CreditLedgerRowDto, type CreditsCalculatorDto, type CreditsDto, type CreditsUpdatedEvent, type LedgerQuery } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type CreditAction, type CreditBucket, type Tx } from '@djaber/db';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
@@ -45,6 +45,21 @@ export const creditPeriod = (anchor: Date, now = new Date()): { start: Date; end
  */
 export const trialPeriod = (period: { start: Date; end: Date }, trialEnd: Date | null): { start: Date; end: Date } =>
   trialEnd && trialEnd > period.start && trialEnd < period.end ? { start: period.start, end: trialEnd } : period;
+
+/** The costs of a `CreditPricing` version (`costs` is JSON): a missing or invalid figure is the first grid's. */
+export const gridCosts = (costs: unknown): CreditCosts => {
+  const c = (costs && typeof costs === 'object' ? costs : {}) as Partial<Record<keyof CreditCosts, unknown>>;
+  const of = (k: keyof CreditCosts) => (typeof c[k] === 'number' && Number.isInteger(c[k]) && (c[k] as number) >= 0 ? (c[k] as number) : CREDIT_COST[k]);
+  return { text: of('text'), voice: of('voice'), image: of('image'), order: of('order') };
+};
+/**
+ * UX-160 (QA 10/12) — 04 §14 « Credit pricing » / D63: a new version applies at each workspace's next credit period, so a period keeps
+ * the version in force on the day it started. A period older than the first version takes that first one; no version ⇒ `CREDIT_COST`.
+ */
+export const pricingOfPeriod = <V extends { version: number; effectiveAt: Date }>(versions: V[], periodStart: Date): V | null => {
+  const sorted = [...versions].sort((a, b) => b.version - a.version);
+  return sorted.find((v) => v.effectiveAt <= periodStart) ?? sorted[sorted.length - 1] ?? null;
+};
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 /** Mean DA / credit of the packs on sale (unweighted: 0,90 · 0,75 · 0,65 ⇒ 0,77), null without packs (J12-4). */
@@ -125,6 +140,16 @@ export class CreditService implements OnModuleInit {
       }
     }
     return { ...period, trial: !!(a.trialEnd && period.end.getTime() === a.trialEnd.getTime()), opened };
+  }
+
+  /** What an AI action costs this shop now: the pricing version of its running credit period (UX-160). */
+  async costs(workspaceId: string = TenantContext.workspaceId(), now = new Date()): Promise<CreditCosts> {
+    const a = await this.anchor(prisma as unknown as Tx, workspaceId);
+    return this.costsOf(creditPeriod(a.at, now).start);
+  }
+  private async costsOf(periodStart: Date): Promise<CreditCosts> {
+    const versions = await TenantContext.runSystem(() => prisma.creditPricing.findMany({ select: { version: true, effectiveAt: true, costs: true } }));
+    return gridCosts(pricingOfPeriod(versions, periodStart)?.costs);
   }
 
   private async sum(tx: Tx, workspaceId: string, where: Prisma.CreditLedgerWhereInput) {
@@ -361,6 +386,7 @@ export class CreditService implements OnModuleInit {
       pricePerCreditDzd: pricing ? Number(pricing.creditPriceDzd) : 0,
       packPricePerCreditDzd: averagePackPrice(packs),
       planPricePerCreditDzd: planCreditPrice(sub),
+      costs: await this.costsOf(b.periodStart),
     };
   }
 
@@ -390,13 +416,13 @@ export class CreditService implements OnModuleInit {
    * conversation with a photo adds the image cost, one with a voice note adds the voice cost
    * (1 200 conv × 4 msgs, 15 % photo, 8 % voice ⇒ 4 800 + 180 × 5 + 96 × 3 = 5 988 credits). Suggestion: the cheapest plan
    * whose monthly credits cover the estimate, else the largest plan + the fewest packs covering the rest (one pack when a
-   * single pack is enough — the smallest such pack).
+   * single pack is enough — the smallest such pack). The costs are those of the current pricing version (04 §14), the one the next
+   * credit period is charged with.
    */
   async calculator(q: { conversations: number; photoPct: number; voicePct: number; msgsPerConv: number }): Promise<CreditsCalculatorDto> {
     const textTurns = Math.round(q.conversations * q.msgsPerConv);
     const imageTurns = Math.round(q.conversations * (q.photoPct / 100));
     const voiceTurns = Math.round(q.conversations * (q.voicePct / 100));
-    const credits = textTurns * CREDIT_COST.text + imageTurns * CREDIT_COST.image + voiceTurns * CREDIT_COST.voice;
     const [pricing, plans, packs] = await TenantContext.runSystem(() =>
       Promise.all([
         prisma.creditPricing.findFirst({ where: { effectiveAt: { lte: new Date() } }, orderBy: { version: 'desc' } }),
@@ -404,6 +430,8 @@ export class CreditService implements OnModuleInit {
         prisma.creditPack.findMany({ where: { isActive: true, visibleWeb: true }, orderBy: [{ credits: 'asc' }] }),
       ]),
     );
+    const cost = gridCosts(pricing?.costs);
+    const credits = textTurns * cost.text + imageTurns * cost.image + voiceTurns * cost.voice;
     const locale = viewerLocale();
     const pick = (v: unknown) => (v && typeof v === 'object' ? String((v as Record<string, string>)[locale] ?? (v as Record<string, string>).fr ?? '') : String(v ?? ''));
     const rows = plans.map((p) => ({ planId: p.id, slug: p.slug, name: pick(p.name), monthlyCredits: p.monthlyCredits, priceMonthly: p.priceMonthly, coversPct: p.monthlyCredits < 0 ? 100 : credits === 0 ? 100 : Math.min(100, Math.round((p.monthlyCredits / credits) * 1000) / 10), missingCredits: p.monthlyCredits < 0 ? 0 : Math.max(0, credits - p.monthlyCredits) }));

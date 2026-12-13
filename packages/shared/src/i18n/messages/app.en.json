@@ -1910,7 +1910,7 @@
  "billing.promo.redeemed.credits": "{countN, plural, one {{count} credit added to your balance} other {{count} credits added to your balance}}",
  "billing.promo.redeemed.referral": "Code saved: your {count} credits will be added after your first plan payment.",
  "billing.promo.redeemed.trial": "Trial extended until {date}",
- "billing.promo.referralHint": "referral code: {value} credits for you and your sponsor after your first plan payment",
+ "billing.promo.referralHint": "referral code: {valueN, plural, one {{value} credit} other {{value} credits}} for you and your sponsor after your first plan payment",
  "billing.promo.trial": "+{value} trial days",
  "billing.usage.agents": "AGENTS",
  "billing.usage.conversations": "CONVERSATIONS THIS MONTH",

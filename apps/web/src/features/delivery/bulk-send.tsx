@@ -18,7 +18,7 @@ import { uuid } from '@/lib/uuid';
 import { deliveryApi, useCouriers, useDeliveryRefresh } from './api';
 import type { BulkSendResult } from './contracts';
 import { PrintLabelsDialog } from './labels';
-import { bulkRowState, courierErrorField, courierHint } from './logic';
+import { bulkRowState, courierErrorField, courierHint, courierName } from './logic';
 import { docRef } from '@/lib/format-message';
 
 /** One order of the selection: `blocked` = the reason the server descriptor gives for `send_courier` (greyed). */
@@ -76,7 +76,7 @@ export function BulkSendDialog({ open, orders, onClose, onFinished }: { open: bo
               {t('action.cancel')}
             </Button>
             <Button variant="primary" onClick={() => void send(valid.map((o) => o.id))} loading={busy} disabled={!valid.length || !courierId} data-testid="bulk-send-submit">
-              {courier ? t('send.bulk.submit', { count: valid.length, courier: courier.displayName }) : t('send.bulk.submitPlain', { count: valid.length })}
+              {courier ? t('send.bulk.submit', { count: valid.length, courier: courierName(t, courier) }) : t('send.bulk.submitPlain', { count: valid.length })}
             </Button>
           </>
         }
@@ -87,7 +87,7 @@ export function BulkSendDialog({ open, orders, onClose, onFinished }: { open: bo
           ) : active.length ? (
             <div className="flex flex-col gap-2">
             {active.length > 1 ? <p className="text-[12.5px] text-text-muted">{courierHint(t, active)}</p> : null}
-            <RadioCards label={t('common.courier')} columns={2} value={courierId} onChange={setCourierId} options={active.map((c) => ({ value: c.id, label: c.isDefault ? `${c.displayName} · ${t('couriers.default').toUpperCase()}` : c.displayName, description: t(`couriers.provider.${c.provider}`) }))} />
+            <RadioCards label={t('common.courier')} columns={2} value={courierId} onChange={setCourierId} options={active.map((c) => ({ value: c.id, label: c.isDefault ? `${courierName(t, c)} · ${t('couriers.default').toUpperCase()}` : courierName(t, c), description: t(`couriers.provider.${c.provider}`) }))} />
             </div>
           ) : (
             // full-test DELIVERY-04: the way out is offered (configure / activate a courier, or self-delivery)
@@ -121,7 +121,7 @@ export function BulkSendDialog({ open, orders, onClose, onFinished }: { open: bo
       <BulkSendResults
         jobId={jobId}
         open={open && !!jobId}
-        title={t('send.bulk.resultTitle', { courier: courier?.displayName ?? '', count: valid.length })}
+        title={t('send.bulk.resultTitle', { courier: courierName(t, courier), count: valid.length })}
         names={Object.fromEntries(orders.map((o) => [o.id, o.label]))}
         courierName={courier?.displayName ?? null}
         onRetry={(ids) => (setJobId(null), void send(ids))}

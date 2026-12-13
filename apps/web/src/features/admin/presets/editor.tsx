@@ -3,7 +3,7 @@
 // system prompt per locale with the 5 variables, tone · capabilities · handoff rules · max reply, publication checks
 // (from `POST …/versions/:v/test`), Historique des versions, Tester (bac à essai), Publier v{n}
 // (PRESET_LOCALE_INCOMPLETE). Published versions are immutable (PRESET_PUBLISHED_IMMUTABLE): a draft is created first.
-import { PRESET_PROMPT_VARIABLES, type AgentPresetAdminDto, type AgentPresetVersionDto } from '@djaber/shared';
+import { PRESET_PROMPT_VARIABLES, unknownPresetVariables, type AgentPresetAdminDto, type AgentPresetVersionDto } from '@djaber/shared';
 import { Button, Card, Dialog, Field, FormAlert, Input, ReadinessRow, Select, Textarea, toast } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
@@ -73,6 +73,7 @@ export function PresetEditor({ preset, locale, onLocale, canWrite }: { preset: A
     });
     if (d.badge !== base.badge || d.sortOrder !== base.sortOrder) await adminWrite(`/admin/agent-presets/${preset.id}`, 'PATCH', { badge: d.badge || null, sortOrder: Number(d.sortOrder || 0) });
   };
+  const unknownText = (names: string[]) => t('validation.unknownVariable', { names: names.map((v) => `{{${v}}}`).join(', '), allowed: PRESET_PROMPT_VARIABLES.map((v) => `{{${v}}}`).join(' ') });
   const act = async (fn: () => Promise<unknown>, done: string) => {
     setError(null);
     try {
@@ -82,6 +83,8 @@ export function PresetEditor({ preset, locale, onLocale, canWrite }: { preset: A
       toast(done);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'PRESET_LOCALE_INCOMPLETE') setError(t('admin.presets.localeIncomplete', { locales: String(e.body.params.locales ?? '').toUpperCase() }));
+      // UX-159: « Invalid value » said neither which variable nor where
+      else if (e instanceof ApiError && e.body.fields?.systemPrompt && e.body.params.unknown) setError(unknownText(String(e.body.params.unknown).split(',')));
       else setError(errorMessage(e, t));
     }
   };
@@ -89,6 +92,7 @@ export function PresetEditor({ preset, locale, onLocale, canWrite }: { preset: A
   const checks = current?.testResults?.checks ?? [];
   const title = draftV ? t('admin.presets.editor.draftTitle', { name: preset.name.fr, version: draftV.version }) : t('admin.presets.editor.publishedTitle', { name: preset.name.fr, version: preset.currentVersion });
   const L = d.locales[locale];
+  const unknownHere = editable ? unknownPresetVariables(L.systemPrompt) : [];
   return (
     <Card className="flex flex-col gap-4 p-5" data-testid="preset-editor">
       <div className="flex flex-wrap items-center gap-2">
@@ -144,7 +148,7 @@ export function PresetEditor({ preset, locale, onLocale, canWrite }: { preset: A
             <Input id="ps-order" inputMode="numeric" dir="ltr" value={d.sortOrder} onChange={(e) => setD((x) => ({ ...x, sortOrder: e.target.value.replace(/\D/g, '') }))} />
           </Field>
         </div>
-        <Field label={t('admin.presets.field.prompt', { locale: locale.toUpperCase(), vars: PRESET_PROMPT_VARIABLES.map((v) => `{{${v}}}`).join(' ') })} htmlFor="ps-prompt">
+        <Field label={t('admin.presets.field.prompt', { locale: locale.toUpperCase(), vars: PRESET_PROMPT_VARIABLES.map((v) => `{{${v}}}`).join(' ') })} htmlFor="ps-prompt" error={unknownHere.length ? unknownText(unknownHere) : undefined}>
           <Textarea id="ps-prompt" rows={7} dir={locale === 'ar' ? 'rtl' : 'ltr'} value={L.systemPrompt} onChange={(e) => setLoc('systemPrompt', e.target.value)} />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
@@ -174,7 +178,7 @@ export function PresetEditor({ preset, locale, onLocale, canWrite }: { preset: A
           <ul className="flex flex-col">
             {checks.map((c) => (
               <ReadinessRow key={c.key} name={c.key} state={c.ok ? 'ok' : 'missing'}>
-                {t(`admin.presets.check.${c.key}.${c.ok ? 'ok' : 'ko'}`, { ...c.params, missing: String(c.params.missing ?? '') || '—', unknown: String(c.params.unknown ?? '') || '—' })}
+                {t(`admin.presets.check.${c.key}.${c.ok ? 'ok' : 'ko'}`, { ...c.params, changedSettings: c.params.changedSettings ?? 0, missing: String(c.params.missing ?? '').toUpperCase().replace(/,/g, ', ') || '—', unknown: String(c.params.unknown ?? '').split(',').filter(Boolean).map((v) => `{{${v}}}`).join(', ') || '—' })}
               </ReadinessRow>
             ))}
           </ul>

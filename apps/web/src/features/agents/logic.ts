@@ -1,7 +1,7 @@
 // Pure logic of the agents module: the wizard draft (03 §30 AGV-02), per-step validation and checklist, the diff
 // between two drafts (dirty sections of AGT-04, merge by section after a 409), the business-hours model, the credit
 // estimate of the summary rail, and the view models of a playground turn and of a tool call (AGT-07).
-import { AGENT_CARD_TEMPLATE_MAX, AGENT_CLOSING_MAX, AGENT_DEFAULT_MAX_AMOUNT, AGENT_DEFAULT_STYLE, AGENT_TONE_OF_PERSONALITY, AGENT_HANDOFF_KEYWORDS_MAX, AGENT_NAME_MAX, AGENT_POLICY_MAX, AGENT_RESPONSE_DELAY_MAX_S, autonomyPct, autonomyTone, CREDIT_COST, formatNumber, isLearningSuggestion, type AgentAutonomy, type AgentFaqDto } from '@djaber/shared';
+import { AGENT_CARD_TEMPLATE_MAX, AGENT_CLOSING_MAX, AGENT_DEFAULT_MAX_AMOUNT, AGENT_DEFAULT_STYLE, AGENT_TONE_OF_PERSONALITY, AGENT_HANDOFF_KEYWORDS_MAX, AGENT_NAME_MAX, AGENT_POLICY_MAX, AGENT_RESPONSE_DELAY_MAX_S, autonomyPct, autonomyTone, CREDIT_COST, type CreditCosts, formatNumber, isLearningSuggestion, type AgentAutonomy, type AgentFaqDto } from '@djaber/shared';
 import type {
   Agent,
   AgentLanguage,
@@ -372,16 +372,14 @@ export const wizardChecklist = (d: AgentDraft, o: { savedStep: number; channelCo
 
 /**
  * Credit estimate of the rail (AGT-02): 1 credit per text reply, a photo (5) or a voice note (3) in about one
- * conversation out of twenty when the capability is on ⇒ "≈ 1,4 crédit / conversation".
+ * conversation out of twenty when the capability is on ⇒ "≈ 1,4 crédit / conversation" — at the shop's prices (UX-160).
  */
-export const PHOTO_COST = CREDIT_COST.image;
-export const VOICE_COST = CREDIT_COST.voice;
 const MEDIA_SHARE = 0.05;
-export const creditsPerConversation = (d: Pick<AgentDraft, 'capabilities'>): number =>
-  Math.round((1 + (d.capabilities.imageRecognition ? PHOTO_COST * MEDIA_SHARE : 0) + (d.capabilities.voiceTranscription ? VOICE_COST * MEDIA_SHARE : 0)) * 100) / 100;
+export const creditsPerConversation = (d: Pick<AgentDraft, 'capabilities'>, costs: CreditCosts = CREDIT_COST): number =>
+  Math.round((costs.text + (d.capabilities.imageRecognition ? costs.image * MEDIA_SHARE : 0) + (d.capabilities.voiceTranscription ? costs.voice * MEDIA_SHARE : 0)) * 100) / 100;
 /** Rounded to the nearest hundred above 1 000 ("≈ 1 700 crédits / mois"). */
-export const monthlyCreditEstimate = (d: Pick<AgentDraft, 'capabilities'>, conversationsPerMonth: number): number => {
-  const raw = creditsPerConversation(d) * Math.max(0, conversationsPerMonth);
+export const monthlyCreditEstimate = (d: Pick<AgentDraft, 'capabilities'>, conversationsPerMonth: number, costs: CreditCosts = CREDIT_COST): number => {
+  const raw = creditsPerConversation(d, costs) * Math.max(0, conversationsPerMonth);
   return raw >= 1_000 ? Math.round(raw / 100) * 100 : Math.round(raw);
 };
 

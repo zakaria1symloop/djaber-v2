@@ -30,6 +30,9 @@
 html { color-scheme: dark; }
 body { min-height: 100dvh; -webkit-font-smoothing: antialiased; font-size: 13px; }
 * { scrollbar-width: thin; scrollbar-color: var(--line-lit) transparent; }
+/* QA 10/12 (super admin): a drop-down list looked like a text field — its arrow, on the end side in both directions */
+select.ui-select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a9a9a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-size: 14px; background-position: right 0.65rem center; }
+html[dir='rtl'] select.ui-select, [dir='rtl'] select.ui-select { background-position: left 0.65rem center; }
 ::selection { background: rgba(96, 165, 250, 0.35); }
 /* Layout pass (M11): a grid without explicit columns (`grid gap-6 lg:grid-cols-2`) gets one implicit `auto` column as
    wide as its widest unbreakable child (truncated titles, button rows), which pushed phone pages sideways. The single

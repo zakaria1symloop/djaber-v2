@@ -23,7 +23,7 @@ import { CourierDialog } from './couriers';
 import type { ShipmentErrorView } from '@djaber/shared';
 import type { CourierAccount, Shipment } from './contracts';
 import { CommuneCombobox, StopdeskCombobox, WilayaCombobox } from './geo';
-import { courierErrorField, courierHint, courierRefusalText, daysLabel, parseWeight } from './logic';
+import { courierErrorField, courierHint, courierName, courierRefusalText, daysLabel, parseWeight } from './logic';
 
 type Draft = { courierId: string | null; wilayaId: number | null; communeId: number | null; communeText: string | null; isStopdesk: boolean; stopdeskId: string | null; address: string; cod: string; weight: string; content: string };
 type FieldKey = 'courier' | 'wilaya' | 'commune' | 'stopdesk' | 'address' | 'cod' | 'weight' | 'content' | 'phone';
@@ -289,7 +289,7 @@ export function SendToCourierDialog({
                 onChange={(v) => set({ courierId: v, stopdeskId: null })}
                 options={active.map((c, i) => ({
                   value: c.id,
-                  label: c.isDefault ? `${c.displayName} · ${t('couriers.default').toUpperCase()}` : c.displayName,
+                  label: c.isDefault ? `${courierName(t, c)} · ${t('couriers.default').toUpperCase()}` : courierName(t, c),
                   // the brand always shows under the account name the merchant typed (« zr express » → ZR Express; full-test ORDERS-23)
                   description: [t(`couriers.provider.${c.provider}`), costOf(c, i), delayOf(c)].filter(Boolean).join(' · '),
                 }))}

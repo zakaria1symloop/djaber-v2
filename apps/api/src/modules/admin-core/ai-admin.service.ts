@@ -17,6 +17,7 @@ import type {
   AiProviderTestDto,
   AiProviderTestReason,
   AiRouteDto,
+  CreditCosts,
   CreditPricingDto,
 } from '@djaber/shared';
 import { Prisma, prisma, type AiCapability, type AiModel, type AiProvider, type AiProviderKey } from '@djaber/db';
@@ -26,6 +27,7 @@ import { CryptoService } from '../../core/crypto/crypto.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { AI_GATEWAY, AiProviderError, type AiGateway } from '../ai/provider/ai.gateway';
 import { RoutingService } from '../ai/routing.service';
+import { gridCosts } from '../credits/credit.service';
 import { AdminBillingCatalogService } from './billing-admin.service';
 import { DAY, assertUuid, iso, requireReason, userSelect, type AdminActor } from './admin.util';
 import { routeHealth } from './ai-route-health';
@@ -35,6 +37,8 @@ const CAPS: AiCapability[] = ['text', 'vision', 'transcription', 'embeddings'];
 /** Calculator reference volumes: a voice note ≈ 1 min of transcription (USD per minute ≈ inputPricePerM / 1000), an image ≈ 1 000 input tokens on top of a message. */
 const IMAGE_EXTRA_TOKENS = 1000;
 type ModelWithProvider = AiModel & { provider: AiProvider };
+/** A model saved without any price: its real cost and margin are unknown (never « 0 $ » / « 100 % »). */
+const hasPrice = (m: Pick<AiModel, 'inputPricePerM' | 'outputPricePerM'>) => Number(m.inputPricePerM) > 0 || Number(m.outputPricePerM) > 0;
 
 /** A configured model id the provider lists, as is or as the alias of a dated snapshot (`claude-haiku-4-5` ⇒ `claude-haiku-4-5-20251001`). */
 export const knownModel = (listed: Set<string>, id: string) => listed.has(id) || [...listed].some((l) => l.startsWith(`${id}-`) && /^\d{8}$|^\d{4}-\d{2}-\d{2}$|^latest$/.test(l.slice(id.length + 1)));
@@ -93,10 +97,14 @@ export class AiAdminService {
   // --- providers -----------------------------------------------------------------------------------------------------------
   async providers(): Promise<AiProviderAdminDto[]> {
     const [rows, routes, runs] = await Promise.all([
-      prisma.aiProvider.findMany({ include: { models: { where: { isActive: true }, orderBy: { displayName: 'asc' } } }, orderBy: [{ isPrimary: 'desc' }, { key: 'asc' }] }),
+      // PV3-2 (QA 10/12): a model switched off stays on its card — it had disappeared, so it could never be switched on again
+      prisma.aiProvider.findMany({ include: { models: { orderBy: [{ isActive: 'desc' }, { displayName: 'asc' }] } }, orderBy: [{ isPrimary: 'desc' }, { key: 'asc' }] }),
       prisma.aiRoute.findMany({ include: { primaryModel: true, fallbackModel: true } }),
       prisma.aiRun.groupBy({ by: ['providerId', 'status'], where: { startedAt: { gte: new Date(Date.now() - DAY) } }, _count: { _all: true } }),
     ]);
+    // QA 10/12: no card said « PRINCIPAL » — the flag was on a disabled provider; then the provider of the text route's primary has it
+    const flagged = rows.find((p) => p.isPrimary && p.isActive);
+    const primaryId = flagged?.id ?? routes.find((r) => r.capability === 'text')?.primaryModel.providerId ?? null;
     return rows.map((p) => {
       const { key, source } = this.keyOf(p);
       const mine = runs.filter((r) => r.providerId === p.id);
@@ -110,13 +118,13 @@ export class AiAdminService {
         displayName: p.displayName,
         isActive: p.isActive,
         isPrimary: p.isPrimary,
-        state: !p.isActive ? 'disabled' : p.isPrimary ? 'primary' : isFallback ? 'fallback' : 'active',
+        state: !p.isActive ? 'disabled' : p.id === primaryId ? 'primary' : isFallback ? 'fallback' : 'active',
         keyHint: this.hint(key),
         keySource: source,
         keyAddedAt: iso(p.keyAddedAt),
         lastTestedAt: iso(p.lastTestedAt),
         lastTestOk: p.lastTestOk,
-        models: p.models.map((m) => ({ id: m.id, modelId: m.modelId, displayName: m.displayName, capabilities: m.capabilities })),
+        models: p.models.map((m) => ({ id: m.id, modelId: m.modelId, displayName: m.displayName, capabilities: m.capabilities, isActive: m.isActive })),
         health: { runs24h: total, errors24h: errors, errorRatePct: total ? Math.round((errors / total) * 1000) / 10 : null, thresholdPct: threshold, failoverActive: primaryRoutes.some((r) => r.failoverActive) },
       };
     });
@@ -279,20 +287,31 @@ export class AiAdminService {
     return (tokens * 0.85 * inP + tokens * 0.15 * outP) / 1_000_000;
   }
 
-  private routeDto(r: Prisma.AiRouteGetPayload<{ include: { primaryModel: { include: { provider: true } }; fallbackModel: { include: { provider: true } } } }>, pricing: { usdToDzd: number; creditPriceDzd: number; avgTokens: number }, open: boolean): AiRouteDto {
+  /** UX-160: what the action costs a shop — the current grid (04 §14); embeddings are not in the grid and are not charged. */
+  private creditsOf(cap: AiCapability, costs: CreditCosts, stored: number) {
+    return cap === 'text' ? costs.text : cap === 'vision' ? costs.image : cap === 'transcription' ? costs.voice : stored;
+  }
+
+  private routeDto(r: Prisma.AiRouteGetPayload<{ include: { primaryModel: { include: { provider: true } }; fallbackModel: { include: { provider: true } } } }>, pricing: { usdToDzd: number; creditPriceDzd: number; avgTokens: number; costs: CreditCosts }, open: boolean): AiRouteDto {
     const cost = this.unitCostUsd(r.primaryModel, r.capability, pricing.avgTokens);
-    const revenueDzd = r.creditCost * pricing.creditPriceDzd;
+    const credits = this.creditsOf(r.capability, pricing.costs, r.creditCost);
+    const revenueDzd = credits * pricing.creditPriceDzd;
     const costDzd = cost * pricing.usdToDzd;
+    const priced = hasPrice(r.primaryModel);
+    const health = routeHealth(r, open);
     return {
       capability: r.capability,
       primary: { modelId: r.primaryModel.id, label: r.primaryModel.displayName, provider: r.primaryModel.provider.displayName },
       fallback: r.fallbackModel ? { modelId: r.fallbackModel.id, label: r.fallbackModel.displayName, provider: r.fallbackModel.provider.displayName } : null,
       realCostUsdPer1k: Math.round(cost * 100000) / 100000,
-      credits: r.creditCost,
-      marginPct: revenueDzd > 0 ? Math.round(((revenueDzd - costDzd) / revenueDzd) * 100) : null,
+      credits,
+      // QA 10/12: a model saved without a price read « 0 $ · 100 % » — its real cost is unknown, so is the margin
+      priced,
+      marginPct: revenueDzd > 0 && priced ? Math.round(((revenueDzd - costDzd) / revenueDzd) * 100) : null,
       // full-test 15/11 ADMIN-01 (retest 16/11): a model whose PROVIDER is switched off does not answer either — « OK » was shown
       // for a voice route with both providers off, and for a text route whose only fallback is off
-      state: routeHealth(r, open).state,
+      state: health.state,
+      issue: health.issue,
       failoverSince: iso(r.failoverSince),
       timeoutSec: r.timeoutSec,
       errorThresholdPct: r.errorThresholdPct,
@@ -302,7 +321,7 @@ export class AiAdminService {
 
   async routes(): Promise<AiRouteDto[]> {
     const [rows, pr] = await Promise.all([prisma.aiRoute.findMany({ include: this.routeInclude }), this.currentPricing()]);
-    const pricing = { usdToDzd: Number(pr?.usdToDzd ?? 135), creditPriceDzd: Number(pr?.creditPriceDzd ?? 0.9), avgTokens: pr?.avgTokensPerMessage ?? 1800 };
+    const pricing = { usdToDzd: Number(pr?.usdToDzd ?? 135), creditPriceDzd: Number(pr?.creditPriceDzd ?? 0.9), avgTokens: pr?.avgTokensPerMessage ?? 1800, costs: gridCosts(pr?.costs) };
     const out: AiRouteDto[] = [];
     for (const r of rows.sort((a, b) => CAPS.indexOf(a.capability) - CAPS.indexOf(b.capability))) out.push(this.routeDto(r, pricing, await this.routing.isOpen(r.primaryModelId)));
     return out;
@@ -332,11 +351,15 @@ export class AiAdminService {
     // other platform writes (`422 ADMIN_REASON_REQUIRED`), logged on `ai_route.update`
     const reason = requireReason(input.reason);
     const before = await prisma.aiRoute.findUnique({ where: { capability: cap } });
+    // UX-160 (QA 10/12): the credits of an action change with a pricing version only (04 §14: next credit period, announced) — the route
+    // repeats the price in force; a different value is refused instead of being saved without any effect
+    const credits = this.creditsOf(cap, gridCosts((await this.currentPricing())?.costs), before?.creditCost ?? 0);
+    if (cap !== 'embeddings' && input.creditCost !== undefined && input.creditCost !== credits) throw new AppException('VALIDATION_ERROR', {}, { creditCost: 'validation.pricingVersion' });
     const failover = input.failoverActive ?? (before?.failoverActive && !!input.fallbackModelId ? true : false);
     const data = {
       primaryModelId: input.primaryModelId,
       fallbackModelId: input.fallbackModelId ?? null,
-      creditCost: input.creditCost,
+      creditCost: cap === 'embeddings' ? (input.creditCost ?? credits) : credits,
       timeoutSec: input.timeoutSec ?? before?.timeoutSec ?? 20,
       errorThresholdPct: input.errorThresholdPct ?? before?.errorThresholdPct ?? 2,
       failoverActive: failover,
@@ -345,15 +368,14 @@ export class AiAdminService {
     };
     await prisma.aiRoute.upsert({ where: { capability: cap }, create: { capability: cap, ...data }, update: data });
     if (input.failoverActive === false) await this.routing.resetBreaker(input.primaryModelId);
-    await this.log(actor, 'ai_route.update', 'AiRoute', cap, before ? { primaryModelId: before.primaryModelId, fallbackModelId: before.fallbackModelId, creditCost: before.creditCost, failoverActive: before.failoverActive } : null, { ...data, updatedById: undefined, failoverSince: iso(data.failoverSince) }, reason);
+    await this.log(actor, 'ai_route.update', 'AiRoute', cap, before ? { primaryModelId: before.primaryModelId, fallbackModelId: before.fallbackModelId, creditCost: before.creditCost, timeoutSec: before.timeoutSec, errorThresholdPct: before.errorThresholdPct, failoverActive: before.failoverActive, failoverSince: iso(before.failoverSince) } : null, { primaryModelId: data.primaryModelId, fallbackModelId: data.fallbackModelId, creditCost: data.creditCost, timeoutSec: data.timeoutSec, errorThresholdPct: data.errorThresholdPct, failoverActive: data.failoverActive, failoverSince: iso(data.failoverSince) }, reason);
     return this.route(cap);
   }
 
   // --- pricing -------------------------------------------------------------------------------------------------------------
   async simulate(input: AiPricingSimulateInput): Promise<AiPricingSimulationDto> {
     const pr = await this.currentPricing();
-    const stored = (pr?.costs ?? {}) as Record<string, number>;
-    const costs = input.costs ?? { text: stored.text ?? 1, image: stored.image ?? 5, voice: stored.voice ?? 3, order: stored.order ?? 0 };
+    const costs = input.costs ?? gridCosts(pr?.costs);
     const routes = await prisma.aiRoute.findMany({ include: this.routeInclude });
     const pro = await prisma.plan.findUnique({ where: { slug: 'pro' } });
     const rows: AiPricingSimulationDto['rows'] = [];
@@ -362,13 +384,15 @@ export class AiAdminService {
     for (const [cap, key, unit] of caps) {
       const r = routes.find((x) => x.capability === cap);
       const costUsd = r ? this.unitCostUsd(r.primaryModel, cap, input.avgTokensPerMessage) : 0;
-      const realCostDzd = Math.round(costUsd * input.usdToDzd * 100) / 100;
-      if (cap === 'text') textCostDzd = realCostDzd;
+      // QA 10/12: every figure from the exact amounts, rounded once — the margin was 13 % here and 14 % in the routing table
+      const realCost = costUsd * input.usdToDzd;
+      if (cap === 'text') textCostDzd = realCost;
       const credits = costs[key];
-      const revenueDzd = Math.round(credits * input.creditPriceDzd * 100) / 100;
-      const marginPct = revenueDzd > 0 ? Math.round(((revenueDzd - realCostDzd) / revenueDzd) * 100) : -100;
-      const recommendedCredits = Math.max(1, Math.ceil(realCostDzd / (input.creditPriceDzd * (1 - input.targetMarginPct / 100))));
-      rows.push({ capability: cap as 'text' | 'vision' | 'transcription', credits, revenueDzd, realCostDzd, marginPct, belowTarget: marginPct < input.targetMarginPct, recommendedCredits, unit });
+      const revenue = credits * input.creditPriceDzd;
+      const priced = !!r && hasPrice(r.primaryModel);
+      const marginPct = revenue > 0 ? Math.round(((revenue - realCost) / revenue) * 100) : -100;
+      const recommendedCredits = Math.max(1, Math.ceil(realCost / (input.creditPriceDzd * (1 - input.targetMarginPct / 100))));
+      rows.push({ capability: cap as 'text' | 'vision' | 'transcription', credits, revenueDzd: Math.round(revenue * 100) / 100, realCostDzd: Math.round(realCost * 100) / 100, marginPct, priced, belowTarget: priced && marginPct < input.targetMarginPct, recommendedCredits, unit });
     }
     return {
       input: { ...input, costs },
@@ -385,18 +409,20 @@ export class AiAdminService {
     return { current, routes: await this.routes(), simulation };
   }
 
-  /** `POST /admin/ai-pricing/versions` — applies at each workspace's next credit period (D63); the route credit costs follow the grid then. */
+  /** `POST /admin/ai-pricing/versions` — applies at each workspace's next credit period (D63, `CreditService.costs`); the routes show this grid. */
   async createPricingVersion(input: AdminCreatePricingVersionInput, actor: AdminActor): Promise<CreditPricingDto> {
     const reason = (input.reason ?? '').trim();
     if (reason.length < 10) throw new AppException('ADMIN_REASON_REQUIRED', {}, { reason: 'validation.length' });
     const last = await prisma.creditPricing.findFirst({ orderBy: { version: 'desc' } });
     const effectiveAt = input.effectiveAt ? new Date(input.effectiveAt.length === 10 ? `${input.effectiveAt}T00:00:00+01:00` : input.effectiveAt) : new Date();
+    // never backwards: shops whose credit period already started would change price in the middle of it (D63)
+    if (effectiveAt.getTime() < Date.now() - DAY) throw new AppException('VALIDATION_ERROR', {}, { effectiveAt: 'validation.todayOrLater' });
     if (input.announcementCmsEntryId && !(await prisma.cmsEntry.findUnique({ where: { id: input.announcementCmsEntryId } }))) throw new AppException('VALIDATION_ERROR', {}, { announcementCmsEntryId: 'validation.id' });
     const row = await prisma.creditPricing.create({
-      data: { version: (last?.version ?? 0) + 1, usdToDzd: input.usdToDzd, creditPriceDzd: input.creditPriceDzd, costs: input.costs, avgTokensPerMessage: input.avgTokensPerMessage, targetMarginPct: input.targetMarginPct, effectiveAt, createdById: actor.userId, announcementCmsEntryId: input.announcementCmsEntryId ?? null },
+      data: { version: (last?.version ?? 0) + 1, usdToDzd: input.usdToDzd, creditPriceDzd: input.creditPriceDzd, costs: input.costs, avgTokensPerMessage: input.avgTokensPerMessage, targetMarginPct: input.targetMarginPct, effectiveAt: effectiveAt < new Date() ? new Date() : effectiveAt, createdById: actor.userId, announcementCmsEntryId: input.announcementCmsEntryId ?? null },
       include: { createdBy: { select: userSelect } },
     });
-    await this.log(actor, 'pricing.version', 'CreditPricing', row.id, last ? { version: last.version, creditPriceDzd: Number(last.creditPriceDzd), costs: last.costs } : null, { version: row.version, creditPriceDzd: input.creditPriceDzd, costs: input.costs, effectiveAt: effectiveAt.toISOString() }, reason);
+    await this.log(actor, 'pricing.version', 'CreditPricing', row.id, last ? { version: last.version, creditPriceDzd: Number(last.creditPriceDzd), costs: last.costs } : null, { version: row.version, creditPriceDzd: input.creditPriceDzd, costs: input.costs, effectiveAt: row.effectiveAt.toISOString() }, reason);
     return AdminBillingCatalogService.pricingDto(row, effectiveAt <= new Date());
   }
 }

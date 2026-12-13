@@ -177,7 +177,7 @@ export const angerIn = (text: string): boolean => complaintIn(text) || ANGER_WOR
  * journey retest R14-3: a question about an order already made — where it is, when it arrives, its tracking number (« وين راهي الطلبية
  * تاعي؟ وقتاش توصلني », « où est ma commande ? », « win rahi la commande »). lookup_order answers it: never `off_catalogue`.
  */
-const ORDER_STATUS_ASK = /(?<![\p{L}])(?:ou\s+(?:est|en\s+est)\s+(?:ma|mon|la|le)\s+(?:commande|colis)|suivi|tracking|track|statut|status|where\s+is\s+my|win\s+rahi|win\s+raha|wsel(?:et|t)?|وين\s+راهي|وين\s+راه|وين\s+وصلت|وقتاش\s+توصل|رقم\s+(?:ال)?تتبع|نتبعها|نتبعو|كولي|colis)(?![\p{L}])/u;
+const ORDER_STATUS_ASK = /(?<![\p{L}])(?:ou\s+(?:en\s+)?(?:est|sont)\s+(?:ma|mon|mes|la|le|les)\s+(?:commandes?|colis)|suivi|tracking|track|statut|status|where\s+(?:is|are)\s+my|win\s+rah(?:i|a|om|oum)|wsel(?:et|t)?|وين\s+راهي|وين\s+راهم|وين\s+راه|وين\s+وصلت|وقتاش\s+توصل|رقم\s+(?:ال)?تتبع|نتبعها|نتبعو|كولي|colis)(?![\p{L}])/u;
 export const orderStatusAsk = (text: string): boolean => ORDER_STATUS_ASK.test(foldText(text).replace(/[’‘`]/g, "'"));
 
 /** journey 16/11 J04-5: a question about the assistant itself (« are you a robot? », « tu t'appelles comment ? ») — rule 11: answered. */

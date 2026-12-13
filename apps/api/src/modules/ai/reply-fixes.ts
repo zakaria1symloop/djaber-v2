@@ -5,8 +5,9 @@ import { formatMoney } from '@djaber/shared';
 import { serverTextLanguage, type AiLanguage } from './language';
 import { offCatalogueWords, productNamedIn, productsNamedIn, productWanted, productWords } from './product-named';
 import { FIELD_QUESTIONS, foldGuard, numbersIn, PHOTO_WORD, splitSentences, type CataloguePrice, type QuoteFact } from './reply-guard';
+import { orderStatusAsk } from './handoff-judge';
 import { customerOwnName } from './tools/tool-registry';
-import { phonesIn } from './tools/order-confirmation';
+import { asksCancel, phonesIn } from './tools/order-confirmation';
 
 const PHOTO = new RegExp(String.raw`(?<![\p{L}])${PHOTO_WORD}(?![\p{L}])`, 'u');
 /**
@@ -98,6 +99,8 @@ const ON_ITS_WAY_AR = /(?:(?<![\p{L}])(?:و?مازالت|و?مازال|و?راه
 const ON_ITS_WAY_LATIN = /(?:(?<![\p{L}])(?:rahi|raha|mazal(?:et|t)?|mazel(?:et|t)?)\s+)?(?<![\p{L}])f\s*(?:e?ttri[gq9]|tri[gq9]|e?ddreb|derb)(?![\p{L}])\s*,?\s*|(?<![\p{L}])(?:est\s+)?(?:en\s+route|en\s+chemin|en\s+cours\s+de\s+livraison)(?![\p{L}])|(?<![\p{L}])(?:is\s+)?on\s+(?:its|the)\s+way(?![\p{L}])/giu;
 /** The reply already says the order has not left the shop (« ما خرجتش », « راهي تتحضر », « ma khrjetch », « en préparation »). */
 const NOT_SENT_SAID = /ما\s*خرجتش|ماخرجتش|ما\s*تبعثتش|تتحضر|تتوجد|ma\s*khr[e]?jet(?:ch|ech)|tet7adder|tet7adar|en\s+pr[ée]paration|pas\s+encore\s+(?:exp[ée]di|partie|envoy)|not\s+(?:yet\s+)?(?:been\s+)?(?:sent|shipped)|being\s+prepared/iu;
+/** The words just before already say that nothing is on its way (« ماكاش شي في الطريق », « rien n'est en route », « not on its way »). */
+const NOTHING_BEFORE = /(?:(?<![\p{L}])(?:ماكاش|مكاش|ماكانش|ما\s+كاش|ما\s+كانش|ماشي|ماهيش|ما\s+راهيش|ماراهيش|ليست?|لا\s+يوجد)(?:\s+(?:شي|حاجة|والو|شيء|طرد))?|(?<![\p{L}])(?:pas|rien(?:\s+n['’](?:est)?)?|aucun\s+colis|not|nothing(?:\s+is)?|makach(?:\s+(?:chi|haja|walou))?|machi|marahich|mahich))\s*$/iu;
 const NOT_SENT: Record<Loc, string> = { ar: 'مازالت ما خرجتش', arabizi: 'mazal ma khrjetch', fr: 'en préparation', en: 'being prepared' };
 /**
  * journey retest R9-3 (17/11): the order wording follows the status lookup_order gave this turn — an order not sent yet
@@ -109,8 +112,9 @@ export const withOrderStatusWording = (reply: string, lookups: unknown[]): strin
   if (!orders.length || !orders.every((o) => o.deliveryStatus === 'not_sent')) return reply;
   const said = NOT_SENT_SAID.test(reply);
   const out = reply
-    .replace(ON_ITS_WAY_AR, (m) => (said ? '' : `${NOT_SENT.ar}${/[،,]\s*$/u.test(m) ? '، ' : ' '}`))
-    .replace(ON_ITS_WAY_LATIN, (m) => {
+    .replace(ON_ITS_WAY_AR, (m, at: number) => (NOTHING_BEFORE.test(reply.slice(0, at)) ? m : said ? '' : `${NOT_SENT.ar}${/[،,]\s*$/u.test(m) ? '، ' : ' '}`))
+    .replace(ON_ITS_WAY_LATIN, (m, at: number, whole: string) => {
+      if (NOTHING_BEFORE.test(whole.slice(0, at))) return m;
       if (said) return '';
       const tail = /,\s*$/.test(m) ? ', ' : /\s$/.test(m) ? ' ' : '';
       if (/^(?:rahi|raha|mazal|mazel|f\s*(?:e?ttri|tri|e?ddreb|derb))/iu.test(m)) return `${NOT_SENT.arabizi}${tail}`;
@@ -121,6 +125,58 @@ export const withOrderStatusWording = (reply: string, lookups: unknown[]): strin
   const shop = out.replace(/(?<![\p{L}])عند\s+الشركة(?![\p{L}])/gu, 'عندنا');
   return shop === reply ? reply : shop.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,،!?؟])/gu, '$1').trim();
 };
+/**
+ * Retest of 10/12, F6 / test 37: « وين راهي الطلبية نتاعي ? » from a customer with ten open orders got the delivered CMD-1061 and one open
+ * order « for example », though `lookup_order` gave them all — the server writes the list: every open order, the newest first (number, date,
+ * where it is, its link once it travels), the newest closed one when it is more recent, then one question. Null = the reply stays: fewer
+ * than two open orders, every one named, or another question in the message (a number, a cancellation, a product).
+ */
+const OPEN_ORDERS_MAX = 10;
+type LookedOrder = { number: string; status?: string; deliveryStatus?: string; trackingUrl?: string | null; orderedAt?: string };
+const CLOSED_ORDER = new Set(['delivered', 'cancelled', 'returned']);
+const ORDER_STATE: Record<Loc, Record<'new' | 'confirmed' | 'preparing' | 'sent' | 'on_way' | 'out' | 'failed' | 'returning' | 'delivered' | 'cancelled' | 'returned', string>> = {
+  fr: { new: 'en attente de confirmation', confirmed: 'confirmée, pas encore expédiée', preparing: 'en préparation', sent: 'remise au livreur', on_way: 'en route', out: 'en cours de livraison', failed: "livraison non aboutie pour l'instant", returning: 'en retour', delivered: 'livrée', cancelled: 'annulée', returned: 'retournée' },
+  ar: { new: 'تستنى التأكيد', confirmed: 'مؤكدة، مازالت ما خرجتش', preparing: 'راهي تتحضر', sent: 'عند شركة التوصيل', on_way: 'في الطريق', out: 'خرجت للتوصيل', failed: 'ما تمّش التسليم', returning: 'راجعة', delivered: 'وصلت', cancelled: 'ملغاة', returned: 'رجعت' },
+  arabizi: { new: 'mazal ma t2ekdetch', confirmed: 'confirmée, mazal ma khrjetch', preparing: 'rahi tet7adder', sent: '3and charikat tawsil', on_way: 'rahi f trig', out: 'khrjet l tawsil', failed: 'ma tsellmetch', returning: 'rahi raj3a', delivered: 'wslet', cancelled: 'annulée', returned: 'rej3et' },
+  en: { new: 'waiting for confirmation', confirmed: 'confirmed, not sent yet', preparing: 'being prepared', sent: 'with the courier', on_way: 'on its way', out: 'out for delivery', failed: 'not delivered for now', returning: 'on its way back', delivered: 'delivered', cancelled: 'cancelled', returned: 'returned' },
+};
+const OPEN_ORDERS: Record<Loc, { lead: string; colon: string; more: (n: number) => string; last: (ref: string, state: string) => string; ask: string }> = {
+  fr: { lead: 'Voici vos commandes en cours :', colon: ' : ', more: (n) => (n > 1 ? `… et ${n} autres plus anciennes` : '… et une autre plus ancienne'), last: (ref, state) => `Et votre dernière commande ${ref} : ${state}.`, ask: 'Sur laquelle voulez-vous plus de détails ?' },
+  ar: { lead: 'هاذو الطلبيات تاعك اللي مازالت ما وصلتش:', colon: ': ', more: (n) => `… وطلبيات أخرى أقدم (${n})`, last: (ref, state) => `وآخر طلبية ${ref}: ${state}.`, ask: 'على أي وحدة تحب تفاصيل أكثر؟' },
+  arabizi: { lead: 'Hado les commandes ta3ek li mazal ma wslouch:', colon: ': ', more: (n) => `… w ${n} qdam`, last: (ref, state) => `W la dernière commande ${ref}: ${state}.`, ask: '3la ina wa7da t7ebb les détails ?' },
+  en: { lead: 'Here are your orders in progress:', colon: ': ', more: (n) => (n > 1 ? `… and ${n} older ones` : '… and one older one'), last: (ref, state) => `And your latest order ${ref}: ${state}.`, ask: 'Which one would you like more details about?' },
+};
+const orderStateKey = (o: LookedOrder): keyof (typeof ORDER_STATE)['fr'] => {
+  if (o.status === 'delivered' || o.status === 'cancelled' || o.status === 'returned') return o.status;
+  const byDelivery = ({ sent: 'sent', in_transit: 'on_way', out_for_delivery: 'out', failed: 'failed', returned: 'returning', delivered: 'delivered' } as const)[o.deliveryStatus ?? ''];
+  if (byDelivery) return byDelivery;
+  return o.status === 'shipped' ? 'sent' : o.status === 'preparing' ? 'preparing' : o.status === 'confirmed' ? 'confirmed' : 'new';
+};
+const orderNamed = (text: string, number: string): boolean => new RegExp(`(?<![\\p{L}\\p{N}])${number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{N}])`, 'iu').test(text);
+export const openOrdersReply = (reply: string, customerText: string | undefined, lookups: { args: Record<string, unknown>; result: unknown }[], lang: AiLanguage | string | undefined): string | null => {
+  const said = customerText ?? '';
+  if (!orderStatusAsk(said) || asksCancel(said) || productWanted(said)) return null;
+  // the customer's own orders only: a lookup by number, phone or tracking number answers about those
+  const own = lookups.filter((l) => !['orderNumber', 'phone', 'trackingNumber'].some((k) => typeof l.args[k] === 'string' && (l.args[k] as string).trim()));
+  const byNumber = new Map(own.flatMap((l) => (l.result as { orders?: LookedOrder[] } | null)?.orders ?? []).filter((o) => typeof o?.number === 'string').map((o) => [o.number, o] as const));
+  const all = [...byNumber.values()].sort((a, b) => (b.orderedAt ?? '').localeCompare(a.orderedAt ?? ''));
+  const open = all.filter((o) => !CLOSED_ORDER.has(o.status ?? ''));
+  if (open.length < 2 || all.some((o) => orderNamed(said, o.number)) || open.every((o) => orderNamed(reply, o.number))) return null;
+  const loc = locOf(lang);
+  const t = OPEN_ORDERS[loc];
+  const ref = (o: LookedOrder) => {
+    const d = /^\d{4}-(\d{2})-(\d{2})/.exec(o.orderedAt ?? '');
+    return d ? `${o.number} (${d[2]}/${d[1]})` : o.number;
+  };
+  const state = (o: LookedOrder) => ORDER_STATE[loc][orderStateKey(o)];
+  const travels = (o: LookedOrder) => !['new', 'confirmed', 'preparing'].includes(orderStateKey(o));
+  const lines = open.slice(0, OPEN_ORDERS_MAX).map((o) => `• ${ref(o)}${t.colon}${state(o)}${o.trackingUrl && travels(o) ? `: ${o.trackingUrl}` : ''}`);
+  if (open.length > OPEN_ORDERS_MAX) lines.push(t.more(open.length - OPEN_ORDERS_MAX));
+  const newest = all[0]!;
+  return [t.lead, ...lines, ...(CLOSED_ORDER.has(newest.status ?? '') ? [t.last(ref(newest), state(newest))] : []), t.ask].join('\n');
+};
+/** Retest of 10/12, F6 question 2: « في 2026-12-09 » — the tools' dates read as customers write them, « 09/12/2026 » (never inside a link). */
+export const withShortDates = (reply: string): string => reply.replace(/(?<![\p{L}\p{N}/_-])(20\d{2})-(\d{2})-(\d{2})(?![\p{L}\p{N}/_-])/gu, '$3/$2/$1').replace(/\s*\(Algeria time\)/gu, '');
 /**
  * journey retest R9-3: « درك » and « دروك » in one reply (N11 T3) — one word, the prompt's « درك ».
  * Journey retest R11-6 (17/11): and « درك » once — « طلبيتك … درك عند الشركة … ما عندهاش رقم تتبع درك » (two sentences): the later ones

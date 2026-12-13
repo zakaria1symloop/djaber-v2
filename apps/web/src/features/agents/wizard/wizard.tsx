@@ -369,7 +369,7 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
   const conversations = workspace?.plan?.usage.conversationsThisMonth ?? 0;
   // full-test 15/11 ONBOARDING-12: the credits of the running period (a trial has 300, not the plan's 5 000), as the top bar
   const creditLimit = credits.data && credits.data.plan.limit >= 0 ? credits.data.plan.limit : (workspace?.plan?.limits.monthlyCredits ?? 0);
-  const perConv = creditsPerConversation(draft);
+  const perConv = creditsPerConversation(draft, credits.data?.costs);
   const status = saving ? t('common.saving') : !agent ? t('agents.wizard.status.unsaved') : changed ? t('agents.wizard.status.pending') : savedAt ? t('agents.wizard.status.saved', { ago: relativeTime(new Date(savedAt), locale) }) : t('agents.wizard.status.draft');
 
   // journey 16/11 J01-3: a draft made from a preset already carries its knowledge, capabilities and handoff settings
@@ -396,8 +396,8 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
                   perConv: locale === 'en' ? String(perConv) : String(perConv).replace('.', ','),
                   conversations: formatNumber(conversations),
                   conversationsN: conversations,
-                  credits: formatNumber(monthlyCreditEstimate(draft, conversations)),
-                  creditsN: monthlyCreditEstimate(draft, conversations),
+                  credits: formatNumber(monthlyCreditEstimate(draft, conversations, credits.data?.costs)),
+                  creditsN: monthlyCreditEstimate(draft, conversations, credits.data?.costs),
                   limit: formatNumber(creditLimit),
                 })
               : t('gaps.agents.rail.estimateNoUsage', {

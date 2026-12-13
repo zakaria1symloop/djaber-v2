@@ -182,12 +182,19 @@ export class RoutingService {
     throw last;
   }
 
-  /** `GET /ai/routes`: capability → model label of the read-only model badge. */
+  /**
+   * `GET /ai/routes`: capability → model label of the read-only model badge (R-H « refreshed at run time on fallback »). QA 10/12 R3: the
+   * model that answers now — the fallback when the failover is forced, the primary (or its provider) is off, or its breaker is open.
+   */
   async badges() {
     const rows = await TenantContext.runSystem(() => prisma.aiRoute.findMany({ include: { primaryModel: { include: { provider: true } }, fallbackModel: { include: { provider: true } } }, orderBy: { capability: 'asc' } }));
-    return rows.map((r) => {
-      const m = r.failoverActive && r.fallbackModel ? r.fallbackModel : r.primaryModel;
-      return { capability: r.capability, model: { id: m.id, label: m.displayName, provider: m.provider.displayName }, failover: r.failoverActive };
-    });
+    return Promise.all(
+      rows.map(async (r) => {
+        const usable = (m: ModelRow | null) => !!m && m.isActive && m.provider.isActive;
+        const failover = r.failoverActive || (usable(r.fallbackModel) && (!usable(r.primaryModel) || (await this.isOpen(r.primaryModelId))));
+        const m = failover && r.fallbackModel ? r.fallbackModel : r.primaryModel;
+        return { capability: r.capability, model: { id: m.id, label: m.displayName, provider: m.provider.displayName }, failover };
+      }),
+    );
   }
 }

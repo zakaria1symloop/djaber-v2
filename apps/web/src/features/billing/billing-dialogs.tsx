@@ -205,7 +205,7 @@ export function ChangePlanDialog({ open, plan, cycle: initialCycle, sub, onClose
         ) : null}
 
         {!downgrade ? (
-          <Field label={t('billing.change.promo.label')} htmlFor="promo-code" error={promoError ?? undefined} hint={promo ? (promo.referral ? `✓ ${t('billing.promo.referralHint', { value: formatNumber(promo.value) })}` : `✓ ${promoLabel(promo, t)}${redeemable ? ` · ${t('billing.promo.redeemHint')}` : ''}`) : t('billing.change.promo.hint')}>
+          <Field label={t('billing.change.promo.label')} htmlFor="promo-code" error={promoError ?? undefined} hint={promo ? (promo.referral ? `✓ ${t('billing.promo.referralHint', { value: formatNumber(promo.value), valueN: promo.value })}` : `✓ ${promoLabel(promo, t)}${redeemable ? ` · ${t('billing.promo.redeemHint')}` : ''}`) : t('billing.change.promo.hint')}>
             <div className="flex gap-2">
               <Input
                 id="promo-code"

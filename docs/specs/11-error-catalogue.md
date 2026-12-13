@@ -172,7 +172,7 @@ Usage rule: `STOCK_INSUFFICIENT` is returned by stock adjustments and **sale** l
 | 422 | `PLAN_IS_FREE` | Aucun paiement requis pour ce plan. | لا يلزم دفع لهذه الخطة. | No payment required for this plan. | toast | — |
 | 422 | `RENEWAL_NOT_OPEN` | Renouvellement possible 7 jours avant l’échéance. | التجديد ممكن قبل 7 أيام من تاريخ الاستحقاق. | Renewal opens 7 days before the due date. | inline in « Changer de plan » (full-test 15/11 SETTINGS-04: same plan + cycle before J−7, outside dunning) | wait for J−7 |
 | 409 | `PLAN_IN_USE` {count} | Plan utilisé par {count} espaces : désactivez-le. | الخطة مستخدمة من {count} مساحات: عطّلها. | Plan used by {count} workspaces: deactivate it. | dialog (admin) | deactivate |
-| 409 | `CREDIT_PACK_HAS_PURCHASES` {count} | Pack déjà acheté {count} fois : désactivez-le plutôt que de le supprimer. | تم شراء هذه الباقة {count} مرة: عطّلها بدل حذفها. | Pack already bought {count} times: deactivate it instead of deleting it. | dialog (admin) | deactivate |
+| 409 | `CREDIT_PACK_HAS_PURCHASES` {count} | Pack déjà acheté {count} fois : désactivez-le plutôt que de le supprimer. | تم شراء هذه الباقة {count, plural, one {مرة واحدة} two {مرتين} few {# مرات} many {# مرة} other {# مرة}}: عطّلها بدل حذفها. | Pack already bought {count, plural, one {once} other {# times}}: deactivate it instead of deleting it. | dialog (admin) | deactivate |
 | 409 | `SUBSCRIPTION_ALREADY_ACTIVE` | Un abonnement actif existe déjà. | يوجد اشتراك نشط بالفعل. | An active subscription already exists. | dialog (admin) | end it first |
 | 402 | `PAYMENT_FAILED` | Paiement refusé. | تم رفض الدفع. | Payment declined. | state (return page) | retry |
 | 410 | `PAYMENT_EXPIRED` | Session de paiement expirée. | انتهت جلسة الدفع. | Payment session expired. | state | new checkout |
@@ -191,7 +191,7 @@ Usage rule: `STOCK_INSUFFICIENT` is returned by stock adjustments and **sale** l
 | 401 | `AI_PROVIDER_KEY_REJECTED` | Clé refusée par {provider}. | رفض {provider} المفتاح. | Key rejected by {provider}. | inline (admin test) | replace key |
 | 503 | `AI_PROVIDER_UNREACHABLE` | {provider} injoignable. | تعذّر الوصول إلى {provider}. | {provider} unreachable. | inline (admin test) | retry |
 | 422 | `AI_PROVIDER_NO_KEY` | Aucune clé configurée. | لا يوجد مفتاح مُعدّ. | No key configured. | inline | add key |
-| 409 | `AI_MODEL_IN_ROUTE` {count} | Modèle utilisé par {count} route(s) : choisissez un autre modèle pour ces routes avant de le supprimer. | النموذج مستخدم في {count} مسار(ات): اختر نموذجًا آخر لهذه المسارات قبل حذفه. | Model used by {count} route(s): pick another model for these routes before deleting it. | dialog (admin) | change the routes |
+| 409 | `AI_MODEL_IN_ROUTE` {count} | Modèle utilisé par {count, plural, one {# route} other {# routes}} : choisissez un autre modèle pour {count, plural, one {cette route} other {ces routes}} avant de le supprimer. | النموذج مستخدم في {count, plural, one {مسار واحد} two {مسارين} few {# مسارات} many {# مسارًا} other {# مسار}}: اختر نموذجًا آخر قبل حذفه. | Model used by {count, plural, one {# route} other {# routes}}: pick another model for {count, plural, one {this route} other {these routes}} before deleting it. | dialog (admin) | change the routes |
 | 422 | `ADMIN_CANNOT_DEMOTE_SELF` | Vous ne pouvez pas retirer vos propres droits. | لا يمكنك إزالة صلاحياتك. | You can't remove your own rights. | toast | — |
 | 422 | `CMS_SLUG_INVALID` | Slug invalide (lettres, chiffres, tirets). | معرّف غير صالح (أحرف، أرقام، شرطات). | Invalid slug (letters, digits, dashes). | inline | — |
 

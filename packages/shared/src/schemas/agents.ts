@@ -42,6 +42,11 @@ export const AGENT_TEST_LINK_HOURS = 24;
 export const ANALYSIS_RUNS_PER_DAY = 3;
 /** 02 §6 / 04-ai-pipeline §7: credits per AI turn (highest applies). */
 export const CREDIT_COST = { text: 1, voice: 3, image: 5, order: 0 } as const;
+/**
+ * What a shop pays per AI action: the costs of the `CreditPricing` version of its credit period (04 §14 « Credit pricing », UX-160);
+ * `CREDIT_COST` is the first grid, used until a version exists.
+ */
+export type CreditCosts = { text: number; voice: number; image: number; order: number };
 export const AGENT_LANGUAGES = ['darija', 'arabizi', 'fr', 'ar', 'kabyle', 'en'] as const;
 /**
  * Starting style of a new agent (05 §15 AGV-02 step 1 defaults). The wizard pre-fills it, and `POST /agents` stores it for
@@ -550,6 +555,8 @@ export type CreditsDto = {
   packPricePerCreditDzd: number | null;
   /** the current plan's list price per credit (Pro 4 900 / 5 000 = 0,98), null on a free / unlimited plan (J12-4) */
   planPricePerCreditDzd?: number | null;
+  /** credits charged per AI action in the running credit period (UX-160) */
+  costs?: CreditCosts;
 };
 export type CreditLedgerRowDto = { id: string; at: string; action: (typeof CreditActionValues)[number]; kind: 'reserved' | 'debit' | 'release' | 'credit'; bucket: 'plan' | 'pack'; credits: number; balanceAfter: number; detail: string; agent: AgentRefView | null; conversationId: string | null; aiRunId: string | null };
 export type CreditsCalculatorDto = {

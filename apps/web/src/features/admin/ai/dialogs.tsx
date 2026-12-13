@@ -184,7 +184,7 @@ export function ModelDialog({ model, providers, open, onClose }: { model: AiMode
       onClose={onClose}
       testId="dlg-model"
       title={t('admin.ai.model.title')}
-      context={t('admin.ai.model.context')}
+      context={model ? `${model.provider} · ${model.displayName}` : t('admin.ai.model.newContext')}
       submitLabel={t('action.save')}
       disabled={!modelId.trim() || caps.length === 0}
       pending={m.isPending}
@@ -301,7 +301,7 @@ export function RouteDialog({ route, models, open, onClose }: { route: AiRouteDt
   const submit = async () => {
     setErrors(NO_ERRORS);
     try {
-      await m.mutateAsync({ cap: route.capability, body: { primaryModelId: primary, fallbackModelId: fallback || null, creditCost: Number(credits), timeoutSec: Number(timeout), errorThresholdPct: Number(threshold), failoverActive: failover, reason: reason.trim() } });
+      await m.mutateAsync({ cap: route.capability, body: { primaryModelId: primary, fallbackModelId: fallback || null, ...(route.capability === 'embeddings' ? { creditCost: Number(credits) } : {}), timeoutSec: Number(timeout), errorThresholdPct: Number(threshold), failoverActive: failover, reason: reason.trim() } });
       void invalidate('/admin/ai-routes', '/admin/ai-providers', '/admin/ai-pricing');
       toast(t('admin.ai.route.saved'));
       onClose();
@@ -334,8 +334,9 @@ export function RouteDialog({ route, models, open, onClose }: { route: AiRouteDt
         </Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Field label={t('admin.ai.col.credits')} htmlFor="r-credits" error={errors.fields.creditCost}>
-          <Input id="r-credits" inputMode="numeric" dir="ltr" value={credits} onChange={(e) => setCredits(e.target.value.replace(/\D/g, ''))} />
+        {/* UX-160: what shops pay changes with a pricing version (calculator), never from here */}
+        <Field label={t('admin.ai.col.credits')} htmlFor="r-credits" error={errors.fields.creditCost} hint={route.capability === 'embeddings' ? undefined : t('admin.ai.route.creditsHint')}>
+          <Input id="r-credits" inputMode="numeric" dir="ltr" value={credits} disabled={route.capability !== 'embeddings'} onChange={(e) => setCredits(e.target.value.replace(/\D/g, ''))} />
         </Field>
         <Field label={t('admin.ai.model.timeout')} htmlFor="r-timeout" error={errors.fields.timeoutSec}>
           <Input id="r-timeout" inputMode="numeric" dir="ltr" value={timeout} onChange={(e) => setTimeoutSec(e.target.value.replace(/\D/g, ''))} />
@@ -386,7 +387,7 @@ export function FailoverDialog({ req, models, onClose }: { req: { route: AiRoute
     setErrors(NO_ERRORS);
     if (!primaryModelId) return setErrors({ ...NO_ERRORS, form: t('admin.ai.route.noPrimary') });
     try {
-      await m.mutateAsync({ cap: route.capability, body: { primaryModelId, fallbackModelId, creditCost: route.credits, timeoutSec: route.timeoutSec, errorThresholdPct: route.errorThresholdPct, failoverActive: on, reason: reason.trim() } });
+      await m.mutateAsync({ cap: route.capability, body: { primaryModelId, fallbackModelId, timeoutSec: route.timeoutSec, errorThresholdPct: route.errorThresholdPct, failoverActive: on, reason: reason.trim() } });
       void invalidate('/admin/ai-routes', '/admin/ai-providers', '/admin/ai-pricing');
       toast(on ? t('admin.ai.route.failoverOn') : t('admin.ai.route.failoverOff'));
       onClose();

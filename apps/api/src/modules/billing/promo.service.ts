@@ -26,12 +26,13 @@ export class PromoService {
     private readonly tenants: TenantResolver,
   ) {}
 
-  static isReferral(code: string) {
-    return code.toUpperCase().startsWith(REFERRAL_PREFIX);
+  /** PRM-01: a `PARRAIN-` code that gives credits; a discount named so (made before 10/12) is a plain discount (F15). */
+  static isReferral(code: string, kind: PromoCode['kind'] = 'credits') {
+    return kind === 'credits' && code.toUpperCase().startsWith(REFERRAL_PREFIX);
   }
 
   toCheck(p: PromoCode): PromoCheckDto {
-    return { code: p.code, kind: p.kind, value: p.value, periods: p.periods, planSlugs: p.planSlugs, referral: PromoService.isReferral(p.code) };
+    return { code: p.code, kind: p.kind, value: p.value, periods: p.periods, planSlugs: p.planSlugs, referral: PromoService.isReferral(p.code, p.kind) };
   }
 
   /** The full validation matrix; returns the code row or throws a `PROMO_*` error. */
@@ -48,7 +49,7 @@ export class PromoService {
     if (mine >= Math.max(1, p.perWorkspaceLimit)) throw new AppException('PROMO_ALREADY_USED');
     // target audience: a workspace code is for that workspace only (a referral code is never for its own sponsor)
     const paidBefore = await TenantContext.runSystem(() => prisma.invoice.count({ where: { workspaceId: ctx.workspaceId, kind: 'subscription', status: 'paid' } }));
-    if (PromoService.isReferral(p.code)) {
+    if (PromoService.isReferral(p.code, p.kind)) {
       if (p.targetWorkspaceId === ctx.workspaceId) throw new AppException('PROMO_INVALID');
       if (paidBefore > 0) throw new AppException('PROMO_INVALID');
     } else if (p.target === 'workspace' && p.targetWorkspaceId !== ctx.workspaceId) throw new AppException('PROMO_INVALID');
@@ -160,7 +161,7 @@ export class PromoService {
       const used = await tx.promoRedemption.count({ where: { promoCodeId: p.id, workspaceId } });
       if (used >= Math.max(1, p.perWorkspaceLimit)) throw new AppException('PROMO_ALREADY_USED');
       await this.claim(tx, p.id, workspaceId);
-      if (PromoService.isReferral(p.code)) {
+      if (PromoService.isReferral(p.code, p.kind)) {
         await this.record(tx, p, workspaceId, t.userId!);
         return;
       }
@@ -187,7 +188,7 @@ export class PromoService {
    * Called inside the activation transaction.
    */
   async payReferral(tx: Tx, workspaceId: string) {
-    const r = await tx.promoRedemption.findFirst({ where: { workspaceId, promoCode: { code: { startsWith: REFERRAL_PREFIX } } }, include: { promoCode: true } });
+    const r = await tx.promoRedemption.findFirst({ where: { workspaceId, promoCode: { code: { startsWith: REFERRAL_PREFIX }, kind: 'credits' } }, include: { promoCode: true } });
     if (!r || r.ledgerEntryId) return;
     const paid = await tx.invoice.count({ where: { workspaceId, kind: 'subscription', status: 'paid' } });
     if (paid !== 1) return; // the invoice of this activation is the first one

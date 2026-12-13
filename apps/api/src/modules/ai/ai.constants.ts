@@ -1,5 +1,5 @@
 // 04-ai-pipeline — every threshold of the AI pipeline lives here.
-import { CREDIT_COST } from '@djaber/shared';
+import type { CreditCosts } from '@djaber/shared';
 
 /** §4.2: 3 tool rounds + the final answer. */
 export const MAX_STEPS = 4;
@@ -70,8 +70,8 @@ export const FAQ_CANDIDATE_INSIGHT_AT = 3;
 /** 03-events §3: `ai.error` notification when ≥ 3 final failures in 10 minutes for a workspace. */
 export const AI_ERROR_ALERT_FAILURES = 3;
 export const AI_ERROR_ALERT_WINDOW_S = 600;
-/** 02 §6: per-turn cost = the highest of text / voice / image. */
-export const plannedCost = (p: { hasAudio: boolean; hasImage: boolean }) => Math.max(CREDIT_COST.text, p.hasAudio ? CREDIT_COST.voice : 0, p.hasImage ? CREDIT_COST.image : 0);
+/** 02 §6: per-turn cost = the highest of text / voice / image, at the prices of the shop's credit period (`CreditService.costs`, UX-160). */
+export const plannedCost = (p: { hasAudio: boolean; hasImage: boolean }, costs: CreditCosts) => Math.max(costs.text, p.hasAudio ? costs.voice : 0, p.hasImage ? costs.image : 0);
 /** §9 fixed voice route (not editable on ADM-06 except the timeout). */
 export const VOICE_PRIMARY = { provider: 'groq', modelId: 'whisper-large-v3-turbo' } as const;
 export const VOICE_FALLBACK = { provider: 'openai', modelId: 'whisper-1' } as const;

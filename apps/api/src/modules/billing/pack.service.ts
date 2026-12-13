@@ -4,7 +4,7 @@
 // `credits.pack_purchased`. Pack credits never expire and are consumed after the plan credits (CreditService). A store
 // refund removes them (`action=store_refund`, `pack:<purchaseId>:refund`); a negative balance ⇒ `credits.negative`.
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import { STORE_COMMISSION_PCT, type CreditPackDto, type PackCheckoutResultDto, type PackPurchaseDto } from '@djaber/shared';
+import { formatNumber, STORE_COMMISSION_PCT, type CreditPackDto, type PackCheckoutResultDto, type PackPurchaseDto } from '@djaber/shared';
 import { prisma, TenantContext, type CreditPack, type CreditPackPurchase, type PaymentMethodBilling, type Tx } from '@djaber/db';
 import { notFound } from '../../core/errors/app.exception';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -34,8 +34,14 @@ export class PackService implements OnModuleInit {
     );
   }
 
+  /** F12 (QA 10/12): a pack named by its credits only, in French (« 1000 crédits »), reads « 1 000 credits » / « 1 000 رصيد » in the other languages. */
+  nameOf(p: Pick<CreditPack, 'name' | 'credits'>, locale: string): string {
+    const name = this.i18n.pick(p.name, locale);
+    return /^[\d\s]+cr[ée]dits?$/iu.test(name.trim()) && Number(name.replace(/\D/g, '')) === p.credits ? this.i18n.t(locale, 'credits.pack.credits', { count: formatNumber(p.credits), countN: p.credits }) : name;
+  }
+
   toDto(p: CreditPack, locale: string): CreditPackDto {
-    return { id: p.id, slug: p.slug, name: this.i18n.pick(p.name, locale), credits: p.credits, priceWebDzd: p.priceWebDzd, googleProductId: p.googleProductId, appleProductId: p.appleProductId, storePriceLabel: p.storePriceLabel, isFeatured: p.isFeatured, pricePerCreditDzd: p.credits > 0 ? Math.round((p.priceWebDzd / p.credits) * 100) / 100 : 0 };
+    return { id: p.id, slug: p.slug, name: this.nameOf(p, locale), credits: p.credits, priceWebDzd: p.priceWebDzd, googleProductId: p.googleProductId, appleProductId: p.appleProductId, storePriceLabel: p.storePriceLabel, isFeatured: p.isFeatured, pricePerCreditDzd: p.credits > 0 ? Math.round((p.priceWebDzd / p.credits) * 100) / 100 : 0 };
   }
 
   /** `GET /credit-packs?platform` (public). */
@@ -51,7 +57,7 @@ export class PackService implements OnModuleInit {
     const pack = await TenantContext.runSystem(() => prisma.creditPack.findUnique({ where: { id: packId } }));
     if (!pack || !pack.isActive || !pack.visibleWeb) throw notFound();
     const purchase = await prisma.creditPackPurchase.create({ data: { workspaceId: t.workspaceId, creditPackId: pack.id, channel: 'web', status: 'pending', amount: pack.priceWebDzd, purchasedById: t.userId! } });
-    const r = await this.payments.start({ amount: pack.priceWebDzd, description: `Djaber — ${this.i18n.pick(pack.name, locale)}`, intent: { kind: 'pack', purchaseId: purchase.id, userId: t.userId ?? null }, locale });
+    const r = await this.payments.start({ amount: pack.priceWebDzd, description: `Djaber — ${this.nameOf(pack, locale)}`, intent: { kind: 'pack', purchaseId: purchase.id, userId: t.userId ?? null }, locale });
     const row = await prisma.billingPayment.findUniqueOrThrow({ where: { id: r.ref } });
     await prisma.creditPackPurchase.update({ where: { id: purchase.id }, data: { providerCheckoutId: row.providerCheckoutId } });
     return { checkoutUrl: r.checkoutUrl, ref: r.ref, purchaseId: purchase.id };
@@ -103,7 +109,7 @@ export class PackService implements OnModuleInit {
   async purchases(q: { page: number; pageSize: number }, locale: string): Promise<Page<PackPurchaseDto>> {
     const [rows, total] = await Promise.all([prisma.creditPackPurchase.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], include: { pack: true, invoice: { select: { id: true } } }, ...toSkipTake(q) }), prisma.creditPackPurchase.count()]);
     return page(
-      rows.map((r) => ({ id: r.id, pack: { id: r.pack.id, slug: r.pack.slug, name: this.i18n.pick(r.pack.name, locale), credits: r.pack.credits }, channel: r.channel, status: r.status, amount: r.amount, createdAt: r.createdAt.toISOString(), creditedAt: r.creditedAt?.toISOString() ?? null, refundedAt: r.refundedAt?.toISOString() ?? null, invoiceId: r.invoice?.id ?? null })),
+      rows.map((r) => ({ id: r.id, pack: { id: r.pack.id, slug: r.pack.slug, name: this.nameOf(r.pack, locale), credits: r.pack.credits }, channel: r.channel, status: r.status, amount: r.amount, createdAt: r.createdAt.toISOString(), creditedAt: r.creditedAt?.toISOString() ?? null, refundedAt: r.refundedAt?.toISOString() ?? null, invoiceId: r.invoice?.id ?? null })),
       total,
       q,
     );

@@ -681,7 +681,7 @@ export class AdminBillingCatalogService {
       ...(q.q ? { workspace: { name: { contains: q.q, mode: 'insensitive' } } } : {}),
     };
     const [total, rows] = await Promise.all([prisma.creditPackPurchase.count({ where }), prisma.creditPackPurchase.findMany({ where, include: { workspace: { select: { id: true, name: true } }, pack: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) })]);
-    return page(rows.map((r) => ({ id: r.id, workspace: r.workspace, pack: { id: r.pack.id, slug: r.pack.slug, name: pickLocal(r.pack.name), credits: r.pack.credits }, channel: r.channel, status: r.status, amount: r.amount, storeTransactionId: r.storeTransactionId, createdAt: r.createdAt.toISOString(), creditedAt: iso(r.creditedAt), refundedAt: iso(r.refundedAt) })), total, q);
+    return page(rows.map((r) => ({ id: r.id, workspace: r.workspace, pack: { id: r.pack.id, slug: r.pack.slug, name: this.packs.nameOf(r.pack, adminLocale()), credits: r.pack.credits }, channel: r.channel, status: r.status, amount: r.amount, storeTransactionId: r.storeTransactionId, createdAt: r.createdAt.toISOString(), creditedAt: iso(r.creditedAt), refundedAt: iso(r.refundedAt) })), total, q);
   }
 
   async pricingVersions(): Promise<CreditPricingDto[]> {

@@ -92,7 +92,7 @@ export const Select = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttrib
   ref,
 ) {
   return (
-    <select ref={ref} className={cn(CONTROL, 'h-10 pe-8 appearance-none bg-no-repeat', className)} {...rest}>
+    <select ref={ref} className={cn(CONTROL, 'ui-select h-10 pe-8 appearance-none', className)} {...rest}>
       {children}
     </select>
   );

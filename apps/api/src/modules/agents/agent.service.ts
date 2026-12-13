@@ -221,7 +221,9 @@ export class AgentService implements OnModuleInit {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
     const t = TenantContext.get();
-    const [metrics, pending, learning, presetVersions, products] = await Promise.all([
+    const [badge, metrics, pending, learning, presetVersions, products] = await Promise.all([
+      // QA 10/12 R3: the badge is the model that answers now (the fallback during a failover), not the one of the agent's last save
+      this.routing.badges().then((b) => b.find((x) => x.capability === 'text')?.model ?? null),
       this.metricsOf(ids, new Date(Date.now() - AUTONOMY_DAYS * DAY), new Date()),
       prisma.agentInsight.groupBy({ by: ['agentId'], where: { agentId: { in: ids }, status: 'pending' }, _count: { _all: true } }),
       // owner 26/11: the suggestions learnt from the team's replies that wait for the shop's review (one query for the whole list)
@@ -249,7 +251,7 @@ export class AgentService implements OnModuleInit {
         productCardTemplate: a.productCardTemplate,
         closingInstructions: a.closingInstructions,
         humanHandoffRules: a.humanHandoffRules,
-        model: { id: a.model.id, label: a.model.displayName, provider: a.model.provider.displayName },
+        model: badge ?? { id: a.model.id, label: a.model.displayName, provider: a.model.provider.displayName },
         temperature: Number(a.temperature),
         maxTokens: a.maxTokens,
         responseDelaySec: a.responseDelaySec,
@@ -259,7 +261,7 @@ export class AgentService implements OnModuleInit {
         imageRecognition: a.imageRecognition,
         voiceTranscription: a.voiceTranscription,
         channels: a.channels.map((c) => channelRef(c.channel)),
-        preset: a.preset ? { key: a.preset.key, name: this.i18n.pick(a.preset.name, locale), version: a.presetVersion ?? 0, updateAvailable: current !== null && a.presetVersion !== null && current > a.presetVersion ? current : null } : null,
+        preset: a.preset ? { key: a.preset.key, name: this.i18n.pick(a.preset.name, locale), version: a.presetVersion ?? 0, /* a draft has no « Apply » (QA 10/12): its update shows once it is activated */ updateAvailable: a.status !== 'draft' && current !== null && a.presetVersion !== null && current > a.presetVersion ? current : null } : null,
         currentVersion: a.currentVersion,
         lastActiveAt: a.lastActiveAt?.toISOString() ?? null,
         scheduledActivateAt: a.scheduledActivateAt?.toISOString() ?? null,

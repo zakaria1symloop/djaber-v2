@@ -1,5 +1,6 @@
 // Pure rules of the AI pipeline (04-ai-pipeline): language detection, structured output, tool-call ids, credit periods,
 // the adapter factory guard and the scriptable fake adapter.
+import { CREDIT_COST } from '@djaber/shared';
 import { parseFaqText } from '../agents/knowledge.service';
 import { averagePackPrice, creditPeriod, exhaustionEta, planCreditPrice, trialPeriod } from '../credits/credit.service';
 import { canonicalJson, costUsd, toolCallId } from './ai-run.service';
@@ -180,7 +181,7 @@ describe('tools (§4.2) and runs (§5)', () => {
 
   it('cost = tokens × price per million; per-turn credits = the highest of text 1 / voice 3 / image 5', () => {
     expect(costUsd({ inputPricePerM: 0.15, outputPricePerM: 0.6 }, { inputTokens: 2000, outputTokens: 500 })).toBe(0.0006);
-    expect([plannedCost({ hasAudio: false, hasImage: false }), plannedCost({ hasAudio: true, hasImage: false }), plannedCost({ hasAudio: false, hasImage: true }), plannedCost({ hasAudio: true, hasImage: true })]).toEqual([1, 3, 5, 5]);
+    expect([plannedCost({ hasAudio: false, hasImage: false }, CREDIT_COST), plannedCost({ hasAudio: true, hasImage: false }, CREDIT_COST), plannedCost({ hasAudio: false, hasImage: true }, CREDIT_COST), plannedCost({ hasAudio: true, hasImage: true }, CREDIT_COST)]).toEqual([1, 3, 5, 5]);
   });
 
   it('wilaya names are folded (accents, articles, Arabic variants) and common spellings are known', () => {

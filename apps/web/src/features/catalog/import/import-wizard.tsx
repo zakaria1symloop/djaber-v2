@@ -385,6 +385,9 @@ function DoneStep({ job, onDownload, onAnother }: { job: Job | undefined; onDown
   // products waiting for validation (report.pendingReview) and the shop's total apart
   const doneText = report ? importCountText('done', (report.created ?? 0) + (report.updated ?? 0), report.variants) : null;
   const imported = Math.min(report?.pendingReview ?? 0, pending);
+  // F5 (10/12): « 2 products waiting for validation » after an import that sent none — the shop's total shows only beside this import's own,
+  // or for an old import whose report does not say (before 10/11)
+  const toReview = report?.pendingReview === undefined ? pending > 0 : imported > 0;
   return (
     <Card className="flex flex-col gap-4 px-5 py-6" data-testid="import-done" data-status={job?.status}>
       <div className="flex items-center gap-2">
@@ -409,7 +412,7 @@ function DoneStep({ job, onDownload, onAnother }: { job: Job | undefined; onDown
         </dl>
       ) : null}
       {report?.categoriesCreated ? <p className="text-[13px] text-text-secondary">{t('import.done.categories', { count: report.categoriesCreated })}</p> : null}
-      {pending > 0 ? (
+      {toReview ? (
         <Banner tone="warning" action={{ label: t('action.view'), href: `/${locale}/products?tab=pending` }}>
           <span data-testid="import-pending" data-imported={imported} data-total={pending}>
             {imported > 0 && imported < pending ? t('import.done.moderationSplit', { count: imported, total: pending }) : imported === pending && imported > 0 ? t('import.done.moderationImported', { count: imported }) : t('import.done.moderation', { count: pending })}

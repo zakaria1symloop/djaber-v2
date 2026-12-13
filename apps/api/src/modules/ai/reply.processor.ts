@@ -7,7 +7,7 @@
 // leaves through the outbox → `meta-send` path like every other message.
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Job } from 'bullmq';
-import { CREDIT_COST, normalizePhoneDz } from '@djaber/shared';
+import { normalizePhoneDz, type CreditCosts } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Agent, type AiRun, type Channel, type Conversation, type Message, type Tx } from '@djaber/db';
 import { AppException } from '../../core/errors/app.exception';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
@@ -109,6 +109,9 @@ export const withoutLookupPhones = (said: ConversationContext['customer'], tools
   for (const k of ['phone', 'phone2'] as const) if (out[k] && looked.has(normalizePhoneDz(out[k]!))) delete out[k];
   return Object.keys(out).length ? out : undefined;
 };
+
+/** The run whose credits were reserved, with the prices it was reserved at (UX-160). */
+type ChargedRun = { id: string; workspaceId: string; agentId: string; conversationId: string; channelId: string; prices: CreditCosts };
 
 @Injectable()
 export class ReplyProcessor implements OnModuleInit {
@@ -255,10 +258,11 @@ export class ReplyProcessor implements OnModuleInit {
     }
 
     const attempt = (job?.attemptsMade ?? 0) + 1;
-    const cost = plannedCost({ hasAudio: batch.hasAudio, hasImage: batch.images.length > 0 });
+    const prices = await this.credits.costs(conv.workspaceId);
+    const cost = plannedCost({ hasAudio: batch.hasAudio, hasImage: batch.images.length > 0 }, prices);
     const { run, state } = await this.runs.start({ workspaceId: conv.workspaceId, conversationId: conv.id, agentId: agent.id, kind: 'reply', batchKey: d.batchKey, attempt, meta: { plannedCost: cost } });
     if (state === 'done') return 'noop';
-    const ref = { id: run.id, workspaceId: conv.workspaceId, agentId: agent.id, conversationId: conv.id, channelId: conv.channelId };
+    const ref: ChargedRun = { id: run.id, workspaceId: conv.workspaceId, agentId: agent.id, conversationId: conv.id, channelId: conv.channelId, prices };
 
     // FL-01 step 10: reserve the planned credits (F-4 when the balance went to 0 since the inbound gate)
     if (!(await this.credits.reserve(ref, cost))) {
@@ -302,7 +306,7 @@ export class ReplyProcessor implements OnModuleInit {
     conv: Conversation & { channel: Channel },
     agent: Agent,
     run: AiRun,
-    ref: { id: string; workspaceId: string; agentId: string; conversationId: string; channelId: string },
+    ref: ChargedRun,
     batch: Batch,
     attempts: { attempt: number; max: number },
   ): Promise<ReplyOutcome> {
@@ -347,9 +351,9 @@ export class ReplyProcessor implements OnModuleInit {
     }
     if (providerFailure) return this.providerFailed(conv, agent, run, null, providerFailure, batch, attempts);
     if (Object.keys(notes).length !== Object.keys(stored).length) await prisma.aiRun.update({ where: { id: run.id }, data: { meta: { ...((run.meta as object | null) ?? {}), vision: notes } as Prisma.InputJsonValue } });
-    // §7: image ⇒ 5 credits once pass 2 succeeded (even if the send fails later); audio ⇒ 3 once transcribed
-    if (visionMatched) await this.credits.settle(ref, 'image_recognition', { amount: CREDIT_COST.image });
-    else if (batch.hasAudio) await this.credits.settle(ref, 'voice_transcription', { amount: CREDIT_COST.voice });
+    // §7: the image credits once pass 2 succeeded (even if the send fails later); the voice credits once transcribed
+    if (visionMatched) await this.credits.settle(ref, 'image_recognition', { amount: ref.prices.image });
+    else if (batch.hasAudio) await this.credits.settle(ref, 'voice_transcription', { amount: ref.prices.voice });
 
     mark('vision');
     // --- prompt ----------------------------------------------------------------------------------------------------------------
@@ -436,7 +440,7 @@ export class ReplyProcessor implements OnModuleInit {
     conv: Conversation,
     agent: Agent,
     run: AiRun,
-    ref: { id: string; workspaceId: string; agentId: string; conversationId: string; channelId: string },
+    ref: ChargedRun,
     batch: Batch,
     turn: Extract<TurnResult, { ok: true }>,
     o: { lang: AiLanguage; outOfHours: boolean; matchedIds: string[]; timing?: Record<string, number> },
@@ -576,7 +580,7 @@ export class ReplyProcessor implements OnModuleInit {
       }
 
       // §7: a text turn is charged when its reply is queued for sending; a reply that was not sent is not charged
-      if (replyId) await this.credits.settle(ref, 'text_reply', { tx, amount: CREDIT_COST.text });
+      if (replyId) await this.credits.settle(ref, 'text_reply', { tx, amount: ref.prices.text });
       else await this.credits.release(run, tx);
       return replyId ? 'sent' : 'noop';
     });

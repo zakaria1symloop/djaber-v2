@@ -1910,7 +1910,7 @@
  "billing.promo.redeemed.credits": "{countN, plural, one {{count} crédit ajouté à votre solde} other {{count} crédits ajoutés à votre solde}}",
  "billing.promo.redeemed.referral": "Code enregistré : vos {count} crédits seront ajoutés après votre premier paiement d’un plan.",
  "billing.promo.redeemed.trial": "Essai prolongé jusqu’au {date}",
- "billing.promo.referralHint": "code de parrainage : {value} crédits pour vous et votre parrain après votre premier paiement d’un plan",
+ "billing.promo.referralHint": "code de parrainage : {valueN, plural, one {{value} crédit} other {{value} crédits}} pour vous et votre parrain après votre premier paiement d’un plan",
  "billing.promo.trial": "+{value} jours d’essai",
  "billing.usage.agents": "AGENTS",
  "billing.usage.conversations": "CONVERSATIONS CE MOIS",

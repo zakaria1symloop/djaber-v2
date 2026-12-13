@@ -218,12 +218,16 @@ export function courierRefusalText(t: Translate, e: { code?: string | null; mess
 export const otherHostHint = (c: { provider: string; platform: string | null }, t: Translate): string | null =>
   c.provider === 'yalidine' ? t('couriers.test.otherHost', { name: t(`couriers.platform.${c.platform === 'guepex' ? 'yalidine' : 'guepex'}.name`) }) : null;
 
-export const courierHint = (t: Translate, active: readonly { displayName: string; isDefault: boolean; provider?: string }[]): string => {
+/** The courier, then the merchant's account label when it does not say it: « ZR Express · zr-api » (F8 10/12: the label alone was shown). */
+export const courierName = (t: Translate, c: { displayName: string; provider?: string; platform?: string | null } | null | undefined): string => {
+  if (!c) return '';
+  const provider = c.platform === 'guepex' ? t('couriers.platform.guepex.name') : c.provider ? t(`couriers.provider.${c.provider}`) : '';
+  return provider && !c.displayName.toLowerCase().includes(provider.toLowerCase()) ? `${provider} · ${c.displayName}` : c.displayName;
+};
+export const courierHint = (t: Translate, active: readonly { displayName: string; isDefault: boolean; provider?: string; platform?: string | null }[]): string => {
   const def = active.find((c) => c.isDefault);
   // QA 09/12 test 31: the proposed courier read as its account label only (« "zr-api" is proposed ») — the courier first
-  const provider = def?.provider ? t(`couriers.provider.${def.provider}`) : '';
-  const name = !def ? '' : provider && !def.displayName.toLowerCase().includes(provider.toLowerCase()) ? `${provider} · ${def.displayName}` : def.displayName;
-  return t(def ? 'send.couriersHint' : 'send.couriersHintNoDefault', { count: active.length, name });
+  return t(def ? 'send.couriersHint' : 'send.couriersHintNoDefault', { count: active.length, name: courierName(t, def) });
 };
 
 /** Field of the dialog that a `COURIER_VALIDATION { field }` error points at (05-integrations §2.1 CourierError.field). */

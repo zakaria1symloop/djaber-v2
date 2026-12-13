@@ -27,7 +27,7 @@ import { COURIER_ACTION } from './action-keys';
 import { deliveryApi, deliveryKeys, useCourierProviders, useCouriers, useGeoWilayas } from './api';
 import type { CourierAccount, CourierInput, CourierPatch, CourierProvider, CourierProviderInfo, CourierTestResult as TestResult } from './contracts';
 import { WilayaCombobox, wilayaLabel } from './geo';
-import { credentialErrors, otherHostHint } from './logic';
+import { courierName, credentialErrors, otherHostHint } from './logic';
 import { formatPhoneOnBlur, phonePreviewLine } from '@/lib/phone';
 
 type ProviderKey = CourierProvider | 'manual';
@@ -190,7 +190,7 @@ export function CouriersPage() {
                     key={c.id}
                     data-courier={c.provider}
                     data-testid="courier-card"
-                    name={c.displayName}
+                    name={courierName(t, c)}
                     status={st}
                     muted={!c.isActive}
                     meta={[c.isDefault ? t('couriers.default') : null, credentialsLabel(c.provider, c.platform, t), c.lastTest ? t('couriers.testedAgo', { ago: relativeTime(c.lastTest.at, locale) }) : t('couriers.neverTested')].filter(Boolean).join(' · ').toUpperCase()}

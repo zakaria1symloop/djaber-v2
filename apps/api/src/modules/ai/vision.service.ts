@@ -6,7 +6,6 @@
 import { imageSignature, SAME_IMAGE_MARGIN, SAME_IMAGE_MAX, signatureDistance } from './image-hash';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
-import { CREDIT_COST } from '@djaber/shared';
 import { prisma, TenantContext } from '@djaber/db';
 import { StorageService } from '../../core/storage/storage.service';
 import { AppException } from '../../core/errors/app.exception';
@@ -267,7 +266,7 @@ export class RoutedProductVisionProvider implements ProductVisionProvider {
     const run = await prisma.aiRun.create({ data: { workspaceId, kind: 'vision', modelId: route.primary.id, providerId: route.primary.providerId } });
     const ref = { id: run.id, workspaceId };
     const close = (status: 'ok' | 'error', error: string | null) => prisma.aiRun.updateMany({ where: { id: run.id, status: 'running' }, data: { status, error, finishedAt: new Date(), latencyMs: Date.now() - started } });
-    if (!(await this.credits.reserve(ref, CREDIT_COST.image))) {
+    if (!(await this.credits.reserve(ref, (await this.credits.costs(workspaceId)).image))) {
       await close('error', 'INSUFFICIENT_CREDITS');
       throw new AppException('INSUFFICIENT_CREDITS');
     }

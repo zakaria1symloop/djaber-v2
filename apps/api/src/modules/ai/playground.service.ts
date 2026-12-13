@@ -17,6 +17,7 @@ import { RedisService } from '../../core/redis/redis.provider';
 import { StorageService } from '../../core/storage/storage.service';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { JobService } from '../jobs/job.service';
+import { CreditService } from '../credits/credit.service';
 import { GUARD_EARLIER_TOOL_CALLS, plannedCost, RUN_BUDGET_MS } from './ai.constants';
 import { AiRunService, guardFlags, intentOf, type RunMeta } from './ai-run.service';
 import { CatalogueService } from './catalogue.service';
@@ -72,6 +73,7 @@ export class PlaygroundService implements OnModuleInit, OnModuleDestroy {
     private readonly catalogue: CatalogueService,
     private readonly vision: VisionService,
     private readonly transcription: TranscriptionService,
+    private readonly credits: CreditService,
   ) {}
 
   onModuleInit() {
@@ -354,7 +356,7 @@ export class PlaygroundService implements OnModuleInit, OnModuleDestroy {
         latencyMs: Date.now() - run.startedAt.getTime(),
         toolCalls: result.tools.map((t) => ({ name: t.name, args: t.args, result: t.result, simulated: t.simulated })),
         cards,
-        creditsInProd: plannedCost({ hasAudio, hasImage }),
+        creditsInProd: plannedCost({ hasAudio, hasImage }, await this.credits.costs()),
         // journey retest R10-4 (17/11): the turn's language as the server decided it (it chose the recap's language) — the model's own
         // tag read `arabizi` for « 0661234567، قسنطينة، الخروب، حي 1000 مسكن عمارة 5 » (N18b T3) while the recap was Arabic
         language: lang,

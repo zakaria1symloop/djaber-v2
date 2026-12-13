@@ -218,6 +218,16 @@ const toQuery = (q: RequestOptions['query']) => {
   return s ? `?${s}` : '';
 };
 
+/**
+ * A 401 about something else than the session — a key refused by an AI provider or a courier, a revoked Google account — is the answer
+ * itself: renewing the session and sending the request again ran every refused key test twice (QA 10/12).
+ */
+const OTHER_401 = new Set(['AI_PROVIDER_KEY_REJECTED', 'COURIER_CREDENTIALS_INVALID', 'SHEETS_TOKEN_REVOKED', 'PAGE_TOKEN_EXPIRED', 'PAGE_SYNC_TOKEN_EXPIRED', 'AUTH_2FA_INVALID']);
+const sessionEnded = async (res: Response): Promise<boolean> => {
+  const body = (await res.clone().json().catch(() => null)) as { error?: { code?: string } } | null;
+  return !OTHER_401.has(body?.error?.code ?? '');
+};
+
 export async function apiRaw<T>(path: string, o: RequestOptions = {}): Promise<Envelope<T>> {
   const headers = authHeaders(o.asAdmin);
   const impersonating = !o.asAdmin && !!impersonation.get();
@@ -249,7 +259,7 @@ export async function apiRaw<T>(path: string, o: RequestOptions = {}): Promise<E
   }
   // an impersonation token is never refreshed: 401 = the 30 min window is over (ADMIN_IMPERSONATION_EXPIRED)
   if (res.status === 401 && impersonating) impersonation.markExpired();
-  else if (res.status === 401 && !o.noRefresh) {
+  else if (res.status === 401 && !o.noRefresh && (await sessionEnded(res))) {
     if (await refreshSession()) return apiRaw<T>(path, { ...o, noRefresh: true });
     // client list L03: a refresh that failed without being refused (network, 5xx, 429) is tried again before anything ends
     for (const wait of [1_500, 4_000]) {

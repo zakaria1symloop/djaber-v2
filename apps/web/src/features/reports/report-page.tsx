@@ -126,10 +126,11 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
   const [pickedProduct, setPickedProduct] = useState<{ id: string; name: string } | null>(null);
   const ws = useWorkspaceId();
   // QA 09/12 test 36: after a reload the filter read « 1 selected » — the product of the URL is read back for its name
+  // (F7 10/12: the API takes pages of 25 / 50 / 100 only — `pageSize: 1` was refused, so the name never came)
   const urlProductId = filterText(s, 'productId');
   const urlProduct = useQuery({
     queryKey: [ws, 'products', 'list', { ids: [urlProductId], anyStatus: true }],
-    queryFn: () => catalogApi.products({ ids: [urlProductId], pageSize: 1, status: ['active', 'inactive', 'archived'] }),
+    queryFn: () => catalogApi.products({ ids: [urlProductId], pageSize: 25, status: ['active', 'inactive', 'archived'] }),
     enabled: !!ws && !!urlProductId && pickedProduct?.id !== urlProductId,
     staleTime: 60_000,
   });

@@ -84,14 +84,21 @@ export default function AdminAiPage() {
       tone: over ? ('warning' as const) : undefined,
     };
   };
+  // QA 10/12: « DEGRADED » alone did not say why (a fallback switched off, or no model able to answer)
+  const degraded = (r: AiRouteDto) => (
+    <span className="flex flex-col items-start gap-1">
+      <MonoChip tone={r.issue === 'no_model' ? 'danger' : 'warning'}>{t('admin.ai.route.degraded')}</MonoChip>
+      {r.issue ? <span className="text-[12px] text-text-muted">{t(`admin.ai.route.issue.${r.issue}`)}</span> : null}
+    </span>
+  );
   const routeColumns: Column<AiRouteDto>[] = [
     { key: 'cap', header: t('admin.ai.col.capability'), hideable: false, cell: (r) => t(`admin.ai.capLong.${r.capability}`) },
     { key: 'primary', header: t('admin.ai.col.primary'), cell: (r) => `${r.primary.provider} · ${r.primary.label}` },
     { key: 'fallback', header: t('admin.ai.col.fallback', { sec: r0(routes.data)?.timeoutSec ?? 20 }), cell: (r) => (r.fallback ? `${r.fallback.provider} · ${r.fallback.label}` : t('admin.ai.noFallback')) },
-    { key: 'cost', header: t('admin.ai.col.cost'), hideBelow: 'lg', cell: (r) => <span dir="ltr">{fmtDec(r.realCostUsdPer1k, f.locale, 5)} $</span> },
+    { key: 'cost', header: t('admin.ai.col.cost'), hideBelow: 'lg', cell: (r) => (r.priced ? <span dir="ltr">{fmtDec(r.realCostUsdPer1k, f.locale, 5)} $</span> : t('admin.ai.noPrice')) },
     { key: 'credits', header: t('admin.ai.col.credits'), cell: (r) => (r.credits ? t(`admin.ai.creditsUnit.${r.capability}`, { count: r.credits }) : t('admin.ai.included')) },
     { key: 'margin', header: t('admin.ai.col.margin'), hideBelow: 'lg', cell: (r) => (r.marginPct === null ? '—' : `${r.marginPct} %`) },
-    { key: 'state', header: t('admin.ai.col.state'), cell: (r) => (r.state === 'failover' ? <MonoChip tone="warning">{t('admin.ai.route.failoverState', { since: r.failoverSince ? f.ago(r.failoverSince) : '' })}</MonoChip> : r.state === 'degraded' ? <MonoChip tone="warning">{t('admin.ai.route.degraded')}</MonoChip> : <MonoChip tone="success">OK</MonoChip>) },
+    { key: 'state', header: t('admin.ai.col.state'), cell: (r) => (r.state === 'failover' ? <MonoChip tone="warning">{t('admin.ai.route.failoverState', { since: r.failoverSince ? f.ago(r.failoverSince) : '' })}</MonoChip> : r.state === 'degraded' ? degraded(r) : <MonoChip tone="success">OK</MonoChip>) },
   ];
   const routeMenu = (r: AiRouteDto) =>
     write ? (
@@ -150,8 +157,8 @@ export default function AdminAiPage() {
                     value: p.models.length ? (
                       <span className="flex flex-wrap gap-x-1">
                         {p.models.map((m, i) => (
-                          <button key={m.id} type="button" disabled={!write} className="text-start hover:underline disabled:no-underline" onClick={() => setModelDlg({ model: (models.data ?? []).find((x) => x.id === m.id) ?? null })}>
-                            {m.displayName} ({m.capabilities.map((c) => t(`admin.ai.cap.${c}`)).join(', ')}){i < p.models.length - 1 ? ' ·' : ''}
+                          <button key={m.id} type="button" disabled={!write} data-model-off={m.isActive ? undefined : ''} className={`text-start hover:underline disabled:no-underline${m.isActive ? '' : ' text-text-muted'}`} onClick={() => setModelDlg({ model: (models.data ?? []).find((x) => x.id === m.id) ?? null })}>
+                            {m.displayName} ({m.isActive ? m.capabilities.map((c) => t(`admin.ai.cap.${c}`)).join(', ') : t('admin.ai.card.modelOff')}){i < p.models.length - 1 ? ' ·' : ''}
                           </button>
                         ))}
                       </span>
@@ -215,7 +222,7 @@ const r0 = (rows: AiRouteDto[] | undefined) => rows?.[0];
 function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdminGet<AiPricingDto>>; canWrite: boolean }) {
   const t = useT();
   const f = useFormats();
-  const [form, setForm] = useState<CalcForm>({ usdToDzd: '', creditPriceDzd: '', avgTokensPerMessage: '', targetMarginPct: '' });
+  const [form, setForm] = useState<CalcForm>({ usdToDzd: '', creditPriceDzd: '', avgTokensPerMessage: '', targetMarginPct: '', text: '', image: '', voice: '' });
   // UX-125: the figures on screen are those of other values since the last edit; errors shown on the fields after « Simuler »
   const [stale, setStale] = useState(false);
   const [tried, setTried] = useState(false);
@@ -227,7 +234,7 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
   const base = pricing.data?.simulation;
   useEffect(() => {
     if (!base) return;
-    setForm({ usdToDzd: String(base.input.usdToDzd), creditPriceDzd: String(base.input.creditPriceDzd).replace('.', ','), avgTokensPerMessage: String(base.input.avgTokensPerMessage), targetMarginPct: String(base.input.targetMarginPct) });
+    setForm({ usdToDzd: String(base.input.usdToDzd), creditPriceDzd: String(base.input.creditPriceDzd).replace('.', ','), avgTokensPerMessage: String(base.input.avgTokensPerMessage), targetMarginPct: String(base.input.targetMarginPct), text: String(base.input.costs.text), image: String(base.input.costs.image), voice: String(base.input.costs.voice) });
     setSim(base);
     setStale(false);
   }, [base]);
@@ -237,7 +244,7 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
     const e = tried || touched[k] ? errors[k] : undefined;
     return e ? t(e.key, { min: e.min ?? '', max: e.max ?? '' }) : undefined;
   };
-  const input = (): AiPricingSimulateInput => ({ usdToDzd: dec(form.usdToDzd), creditPriceDzd: dec(form.creditPriceDzd), avgTokensPerMessage: dec(form.avgTokensPerMessage), targetMarginPct: dec(form.targetMarginPct), ...(sim ? { costs: sim.input.costs } : {}) });
+  const input = (): AiPricingSimulateInput => ({ usdToDzd: dec(form.usdToDzd), creditPriceDzd: dec(form.creditPriceDzd), avgTokensPerMessage: dec(form.avgTokensPerMessage), targetMarginPct: dec(form.targetMarginPct), costs: { text: dec(form.text), image: dec(form.image), voice: dec(form.voice), order: sim?.input.costs.order ?? 0 } });
   const run = async () => {
     setTried(true);
     if (Object.keys(errors).length) return;
@@ -260,6 +267,8 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
   const tile = (cap: 'text' | 'vision' | 'transcription') => {
     const r = shown?.rows.find((x) => x.capability === cap);
     if (!r) return <OpsKpiTile value="—" />;
+    // QA 10/12: the model has no price ⇒ no cost and no margin (it read « 0 DA · 100 % »)
+    if (!r.priced) return <OpsKpiTile data-sim={cap} context={t('admin.ai.noPrice')} value="—" unit={t(`admin.ai.calc.unit.${cap}`)} tone="warning" />;
     return (
       <OpsKpiTile
         data-sim={cap}
@@ -291,6 +300,11 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
             <Field label={t('admin.ai.calc.margin')} htmlFor="c-margin" error={errorOf('targetMarginPct')}>
               <Input id="c-margin" inputMode="numeric" dir="ltr" value={form.targetMarginPct} onChange={set('targetMarginPct')} />
             </Field>
+            {(['text', 'image', 'voice'] as const).map((k) => (
+              <Field key={k} label={t(`admin.ai.calc.credits.${k}`)} htmlFor={`c-${k}`} error={errorOf(k)}>
+                <Input id={`c-${k}`} inputMode="numeric" dir="ltr" value={form[k]} onChange={set(k)} />
+              </Field>
+            ))}
           </div>
           <div className="grid gap-3 md:grid-cols-4">
             {tile('text')}
@@ -300,7 +314,7 @@ function Calculator({ pricing, canWrite }: { pricing: ReturnType<typeof useAdmin
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <FrameNote className="min-w-0 flex-1">{t('admin.ai.calc.note')}</FrameNote>
-            <Button onClick={() => void run()} loading={simulate.isPending} data-testid="simulate">
+            <Button onClick={() => void run()} loading={simulate.isPending} disabledReason={Object.keys(touched).some((k) => errors[k as keyof CalcForm]) ? t('admin.ai.calc.fixFirst') : undefined} data-testid="simulate">
               {t('admin.ai.calc.simulate')}
             </Button>
             {canWrite && sim ? (

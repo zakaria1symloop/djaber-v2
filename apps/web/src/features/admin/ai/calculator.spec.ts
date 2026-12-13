@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { calcErrors, calcNumber } from './calculator';
 
-const ok = { usdToDzd: '135', creditPriceDzd: '0,9', avgTokensPerMessage: '1 800', targetMarginPct: '60' };
+const ok = { usdToDzd: '135', creditPriceDzd: '0,9', avgTokensPerMessage: '1 800', targetMarginPct: '60', text: '1', image: '5', voice: '3' };
 
 describe('credit price calculator fields (UX-125)', () => {
   it('reads what people type, refuses the rest', () => {
@@ -24,6 +24,10 @@ describe('credit price calculator fields (UX-125)', () => {
     ['targetMarginPct', '150', 'validation.range'],
     ['targetMarginPct', '', 'validation.required'],
     ['targetMarginPct', '60,7', 'admin.ai.calc.wholeNumber'],
+    // UX-160: the credits charged per action are typed here
+    ['text', '1,5', 'admin.ai.calc.wholeNumber'],
+    ['image', '101', 'validation.range'],
+    ['voice', '', 'validation.required'],
   ] as const)('%s = « %s » ⇒ %s on that field only', (k, v, key) => {
     const e = calcErrors({ ...ok, [k]: v });
     expect(Object.keys(e)).toEqual([k]);

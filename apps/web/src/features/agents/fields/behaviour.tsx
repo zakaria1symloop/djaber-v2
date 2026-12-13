@@ -5,12 +5,13 @@
 // closing instructions. The handoff / out-of-hours texts are the workspace system messages (read-only here, R-G).
 // The model is assigned by the platform routing (`GET /ai/routes`): read-only badge, never a choice (D54).
 import { Button, Checkbox, CheckChip, Dialog, Field, FormAlert, FormSection, Ltr, MoneyInput, NumberInput, RangeSlider, ScheduleEditor, Select, TagInput, Textarea, ToggleRow } from '@djaber/ui';
-import { CREDIT_COST, formatMoney, type AppLocale } from '@djaber/shared';
+import { CREDIT_COST, formatMoney, type AppLocale, type CreditCosts } from '@djaber/shared';
 import { useRef, useState } from 'react';
 import { Link } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { digitsToInt, moneyDigits } from '@/lib/money';
 import { useSession } from '@/lib/session';
+import { useCredits } from '@/features/credits/api';
 import { useAiRoutes } from '../api';
 import type { CapabilityKey } from '../contracts';
 import { CAPABILITY_KEYS, HANDOFF_RULES } from '../contracts';
@@ -18,7 +19,8 @@ import { CLOSING_MAX, DELAY_MAX, DELAY_MIN, insertToken, KEYWORD_MAX_LENGTH, KEY
 import { ModelBadge } from '../ui';
 import { issueText, type SectionProps } from './identity';
 
-const COST: Partial<Record<CapabilityKey, number>> = { replyText: CREDIT_COST.text, imageRecognition: CREDIT_COST.image, voiceTranscription: CREDIT_COST.voice, takeOrders: CREDIT_COST.order };
+/** What each capability costs the shop now (`GET /credits` `costs`, UX-160). */
+const COST_OF: Partial<Record<CapabilityKey, keyof CreditCosts>> = { replyText: 'text', imageRecognition: 'image', voiceTranscription: 'voice', takeOrders: 'order' };
 const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 /** The placeholders offered as chips (the stock is never given to customers as a number: {stock} reads « en stock »). */
 export const TEMPLATE_PLACEHOLDERS = ['name', 'price', 'description', 'stock'] as const;
@@ -31,6 +33,7 @@ export function BehaviourFields({ draft: d, set, errors, readOnly, badge, inTunn
   const locale = useLocaleCode() as AppLocale;
   const { workspace, can } = useSession();
   const routes = useAiRoutes();
+  const costs = useCredits().data?.costs ?? CREDIT_COST;
   const [modelInfo, setModelInfo] = useState(false);
   const text = routes.data?.find((r) => r.capability === 'text');
   const failover = (routes.data ?? []).some((r) => r.failover);
@@ -79,7 +82,7 @@ export function BehaviourFields({ draft: d, set, errors, readOnly, badge, inTunn
             disabled={readOnly || k === 'replyText'}
             onChange={(on) => set({ capabilities: { ...d.capabilities, [k]: on } })}
             title={t(`agents.capabilities.${k}`)}
-            description={<Ltr>{t(`agents.capabilities.${k}.hint`, { cost: COST[k] ?? 0 })}</Ltr>}
+            description={<Ltr>{t(`agents.capabilities.${k}.hint`, { cost: COST_OF[k] ? costs[COST_OF[k]] : 0 })}</Ltr>}
           />
         ))}
       </FormSection>

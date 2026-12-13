@@ -26,7 +26,7 @@ import { recapDroppedBy, recapRefused, asksCancel, cancelAsked, cancelledAsked, 
 import { matchWilaya, namedVariant } from './tools/tool-registry';
 import { offCatalogueWordsOf, placeIndex, placeNamedIn, placeOnlyMessage, wilayaIn, withoutPlaceNames, type PlaceIndex } from './tools/place-index';
 import { contextOf } from '../messaging/messaging.presenter';
-import { asksAddress, fillerMessage, handoffKind, handoffReply, handoffSystemLineShown, limitHandoffReply, cancelledReply, cancelClaimed, cancelQuestion, modeQuestionAt, noPhotoReply, noPhotoSaid, photosHereText, openingSaid, photoAsked, substitutionLine, withArabicCurrency, withArabicWords, withArabiziWords, withAskedPrice, withBothFees, withModeFees, withOneNowWord, withOrderStatusWording, withoutNameInPriceSlot, withoutPresenceTalk, withoutQuickReply, withoutStrayYes, withPlaceFacts, withAskedFacts, withoutBookingOffer, withOneStopdeskOffer, withoutRefusals, withSingleSpaces, withoutUnrelatedOffer, teamSaid, teamOnlyKind, withNotServed, withoutNotedSteps, withoutOrderStepAsk, withCustomerScriptName, choiceQuestion, withSpacedAmounts, withoutNotedOpening, withoutFalseApology, withPendingProductWording, withThanksFirst, withoutRepeatedNotServed, type PlaceProduct } from './reply-fixes';
+import { asksAddress, fillerMessage, handoffKind, handoffReply, handoffSystemLineShown, openOrdersReply, withShortDates, limitHandoffReply, cancelledReply, cancelClaimed, cancelQuestion, modeQuestionAt, noPhotoReply, noPhotoSaid, photosHereText, openingSaid, photoAsked, substitutionLine, withArabicCurrency, withArabicWords, withArabiziWords, withAskedPrice, withBothFees, withModeFees, withOneNowWord, withOrderStatusWording, withoutNameInPriceSlot, withoutPresenceTalk, withoutQuickReply, withoutStrayYes, withPlaceFacts, withAskedFacts, withoutBookingOffer, withOneStopdeskOffer, withoutRefusals, withSingleSpaces, withoutUnrelatedOffer, teamSaid, teamOnlyKind, withNotServed, withoutNotedSteps, withoutOrderStepAsk, withCustomerScriptName, choiceQuestion, withSpacedAmounts, withoutNotedOpening, withoutFalseApology, withPendingProductWording, withThanksFirst, withoutRepeatedNotServed, type PlaceProduct } from './reply-fixes';
 import { bareYes as bareYesWords, serverTextLanguage, systemLocale } from './language';
 import { orderLimitOf, quantityAbove, type OrderLimit, type QuantityContext, nameNumbersOf } from './order-limit';
 import { msaRegister, MSA_NOTE, withMsaWording } from './msa';
@@ -1215,6 +1215,9 @@ export class AiRunService implements OnModuleInit {
         const open = cancelCalls.flatMap((t) => ((t.result as { candidates?: { number?: unknown }[] } | null)?.candidates ?? []).map((c) => c?.number)).filter((n): n is string => typeof n === 'string');
         return { ...plain, reply: cancelQuestion([...new Set(open)], textLang) };
       }
+      // retest of 10/12, F6: « where is my order? » with several open orders ⇒ the server's list of them all
+      const openOrders = recap ? null : openOrdersReply(plain.reply, req.toolCtx.customerText, executed.filter((t) => canonicalTool(t.name) === 'lookup_order'), textLang);
+      if (openOrders) return { ...plain, reply: openOrders };
       if (!recap) {
         // journey retest R7-3: « ? » / « ... » gets the pending question, not « Oui, je suis là ! » / « Vous êtes toujours là ? »
         let text = fillerMessage(req.toolCtx.customerText) ? withoutPresenceTalk(plain.reply) : plain.reply;
@@ -1312,7 +1315,7 @@ export class AiRunService implements OnModuleInit {
       const done = confirmedText(output);
       // journey re-run J04r-4 (18/11): an MSA customer gets MSA wording — the server's sentences and the darija words left in the reply
       // remark D9 (02/12): « ZR Express », never « zrexpress »
-      const reply = withCourierNames(withSpacedAmounts(withSingleSpaces(done.reply)));
+      const reply = withCourierNames(withSpacedAmounts(withShortDates(withSingleSpaces(done.reply))));
       return { ...done, reply: msa && textLang === 'ar' ? withMsaWording(reply) : reply };
     };
     /**

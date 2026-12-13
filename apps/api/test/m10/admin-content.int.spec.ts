@@ -1,7 +1,7 @@
 // M10 (api-a) — ADM-06 AI providers / models / routes / pricing, ADM-07 presets (publish ⇒ merchant "mise à jour disponible"),
 // ADM-08 CMS, ADM-09 audit log + signed export (AT-AUD-01), ADM-17 viewers, ADM-01 overview + platform totals.
 import { createHash, randomUUID } from 'node:crypto';
-import { rawPrisma as db } from '@djaber/db';
+import { rawPrisma as db, TenantContext } from '@djaber/db';
 import { CryptoService } from '../../src/core/crypto/crypto.service';
 import { StorageService } from '../../src/core/storage/storage.service';
 import { AgentService } from '../../src/modules/agents/agent.service';
@@ -97,11 +97,18 @@ describe('ADM-06 AI providers, models, routes, pricing', () => {
     expect((await sa.delete(`/admin/ai-models/${m.id}`).expect(409)).body.error).toMatchObject({ code: 'AI_MODEL_IN_ROUTE', params: { count: 1 } });
     // journeys 16/11 J13-7: a routed model keeps the capability of its route
     expect((await sa.patch(`/admin/ai-models/${m.id}`, { capabilities: ['vision'] }).expect(422)).body.error.fields).toMatchObject({ capabilities: 'validation.invalid' });
+    // PV3-1 (QA 10/12): the price of a model is saved (500 « Internal error » at the audit row) and logged before / after
+    expect((await sa.patch(`/admin/ai-models/${m.id}`, { inputPricePerM: 0.2, outputPricePerM: 0.8 }).expect(200)).body.data).toMatchObject({ inputPricePerM: 0.2, outputPricePerM: 0.8 });
+    expect(JSON.stringify((await lastAudit('ai_model.update', m.id))!.before)).toContain('0.15');
+    // UX-160: the credits of a route are the pricing version's, never typed there
+    expect((await sa.put('/admin/ai-routes/text', { primaryModelId: text.primary.modelId, fallbackModelId: m.id, creditCost: text.credits + 1, reason: REASON }).expect(422)).body.error.fields).toEqual({ creditCost: 'validation.pricingVersion' });
     // deactivate the primary ⇒ routing serves the fallback
     await sa.put('/admin/ai-routes/text', { primaryModelId: text.primary.modelId, fallbackModelId: m.id, creditCost: text.credits, failoverActive: false }).expect(422); // J13r: reason required
     await sa.put('/admin/ai-routes/text', { primaryModelId: text.primary.modelId, fallbackModelId: m.id, creditCost: text.credits, failoverActive: false, reason: REASON }).expect(200);
     const { RoutingService } = await import('../../src/modules/ai/routing.service');
     await sa.patch(`/admin/ai-models/${text.primary.modelId}`, { isActive: false }).expect(200);
+    // PV3-2: it stays on its provider's card, switched off
+    expect((await sa.get('/admin/ai-providers').expect(200)).body.data.flatMap((p: any) => p.models).find((x: any) => x.id === text.primary.modelId)).toMatchObject({ isActive: false });
     expect((await app.app.get(RoutingService).route('text')).primary.id).toBe(m.id);
     await sa.patch(`/admin/ai-models/${m.id}`, { isActive: false }).expect(200);
     await expect(app.app.get(RoutingService).route('text')).rejects.toMatchObject({ code: 'AGENT_MODEL_UNAVAILABLE' });
@@ -130,10 +137,31 @@ describe('ADM-06 AI providers, models, routes, pricing', () => {
     const body = { usdToDzd: 240, creditPriceDzd: 0.8, avgTokensPerMessage: 1850, targetMarginPct: 65, costs: { text: 2, image: 5, voice: 3, order: 0 } };
     await sa.post('/admin/ai-pricing/versions', body).expect(422);
     expect((await sa.post('/admin/ai-pricing/versions', { ...body, reason: 'court' }).expect(422)).body.error.code).toBe('ADMIN_REASON_REQUIRED');
+    expect((await sa.post('/admin/ai-pricing/versions', { ...body, effectiveAt: '2026-01-01', reason: REASON }).expect(422)).body.error.fields).toEqual({ effectiveAt: 'validation.todayOrLater' });
     const v = (await sa.post('/admin/ai-pricing/versions', { ...body, effectiveAt: '2030-11-01', reason: REASON }).expect(201)).body.data;
     expect(v).toMatchObject({ costs: { text: 2 }, current: false });
     expect((await lastAudit('pricing.version', v.id))!.reason).toBe(REASON);
     await db.creditPricing.delete({ where: { id: v.id } });
+  });
+
+  it('UX-160 (QA 10/12): a new version is charged from each shop’s next credit period; the route and `GET /credits` say what is charged', async () => {
+    const sa = await asPlatform(app);
+    const owner = await asOwner(app);
+    const { CreditService } = await import('../../src/modules/credits/credit.service');
+    const credits = app.app.get(CreditService);
+    const now = (await owner.get('/credits').expect(200)).body.data;
+    const body = { usdToDzd: 240, creditPriceDzd: 0.8, avgTokensPerMessage: 1850, targetMarginPct: 65, costs: { text: 2, image: 9, voice: 4, order: 0 } };
+    const v = (await sa.post('/admin/ai-pricing/versions', { ...body, reason: REASON }).expect(201)).body.data;
+    try {
+      // the running period keeps its price, the next one has the new one
+      expect((await owner.get('/credits').expect(200)).body.data.costs).toEqual(now.costs);
+      const costsAt = (at: Date) => TenantContext.runAs(owner.workspaceId, () => credits.costs(owner.workspaceId, at));
+      expect(await costsAt(new Date())).toEqual(now.costs);
+      expect(await costsAt(new Date(Date.now() + 40 * 86_400_000))).toEqual(body.costs);
+      expect((await sa.get('/admin/ai-routes').expect(200)).body.data.find((r: any) => r.capability === 'vision').credits).toBe(9);
+    } finally {
+      await db.creditPricing.delete({ where: { id: v.id } });
+    }
   });
 });
 
@@ -174,6 +202,9 @@ describe('ADM-07 presets', () => {
     expect(v2).toMatchObject({ version: 2, status: 'draft' });
     expect((await sa.post(`/admin/agent-presets/${p.id}/versions`, {}).expect(409)).body.error.code).toBe('CONFLICT');
     await sa.patch(`/admin/agent-presets/${p.id}/versions/2`, { locales: { fr: { systemPrompt: 'Tu es le vendeur de {{shop_name}}. Ne promets jamais de délai.' } } }).expect(200);
+    // UX-158: the diff counts the three languages and the settings
+    await sa.patch(`/admin/agent-presets/${p.id}/versions/2`, { locales: { ar: { systemPrompt: 'أنت بائع {{shop_name}} الجديد' } } }).expect(200);
+    expect((await sa.post(`/admin/agent-presets/${p.id}/versions/2/test`, {}).expect(200)).body.data.testResults.checks.find((c: any) => c.key === 'diff').params).toMatchObject({ from: 1, to: 2, changedSettings: 0, changedChars: expect.any(Number) });
     await sa.post(`/admin/agent-presets/${p.id}/versions/2/publish`, {}).expect(200);
     const after = (await owner.get(`/agents/${agent.id}`).expect(200)).body.data;
     expect(after.preset).toMatchObject({ version: 1, updateAvailable: 2 });
