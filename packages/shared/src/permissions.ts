@@ -45,7 +45,8 @@ export const MERCHANT_PERMISSIONS = {
   'integrations.manage': ADMIN_UP,
   'billing.read': ADMIN_UP,
   'billing.read_credits': ALL,
-  'billing.write': ADMIN_UP,
+  // client row 97 (PV-DJABER-01, owner 13/12): packs, invoice payment and promo codes are the Owner's, as the plan; an Admin only reads
+  'billing.write': OWNER,
   'billing.plan': OWNER,
   'safety.block': ALL,
   'safety.manage': ADMIN_UP,

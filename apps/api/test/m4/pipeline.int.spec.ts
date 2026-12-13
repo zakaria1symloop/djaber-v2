@@ -16,7 +16,7 @@ import { asOwner, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { createProduct, image, upload, drain } from '../support/m2';
 import { connectedPage, delivery, fakeMeta, forbidNetwork, newSender, postWebhook, receive, reply, work, wsOf } from '../support/m3';
-import { closeOutbox, withLimits, aiMessages, answer, balanceOf, db, fakeAi, feeRule, inTenant, ledger, linkedAgent, outMessages, replyJob, runReply, runsOf, setCredits, textRoute } from '../support/m4';
+import { closeOutbox, withLimits, aiMessages, answer, balanceOf, db, fakeAi, feeRule, inTenant, ledger, linkedAgent, outMessages, replyJob, runReply, runsOf, setCredits, textRoute, windowLeft } from '../support/m4';
 
 let app: TestApp;
 let net: ReturnType<typeof forbidNetwork>;
@@ -66,9 +66,11 @@ describe('FL-01 — reply turn', () => {
     const sender = newSender();
     const { conversation, message } = await receive(app, s.page, sender, { text: 'Bonjour, combien la robe satin ?' });
     const job = await replyJob(app, conversation.id);
-    // agent.responseDelaySec (3 s), counted from the customer's send time (L4 / L27, 24/11)
-    expect(job!.opts.delay).toBeGreaterThanOrEqual(1000);
-    expect(job!.opts.delay).toBeLessThanOrEqual(3000);
+    // MSG-05 (13/12): the AI starts at once; its answer waits for agent.responseDelaySec (3 s), counted from the customer's send time (L4 / L27)
+    expect(job!.opts.delay ?? 0).toBe(0);
+    const left = await windowLeft(app, conversation.id);
+    expect(left).toBeGreaterThan(0);
+    expect(left).toBeLessThanOrEqual(3000);
     expect(job!.data).toMatchObject({ workspaceId: s.owner.workspaceId, conversationId: conversation.id, batchKey: message!.id });
     expect(await aiMessages(conversation.id)).toHaveLength(0); // nothing leaves before the window closes
 
@@ -891,7 +893,9 @@ describe('handoff, insights, safety', () => {
     const redis = app.app.get(RedisService).client;
     await redis.set(`abuse:${first.conversation.id}:1m`, '19', 'EX', 60);
     await receive(app, s.page, sender, { text: 'spam 20' });
-    expect((await replyJob(app, first.conversation.id))!.delay).toBe(10_000);
+    const left = await windowLeft(app, first.conversation.id);
+    expect(left).toBeGreaterThan(8_000);
+    expect(left).toBeLessThanOrEqual(10_000);
     await redis.set(`abuse:${first.conversation.id}:10m`, '49', 'EX', 600);
     await receive(app, s.page, sender, { text: 'spam 50' });
     await work(app, [s.owner.workspaceId]);

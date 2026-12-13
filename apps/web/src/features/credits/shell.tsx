@@ -58,7 +58,7 @@ export function useCreditsBanners(): ShellBanner[] {
   if (!c || !id) return [];
   const used = formatNumber(c.plan.used);
   const limit = formatNumber(c.plan.limit);
-  // "Acheter des crédits" opens the pack purchase for Owner / Admin (`billing.write`), the credits page otherwise
+  // "Acheter des crédits" opens the pack purchase for the Owner (`billing.write`), the credits page otherwise
   const open = { label: t('action.buyCredits'), onClick: () => router.push(can('billing.write') ? '/settings/credits?buy=1' : '/settings/credits') };
   const see = () => router.push('/settings/credits');
   if (id === 'negativeCredits') return [{ id, tone: 'danger', content: t('banner.negativeCredits'), action: can('billing.write') ? open : { label: t('credits.banner.see'), onClick: see } }];

@@ -1281,7 +1281,7 @@ export function withToolResults(facts: GuardFacts, results: unknown[]): GuardFac
   return f;
 }
 
-type FactsProduct = Pick<CatalogueProduct, 'name' | 'sku' | 'price' | 'oldPrice' | 'hasVariants' | 'variants' | 'also' | 'description'> & Partial<Pick<CatalogueProduct, 'stock' | 'sellOutOfStock' | 'id' | 'imageUrl' | 'category'>>;
+type FactsProduct = Pick<CatalogueProduct, 'name' | 'sku' | 'price' | 'oldPrice' | 'hasVariants' | 'variants' | 'also' | 'description'> & Partial<Pick<CatalogueProduct, 'stock' | 'sellOutOfStock' | 'id' | 'imageUrl' | 'category' | 'packs'>>;
 export type GuardFactsInput = {
   lang: AiLanguage;
   /** journey retest R9-1: the shop's locale, for the server texts of a `mixed` turn */
@@ -1365,6 +1365,12 @@ export function buildGuardFacts(i: GuardFactsInput): GuardFacts {
     for (const a of p.also) {
       prices.push(a.price);
       tokens.push(foldGuard(a.name));
+    }
+    // R8: a pack of the shop — the price of the other product in it, and the amount off
+    for (const k of p.packs ?? []) {
+      prices.push(k.price, k.price - k.discount);
+      amounts.push(k.discount);
+      tokens.push(foldGuard(k.name));
     }
     // a price the merchant wrote in the description (« prix de gros 3000 DA »)
     if (p.description) amounts.push(...numbersIn(foldGuard(p.description)));

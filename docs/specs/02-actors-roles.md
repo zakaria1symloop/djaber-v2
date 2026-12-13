@@ -52,7 +52,8 @@
 | **workspace**: transfer ownership | ● | — | — |
 | **integrations**: API keys, outbound webhooks, Google Sheets | ● | ● | — |
 | **billing**: plans (change, cancel, renewal) | ● | R | — |
-| **billing**: credit packs checkout, invoice payment, billing info (`billing.write`), invoices and credits ledger read | ● | ● | — |
+| **billing**: credit packs checkout, invoice payment, promo codes (`billing.write`) — Owner only since 13/12 (client row 97) | ● | — | — |
+| **billing**: plan, invoices, purchases and credits ledger read (`billing.read`) | ● | R | — |
 | **workspace**: delete | ● | — | — |
 
 Footnote: `delivered → returned`, delivery-fee and discount edits are **Admin+** (04 §1.2) even though Operators may change other statuses.

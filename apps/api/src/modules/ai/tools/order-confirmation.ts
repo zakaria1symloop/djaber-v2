@@ -61,7 +61,13 @@ export const recapDroppedBy = (result: unknown): boolean => {
 /** client row 89: when the customer last refused a recap (0: never) — every recap shown up to then is closed. */
 const lastDrop = (history: OrderCallHistory | undefined): number => Math.max(0, ...(history ?? []).filter((h) => recapDroppedBy(h.result)).map((h) => h.at.getTime()));
 /** The latest recap an earlier turn of this conversation / session showed (fresh), with its core and its wording. */
-export type LatestRecap = { draft: string; core: string | null; wording: (RecapWording & { wilaya: string | null }) | null; at: Date; /** journey retest R8-1 */ order: DraftOrder | null; /** journey retest R8-1: every word the recap showed (names, items, place) */ shown: string };
+export type LatestRecap = { draft: string; core: string | null; wording: (RecapWording & { wilaya: string | null }) | null; at: Date; /** journey retest R8-1 */ order: DraftOrder | null; /** journey retest R8-1: every word the recap showed (names, items, place) */ shown: string; /** R8: the pack this recap offered */ packOffer: PackOffer | null };
+/** R8 (PV-DJABER-02, CDC §6.6.1 « pack au récapitulatif »): the product offered with a recap — its price with the pack, and alone. */
+export type PackOffer = { id: string; sourceId: string; name: string; price: number; was: number; discount: number };
+export const packOfferOf = (result: unknown): PackOffer | null => {
+  const o = (result as { recap?: { packOffer?: Partial<PackOffer> } } | null)?.recap?.packOffer;
+  return o && typeof o.id === 'string' && typeof o.name === 'string' && typeof o.price === 'number' && typeof o.was === 'number' ? (o as PackOffer) : null;
+};
 const draftOrderOf = (v: unknown): DraftOrder | null => {
   const o = v as Partial<DraftOrder> | null | undefined;
   if (!o || typeof o.clientName !== 'string' || typeof o.clientPhone !== 'string' || typeof o.wilayaId !== 'number' || !Array.isArray(o.items) || !o.items.length) return null;
@@ -82,7 +88,7 @@ export const latestRecap = (history: OrderCallHistory | undefined, now = Date.no
     const rc = r.recap;
     const items = Array.isArray(rc?.items) ? (rc.items as { name?: unknown; variant?: unknown }[]).flatMap((i) => [i?.name, i?.variant]) : [];
     const shown = rc ? [rc.clientName, rc.clientPhone, rc.secondPhone, rc.wilaya, rc.wilayaAr, rc.communeName, rc.communeAr, rc.address, ...items].filter((x): x is string => typeof x === 'string').join(' ') : '';
-    best = { draft: r.error.draft, core: typeof r.error.core === 'string' ? r.error.core : null, wording: rc && typeof rc.clientName === 'string' ? { clientName: rc.clientName, secondPhone: s(rc.secondPhone), communeName: s(rc.communeName), address: s(rc.address), wilaya: s(rc.wilaya) } : null, at: h.at, order: draftOrderOf(r.draftOrder), shown };
+    best = { draft: r.error.draft, core: typeof r.error.core === 'string' ? r.error.core : null, wording: rc && typeof rc.clientName === 'string' ? { clientName: rc.clientName, secondPhone: s(rc.secondPhone), communeName: s(rc.communeName), address: s(rc.address), wilaya: s(rc.wilaya) } : null, at: h.at, order: draftOrderOf(r.draftOrder), shown, packOffer: packOfferOf(h.result) };
   }
   return best;
 };
@@ -105,6 +111,35 @@ const CONFIRM_FILLERS = new Set(
     'أؤكد', 'نؤكد', 'تأكيد', 'أوافق', 'نوافق', 'على', 'حسنا', 'حسناً', 'بالتأكيد', 'طبعا', 'طبعاً', 'أكيد', 'الطلب', 'طلبي', 'فضلك',
   ].map((w) => norm(w)),
 );
+/** « pack », « el pack », « الباك »… as `norm` writes them. */
+const PACK_WORDS = new Set(['pack', 'packs', 'pak', 'paks', 'lpack', 'elpack', 'الباك', 'باك', 'بالباك', 'الباكات', 'باقه', 'الباقه', 'بالباقه', 'باقة', 'الباقة'].flatMap((w) => [norm(w), foldText(w)]));
+const PACK_WITHOUT = new Set(['sans', 'pas', 'non', 'nn', 'no', 'not', 'without', 'bla', 'blach', 'machi', 'mach', 'lala', 'juste', 'seulement', 'only', 'just', 'بلا', 'بدون', 'ماشي', 'لا', 'لالا', 'غير', 'برك'].flatMap((w) => [norm(w), foldText(w)]));
+/** Words that say nothing else next to « pack »: « avec le pack svp », « zidli el pack », « زيدلي الباك ». */
+const PACK_FILLERS = new Set(
+  [
+    'le', 'la', 'l', 'el', 'al', 'les', 'un', 'de', 'du', 'd', 'avec', 'je', 'j', 'on', 'prends', 'prend', 'prendre', 'prenons', 'veux', 'veut', 'voudrais', 'ajoute', 'ajoutez', 'ajouter', 'rajoute', 'rajoutez', 'mets', 'mettez', 'moi', 'nous', 'en', 'et', 'aussi', 'plait', 'vous', 'il', 's', 'te',
+    'the', 'add', 'with', 'i', 'want', 'take', 'a', 'it', 'and', 'my', 'order', 'commande',
+    'zid', 'zidli', 'zidlii', 'zidouli', 'zidou', 'nzid', 'nheb', 'n7eb', 'bghit', 'habit', 'hab', 'nakhod', 'nkhod', 'ndir', 'ndirou', 'dir', 'dirli', 'm3a', 'ma3a', 'f', 'b', 'ana', 'wa', 'w', 'ou',
+    'زيد', 'زيدلي', 'زيدولي', 'زيدو', 'نزيد', 'نحب', 'حاب', 'حابه', 'بغيت', 'ناخذ', 'ناخد', 'نديه', 'ندي', 'نديرو', 'ديرلي', 'حط', 'حطلي', 'مع', 'و', 'اضف', 'اضيفو', 'اريد', 'من', 'فضلك', 'انا', 'الطلبيه', 'الطلب',
+  ].flatMap((w) => [norm(w), foldText(w)]),
+);
+/**
+ * R8: the customer's answer to the pack a recap offered (« écrivez « pack » pour l'ajouter »). `take`: « pack », « oui avec le pack », « زيدلي
+ * الباك ». `leave`: « sans le pack », or a bare « non » right after that recap — the question above it asks for the order, so nothing is
+ * dropped: the same recap comes back without the pack. `leave_yes`: « oui, sans le pack ». Null: the message says something else.
+ */
+export const packAnswer = (text: string | undefined): 'take' | 'leave' | 'leave_yes' | null => {
+  const t = (text ?? '').trim();
+  if (!t || /[?؟]/u.test(t)) return null;
+  const all = norm(t).split(' ').filter(Boolean);
+  if (!all.some((w) => PACK_WORDS.has(w))) return all.some((w) => BARE_NO.has(foldText(w))) && all.every((w) => BARE_NO.has(foldText(w)) || NO_FILLERS.has(foldText(w))) ? 'leave' : null;
+  const without = all.some((w) => PACK_WITHOUT.has(w));
+  const rest = all.filter((w) => !PACK_WORDS.has(w) && !PACK_FILLERS.has(w) && !PACK_WITHOUT.has(w));
+  const yes = all.some((w) => YES.includes(w) && !PACK_WITHOUT.has(w)) || EMOJI_YES.test(t);
+  if (!rest.every((w) => YES.includes(w) || CONFIRM_FILLERS.has(w) || NO_FILLERS.has(foldText(w)) || TAKE_VERBS.has(w))) return null;
+  if (!without) return 'take';
+  return yes && !all.some((w) => w !== 'la' && BARE_NO.has(foldText(w))) ? 'leave_yes' : 'leave';
+};
 /**
  * journey retest R8-1: the customer's message only confirms — a yes word, and no word the recap did not show besides the words
  * of a confirmation (« oui », « oui c'est bon », « ih saha », « oui, c'est bien la cité 500 logements bloc 12 à El Eulma, Sétif »).

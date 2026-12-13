@@ -33,6 +33,11 @@ import { AdminNotifier } from '../../notifications/admin-notifier.service';
 export type DecisionKind = 'approve' | 'reject' | 'request_changes';
 const OPEN: ModerationItem['status'][] = ['pending'];
 /**
+ * Client row 71: a product, or a change of a validated one, that went live without a moderator can be removed afterwards (« Auto-approuvés »)
+ * — only its current version: refusing an older one would hide content nobody judged.
+ */
+const removable = (item: Pick<ModerationItem, 'id' | 'status' | 'type'>, currentItemId: string | null | undefined) => item.status === 'auto_approved' && item.type === 'product' && currentItemId === item.id;
+/**
  * AuditLog.reason of a decision (journeys 16/11 J13-5): the moderator's message to the merchant, else the motif of a refusal /
  * change request; an approval without a message has none (« — ») — never the action slug « approve ».
  */
@@ -41,7 +46,7 @@ export const decisionReason = (item: Pick<ModerationItem, 'merchantMessage' | 'r
 
 const include = {
   workspace: { select: { id: true, name: true, trustLevel: true } },
-  product: { select: { id: true, name: true, price: true, description: true, category: { select: { name: true } }, images: { orderBy: { sortOrder: 'asc' }, select: { url: true, moderationFlag: true } }, _count: { select: { variants: { where: { deletedAt: null } } } }, variants: { where: { deletedAt: null, isActive: true }, select: { price: true } }, approvedSnapshot: true } },
+  product: { select: { id: true, name: true, price: true, description: true, category: { select: { name: true } }, images: { orderBy: { sortOrder: 'asc' }, select: { url: true, moderationFlag: true } }, _count: { select: { variants: { where: { deletedAt: null } } } }, variants: { where: { deletedAt: null, isActive: true }, select: { price: true } }, approvedSnapshot: true, moderationItemId: true } },
   agent: { select: { id: true, name: true, customInstructions: true } },
   category: { select: { id: true, name: true } },
   assignee: userRefSelect,
@@ -85,12 +90,13 @@ export class ModerationService {
     return out;
   }
 
-  private actions(r: Pick<ModerationItem, 'status'>, canWrite: boolean): ModerationItemDto['actions'] {
+  private actions(r: Pick<Row, 'id' | 'status' | 'type' | 'product'>, canWrite: boolean): ModerationItemDto['actions'] {
     const open = r.status === 'pending';
+    const canReject = canWrite && (open || removable(r, r.product?.moderationItemId));
     const reason = !canWrite ? 'FORBIDDEN' : open ? undefined : 'MODERATION_ITEM_ALREADY_DECIDED';
     return [
       { key: 'approve', enabled: canWrite && open, primary: true, shortcut: 'A', ...(reason ? { reasonCode: reason } : {}) },
-      { key: 'reject', enabled: canWrite && open, shortcut: 'R', ...(reason ? { reasonCode: reason } : {}) },
+      { key: 'reject', enabled: canReject, shortcut: 'R', ...(reason && !canReject ? { reasonCode: reason } : {}) },
       { key: 'request_changes', enabled: canWrite && open, shortcut: 'C', ...(reason ? { reasonCode: reason } : {}) },
       { key: 'assign', enabled: canWrite && open, ...(reason ? { reasonCode: reason } : {}) },
     ];
@@ -217,9 +223,10 @@ export class ModerationService {
     this.validate(kind, input);
     const item = await sysTx(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "ModerationItem" WHERE "id" = ${id}::uuid FOR UPDATE`;
-      const it = await tx.moderationItem.findUnique({ where: { id } });
+      const it = await tx.moderationItem.findUnique({ where: { id }, include: { product: { select: { moderationItemId: true } } } });
       if (!it) throw notFound();
-      if (!OPEN.includes(it.status)) throw new AppException('MODERATION_ITEM_ALREADY_DECIDED');
+      const removal = kind === 'reject' && removable(it, it.product?.moderationItemId);
+      if (!OPEN.includes(it.status) && !removal) throw new AppException('MODERATION_ITEM_ALREADY_DECIDED');
       const status = kind === 'approve' ? 'approved' : kind === 'reject' ? 'rejected' : 'changes_requested';
       const updated = await tx.moderationItem.update({
         where: { id },
@@ -233,6 +240,8 @@ export class ModerationService {
           rejectedFields: input.rejectedFields ?? [],
         },
       });
+      // the version removed was the one on sale: nothing is left to sell until a moderator approves the next one
+      if (removal) await tx.product.update({ where: { id: it.productId! }, data: { approvedSnapshot: Prisma.DbNull } });
       await TenantContext.runAs(it.workspaceId, () => this.applyEffects(tx, updated, kind));
       await this.hook.emitQueue(tx);
       return updated;

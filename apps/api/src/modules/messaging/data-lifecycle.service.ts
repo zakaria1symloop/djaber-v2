@@ -318,6 +318,7 @@ export class DataLifecycleService implements OnModuleInit {
       for (const c of empty) {
         const hash = createHash('sha256').update(`${c.channelId}:${c.externalSenderId}`).digest('hex').slice(0, 40);
         await prisma.conversation.update({ where: { id: c.id }, data: { externalSenderId: `anon:${hash}`, lastMessagePreview: null, context: {} } });
+        await prisma.unfinishedOrder.deleteMany({ where: { conversationId: c.id } });
       }
       // raw Meta / courier / Google events: 7 days; payment events (Chargily, stores) are payment logs kept 5 years
       const inbound = await prisma.inboundEvent.deleteMany({ where: { provider: { notIn: [...PAYMENT_EVENT_PROVIDERS] }, receivedAt: { lt: new Date(now.getTime() - INBOUND_EVENT_RETENTION_DAYS * DAY) } } });

@@ -67,10 +67,10 @@ Les onglets de « Signalements & sécurité » sont « À traiter », « Clients
 
 ## Règles de fonctionnement
 
-- Par défaut, le réglage « Valider manuellement tous les produits » est activé (chapitre 9) : chaque produit nouveau ou modifié attend un modérateur. S'il est désactivé, les produits sans aucune alerte des boutiques « STANDARD » ou « DE CONFIANCE », hors catégories sensibles, sont validés automatiquement et listés dans « Auto-approuvés ».
-- Déclenchent une revue : un nouveau produit, et toute modification du titre, de la description, de la catégorie, des images ajoutées ou des variantes ajoutées ou renommées. Ne déclenchent pas de revue : un changement de prix ou de stock, ni le retrait d'une image.
+- Par défaut, le réglage « Valider manuellement tous les produits » est activé (chapitre 9) : chaque nouveau produit attend un modérateur. S'il est désactivé, les produits sans aucune alerte des boutiques « STANDARD » ou « DE CONFIANCE », hors catégories sensibles, sont validés automatiquement et listés dans « Auto-approuvés ».
+- Un produit est vérifié une seule fois, à sa création. Les modifications d'un produit déjà validé s'appliquent tout de suite et apparaissent dans « Auto-approuvés » pendant 7 jours. Repassent en revue : un produit jamais validé, refusé, ou renvoyé pour modification. Un mot interdit refuse toujours le produit automatiquement.
 - Délai cible : 2 heures ouvrées (du dimanche au jeudi, de 9 h à 18 h, heure d'Algérie). Au-delà, l'élément passe dans « Urgents » et une alerte apparaît.
-- Pendant l'attente, le marchand voit « En attente de validation ». L'IA ne propose pas un nouveau produit, mais un produit déjà validé continue de se vendre dans sa dernière version validée. La vente au comptoir reste possible.
+- Pendant l'attente, le marchand voit « En attente de validation ». L'IA ne propose pas un nouveau produit tant qu'il n'est pas validé. La vente au comptoir reste possible.
 - Refus automatique ou rejet : le produit est caché de l'IA et des listes publiques, et le marchand est prévenu dans l'application et par e-mail. Il peut corriger et resoumettre, ou contester une fois.
 - « Demander une modification » laisse le produit dans son état précédent. Le marchand voit « MODIFICATION DEMANDÉE » avec votre message.
 - Un appel doit être décidé par un autre modérateur que celui qui a refusé, sous 24 heures. La décision est définitive.
@@ -91,4 +91,4 @@ Le marchand conteste le refus. Approuvez l'appel. Si le mot de la liste crée tr
 
 Ouvrez les visionneuses de sa boutique et regardez la colonne « Validation » du produit. S'il est en attente, traitez-le dans « Modération ». S'il est refusé, le motif est dans son historique de validation.
 
-> Une décision n'est possible que sur un élément en attente. Un produit déjà validé (à la main ou automatiquement) ne peut plus être rejeté depuis la file : il repasse en revue à sa prochaine modification.
+> Un produit passé automatiquement peut être retiré après coup : ouvrez-le dans « Auto-approuvés », puis « Rejeter » avec un motif. Il est caché des clients, et sa version suivante attend un modérateur. Seule la version actuelle du produit peut être retirée. Un produit validé à la main ne se rejette plus depuis la file.

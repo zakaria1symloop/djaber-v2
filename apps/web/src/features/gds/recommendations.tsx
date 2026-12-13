@@ -517,6 +517,7 @@ function CrossSell({ list, offline }: { list: ReturnType<typeof useListState>; o
       cell: (r) => (
         <StatusPill enumKey="Recommendation.kind" value={r.type} className="!rounded-[4px]">
           {t(`enum.Recommendation.type.${r.type}`)}
+          {r.type === 'bundle' && r.discount ? <Ltr>{` -${formatMoney(r.discount)}`}</Ltr> : null}
         </StatusPill>
       ),
     },
@@ -631,7 +632,9 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
   const typed = useTypedFlag(!!rule);
   const [product, setProduct] = useState<Pick1>(null);
   const [recommended, setRecommended] = useState<Pick1>(null);
-  const [type, setType] = useState<'cross_sell' | 'up_sell'>('cross_sell');
+  const [type, setType] = useState<CrossSellRule['type']>('cross_sell');
+  /** R8: DA off the order when both products of the pack are in it */
+  const [discount, setDiscount] = useState('');
   const [score, setScore] = useState('80');
   const [active, setActive] = useState('1');
   const [reason, setReason] = useState('');
@@ -640,6 +643,7 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
     setProduct(r ? { id: r.product.id, name: r.product.name } : null);
     setRecommended(r ? { id: r.recommended.id, name: r.recommended.name } : null);
     setType(r?.type ?? 'cross_sell');
+    setDiscount(r?.discount ? String(r.discount) : '');
     setScore(String(r?.score ?? 80));
     setActive(r && !r.isActive ? '0' : '1');
     setReason(r?.reason ?? '');
@@ -653,11 +657,14 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
   const same = !!product && !!recommended && product.id === recommended.id;
   // full-test 15/11 ANALYTICS-13 / J11: the score is 0–100 — « -1 » stays in the field as invalid and is never saved
   const scoreBad = score !== '' && (score.startsWith('-') || Number(score) < 0 || Number(score) > 100);
+  const pack = type === 'bundle';
+  const noDiscount = pack && !(Number(discount) > 0);
   const s = useDialogSubmit(async () => {
+    const off = pack ? { discount: Number(discount) } : {};
     try {
       return await (editing
-        ? gdsApi.updateCrossSell(editing.id, { type, score: Number(score) || 0, reason: reason.trim() || null, isActive: active === '1' })
-        : gdsApi.createCrossSell({ productId: product!.id, recommendedId: recommended!.id, type, score: Number(score) || 0, reason: reason.trim() || null, isActive: active === '1' }));
+        ? gdsApi.updateCrossSell(editing.id, { type, ...off, score: Number(score) || 0, reason: reason.trim() || null, isActive: active === '1' })
+        : gdsApi.createCrossSell({ productId: product!.id, recommendedId: recommended!.id, type, ...off, score: Number(score) || 0, reason: reason.trim() || null, isActive: active === '1' }));
     } catch (e) {
       if (e instanceof ApiError && e.code === 'RECOMMENDATION_ALREADY_EXISTS') setExisting(((e.body.details ?? {}) as { recommendation?: CrossSellRule | null }).recommendation ?? null);
       throw e;
@@ -672,7 +679,7 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
   };
   const submit = async () => {
     setTouched(true);
-    if (!product || !recommended || same || scoreBad) return;
+    if (!product || !recommended || same || scoreBad || noDiscount) return;
     const r = await s.submit();
     if (!r) return;
     toast(t(editing ? 'recos.cross.saved' : 'recos.cross.created'));
@@ -714,15 +721,21 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
             {picked(recommended, setRecommended, 'rule-recommended', !!editing)}
           </Field>
         </div>
-        <RadioList<'cross_sell' | 'up_sell'>
+        <RadioList<CrossSellRule['type']>
           label={t('recos.col.type')}
           value={type}
           onChange={setType}
           options={[
             { value: 'cross_sell', label: t('recos.rule.cross'), description: t('recos.rule.crossHint') },
             { value: 'up_sell', label: t('recos.rule.up'), description: t('recos.rule.upHint') },
+            { value: 'bundle', label: t('recos.rule.pack'), description: t('recos.rule.packHint') },
           ]}
         />
+        {pack ? (
+          <Field label={t('recos.rule.discount')} htmlFor="rule-discount" required hint={t('recos.rule.discountHint')} error={touched && noDiscount ? t('validation.required') : s.fieldError('discount')}>
+            <NumberInput id="rule-discount" value={discount} onValueChange={setDiscount} maxDigits={9} aria-invalid={(touched && noDiscount) || !!s.fieldError('discount') || undefined} suffix={t('common.currency')} />
+          </Field>
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
           {/* full-test 15/11 ANALYTICS-13: 101 is refused with its bounds, never saved as 100 without a word */}
           <Field label={t('recos.rule.score')} htmlFor="rule-score" error={scoreBad ? t('validation.range', { min: 0, max: 100 }) : s.fieldError('score', { min: 0, max: 100 })}>

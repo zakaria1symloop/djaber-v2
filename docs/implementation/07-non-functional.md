@@ -55,8 +55,8 @@ Legend: O Owner · A Admin · P Operator · K API key (scope) · — none. `R` =
 | `GET /plans`, `GET /credit-packs` | `@Public()` | ● | ● | ● | — |
 | `GET /credits`, `GET /credits/ledger` | `billing.read_credits` | ● | ● | ● | — |
 | `GET /billing/*` (subscription, invoices, checkout preview, return) | `billing.read` | ● | ● | — | — |
-| `POST /credits/packs/checkout`, `POST /billing/promo/validate` | `billing.write` | ● | ● | — | — |
-| `POST /credits/packs/iap/validate` | `billing.write` (mobile) | ● | ● | — | — |
+| `POST /credits/packs/checkout`, `POST /billing/promo/validate` | `billing.write` | ● | — | — | — |
+| `POST /credits/packs/iap/validate` | `billing.write` (mobile) | ● | — | — | — |
 | `POST /billing/checkout`, `/billing/cancel`, `/billing/invoices/:id/pay`, `PATCH /billing/info` | `billing.manage` | ● | — | — | — |
 | `/api-keys*`, `/webhooks*` (outbound), `/integrations/google-sheets*` | `integrations.manage` | ● | ● | — | `webhooks:manage` (webhooks only) |
 | `GET /jobs`, `GET /jobs/:id`, `POST /jobs/:id/cancel|retry` (own jobs), `/uploads` | `jobs.own` | ● | ● | ● | `products:write` (uploads) |
@@ -128,7 +128,7 @@ Zod DTO whitelist (unknown keys rejected 422); file uploads validated by magic b
 |---|---|---|---|
 | Meta webhook ack | p99 < 1 s, p95 < 200 ms | raw body, one insert, enqueue; no Graph calls | k6 `webhook-burst` 1 000 msgs/30 s |
 | Customer message → AI reply sent | p95 < 30 s incl. 3 s window | `ai-reply` concurrency 8, per-workspace cap 2, provider timeout 45 s | integration timing on fixtures |
-| AI generation | p50 < 3 s, p95 < 5 s | ≤ 60-product context, retrieval above, `maxTokens ≤ 1 200` default presets, streaming off | evals report |
+| AI generation | p50 < 3 s, p95 < 5 s | started when the message arrives, beside the grouping window (MSG-05, 13/12), ≤ 60-product context, retrieval above, `maxTokens ≤ 1 200` default presets, streaming off | evals report |
 | List endpoints | p95 < 500 ms at 100 k orders / 10 k products / 50 k conversations per workspace | composite indexes `(workspaceId, status, orderedAt desc)`, `(workspaceId, lastMessageAt desc)`, trigram GIN on products; keyset pagination for messages/notifications; `count` via `pg_class` estimate when `total > 10 000` (exact below) | k6 `orders-list` |
 | Analytics endpoints | p95 < 500 ms | `DailyStat(workspaceId, day, metrics, computedAt)` rollups (`@@unique([workspaceId, day])`, job `sched-daily-stats` at 00:30 Africa/Algiers for D−1) + today computed live | integration |
 | Dashboard LCP | < 3 s on 4G | RSC shell, route-level code splitting, skeletons, `next/font`, image thumbnails 320 px | Lighthouse CI budget |

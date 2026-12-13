@@ -430,6 +430,9 @@ describe('knowledge: FAQ and insights', () => {
     await db.agentPresetVersion.create({ data: { presetId: preset.id, version: next, status: 'published', publishedAt: new Date(), config: { tone: 'professional', temperature: 0.3, maxTokens: 900 }, locales: {} } });
     await db.agentPreset.update({ where: { id: preset.id }, data: { currentVersion: next } });
     try {
+      // (a draft has no « Apply », QA 10/12: its update shows once it is activated)
+      expect((await get(owner, a.id)).preset.updateAvailable).toBeNull();
+      await owner.post(`/agents/${a.id}/activate`, {}).expect(200);
       expect((await get(owner, a.id)).preset.updateAvailable).toBe(next);
       const updated = (await owner.post(`/agents/${a.id}/apply-preset-update`, { presetVersion: next }).expect(200)).body.data;
       expect(updated).toMatchObject({ personality: 'professional', temperature: 0.3, maxTokens: 900, customInstructions: a.customInstructions });

@@ -177,7 +177,7 @@ express.raw (only /webhooks/*)  →  Helmet / CORS  →  RequestIdMiddleware  �
 | `integrations.manage` | ● | ● | — | API keys, outbound webhooks (+ test/enable/rotate-secret/deliveries/replay), Google Sheets connect/config/backfill/disconnect |
 | `billing.read` | ● | ● | — | `GET /billing/subscription\|invoices\|invoices/:id/pdf\|payments\|info`, `GET /credits/ledger`, `GET /credits/ledger/export`, `GET /credits/packs/purchases`, `GET /billing/checkout/return` |
 | `billing.read_credits` | ● | ● | ● | `GET /credits`, `GET /credits/calculator` (`GET /credit-packs` and `GET /plans` are public, 06 §8.9) |
-| `billing.write` | ● | ● | — | `POST /credits/packs/checkout`, `POST /billing/promo/validate\|redeem`, `POST /billing/invoices/:id/pay` |
+| `billing.write` | ● | — | — | `POST /credits/packs/checkout`, `POST /billing/promo/validate\|redeem`, `POST /billing/invoices/:id/pay` |
 | `billing.plan` | ● | — | — | `POST /billing/checkout`, `POST /billing/preview`, `POST /billing/cancel`, `PUT /billing/info` |
 | `safety.block` | ● | ● | ● | `POST /safety/blocks`, `POST /conversations/:id/block`, `POST /conversations/bulk/block`, `POST /safety/reports`, `POST /messages/:id/report` |
 | `safety.manage` | ● | ● | — | `DELETE /safety/blocks/:id`, `POST /conversations/:id/unblock`, `GET\|PUT /safety/rules`, `GET\|PUT /safety/blocked-words` |

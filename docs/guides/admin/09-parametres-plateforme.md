@@ -19,7 +19,7 @@ Les blocs « Validation des produits », « Documents légaux » (contacts) et �
 
 ## Validation des produits
 
-L'interrupteur « Valider manuellement tous les produits » est activé par défaut : aucun produit n'est validé automatiquement, et chaque produit nouveau ou modifié attend la décision d'un modérateur (chapitre 6). Désactivé, les produits sans alerte des boutiques « STANDARD » ou « DE CONFIANCE », hors catégories sensibles, sont validés automatiquement. Ce réglage s'enregistre avec « Enregistrer » et une raison.
+L'interrupteur « Valider manuellement tous les produits » est activé par défaut : aucun produit n'est validé automatiquement, et chaque nouveau produit attend la décision d'un modérateur (chapitre 6). Un produit déjà validé se modifie sans nouvelle validation. Désactivé, les produits sans alerte des boutiques « STANDARD » ou « DE CONFIANCE », hors catégories sensibles, sont validés automatiquement. Ce réglage s'enregistre avec « Enregistrer » et une raison.
 
 ## Maintenance et bandeau d'incident
 

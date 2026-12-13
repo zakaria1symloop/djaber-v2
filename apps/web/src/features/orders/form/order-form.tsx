@@ -4,7 +4,7 @@
 // required, stock warnings), delivery (wilaya, commune, domicile / stop-desk, address, fee quote: grid / free / not served
 // / Admin override), payment, status Nouvelle / Confirmée, notes, saving, inline validation + summary, leave guard,
 // draft kept in sessionStorage. `POST /orders` with an Idempotency-Key per submit attempt (reused on a retried attempt).
-// Prefill: `?clientId=` (client card + default address), `?conversationId=`, `?duplicate=<orderId>`.
+// Prefill: `?clientId=` (client card + default address), `?conversationId=`, `?duplicate=<orderId>`, `?unfinished=<id>` (ORD-13).
 import { formatMoney, formatNumber } from '@djaber/shared';
 import {
   Banner,
@@ -36,6 +36,7 @@ import { errorMessage, fieldError, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { uuid } from '@/lib/uuid';
+import { unfinishedApi } from '../unfinished/api';
 import { orderFormApi, useOrderCreatedRefresh } from './api';
 import { ClientSection } from './client-section';
 import { DeliverySection } from './delivery-section';
@@ -101,15 +102,16 @@ export function NewOrderForm() {
   const clientId = search.get('clientId');
   const conversationId = search.get('conversationId');
   const duplicateId = search.get('duplicate');
+  const unfinishedId = search.get('unfinished');
 
   /* ---------- values, draft, prefill ---------- */
   const [initial] = useState(() => emptyOrderForm({ conversationId }));
   const [values, setValues] = useState<OrderFormValues>(() => {
-    if (typeof window === 'undefined' || clientId || duplicateId) return initial;
+    if (typeof window === 'undefined' || clientId || duplicateId || unfinishedId) return initial;
     return readOrderDraft(route) ?? initial;
   });
-  const [restored, setRestored] = useState(() => typeof window !== 'undefined' && !clientId && !duplicateId && !!readOrderDraft(route));
-  const [prefilling, setPrefilling] = useState(!!clientId || !!duplicateId);
+  const [restored, setRestored] = useState(() => typeof window !== 'undefined' && !clientId && !duplicateId && !unfinishedId && !!readOrderDraft(route));
+  const [prefilling, setPrefilling] = useState(!!clientId || !!duplicateId || !!unfinishedId);
   const [prefillError, setPrefillError] = useState<string | null>(null);
   const [addressPrefilled, setAddressPrefilled] = useState(false);
   const set = (patch: Partial<OrderFormValues>) => setValues((v) => ({ ...v, ...patch }));
@@ -168,8 +170,8 @@ export function NewOrderForm() {
     let off = false;
     const run = async () => {
       try {
-        if (duplicateId) {
-          const draft = await orderFormApi.duplicate(duplicateId);
+        if (duplicateId || unfinishedId) {
+          const draft = duplicateId ? await orderFormApi.duplicate(duplicateId) : await unfinishedApi.draft(unfinishedId!);
           const lines = await Promise.all(
             draft.items.map(async (it) => {
               const p = await orderFormApi.product(it.productId);
@@ -218,7 +220,7 @@ export function NewOrderForm() {
         if (!off) setPrefilling(false);
       }
     };
-    if (clientId || duplicateId) void run();
+    if (clientId || duplicateId || unfinishedId) void run();
     return () => {
       off = true;
     };
@@ -568,7 +570,7 @@ export function NewOrderForm() {
             {t('action.cancel')}
           </Button>
         ) : (
-          <Link href={cancelHref({ conversationId, clientId, duplicateId })} className={buttonClass({ variant: 'ghost' })} data-testid="form-cancel">
+          <Link href={cancelHref({ conversationId, clientId, duplicateId, unfinishedId })} className={buttonClass({ variant: 'ghost' })} data-testid="form-cancel">
             {t('action.cancel')}
           </Link>
         )}

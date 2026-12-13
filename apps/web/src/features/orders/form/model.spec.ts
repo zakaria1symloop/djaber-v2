@@ -269,6 +269,7 @@ describe('cancelHref — "Annuler" goes back where the order was started', () =>
     expect(cancelHref({ conversationId: 'c1', clientId: 'cl1' })).toBe('/inbox/c1');
     expect(cancelHref({ clientId: 'cl1' })).toBe('/clients?sheet=cl1');
     expect(cancelHref({ duplicateId: 'o1' })).toBe('/orders/o1');
+    expect(cancelHref({ unfinishedId: 'u1' })).toBe('/orders/unfinished');
     expect(cancelHref({})).toBe('/orders');
     expect(cancelHref({ conversationId: null, clientId: null, duplicateId: null })).toBe('/orders');
   });

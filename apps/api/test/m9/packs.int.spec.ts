@@ -240,8 +240,11 @@ describe('promo codes (PRM-01 / PRM-02)', () => {
     const before = (await db.subscription.findFirstOrThrow({ where: { workspaceId: trialOwner.workspaceId, status: 'trial' } })).trialEndsAt!;
     const ext = (await trialOwner.post('/billing/promo/redeem', { code: (await mk({ kind: 'trial_extension', value: 7 })).code }).expect(200)).body.data;
     expect(new Date(ext.trialEndsAt).getTime() - before.getTime()).toBe(7 * DAY);
-    // roles: Admin may validate / redeem (billing.write), Operator may not
-    await (await asAdmin(app, owner.workspaceId)).post('/billing/promo/validate', { code: 'NOPE' }).expect(422);
+    // roles: the Owner alone validates / redeems, pays and buys packs (billing.write, client row 97); an Admin reads
+    await owner.post('/billing/promo/validate', { code: 'NOPE' }).expect(422);
+    const reader = await asAdmin(app, owner.workspaceId);
+    await reader.post('/billing/promo/validate', { code: 'NOPE' }).expect(403);
+    await reader.get('/credits/packs/purchases').expect(200);
     await (await asOperator(app, owner.workspaceId)).post('/billing/promo/validate', { code: 'NOPE' }).expect(403);
   });
 

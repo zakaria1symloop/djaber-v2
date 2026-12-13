@@ -1,6 +1,6 @@
-# Recommandations : ventes croisées et montées en gamme
+# Recommandations : ventes croisées, montées en gamme et packs
 
-L'agent IA peut proposer à vos clients un produit complémentaire (vente croisée) ou une version supérieure du produit choisi (montée en gamme). Il ne propose rien au hasard : il suit uniquement les règles que vous gérez dans « Recommandations ». Ce chapitre explique comment créer ces règles et quand l'agent s'en sert.
+L'agent IA peut proposer à vos clients un produit complémentaire (vente croisée) une version supérieure du produit choisi (montée en gamme), ou deux produits ensemble à prix réduit (pack). Il ne propose rien au hasard : il suit uniquement les règles que vous gérez dans « Recommandations ». Ce chapitre explique comment créer ces règles et quand l'agent s'en sert.
 
 ## Où le trouver
 
@@ -19,6 +19,8 @@ Une règle relie un produit à un produit recommandé :
 | « Recommandé » | Le produit que l'agent propose. Il doit être différent du produit source. |
 | Type « Vente croisée (cross-sell) » | Un produit complémentaire (par exemple un sac avec une robe). |
 | Type « Montée en gamme (up-sell) » | La version supérieure du produit choisi. |
+| Type « Pack (prix réduit) » | Deux produits vendus ensemble avec une remise. |
+| « Remise du pack » | Pour un pack seulement : le montant en DA retiré du total quand les deux produits sont dans la même commande. Il doit rester inférieur au prix de chaque produit. |
 | « Score (0–100) » | La priorité de la règle : plus il est élevé, plus la règle passe en premier. |
 | « Raison affichée à l'IA » | Une courte raison que l'agent peut reprendre, par exemple « souvent achetés ensemble ». |
 | « Active » | Seules les règles actives sont utilisées par l'agent. |
@@ -28,7 +30,7 @@ Une règle relie un produit à un produit recommandé :
 1. Ouvrez « Recommandations » › « Ventes croisées ».
 2. Cliquez sur « + Règle manuelle ».
 3. Choisissez le « Produit », puis le produit « Recommandé » (« Chercher un produit… »).
-4. Choisissez le type : « Vente croisée (cross-sell) » ou « Montée en gamme (up-sell) ».
+4. Choisissez le type : « Vente croisée (cross-sell) », « Montée en gamme (up-sell) » ou « Pack (prix réduit) ». Pour un pack, indiquez la « Remise du pack ».
 5. Indiquez le « Score (0–100) » et, si vous voulez, la « Raison affichée à l'IA ».
 6. Laissez « Active » cochée, puis enregistrez.
 
@@ -59,10 +61,20 @@ L'analyse est gratuite, ne consomme aucun crédit et se relance au plus une fois
 |---|---|
 | Juste après le choix d'un produit | Une vente croisée, ou une montée en gamme de ce produit |
 | Pendant la prise de commande, avant que le client confirme le récapitulatif | Une vente croisée, ou une montée en gamme |
+| Dans le récapitulatif, juste avant « Répondez « oui » » | Un pack, si la commande contient l'un de ses deux produits |
 | Après la confirmation du récapitulatif | Une vente croisée seulement, jamais de montée en gamme |
 | Après la commande, dans le message de confirmation | Une seule vente croisée : « Pour compléter votre commande : … à … DA. Voulez-vous l'ajouter ? » |
 
 Pour la proposition jointe à la confirmation de commande, Djaber choisit la première règle de vente croisée (par score) d'un produit commandé, dont le produit recommandé est en stock, ne fait pas partie de la commande et n'a pas déjà été proposé dans la conversation.
+
+## Comment se passe un pack
+
+1. Le client commande un des deux produits. Le récapitulatif se termine par une ligne comme : « 🎁 Pack : ajoutez Sac cuir pour 3 500 DA au lieu de 4 000 DA. Écrivez « pack » pour l'ajouter. »
+2. Il répond « oui » : sa commande est enregistrée comme affichée, sans le pack.
+3. Il répond « pack » : il reçoit un nouveau récapitulatif avec les deux produits, la ligne « Remise pack » et le nouveau total, à confirmer par « oui ».
+4. Il répond « non » : l'agent garde sa commande, sans le pack, et lui demande de la confirmer.
+
+Si le client a déjà demandé les deux produits, la remise est appliquée tout de suite. La remise apparaît dans la commande, ligne « Remise ». Elle ne s'applique qu'aux commandes prises par l'agent : dans une commande saisie à la main, le propriétaire ou un admin tape la remise.
 
 ## Règles de fonctionnement
 
@@ -74,7 +86,9 @@ Pour la proposition jointe à la confirmation de commande, Djaber choisit la pre
 - Pour chaque produit, l'agent connaît au plus ses 3 règles actives les mieux notées : le score décide lesquelles.
 - Le prix annoncé est celui du catalogue ; pour un produit à variantes, c'est le prix le plus bas des variantes disponibles.
 - Une impression est comptée quand l'agent propose le produit dans une réponse envoyée. Une conversion est comptée quand le produit recommandé est commandé dans la même conversation, dans les 7 jours qui suivent la proposition ; elle est retirée si la commande est annulée.
-- Les packs à prix réduit et les suggestions selon les tendances ou l'historique d'achat ne sont pas proposés.
+- Un pack compte parmi les 3 suggestions de la conversation. Si l'autre produit a déjà été proposé ou refusé, le pack n'est pas proposé.
+- Les mêmes deux produits ne peuvent avoir qu'un seul pack, dans un sens ou dans l'autre.
+- Les suggestions selon les tendances ou l'historique d'achat ne sont pas proposées.
 
 ## Questions fréquentes
 

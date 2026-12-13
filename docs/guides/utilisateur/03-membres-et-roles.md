@@ -11,7 +11,7 @@ Chaque personne de votre équipe a son propre compte Djaber et un rôle dans la 
 ## Les trois rôles
 
 - **Propriétaire** : tous les droits, dont les membres, le plan et la facturation, la suppression de l'espace et le transfert de propriété. Il y a un seul propriétaire par espace et personne ne peut le retirer ni le rétrograder.
-- **Admin** : gère la boutique au complet (catalogue, stock, commandes, agents, pages, livraison, rapports, intégrations, réglages). Il peut acheter des packs de crédits et payer les factures, mais ne change pas le plan.
+- **Admin** : gère la boutique au complet (catalogue, stock, commandes, agents, pages, livraison, rapports, intégrations, réglages). Il voit le plan, les crédits et les factures ; seul le propriétaire achète des packs, paie et change le plan.
 - **Opérateur** : traite la boîte de réception et les commandes au quotidien. Pas de suppression, pas de réglages, pas d'accès à la facturation.
 
 | Ce que l'on peut faire | Propriétaire | Admin | Opérateur |

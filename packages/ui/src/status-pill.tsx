@@ -31,6 +31,7 @@ export const PILL_TONES = {
   'Order.source': { ai: 'success', manual: 'violet', mobile: 'info', api: 'warning', import: 'neutral' },
   'Order.deliveryStatus': { not_sent: 'neutral', pending: 'warning', sent: 'info', in_transit: 'info', out_for_delivery: 'info', delivered: 'success', failed: 'danger', returned: 'danger' },
   'Order.callResult': { picked_up: 'success', no_answer: 'warning', busy: 'warning', voicemail: 'warning', rejected: 'danger', wrong_number: 'danger', callback: 'info' },
+  'UnfinishedOrder.reason': { contact: 'info', cart: 'success', out_of_stock: 'warning' },
   'Shipment.failureReason': { unreachable: 'warning', address: 'orange', refused: 'danger', damaged: 'danger', other: 'neutral' },
   'Courier.state': { connected: 'success', not_configured: 'neutral', inactive: 'neutral', invalid: 'danger', untested: 'warning' },
   'Shipment.status': { pending: 'warning', sent: 'info', picked_up: 'info', in_transit: 'info', out_for_delivery: 'info', delivered: 'success', failed: 'danger', returned: 'danger', cancelled: 'neutral', stale: 'warning' },
@@ -51,7 +52,7 @@ export const PILL_TONES = {
   'Recommendation.type': { restock: 'danger', stockout_imminent: 'danger', promote: 'warning', price: 'warning', supplier: 'info', agent: 'info', inventory_variance: 'warning' },
   'Recommendation.priority': { high: 'danger', medium: 'neutral', low: 'neutral' },
   'Recommendation.status': { active: 'info', applied: 'success', dismissed: 'neutral', snoozed: 'neutral', expired: 'neutral' },
-  'Recommendation.kind': { cross_sell: 'info', up_sell: 'violet' },
+  'Recommendation.kind': { cross_sell: 'info', up_sell: 'violet', bundle: 'success' },
   'ProductExpense.category': { marketing: 'neutral', shipping: 'neutral', packaging: 'neutral', customs: 'neutral', storage: 'neutral', other: 'neutral' },
   // M9 — billing (BIL-01, BIL-03, REF — Component sheet): PAYÉE green, IMPAYÉE red, À VENIR / ANNULÉE / REMBOURSÉE neutral
   'Invoice.status': { upcoming: 'neutral', unpaid: 'danger', paid: 'success', void: 'neutral', refunded: 'neutral' },

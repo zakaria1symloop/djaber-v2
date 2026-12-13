@@ -358,5 +358,5 @@ export const isFormDirty = (v: OrderFormValues, initial: OrderFormValues): boole
  * "Annuler" of the form goes back where the order was started: the conversation (`?conversationId=`), the client
  * sheet (`?clientId=`), the order being duplicated (`?duplicate=`), else the orders list.
  */
-export const cancelHref = (o: { conversationId?: string | null; clientId?: string | null; duplicateId?: string | null }): string =>
-  o.conversationId ? `/inbox/${o.conversationId}` : o.clientId ? `/clients?sheet=${o.clientId}` : o.duplicateId ? `/orders/${o.duplicateId}` : '/orders';
+export const cancelHref = (o: { conversationId?: string | null; clientId?: string | null; duplicateId?: string | null; unfinishedId?: string | null }): string =>
+  o.unfinishedId ? '/orders/unfinished' : o.conversationId ? `/inbox/${o.conversationId}` : o.clientId ? `/clients?sheet=${o.clientId}` : o.duplicateId ? `/orders/${o.duplicateId}` : '/orders';

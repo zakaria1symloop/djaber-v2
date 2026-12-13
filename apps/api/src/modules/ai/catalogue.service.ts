@@ -4,6 +4,7 @@ import { Injectable } from '@nestjs/common';
 import { prisma, Prisma, TenantContext, type Agent } from '@djaber/db';
 import { approvedFields, approvedImages, approvedVariants } from '../catalog/approved-content';
 import { reservedQuantities } from '../catalog/stock.service';
+import type { PackRule } from '../recommendations/pack.rules';
 import { FULL_CATALOGUE_MAX, RETRIEVAL_TOP } from './ai.constants';
 import { foldText } from './tools/wilaya-aliases';
 import { productNamedIn } from './product-named';
@@ -42,6 +43,8 @@ export type CatalogueProduct = {
   imageKeys?: string[];
   category: string | null;
   also: { id: string; name: string; price: number; reason: string | null; type?: 'cross_sell' | 'up_sell' }[];
+  /** R8 (CDC §6.6.1): the packs of this product — the other product, its price, and the amount off when both are in the order */
+  packs?: { id: string; name: string; price: number; discount: number }[];
 };
 /** `awaitingReview` (journey 16/11 J04-1): the agent sells nothing yet, but this many of its products wait for Djaber's first review */
 export type CatalogueSlice = { count: number; full: boolean; products: CatalogueProduct[]; awaitingReview?: number };
@@ -123,8 +126,25 @@ export class CatalogueService {
     return prisma.product.count({ where: { AND: [agentProductScope(agent)], isActive: true, deletedAt: null, moderationStatus: 'pending', approvedSnapshot: { equals: Prisma.AnyNull } } });
   }
 
+  /** R8: the active packs of these products, both products sold by this agent; names and prices as the customer sees them. */
+  async packsFor(agent: AgentScope, productIds: string[]): Promise<(PackRule & { product: { id: string; name: string; price: number }; recommended: { id: string; name: string; price: number } })[]> {
+    if (!productIds.length) return [];
+    const select = { id: true, name: true, description: true, price: true, moderationStatus: true, approvedSnapshot: true, hasVariants: true, trackStock: true, sellOutOfStock: true, variants: { where: { isActive: true, deletedAt: null }, select: { id: true, name: true, price: true, stock: true } } } as const;
+    const rules = await prisma.recommendation.findMany({
+      where: { type: 'bundle', isActive: true, discount: { gt: 0 }, OR: [{ productId: { in: productIds } }, { recommendedId: { in: productIds } }], product: this.scopeWhere(agent), recommended: this.scopeWhere(agent) },
+      orderBy: [{ discount: 'desc' }, { id: 'asc' }],
+      include: { product: { select }, recommended: { select } },
+    });
+    const shown = (p: (typeof rules)[number]['product']) => {
+      const f = approvedFields(p);
+      return { id: p.id, name: f.name, price: sellingPrice({ price: f.price, hasVariants: p.hasVariants, sellOutOfStock: p.trackStock && p.sellOutOfStock, stock: p.trackStock ? 0 : null, variants: approvedVariants(p, p.variants) }) };
+    };
+    return rules.map((r) => ({ id: r.id, productId: r.productId, recommendedId: r.recommendedId, discount: r.discount!, product: shown(r.product), recommended: shown(r.recommended) }));
+  }
+
   private async present(rows: Row[], withAlso: boolean, agent?: AgentScope): Promise<CatalogueProduct[]> {
     const also = new Map<string, CatalogueProduct['also']>();
+    const packs = withAlso && rows.length && agent ? await this.packsFor(agent, rows.map((r) => r.id)) : [];
     if (withAlso && rows.length) {
       const recos = await prisma.recommendation.findMany({
         where: { productId: { in: rows.map((r) => r.id) }, isActive: true, recommended: agent ? this.scopeWhere(agent) : VISIBLE },
@@ -136,6 +156,8 @@ export class CatalogueService {
         },
       });
       for (const r of recos) {
+        // a pack (`packsFor`, read from both sides) wins over the other rules of its pair: it is offered at the recap, at its reduced price
+        if (r.type === 'bundle' || packs.some((k) => (k.productId === r.productId && k.recommendedId === r.recommendedId) || (k.productId === r.recommendedId && k.recommendedId === r.productId))) continue;
         const list = also.get(r.productId) ?? [];
         // the approved name and price while a change of the recommended product waits for moderation (UX-038)
         const shown = approvedFields(r.recommended);
@@ -166,6 +188,9 @@ export class CatalogueService {
         imageKeys: approvedImages(p, p.images).map((i) => i.storageKey).filter(Boolean),
         category: p.category?.name ?? null,
         also: also.get(p.id) ?? [],
+        ...(packs.some((k) => k.productId === p.id || k.recommendedId === p.id)
+          ? { packs: packs.filter((k) => k.productId === p.id || k.recommendedId === p.id).slice(0, 3).map((k) => ({ ...(k.productId === p.id ? k.recommended : k.product), discount: k.discount })) }
+          : {}),
       };
     });
   }
@@ -277,21 +302,26 @@ export class CatalogueService {
       const linked = Prisma.sql`EXISTS (SELECT 1 FROM "AgentProduct" ap WHERE ap."productId" = p."id" AND ap."agentId" = ${agent.id}::uuid)`;
       scope.push(agent.scopeCategoryIds.length ? Prisma.sql`(p."categoryId" IN (${Prisma.join(agent.scopeCategoryIds.map((c) => Prisma.sql`${c}::uuid`))}) OR ${linked})` : linked);
     }
+    // PV-DJABER-02 D2 (large catalogues): the accents are taken off once per product, not once per word of the question (5 000 products: 0.5 s)
     const hay = Prisma.sql`f_unaccent(p."name" || ' ' || coalesce(p."sku", '') || ' ' || array_to_string(p."keywords", ' ') || ' ' || coalesce(c."name", ''))`;
     const score = Prisma.join(
       [
-        Prisma.sql`(CASE WHEN f_unaccent(p."name") ILIKE f_unaccent(${like(q)}) THEN 4 ELSE 0 END)`,
-        Prisma.sql`word_similarity(f_unaccent(${q}::text), f_unaccent(p."name")) * 3`,
-        ...words.map((w) => Prisma.sql`(CASE WHEN ${hay} ILIKE f_unaccent(${like(w)}) THEN 1 ELSE 0 END)`),
-        ...words.map((w) => Prisma.sql`(CASE WHEN f_unaccent(coalesce(p."description", '')) ILIKE f_unaccent(${like(w)}) THEN 0.3 ELSE 0 END)`),
+        Prisma.sql`(CASE WHEN t."n" ILIKE f_unaccent(${like(q)}) THEN 4 ELSE 0 END)`,
+        Prisma.sql`word_similarity(f_unaccent(${q}::text), t."n") * 3`,
+        ...words.map((w) => Prisma.sql`(CASE WHEN t."h" ILIKE f_unaccent(${like(w)}) THEN 1 ELSE 0 END)`),
+        ...words.map((w) => Prisma.sql`(CASE WHEN t."d" ILIKE f_unaccent(${like(w)}) THEN 0.3 ELSE 0 END)`),
       ],
       ' + ',
     );
     const rows = await prisma.$queryRaw<{ id: string; score: number }[]>`
-      SELECT p."id", (${score})::float AS score
-      FROM "Product" p LEFT JOIN "Category" c ON c."id" = p."categoryId"
-      WHERE p."workspaceId" = ${TenantContext.workspaceId()}::uuid AND ${Prisma.join(scope, ' AND ')}
-      ORDER BY score DESC, p."updatedAt" DESC
+      SELECT t."id", (${score})::float AS score
+      FROM (
+        SELECT p."id", p."updatedAt", f_unaccent(p."name") AS "n", ${hay} AS "h", f_unaccent(coalesce(p."description", '')) AS "d"
+        FROM "Product" p LEFT JOIN "Category" c ON c."id" = p."categoryId"
+        WHERE p."workspaceId" = ${TenantContext.workspaceId()}::uuid AND ${Prisma.join(scope, ' AND ')}
+        OFFSET 0
+      ) t
+      ORDER BY score DESC, t."updatedAt" DESC
       LIMIT ${Math.max(limit * 3, 30)}`;
     const ids = rows.filter((r) => r.score >= 0.9).slice(0, limit).map((r) => r.id);
     return this.byIds(agent, ids);

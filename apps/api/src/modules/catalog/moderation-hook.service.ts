@@ -1,4 +1,7 @@
 // D36 / 04 §12 — product moderation, merchant side + the decision primitives shared with the admin queue (M10).
+// Client row 71 (meeting with Djaber and Zakaria, owner 13/12): the platform checks a product ONCE, at its creation. A change of a product
+// already validated is live at once (`checkedProducts` ⇒ `auto_approved`, seen afterwards in the admin « Échantillon » tab); only a word of the
+// platform lists still refuses it. A product never validated, refused, sent back or removed by a moderator waits for a decision as before.
 // A `ModerationItem` is written when a product is created and each time a customer-visible part changes (name,
 // description, category, a new picture, a new / renamed variant — never a price, PV 08/11), at the save of the change. The pre-screen (`ModerationPrescreenService`, free and local) scores it at
 // once: a platform banned word (whole word) ⇒ rejected by the system; `aiScore ≥ 0.9 ∧ trustLevel ∈ {standard, trusted} ∧
@@ -6,7 +9,7 @@
 // the item waits in the human queue (ADM-10) while the last approved snapshot keeps selling (AI catalogue). When the
 // inline pre-screen fails the item stays pending with `prescreen_unavailable` and the `moderation-prescreen` job retries.
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { prisma, TenantContext, type ModerationItem, type ModerationSource, type Prisma, type Tx } from '@djaber/db';
+import { Prisma, prisma, TenantContext, type ModerationItem, type ModerationSource, type Tx } from '@djaber/db';
 import type { ModerationAiFlagView, ModerationDetailView } from '@djaber/shared';
 import { AppException, notFound, validationError } from '../../core/errors/app.exception';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
@@ -165,9 +168,23 @@ export class ModerationHookService implements OnModuleInit {
     await this.outbox.ws(tx, `ws:${workspaceId}`, 'product.updated', { id: p.id, product: { id: p.id, stock: p.stock, isActive: p.isActive, moderationStatus: p.moderationStatus, lowStock, archived: !!p.deletedAt }, originSessionId: originSessionId() });
   }
 
+  /** Client row 71: the products validated once and whose last decision is still that validation — their changes are not reviewed again. */
+  private async checkedProducts(tx: Tx, productIds: string[]): Promise<Set<string>> {
+    const live = await tx.product.findMany({ where: { id: { in: productIds }, approvedSnapshot: { not: Prisma.AnyNull } }, select: { id: true } });
+    if (!live.length) return new Set();
+    const last = await tx.moderationItem.findMany({
+      where: { productId: { in: live.map((p) => p.id) }, type: 'product', status: { not: 'pending' } },
+      orderBy: [{ contentVersion: 'desc' }, { decidedAt: 'desc' }],
+      distinct: ['productId'],
+      select: { productId: true, status: true },
+    });
+    const refused = new Set(last.filter((m) => m.status !== 'approved' && m.status !== 'auto_approved').map((m) => m.productId));
+    return new Set(live.map((p) => p.id).filter((id) => !refused.has(id)));
+  }
+
   /**
    * Applies a pre-screen result to a pending item: rejected at once on a platform banned word, auto-approved, or left in
-   * the human queue — always the queue when a variant of an approved product was not reviewed yet (UX-034).
+   * the human queue. A change of a product already validated is approved (client row 71), its new variants are only named.
    */
   private async applyPrescreen(tx: Tx, item: ModerationItem, r: PrescreenResult, trust: string): Promise<'approved' | 'pending' | 'rejected'> {
     const snapshot = { ...(item.snapshot as Record<string, unknown>), marketReference: r.marketReference, sensitive: r.sensitive };
@@ -178,7 +195,8 @@ export class ModerationHookService implements OnModuleInit {
     const approvedRef = item.productId ? (await tx.product.findFirst({ where: { id: item.productId }, select: { approvedSnapshot: true } }))?.approvedSnapshot : null;
     const variants = unreviewedVariants(approvedRef as Snapshot | null, item.snapshot as Snapshot | null);
     const flags = variants.length ? [...r.aiFlags, { code: 'new_variant', message: variants.join(', '), field: 'variants' }] : r.aiFlags;
-    const approve = !variants.length && ModerationPrescreenService.autoApprove(r, trust);
+    const checked = !!item.productId && (await this.checkedProducts(tx, [item.productId])).has(item.productId);
+    const approve = checked || ModerationPrescreenService.autoApprove(r, trust);
     await tx.moderationItem.update({
       where: { id: item.id },
       data: {
@@ -188,7 +206,8 @@ export class ModerationHookService implements OnModuleInit {
         ...(approve ? { status: 'auto_approved', decidedAt: new Date() } : {}),
       },
     });
-    if (approve) await this.markApproved(tx, { ...item, snapshot: snapshot as Prisma.JsonValue }, { notify: true });
+    // the merchant is told of a validation they were waiting for, not of their own change
+    if (approve) await this.markApproved(tx, { ...item, snapshot: snapshot as Prisma.JsonValue }, { notify: !checked });
     return approve ? 'approved' : 'pending';
   }
 
@@ -367,12 +386,14 @@ export class ModerationHookService implements OnModuleInit {
     scored = scored.filter((x) => !x.r.banned);
     if (scored.length) {
       const now = new Date();
-      const approved = scored.filter((s) => ModerationPrescreenService.autoApprove(s.r, trust));
+      const checked = await this.checkedProducts(tx, scored.map((s) => s.item.productId!));
+      const approves = (s: (typeof scored)[number]) => checked.has(s.item.productId!) || ModerationPrescreenService.autoApprove(s.r, trust);
+      const approved = scored.filter(approves);
       const ids = scored.map((s) => s.item.id);
       const scores = scored.map((s) => s.r.aiScore);
       const flags = scored.map((s) => JSON.stringify(s.r.aiFlags));
       const extras = scored.map((s) => JSON.stringify({ marketReference: s.r.marketReference, sensitive: s.r.sensitive }));
-      const approve = scored.map((s) => ModerationPrescreenService.autoApprove(s.r, trust));
+      const approve = scored.map(approves);
       await tx.$executeRaw`
         UPDATE "ModerationItem" m SET "aiScore" = v.score, "aiFlags" = v.flags::jsonb, "snapshot" = m."snapshot" || v.extra::jsonb,
                "status" = CASE WHEN v.approve THEN 'auto_approved'::"ModerationItemStatus" ELSE m."status" END,
@@ -381,12 +402,13 @@ export class ModerationHookService implements OnModuleInit {
         WHERE m."id" = v.id`;
       if (approved.length) {
         const approvedIds = approved.map((s) => s.item.productId!);
+        const told = approvedIds.filter((id) => !checked.has(id));
         await tx.$executeRaw`
           UPDATE "Product" p SET "moderationStatus" = 'approved'::"ModerationStatusProduct", "approvedSnapshot" = m."snapshot"
           FROM "ModerationItem" m WHERE m."id" = p."moderationItemId" AND p."workspaceId" = ${ws}::uuid AND p."id" = ANY(${approvedIds}::uuid[])`;
-        const named = await tx.product.findMany({ where: { id: { in: approvedIds.slice(0, 200) } }, select: { id: true, name: true } });
+        const named = await tx.product.findMany({ where: { id: { in: told.slice(0, 200) } }, select: { id: true, name: true } });
         const nameById = Object.fromEntries(named.map((p) => [p.id, p.name]));
-        await this.notifications.emit(tx, { type: 'product_approved', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `product_approved:${ws}:${algiersDay()}:${approved[0]!.item.id}`, group: `product_approved:${ws}:${algiersDay()}`, data: { productIds: approvedIds.slice(0, 200), count: approvedIds.length, nameById, names: groupNames(approvedIds, nameById) } });
+        if (told.length) await this.notifications.emit(tx, { type: 'product_approved', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `product_approved:${ws}:${algiersDay()}:${approved[0]!.item.id}`, group: `product_approved:${ws}:${algiersDay()}`, data: { productIds: told.slice(0, 200), count: told.length, nameById, names: groupNames(told, nameById) } });
       }
       if (approved.length < scored.length) await this.emitQueue(tx);
     }

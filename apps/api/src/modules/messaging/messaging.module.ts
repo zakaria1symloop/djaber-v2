@@ -12,6 +12,7 @@ import { MetaWebhookService } from './meta-webhook.service';
 import { OutboundSendService } from './outbound-send.service';
 import { SafetyService } from './safety.service';
 import { OrderReviewService } from './order-review.service';
+import { UnfinishedOrderService } from './unfinished-order.service';
 
 /**
  * 01-nest-module-map `messaging` (M3): Meta webhook intake, inbound processing, conversations and messages (inbox API),
@@ -22,7 +23,7 @@ import { OrderReviewService } from './order-review.service';
 @Module({
   imports: [ChannelsModule],
   controllers: [MetaWebhookController, DataDeletionController, AdminDataDeletionController, ConversationsController, MessagesController, ChannelMessagesController, SafetyController, DevSimulatorController],
-  providers: [MetaWebhookService, ConversationResolver, SafetyService, OutboundSendService, ConversationService, BatchingService, InboundProcessor, HistorySyncService, DataLifecycleService, CartReminderService, OrderReviewService],
-  exports: [OutboundSendService, ConversationService, BatchingService, SafetyService, MetaWebhookService, InboundProcessor, HistorySyncService, DataLifecycleService, OrderReviewService],
+  providers: [MetaWebhookService, ConversationResolver, SafetyService, OutboundSendService, ConversationService, BatchingService, InboundProcessor, HistorySyncService, DataLifecycleService, CartReminderService, OrderReviewService, UnfinishedOrderService],
+  exports: [OutboundSendService, ConversationService, BatchingService, SafetyService, MetaWebhookService, InboundProcessor, HistorySyncService, DataLifecycleService, OrderReviewService, UnfinishedOrderService],
 })
 export class MessagingModule {}

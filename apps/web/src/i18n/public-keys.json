@@ -996,6 +996,7 @@
 "validation.name",
 "validation.old_price",
 "validation.owns_workspace",
+"validation.packDiscount",
 "validation.password",
 "validation.passwordMismatch",
 "validation.phone",

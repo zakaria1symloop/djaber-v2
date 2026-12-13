@@ -73,7 +73,7 @@ Un code peut être inconnu, expiré, déjà utilisé, épuisé ou réservé à c
 
 Une réponse de l'IA est comptée une seule fois, au tarif le plus élevé de ce qu'elle a traité. Les essais dans le bac à essai de l'agent ne consomment pas de crédits.
 
-**Acheter un pack** (propriétaire et admins)
+**Acheter un pack** (propriétaire uniquement)
 
 1. « Paramètres › Crédits » › « Acheter un pack ».
 2. Choisissez un pack : ses crédits, son prix et le prix par crédit sont affichés.

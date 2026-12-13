@@ -20,6 +20,7 @@ import { META_GATEWAY, type MetaGateway, type MetaProfile } from '../meta/meta.g
 import { NotificationProducer } from '../notifications/notification.producer';
 import { CreditService } from '../credits/credit.service';
 import { BatchingService } from './batching.service';
+import { isGreetingOnly } from './greeting';
 import { ConversationResolver } from './conversation-resolver';
 import { ConversationService } from './conversation.service';
 import { parseInbound, previewOf, type ParsedInbound, type ParsedMessage, type StoredInbound } from './inbound-parser';
@@ -29,6 +30,7 @@ import { attachmentsOf, contextOf, messageInclude, type ConversationContext, typ
 import { CARD_POSTBACK } from './product-card';
 import { OutboundSendService } from './outbound-send.service';
 import { OrderReviewService } from './order-review.service';
+import { UnfinishedOrderService } from './unfinished-order.service';
 import { containsBlockedWord, SafetyService } from './safety.service';
 
 type Postback = Extract<ParsedInbound, { kind: 'postback' }>;
@@ -56,6 +58,7 @@ export class InboundProcessor implements OnModuleInit {
     private readonly safety: SafetyService,
     private readonly outbound: OutboundSendService,
     private readonly reviews: OrderReviewService,
+    private readonly unfinished: UnfinishedOrderService,
     private readonly conversations: ConversationService,
     private readonly batching: BatchingService,
     private readonly credits: CreditService,
@@ -206,6 +209,8 @@ export class InboundProcessor implements OnModuleInit {
       const blocked = (await this.safety.index(tx)).has(updated, updated.client?.phone);
       // PV-DJABER-02 D5: the answer to the review question (a « 4 ⭐ » button or a bare « 4 ») is saved and thanked here, whatever the AI's state
       if (msg && !blocked) await this.reviews.answer(tx, updated, message);
+      // ORD-13 (PV-DJABER-02 R5): a number left without an order is kept, whoever answers this thread
+      if (msg && !blocked) await this.unfinished.messageIn(tx, updated, text, p.at);
 
       for (let index = 0; index < attachments.length; index++) {
         if (!attachments[index]!.pending) continue;
@@ -278,7 +283,9 @@ export class InboundProcessor implements OnModuleInit {
       }
     }
     // a voice note is answered once its transcript exists: the reply job is parked (≤ 30 s) and released by `media / transcribe`
-    const scheduled = await this.batching.schedule({ workspaceId: channel.workspaceId, conversationId: conv.id, messageId: s.messageId, delaySec: hasAudio ? VOICE_WAIT_S : agent.responseDelaySec, burst: guard.burst, sentAt: hasAudio ? null : message?.sentAt });
+    // (a message that only greets keeps the whole wait: the customer's question comes right behind it)
+    const early = hasText && !hasAudio && !hasImage && !isGreetingOnly(message?.text ?? '');
+    const scheduled = await this.batching.schedule({ early, join: !hasAudio, workspaceId: channel.workspaceId, conversationId: conv.id, messageId: s.messageId, delaySec: hasAudio ? VOICE_WAIT_S : agent.responseDelaySec, burst: guard.burst, sentAt: hasAudio ? null : message?.sentAt });
     if (scheduled) {
       const auth = this.tokens.auth(channel);
       // typing indicator at the start of the window (best effort)

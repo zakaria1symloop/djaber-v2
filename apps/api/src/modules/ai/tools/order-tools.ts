@@ -26,6 +26,8 @@ export type CreateOrderRequest = {
   notes: string | null;
   items: { productId: string; variantId: string | null; quantity: number; name: string; variant: string | null; unitPrice: number }[];
   subtotal: number;
+  /** R8: DA taken off by the packs of the order (absent = none); `total` = subtotal − discount + deliveryFee */
+  discount?: number;
   deliveryFee: number;
   total: number;
   /** 04 §21: the customer confirmed the phone number again (required after a "faux numéro" on that phone) */

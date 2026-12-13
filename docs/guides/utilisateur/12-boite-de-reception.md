@@ -34,7 +34,7 @@ Les filtres sont écrits dans l'adresse de la page : copiez le lien pour retrouv
 Quand l'agent envoie à un client le récapitulatif d'une commande, la conversation reçoit un panier.
 
 - « Panier en cours (recap) » : un récapitulatif a été envoyé et le client ne l'a pas refusé.
-- « Abandonné » : un récapitulatif a été envoyé, aucune commande n'a été passée dans la conversation et le client n'a plus écrit depuis plus de 24 heures. C'est votre liste de commandes non finalisées.
+- « Abandonné » : un récapitulatif a été envoyé, aucune commande n'a été passée dans la conversation et le client n'a plus écrit depuis plus de 24 heures. La liste de tous les clients qui n'ont pas commandé, avec leur numéro, se trouve dans « Commandes » › « Non finalisées ».
 
 Un client qui refuse le récapitulatif (« non », « laisse tomber », « annule ») ferme le panier. Les rappels envoyés aux clients silencieux sont décrits dans « Ce que fait l'agent avec vos clients ».
 

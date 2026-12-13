@@ -27,7 +27,7 @@ Ce chapitre décrit, règle par règle, comment l'agent IA se comporte avec un c
 - Produit absent du catalogue : l'agent commence par dire que la boutique ne l'a pas, puis peut proposer autre chose.
 - Produit en rupture : selon votre réglage « Produits en rupture », l'agent propose un produit en stock de la même catégorie, ou dit qu'il n'est pas disponible avec votre message « Rupture de stock ».
 - Produit vendu en rupture (« Accepter les commandes en rupture de stock ») : il se commande normalement ; le délai plus long est annoncé dans le récapitulatif et dans la confirmation seulement.
-- Produit dont une modification attend la validation de Djaber : l'agent vend la dernière version validée.
+- Produit déjà validé que vous modifiez : l'agent utilise tout de suite la nouvelle version.
 
 ## Cartes produit et photos
 

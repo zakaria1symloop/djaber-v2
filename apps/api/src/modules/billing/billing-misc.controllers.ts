@@ -161,7 +161,7 @@ export class DevPaymentsController {
   }
 }
 
-/** Development shortcuts to reach billing states on demand (fake drivers, never in production; Owner / Admin). */
+/** Development shortcuts to reach billing states on demand (fake drivers, never in production; Owner). */
 @Controller('dev/billing')
 export class DevBillingController {
   constructor(private readonly dev: DevBillingService) {}

@@ -174,7 +174,7 @@ export class TranscriptionService implements OnModuleInit {
       if (!stored) return 'noop';
       // the reply job was parked for the transcript (≤ 30 s): release it now
       // (a failed voice note without text leaves nothing to answer: the reply job ends on its own)
-      await this.batching.schedule({ workspaceId: d.workspaceId, conversationId: conv.id, messageId: m.id, delaySec: 0 });
+      await this.batching.schedule({ workspaceId: d.workspaceId, conversationId: conv.id, messageId: m.id, delaySec: 0, join: false });
       return outcome;
     });
   }

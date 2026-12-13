@@ -3,7 +3,7 @@
 // the workspace is proposed for suspension in ADM-01, never suspended automatically), `standard → trusted` and
 // `watch → standard` manual only (moderator, reason, audited). Automatic changes are audited with `actorType=system`.
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import { prisma, type TrustLevel, type Tx } from '@djaber/db';
+import { prisma, type Prisma, type TrustLevel, type Tx } from '@djaber/db';
 import { AuditService } from '../../../core/audit/audit.service';
 import { notFound } from '../../../core/errors/app.exception';
 import { OutboxService } from '../../../core/outbox/outbox.service';
@@ -15,6 +15,9 @@ export const PROMOTE_MIN_APPROVED = 10;
 export const WATCH_COUNTERFEIT = 3;
 export const SUSPENSION_COUNTERFEIT = 5;
 const DAY = 86400_000;
+
+/** Validations that count towards trust: a change accepted without review (client row 71) is none — ten renames would make a shop trusted. */
+const VALIDATED = { status: { in: ['approved', 'auto_approved'] }, NOT: { status: 'auto_approved', source: 'update' } } satisfies Prisma.ModerationItemWhereInput;
 
 @Injectable()
 export class TrustLevelService implements OnModuleInit {
@@ -48,7 +51,7 @@ export class TrustLevelService implements OnModuleInit {
       if (!ws || ws.trustLevel !== 'new') return null;
       const since = new Date(Date.now() - 30 * DAY);
       const [approved, rejected] = await Promise.all([
-        prisma.moderationItem.count({ where: { workspaceId, status: { in: ['approved', 'auto_approved'] }, decidedAt: { gte: since } } }),
+        prisma.moderationItem.count({ where: { workspaceId, ...VALIDATED, decidedAt: { gte: since } } }),
         prisma.moderationItem.count({ where: { workspaceId, status: { in: ['rejected', 'appealed', 'appeal_rejected'] }, decidedAt: { gte: since } } }),
       ]);
       if (approved < PROMOTE_MIN_APPROVED || rejected > 0) return null;
@@ -98,7 +101,7 @@ export class TrustLevelService implements OnModuleInit {
   async sweep() {
     return sys(async () => {
       const since30 = new Date(Date.now() - 30 * DAY);
-      const candidates = await prisma.moderationItem.groupBy({ by: ['workspaceId'], where: { status: { in: ['approved', 'auto_approved'] }, decidedAt: { gte: since30 }, workspace: { trustLevel: 'new' } }, _count: { _all: true }, having: { workspaceId: { _count: { gte: PROMOTE_MIN_APPROVED } } } });
+      const candidates = await prisma.moderationItem.groupBy({ by: ['workspaceId'], where: { ...VALIDATED, decidedAt: { gte: since30 }, workspace: { trustLevel: 'new' } }, _count: { _all: true }, having: { workspaceId: { _count: { gte: PROMOTE_MIN_APPROVED } } } });
       let promoted = 0;
       for (const c of candidates) if (await this.evaluatePromotion(c.workspaceId)) promoted++;
       const repeaters = await prisma.moderationItem.groupBy({ by: ['workspaceId'], where: { decision: 'counterfeit', status: { in: ['rejected', 'appealed', 'appeal_rejected'] }, decidedAt: { gte: new Date(Date.now() - 90 * DAY) }, workspace: { trustLevel: { not: 'watch' } } }, _count: { _all: true }, having: { workspaceId: { _count: { gte: WATCH_COUNTERFEIT } } } });

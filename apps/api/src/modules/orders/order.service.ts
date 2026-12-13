@@ -341,6 +341,7 @@ export class OrderService implements OnModuleInit {
     await tx.orderStatusHistory.create({ data: { orderId: order.id, field: 'status', from: null, to: order.status, actorType: actor.type, actorId: actor.id } });
     await this.effects.recomputeClient(tx, order.clientId);
     await this.effects.recoConversions(tx, order);
+    await this.effects.unfinished.ordered(tx, order, lines.map((l) => l.productId));
     await this.effects.emitCreated(tx, current);
     await this.effects.webhook(tx, 'order.created', order.id);
     if (current.paymentStatus === 'paid') await this.effects.webhook(tx, 'order.paid', order.id, { amountPaid: current.amountPaid, method: current.paymentMethod }, ':paid');
@@ -399,7 +400,9 @@ export class OrderService implements OnModuleInit {
         const wanted = fold(req.communeName ?? '');
         const commune = wanted ? communes.find((c) => fold(c.nameFr) === wanted || fold(c.nameAr) === wanted) : undefined;
         const lines = await this.resolveLines(tx, req.items.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity, unitPrice: i.unitPrice })));
-        const totals = orderTotals(lines, { deliveryFee: req.deliveryFee });
+        // R8: the pack price of CDC §6.6.1 is a discount of the order (the team sees and can change it)
+        const discount = req.discount ?? 0;
+        const totals = orderTotals(lines, { discount, deliveryFee: req.deliveryFee });
         const number = await this.counter.next(tx, 'order');
         const order = await tx.order.create({
           data: {
@@ -424,6 +427,7 @@ export class OrderService implements OnModuleInit {
             isStopdesk: req.isStopdesk,
             stopdeskId: req.stopdeskId,
             subtotal: totals.subtotal,
+            discount,
             deliveryFee: req.deliveryFee,
             total: totals.total,
             riskLevel: client.riskLevel,
@@ -460,8 +464,8 @@ export class OrderService implements OnModuleInit {
     }
   }
 
-  private toolResult(o: Pick<Order, 'id' | 'number' | 'subtotal' | 'deliveryFee' | 'total'>, items: { productName: string; variantName: string | null; quantity: number; unitPrice: number }[], duplicateOf: string | null): ToolResult {
-    return { ok: true, orderId: o.id, number: o.number, subtotal: o.subtotal, deliveryFee: o.deliveryFee, total: o.total, items: items.map((i) => ({ name: i.productName, variant: i.variantName, quantity: i.quantity, unitPrice: i.unitPrice })), duplicateOf, paymentOptions: ['cod'] };
+  private toolResult(o: Pick<Order, 'id' | 'number' | 'subtotal' | 'discount' | 'deliveryFee' | 'total'>, items: { productName: string; variantName: string | null; quantity: number; unitPrice: number }[], duplicateOf: string | null): ToolResult {
+    return { ok: true, orderId: o.id, number: o.number, subtotal: o.subtotal, ...(o.discount ? { discount: o.discount } : {}), deliveryFee: o.deliveryFee, total: o.total, items: items.map((i) => ({ name: i.productName, variant: i.variantName, quantity: i.quantity, unitPrice: i.unitPrice })), duplicateOf, paymentOptions: ['cod'] };
   }
 
   // --- PATCH ------------------------------------------------------------------------------------------------------------

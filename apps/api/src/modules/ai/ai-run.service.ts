@@ -22,7 +22,7 @@ import { allowedHandoffReasons, complaintIn, establishedReasons, HANDOFF_REFUSED
 import { offCatalogueWords, productNamedIn, productsNamedIn, productWanted, productWords } from './product-named';
 import { AUTO_FIX_RULES, checkReply, enforceReply, feeSentence, FIELD_QUESTIONS, greetingOnly, guardInstruction, priceQuestionOnly, numbersIn, orderClaimsIn, owedQuotes, quoteFacts, stripMarkdown, withoutUnrelatedCards, withToolResults, type CataloguePrice, type CatalogueStock, type GuardFacts, type GuardOutcome, type GuardViolation } from './reply-guard';
 import { recapDroppedText, isRecapDroppedText, yesAfterDropText, asksDelivery, asksSomething, blockedOrderText, confirmRequest, deliveryAnswer, orderConfirmationText, pendingRecap, recapReply, serverRecapAsked, withoutRecapClaims } from './tools/order-confirmation-text';
-import { recapDroppedBy, recapRefused, asksCancel, cancelAsked, cancelledAsked, cancelledNumber, confirmation, lastCancelled, phonesIn, placedNumbers, recapPending, recapYesArgs } from './tools/order-confirmation';
+import { latestRecap, packAnswer, storedOrderArgs, recapDroppedBy, recapRefused, asksCancel, cancelAsked, cancelledAsked, cancelledNumber, confirmation, lastCancelled, phonesIn, placedNumbers, recapPending, recapYesArgs } from './tools/order-confirmation';
 import { matchWilaya, namedVariant } from './tools/tool-registry';
 import { offCatalogueWordsOf, placeIndex, placeNamedIn, placeOnlyMessage, wilayaIn, withoutPlaceNames, type PlaceIndex } from './tools/place-index';
 import { contextOf } from '../messaging/messaging.presenter';
@@ -30,6 +30,7 @@ import { asksAddress, fillerMessage, handoffKind, handoffReply, handoffSystemLin
 import { bareYes as bareYesWords, serverTextLanguage, systemLocale } from './language';
 import { orderLimitOf, quantityAbove, type OrderLimit, type QuantityContext, nameNumbersOf } from './order-limit';
 import { msaRegister, MSA_NOTE, withMsaWording } from './msa';
+import { SupersededTurn, type TurnGate } from './turn-gate';
 import { ownOrderNote, withCourierNames, withoutLaterTalk, withoutServiceDelivery, withOwnOrderMax, type OwnOrderLimit } from './client-rules';
 import { foldText } from './tools/wilaya-aliases';
 import { foldGuard, photoClaim, shelfNamed, splitSentences } from './reply-guard';
@@ -724,7 +725,11 @@ export type TurnRequest = {
   persist?: boolean;
   /** §4.3 reply guard: what the server knows this turn (this turn's tool results are added as they come) */
   guard?: GuardFacts;
+  /** MSG-05: the turn started before the customer's window was over — it waits here before doing anything (absent: no window) */
+  gate?: Pick<TurnGate, 'pass' | 'stale'>;
 };
+/** The tools that do something for the customer or the shop: none runs while the customer may still be writing. */
+const ACTING_TOOLS = new Set(['create_order', 'cancel_order', 'handoff_to_human', 'add_faq_candidate', 'create_payment_link']);
 /**
  * journey retest R18-3 (18/11): one model call of a turn — its time, the tools it called, and why another call followed (`tools`: their
  * results; `stray`: a tool not offered; `guard`: the reply guard's corrective turn; `confirm_note` / `yes_note` / `handoff_refused`: a
@@ -739,7 +744,8 @@ type TurnBase = { tools: ExecutedTool[]; usage: AiUsage; model: RoutedModel | nu
 export type TurnResult =
   | (TurnBase & { ok: true; output: AiReplyOutput; model: RoutedModel; forcedHandoff: string | null; repaired: boolean; salvaged?: boolean; /** retest 12/11: a handoff of the model was refused by the server this turn (handoff-judge) */ handoffRefused?: HandoffRefusal; /** §4.3: the reply guard found something (and what was done) */ guard?: GuardOutcome })
   | (TurnBase & { ok: false; kind: 'provider' | 'format'; error: string });
-export type RunMeta = { steps?: TurnStep[]; language?: string; toolNames?: string[]; cardsSent?: number; handoff?: boolean; costUsd?: number; plannedCost?: number; vision?: Record<string, unknown>; sessionId?: string; turn?: unknown; evalFlag?: unknown; scenario?: string; /** §4.3 reply guard (rules, amounts / leak kinds, action — never message text) */ guard?: GuardOutcome };
+/** `readAt`: when the messages of a restarted turn were read last; `restarts`: times the customer wrote before it answered (MSG-05). */
+export type RunMeta = { readAt?: string; restarts?: number; steps?: TurnStep[]; language?: string; toolNames?: string[]; cardsSent?: number; handoff?: boolean; costUsd?: number; plannedCost?: number; vision?: Record<string, unknown>; sessionId?: string; turn?: unknown; evalFlag?: unknown; scenario?: string; /** §4.3 reply guard (rules, amounts / leak kinds, action — never message text) */ guard?: GuardOutcome };
 /** §4.3: the run flags of a guard outcome (`guard_rewritten`: the corrective turn passed; `guard_enforced`: sentences dropped or the safe sentence sent). */
 export const guardFlags = (g?: GuardOutcome): string[] => (!g ? [] : g.action === 'rewritten' ? ['guard_rewritten'] : g.action === 'kept' ? ['guard_kept'] : ['guard_enforced']);
 /** §4.1 format retry: the earlier messages kept (the rest of the thread is left out). */
@@ -827,6 +833,7 @@ export class AiRunService implements OnModuleInit {
     }
     const stored = await prisma.aiToolCall.findUnique({ where: { aiRunId_callId: { aiRunId: req.runId, callId } } });
     if (stored?.executedAt) return { callId, name: stored.name, args: call.args, result: stored.result, simulated: simulated(stored.result), replayed: true };
+    if (req.gate && (req.gate.stale || (ACTING_TOOLS.has(canonicalTool(call.name)) && !(await req.gate.pass())))) throw new SupersededTurn();
     // persisted BEFORE execution: a crash between the two is visible, and the tool's own idempotency key is `runId:callId`
     if (!stored) await prisma.aiToolCall.create({ data: { aiRunId: req.runId, callId, name: call.name, args: call.args as Prisma.InputJsonValue } });
     const result = await this.tools.execute(call.name, call.args, ctx);
@@ -966,7 +973,11 @@ export class AiRunService implements OnModuleInit {
     const lastAi = [...req.prompt.messages].reverse().find((m) => m.role === 'assistant');
     const recapShownLast = serverRecapAsked(typeof lastAi?.content === 'string' ? lastAi.content : null);
     req.toolCtx.recapShownLast = recapShownLast;
-    const yesOrder = recapYesArgs(req.toolCtx.orderHistory, said, recapShownLast);
+    // R8 (PV-DJABER-02, CDC §6.6.1): the customer's answer to the pack the recap just shown offered — « pack » adds it (a new recap), « non » / « sans
+    // le pack » gets the recap again without it, « oui, sans le pack » is the yes to the recap — all by the server, no model call
+    const packRecap = recapShownLast && pendingBefore ? latestRecap(req.toolCtx.orderHistory) : null;
+    const packSays = packRecap?.packOffer && packRecap.order ? packAnswer(said) : null;
+    const yesOrder = packSays === 'take' || packSays === 'leave' ? null : packSays === 'leave_yes' ? storedOrderArgs(packRecap!.order!) : recapYesArgs(req.toolCtx.orderHistory, said, recapShownLast);
     // journey retest R16-3 (18/11): every order field is known — the message gives the order's details (or changes a recap that waits):
     // create_order computes the fee and checks the stock (N14 T1 / N1 T2 quoted and checked before the recap call)
     // journey retest R17-2 (18/11): not when the product the customer takes is out of stock — N5 T2 « Bon finalement je le prends » after
@@ -999,7 +1010,7 @@ export class AiRunService implements OnModuleInit {
     const priceOnly = !greetOnly && !yesOrder && priceQuestionOnly(said);
     // client row 89 (02/12): the customer refuses the recap that waits (« لا لا نلغي الطلبية ديالي ») — the server drops that recap, whatever the
     // model does; no tool of an older order is offered on that message
-    const refusal = !yesOrder && (pendingBefore || recapShownLast) ? recapRefused(said, { recapShownLast }) : null;
+    const refusal = !yesOrder && !packSays && (pendingBefore || recapShownLast) ? recapRefused(said, { recapShownLast }) : null;
     // UX-134 (03/12): a plain yes to the server's answer to a refused recap (« واش تحب في بلاصتها؟ ») — nothing to confirm, no older order
     const yesAfterDrop = !yesOrder && !pendingBefore && plainYesNow && isRecapDroppedText(lastAiText);
     const withheld = (name: string) =>
@@ -1565,6 +1576,27 @@ export class AiRunService implements OnModuleInit {
       if (m) {
         model = m;
         return ok({ ...serverOutput(cancelledReply(cancelledNow, textLang)), intent: 'TRACKING' });
+      }
+    }
+    if ((packSays === 'take' || packSays === 'leave') && !forcedHandoff) {
+      const m = await this.serverModel();
+      if (m) {
+        const { packOffer, order } = packRecap!;
+        const stored = storedOrderArgs(order!);
+        const args = { ...stored, customerConfirmed: false, ...(packSays === 'take' ? { items: [...(stored.items as object[]), { productId: packOffer!.id, quantity: 1 }] } : {}) };
+        if (packSays === 'leave') req.toolCtx.packLeft = true;
+        const call: AiToolCallRequest = { id: 'server-pack', name: 'create_order', args };
+        seen.set(toolCallId(call.name, call.args, 0), 1);
+        const done = await this.toolCall(req, call, 0, executed);
+        executed.push(done);
+        answered.set(sameCallKey(call.name, call.args), done.result);
+        forcedHandoff ??= this.tools.forcedHandoff(call.name, call.args, done.result);
+        if (recapNow()) {
+          model = m;
+          return ok(serverOutput());
+        }
+        // a variant to choose, no stock left: the model answers with the tool's answer
+        messages.push({ role: 'assistant', content: '', toolCalls: [call] }, { role: 'tool', toolCallId: call.id, name: call.name, result: done.result });
       }
     }
     if (refusal && !forcedHandoff) {

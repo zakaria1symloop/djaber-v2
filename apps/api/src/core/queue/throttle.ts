@@ -72,4 +72,4 @@ export const META_SEND_PER_CHANNEL_RPS = 10;
 export const AI_REPLY_WORKSPACE_CAP = 2;
 /** Holder TTL of an `ai-reply` slot: longer than a run budget, shorter than the run reaper (5 min). */
 export const AI_REPLY_SLOT_TTL_MS = 4 * 60_000;
-export const AI_REPLY_RETRY_MS = 2000;
+export const AI_REPLY_RETRY_MS = 500;

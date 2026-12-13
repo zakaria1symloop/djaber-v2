@@ -81,3 +81,22 @@ const RAW: Record<string, number> = {
 };
 /** Keyed by the folded spelling (what `fold` returns for the customer's text). */
 export const WILAYA_ALIASES: Record<string, number> = Object.fromEntries(Object.entries(RAW).map(([k, v]) => [fold(k), v]));
+export type WilayaRow = { id: number; code: string; nameFr: string; nameAr: string };
+/**
+ * The wilaya a customer text names — the official name (fr / ar), the code, a known spelling (`WILAYA_ALIASES`), also inside a
+ * longer answer (« pour Oran svp », « wilaya de Sétif »): the longest phrase wins. `quote_delivery` and `create_order` share it.
+ */
+export const matchWilaya = <W extends WilayaRow>(all: W[], text: string): W | null => {
+  const wanted = fold(text);
+  if (!wanted) return null;
+  const exact = all.find((w) => fold(w.nameFr) === wanted || fold(w.nameAr) === wanted || w.code === wanted || String(w.id) === wanted);
+  if (exact) return exact;
+  const alias = WILAYA_ALIASES[wanted];
+  if (alias) return all.find((w) => w.id === alias) ?? null;
+  // journey retest R12-1 (17/11): inside a longer text every word loses its article (« … بوفاريك، البليدة », « ana f el Oued »), on
+  // both sides — `fold` only drops it at the very start
+  const padded = ` ${articleless(wanted)} `;
+  const longest = (pairs: [string, number][]) => pairs.filter(([n]) => n && padded.includes(` ${n} `)).sort((a, b) => b[0].length - a[0].length)[0]?.[1];
+  const id = longest(all.flatMap((w) => [[articleless(fold(w.nameFr)), w.id], [articleless(fold(w.nameAr)), w.id]] as [string, number][])) ?? longest(Object.entries(WILAYA_ALIASES).filter(([a]) => /\p{L}/u.test(a)).map(([a, v]) => [articleless(a), v] as [string, number]));
+  return id ? (all.find((w) => w.id === id) ?? null) : null;
+};

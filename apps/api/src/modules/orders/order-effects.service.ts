@@ -13,6 +13,7 @@ import { StockService } from '../catalog/stock.service';
 import { ClientAggregatesService } from '../clients/client-aggregates.service';
 import { OutboundSendService } from '../messaging/outbound-send.service';
 import { OrderReviewService } from '../messaging/order-review.service';
+import { UnfinishedOrderService } from '../messaging/unfinished-order.service';
 import { CrossSellService } from '../recommendations/cross-sell.service';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { orderPublic, orderSummary } from './order.presenter';
@@ -34,6 +35,7 @@ export class OrderEffects implements OnModuleInit {
     private readonly registry: ProcessorRegistry,
     private readonly crossSell: CrossSellService,
     private readonly reviews: OrderReviewService,
+    readonly unfinished: UnfinishedOrderService,
   ) {}
 
   onModuleInit() {

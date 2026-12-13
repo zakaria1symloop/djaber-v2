@@ -189,6 +189,8 @@ export function useOrderEvents() {
     void qc.invalidateQueries({ queryKey: ordersKeys.list(ws) });
     derived();
   });
+  // ORD-13: a customer left something without an order, or a row was closed
+  useWsEvent(ORDER_EVENTS.unfinished, () => void qc.invalidateQueries({ queryKey: [...ordersKeys.all(ws), 'unfinished'] }));
   // reconnect (M11): the server answers `resync { orders }` with the orders changed while the socket was down
   useWsEvent<{ orders?: OrderUpdatedEvent['order'][] }>('resync', (p) => {
     const rows = (p?.orders ?? []).filter((s) => s?.id);

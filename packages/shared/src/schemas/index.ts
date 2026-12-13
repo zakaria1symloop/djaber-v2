@@ -9,6 +9,7 @@ export * from './inbox';
 export * from './agents';
 export * from './clients';
 export * from './orders';
+export * from './unfinished-orders';
 export * from './delivery';
 export * from './dashboard';
 export * from './gds';

@@ -217,6 +217,28 @@ export class CreditService implements OnModuleInit {
     });
   }
 
+  /** MSG-05: a photo joined a turn reserved for a text reply — the difference is reserved too (false: the balance cannot cover it). */
+  async reserveMore(run: RunRef, cost: number): Promise<boolean> {
+    return prisma.$transaction(async (db) => {
+      const tx = db as Tx;
+      await this.lock(tx, run.workspaceId);
+      const held = await this.reservation(tx, run.id);
+      const more = held ? cost - held.reserved : 0;
+      if (!held || more <= 0 || held.rows > 1) return !!held;
+      const b = await this.balanceIn(tx, run.workspaceId);
+      if (!b.unlimited && b.total < more) return false;
+      const { periodStart, bucket, aiRunId, agentId, conversationId, channelId } = held.row;
+      await tx.creditLedger.create({ data: { workspaceId: run.workspaceId, periodStart, bucket, action: 'reserve', kind: 'reserved', credits: -more, balanceAfter: b.unlimited ? 0 : b.total - more, aiRunId, agentId, conversationId, channelId, idempotencyKey: `run:${run.id}:reserve:more` } });
+      return true;
+    });
+  }
+
+  /** What a run holds: its reservation and, when a photo joined it, the difference. */
+  private async reservation(tx: Tx, runId: string) {
+    const rows = await tx.creditLedger.findMany({ where: { idempotencyKey: { in: [`run:${runId}:reserve`, `run:${runId}:reserve:more`] } }, orderBy: { createdAt: 'asc' } });
+    return rows.length ? { row: rows[0]!, rows: rows.length, reserved: rows.reduce((n, r) => n - r.credits, 0) } : null;
+  }
+
   /**
    * Turns the reservation of a run into a debit (`text_reply` | `image_recognition` | `voice_transcription`). Safe to call
    * twice; a run without an open reservation is left alone. Returns the credits charged by this call.
@@ -227,11 +249,11 @@ export class CreditService implements OnModuleInit {
     const outer = o.tx;
     const work = async (tx: Tx) => {
       await this.lock(tx, run.workspaceId);
-      const reserve = await tx.creditLedger.findUnique({ where: { idempotencyKey: `run:${run.id}:reserve` } });
-      if (!reserve) return 0;
+      const held = await this.reservation(tx, run.id);
+      if (!held) return 0;
       const closed = await tx.creditLedger.findFirst({ where: { idempotencyKey: { in: [`run:${run.id}:debit`, `run:${run.id}:release`] } }, select: { id: true } });
       if (closed) return 0;
-      const reserved = -reserve.credits;
+      const { row: reserve, reserved } = held;
       const cost = Math.max(0, Math.min(reserved, o.amount ?? reserved));
       const before = await this.balanceIn(tx, run.workspaceId);
       const base = { workspaceId: run.workspaceId, periodStart: reserve.periodStart, bucket: reserve.bucket, aiRunId: run.id, agentId: reserve.agentId, conversationId: reserve.conversationId, channelId: reserve.channelId };
@@ -258,11 +280,11 @@ export class CreditService implements OnModuleInit {
   async release(run: Pick<RunRef, 'id' | 'workspaceId'>, outer?: Tx): Promise<number> {
     const work = async (tx: Tx) => {
       await this.lock(tx, run.workspaceId);
-      const reserve = await tx.creditLedger.findUnique({ where: { idempotencyKey: `run:${run.id}:reserve` } });
-      if (!reserve) return 0;
+      const held = await this.reservation(tx, run.id);
+      if (!held) return 0;
       const closed = await tx.creditLedger.findFirst({ where: { idempotencyKey: { in: [`run:${run.id}:debit`, `run:${run.id}:release`] } }, select: { id: true } });
       if (closed) return 0;
-      const cost = -reserve.credits;
+      const { row: reserve, reserved: cost } = held;
       const b = await this.balanceIn(tx, run.workspaceId);
       await tx.creditLedger.create({
         data: { workspaceId: run.workspaceId, periodStart: reserve.periodStart, bucket: reserve.bucket, action: 'release', kind: 'release', credits: cost, balanceAfter: b.unlimited ? 0 : b.total + cost, aiRunId: run.id, agentId: reserve.agentId, conversationId: reserve.conversationId, channelId: reserve.channelId, idempotencyKey: `run:${run.id}:release` },

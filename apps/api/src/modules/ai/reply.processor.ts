@@ -23,6 +23,8 @@ import { ConversationService } from '../messaging/conversation.service';
 import { attachmentsOf, contextOf, type ConversationContext } from '../messaging/messaging.presenter';
 import { OutboundSendService } from '../messaging/outbound-send.service';
 import { OrderReviewService } from '../messaging/order-review.service';
+import { UnfinishedOrderService } from '../messaging/unfinished-order.service';
+import { missingItems } from '../messaging/unfinished-order.rules';
 import { CARD_POSTBACK } from '../messaging/product-card';
 import { containsBlockedWord } from '../messaging/safety.service';
 import { withinWindow } from '../messaging/window-rules';
@@ -37,13 +39,14 @@ import { InsightService } from './insight.service';
 import { allowedReplyLanguage, systemLang, turnLanguage, type AiLanguage } from './language';
 import { dropWrongPlacePairs, type PlaceRow, type WilayaRow } from './place-pairs';
 import { PromptBuilder, type HistoryMessage } from './prompt/prompt-builder';
-import { FIELD_QUESTIONS, guardFactsOf, SAFE_SENTENCES } from './reply-guard';
+import { FIELD_QUESTIONS, guardFactsOf, SAFE_SENTENCES, type GuardFacts } from './reply-guard';
 import { handoffSystemLineShown } from './reply-fixes';
 import { AiProviderError } from './provider/ai.gateway';
 import { canonicalTool } from './tools/tool-registry';
-import { latestRecap, nextChosen, orderHistoryOf, placedThisTurn, recapDroppedThisTurn } from './tools/order-confirmation';
+import { latestRecap, packOfferOf, nextChosen, orderHistoryOf, placedThisTurn, recapDroppedThisTurn } from './tools/order-confirmation';
 import { orderRecapText, pendingRecap } from './tools/order-confirmation-text';
 import { TurnContextService } from './turn-context.service';
+import { SupersededTurn, TurnGate } from './turn-gate';
 import { VisionService, visionNoteText, type VisionNote } from './vision.service';
 
 export type ReplyOutcome = 'sent' | 'noop' | 'empty' | 'exhausted' | 'failed' | 'aborted' | `skipped:${string}`;
@@ -58,6 +61,8 @@ const photosTapped = (b: Pick<Batch, 'messages'>): string[] =>
   });
 /** A photo of the batch the `media` job has not stored yet (neither stored nor failed). */
 const mediaPending = (b: Batch) => b.messages.some((m) => attachmentsOf(m).some((a) => a.type === 'image' && a.pending && !a.error));
+/** MSG-05: how many times a turn starts again because the customer wrote before it answered; what comes after has its own turn. */
+const TURN_RESTARTS_MAX = 4;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const CARD_NAMES = (m: Message) => ((m.payload as { cards?: { name: string }[] } | null)?.cards ?? []).map((c) => c.name).join(', ');
@@ -143,6 +148,7 @@ export class ReplyProcessor implements OnModuleInit {
     private readonly conversations: ConversationService,
     private readonly outbound: OutboundSendService,
     private readonly reviews: OrderReviewService,
+    private readonly unfinished: UnfinishedOrderService,
     private readonly notifications: NotificationProducer,
     @Inject(META_GATEWAY) private readonly meta: MetaGateway,
     private readonly crossSell: CrossSellService,
@@ -164,7 +170,20 @@ export class ReplyProcessor implements OnModuleInit {
     const member = String((job as { id?: string } | undefined)?.id ?? `ai:${d.conversationId}`);
     await throttleJob(job, async () => ({ ok: await acquireSemaphore(this.redis.client, slotKey, member, AI_REPLY_WORKSPACE_CAP, AI_REPLY_SLOT_TTL_MS), retryInMs: AI_REPLY_RETRY_MS }), 120_000);
     try {
-      return await TenantContext.run(tenant, () => this.run(d, job));
+      return await TenantContext.run(tenant, async () => {
+        const last = ((job as JobInfo | undefined)?.attemptsMade ?? 0) + 1 >= ((job as JobInfo | undefined)?.opts?.attempts ?? 1);
+        let retried = false;
+        try {
+          return await this.run(d, job);
+        } catch (e) {
+          retried = !last;
+          throw e;
+        } finally {
+          // the messages that joined a turn which could not take them get their own (a retried turn reads them itself)
+          const left = retried ? [] : await this.batching.end(d.conversationId);
+          if (left.length) await this.batching.schedule({ workspaceId: d.workspaceId, conversationId: d.conversationId, messageId: left[0]!, delaySec: 0, early: true });
+        }
+      });
     } finally {
       await releaseSemaphore(this.redis.client, slotKey, member);
     }
@@ -235,14 +254,9 @@ export class ReplyProcessor implements OnModuleInit {
 
     const already = await prisma.aiRun.findFirst({ where: { conversationId: conv.id, batchKey: d.batchKey } });
     if (already && already.status !== 'running') return 'noop';
-    let batch = await this.batch(conv, d.batchKey, agent, already?.startedAt);
-    if (!batch) return 'skipped:batch';
-    // PV 28/10 (« l'agent IA ne reconnaît pas les photos envoyées depuis Messenger »): the reply used to start while the
-    // photo was still being downloaded from Meta and answered without it (IMAGE RESULT: unavailable); it now waits for it
-    for (const until = Date.now() + MEDIA_WAIT_MS; batch && agent.imageRecognition && mediaPending(batch) && Date.now() < until; ) {
-      await sleep(MEDIA_WAIT_STEP_MS);
-      batch = await this.batch(conv, d.batchKey, agent, already?.startedAt);
-    }
+    // a retry answers the messages its first attempt had read (those that joined it since come back through the gate)
+    const readUntil = already ? new Date(Math.max(already.startedAt.getTime(), Date.parse((already.meta as RunMeta | null)?.readAt ?? '') || 0)) : undefined;
+    const batch = await this.readBatch(conv, d.batchKey, agent, readUntil);
     if (!batch) return 'skipped:batch';
     // PV-DJABER-02 D5: a batch that only rates a delivered order was answered when it came in (thanks sent): nothing for the AI
     if (batch.messages.length && batch.messages.every((m) => (m.payload as { reviewAnswer?: unknown } | null)?.reviewAnswer !== undefined)) return 'noop';
@@ -274,17 +288,58 @@ export class ReplyProcessor implements OnModuleInit {
 
     // M11: "IA répond…" in the inbox — ephemeral, so emitted directly (Redis emitter) rather than through the outbox
     this.aiTyping(conv.workspaceId, conv.id, true);
+    let now = batch;
+    const spent = { inputTokens: 0, outputTokens: 0 };
     try {
-      return await this.answer(conv, agent, run, ref, batch, { attempt, max: job?.opts?.attempts ?? 1 });
+      // MSG-05 / CDC §13.1: the turn starts before the customer's window is over; a message received before it answered or acted sends
+      // it back to the start with every message — nothing was sent nor done, and the run stays the same (one reply, one charge)
+      for (let restarts = 0; ; restarts++) {
+        const gate = new TurnGate(this.batching, conv.id, new Set(now.messages.map((m) => m.id)), restarts >= TURN_RESTARTS_MAX);
+        const work = this.answer(restarts ? { ...conv, ...(await prisma.conversation.findFirstOrThrow({ where: { id: conv.id } })) } : conv, agent, run, ref, now, { attempt, max: job?.opts?.attempts ?? 1 }, gate, restarts, spent);
+        // (an overtaken turn may still be inside its model call: its end is ignored, its tools refuse to run)
+        work.catch(() => undefined);
+        let r: ReplyOutcome | 'again';
+        try {
+          r = await Promise.race([work, gate.superseded]);
+        } catch (e) {
+          if (!(e instanceof SupersededTurn) && !gate.stale) throw e;
+          r = 'again';
+        } finally {
+          gate.stop();
+        }
+        if (r !== 'again') return r;
+        await this.batching.forget(conv.id);
+        const readAt = new Date();
+        const next = await this.readBatch(conv, d.batchKey, agent);
+        if (!next) return 'skipped:batch';
+        if (next.images.length > now.images.length && !(await this.credits.reserveMore(ref, plannedCost({ hasAudio: next.hasAudio, hasImage: true }, prices)))) next.images = [];
+        now = next;
+        await prisma.aiToolCall.deleteMany({ where: { aiRunId: run.id } });
+        const { meta } = await prisma.aiRun.findUniqueOrThrow({ where: { id: run.id }, select: { meta: true } });
+        run.meta = { ...((meta as RunMeta | null) ?? {}), readAt: readAt.toISOString(), restarts: restarts + 1 } as Prisma.JsonObject;
+        await prisma.aiRun.update({ where: { id: run.id }, data: { meta: run.meta as Prisma.InputJsonValue } });
+      }
     } catch (e) {
       // an unexpected error on the last attempt must not leave a reservation behind (the reaper would release it 5 min later)
       if (attempt >= (job?.opts?.attempts ?? 1)) {
-        await this.fail(conv, agent, run, null, 'internal_error', batch).catch((err) => this.log.error({ runId: run.id, err: String(err) }, 'could not close a failed run'));
+        await this.fail(conv, agent, run, null, 'internal_error', now).catch((err) => this.log.error({ runId: run.id, err: String(err) }, 'could not close a failed run'));
       }
       throw e;
     } finally {
       this.aiTyping(conv.workspaceId, conv.id, false);
     }
+  }
+
+  /** The messages of the batch, its photos downloaded. */
+  private async readBatch(conv: Conversation, batchKey: string, agent: Agent, until?: Date): Promise<Batch | null> {
+    let batch = await this.batch(conv, batchKey, agent, until);
+    // PV 28/10 (« l'agent IA ne reconnaît pas les photos envoyées depuis Messenger »): the reply used to start while the
+    // photo was still being downloaded from Meta and answered without it (IMAGE RESULT: unavailable); it now waits for it
+    for (const end = Date.now() + MEDIA_WAIT_MS; batch && agent.imageRecognition && mediaPending(batch) && Date.now() < end; ) {
+      await sleep(MEDIA_WAIT_STEP_MS);
+      batch = await this.batch(conv, batchKey, agent, until);
+    }
+    return batch;
   }
 
   /** WS `conversation.typing { conversationId, ai: true, active }` around the AI reply (03-events §2, M11). */
@@ -309,7 +364,10 @@ export class ReplyProcessor implements OnModuleInit {
     ref: ChargedRun,
     batch: Batch,
     attempts: { attempt: number; max: number },
-  ): Promise<ReplyOutcome> {
+    gate: TurnGate,
+    restarts: number,
+    spent: { inputTokens: number; outputTokens: number },
+  ): Promise<ReplyOutcome | 'again'> {
     const deadline = Date.now() + RUN_BUDGET_MS;
     const ctx = contextOf(conv);
     // journey 16/11 J05-8: a turn with no clue (phone number, name) keeps the conversation's language, Arabic script included
@@ -322,7 +380,7 @@ export class ReplyProcessor implements OnModuleInit {
     // where the time of a reply goes, in ms since the run started (AiRun.meta.timing): `start` = when this stage began (job pick-up,
     // batch, credits), then the end of each stage; the model time itself is in `steps[].ms`
     const t0 = run.startedAt.getTime();
-    const timing: Record<string, number> = { start: Date.now() - t0 };
+    const timing: Record<string, number> = { start: Date.now() - t0, ...(restarts ? { restarts } : {}) };
     const mark = (stage: string) => void (timing[stage] = Date.now() - t0);
 
     // --- vision (AI-06): notes are kept on the run so a retry does not pay the provider twice ---------------------------------
@@ -349,11 +407,15 @@ export class ReplyProcessor implements OnModuleInit {
         break;
       }
     }
+    if (gate.stale) return 'again';
     if (providerFailure) return this.providerFailed(conv, agent, run, null, providerFailure, batch, attempts);
     if (Object.keys(notes).length !== Object.keys(stored).length) await prisma.aiRun.update({ where: { id: run.id }, data: { meta: { ...((run.meta as object | null) ?? {}), vision: notes } as Prisma.InputJsonValue } });
     // §7: the image credits once pass 2 succeeded (even if the send fails later); the voice credits once transcribed
-    if (visionMatched) await this.credits.settle(ref, 'image_recognition', { amount: ref.prices.image });
-    else if (batch.hasAudio) await this.credits.settle(ref, 'voice_transcription', { amount: ref.prices.voice });
+    // (MSG-05: once the turn cannot start again — a photo that joins it belongs to the same charge)
+    const settleMedia = async () => {
+      if (visionMatched) await this.credits.settle(ref, 'image_recognition', { amount: ref.prices.image });
+      else if (batch.hasAudio) await this.credits.settle(ref, 'voice_transcription', { amount: ref.prices.voice });
+    };
 
     mark('vision');
     // --- prompt ----------------------------------------------------------------------------------------------------------------
@@ -389,15 +451,33 @@ export class ReplyProcessor implements OnModuleInit {
       maxTokens: turnCtx.maxTokens,
       deadline,
       guard,
+      gate,
     });
+    if (gate.stale) {
+      spent.inputTokens += turn.usage.inputTokens;
+      spent.outputTokens += turn.usage.outputTokens;
+      return 'again';
+    }
+    // the calls of the overtaken turns were paid too (AiRun tokens and cost)
+    turn.usage.inputTokens += spent.inputTokens;
+    turn.usage.outputTokens += spent.outputTokens;
     if (!turn.ok) {
+      await settleMedia();
       if (turn.kind === 'provider') return this.providerFailed(conv, agent, run, turn, turn.error, batch, attempts);
       // malformed twice ⇒ F-6 at once (a third attempt would not fix the model)
       await this.fail(conv, agent, run, turn, turn.error, batch);
       return 'failed';
     }
     mark('turn');
-    return this.finalize(conv, agent, run, ref, batch, turn, { lang, outOfHours: turnCtx.prompt.outOfHours, matchedIds, timing });
+    // the answer is ready: it leaves at the end of the customer's window, unless they wrote again
+    if (!(await gate.pass())) {
+      spent.inputTokens = turn.usage.inputTokens;
+      spent.outputTokens = turn.usage.outputTokens;
+      return 'again';
+    }
+    mark('window');
+    await settleMedia();
+    return this.finalize(conv, agent, run, ref, batch, turn, { lang, outOfHours: turnCtx.prompt.outOfHours, matchedIds, timing, guard });
   }
 
   /** F-6 with retries left ⇒ the job is retried (the run and its reservation stay); last attempt ⇒ final failure. */
@@ -443,7 +523,7 @@ export class ReplyProcessor implements OnModuleInit {
     ref: ChargedRun,
     batch: Batch,
     turn: Extract<TurnResult, { ok: true }>,
-    o: { lang: AiLanguage; outOfHours: boolean; matchedIds: string[]; timing?: Record<string, number> },
+    o: { lang: AiLanguage; outOfHours: boolean; matchedIds: string[]; timing?: Record<string, number>; guard?: GuardFacts },
   ): Promise<ReplyOutcome> {
     const out = turn.output;
     const blocked = await this.blockedWord(conv.workspaceId, out.reply);
@@ -527,6 +607,9 @@ export class ReplyProcessor implements OnModuleInit {
       if (!blocked && status !== 'handoff') await this.reviews.askPending(tx, conv.id);
       // REC-03: the cross-sell suggestions of a sent reply count as impressions (≤ 3, active rules only)
       if (replyId && out.recommendations?.length) await this.crossSell.impressions(tx, conv.id, out.recommendations);
+      // R8: and the pack the server offered with the recap it just sent
+      const pack = replyId ? turn.tools.map((t) => packOfferOf(t.result)).find((p) => !!p && (replyText ?? '').includes(p.name)) : null;
+      if (pack) await this.crossSell.impressions(tx, conv.id, [{ sourceId: pack.sourceId, recommendedId: pack.id, type: 'bundle' }]);
 
       const latest = await tx.conversation.findFirstOrThrow({ where: { id: conv.id } });
       const context: ConversationContext = {
@@ -543,6 +626,21 @@ export class ReplyProcessor implements OnModuleInit {
         chosen: nextChosen(recapDroppedThisTurn(turn.tools) ? null : contextOf(latest).chosen, out.cart, placedThisTurn(turn.tools.map((t) => ({ name: canonicalTool(t.name), result: t.result })))),
       };
       await tx.conversation.update({ where: { id: conv.id }, data: { lastAiIntent: intentOf(out.intent), agentId: agent.id, context: context as Prisma.InputJsonValue } });
+      // ORD-13 « Commandes non finalisées »: what the customer chose, gave or could not have, as long as no order is placed
+      const done = turn.tools.map((t) => ({ name: canonicalTool(t.name), args: t.args, result: t.result }));
+      if (!placedThisTurn(done)) {
+        const chosen = nextChosen(null, out.cart, false) ?? [];
+        await this.unfinished.turnDone(tx, conv, {
+          customer: context.customer,
+          chosen,
+          missing: missingItems({ tools: done, chosen, text: batch.plain, stock: o.guard?.catalogueStock, products: o.guard?.cataloguePrices }),
+          dropped: recapDroppedThisTurn(turn.tools),
+          lookedUp: done.flatMap((t) => (t.name === 'lookup_order' && typeof t.args?.phone === 'string' ? [normalizePhoneDz(t.args.phone)] : [])),
+          // the recap of an order already placed is not waiting
+          recapShownAt: context.cart?.orderId ? null : (context.cart?.recapShownAt ?? null),
+          since: batch.messages[0]!.createdAt,
+        });
+      }
       // UX-143 (03/12): a reply is activity, not an edit — written without Prisma's @updatedAt, so « V13 · edited … ago » keeps the
       // time of the last real change of the agent's settings
       await tx.$executeRaw`UPDATE "Agent" SET "lastActiveAt" = now() WHERE "id" = ${agent.id}::uuid AND "workspaceId" = ${conv.workspaceId}::uuid`;

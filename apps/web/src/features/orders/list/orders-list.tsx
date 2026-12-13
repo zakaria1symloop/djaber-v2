@@ -26,6 +26,7 @@ import { ClientCell, ConfirmationPill, DeliveryPill, OrderStatusPill, RiskPill, 
 import { useOrderActions } from '../use-order-actions';
 import { SavedViews } from '@/features/saved-views/saved-views';
 import { ExportOrdersDialog, OrdersBulkBar } from './bulk';
+import { OrdersSwitch } from '../unfinished/switch';
 import { OrdersActiveFilters, OrdersFilterBar, OrdersFilterPanel } from './filters';
 import { ORDER_TABS, ORDERS_LIST, ordersQuery, tabCountsQuery } from './spec';
 import { docRef } from '@/lib/format-message';
@@ -185,6 +186,7 @@ export function OrdersList() {
     >
       {offline ? <OfflineBanner since={since} onRetry={() => void orders.refetch()} /> : null}
       <JobParamBanner />
+      <OrdersSwitch current="orders" />
 
       <section aria-label={t('orders.kpi.label')} className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5" data-testid="orders-kpis">
         {st ? (

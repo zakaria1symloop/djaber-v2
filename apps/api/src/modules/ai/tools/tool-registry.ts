@@ -6,7 +6,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { HANDOFF_REASONS, isPhoneDz, normalizePhoneDz, orderRemaining, WILAYA_COUNT } from '@djaber/shared';
 import { prisma, TenantContext, type Agent, type Prisma } from '@djaber/db';
-import { FAQ_CANDIDATE_INSIGHT_AT } from '../ai.constants';
+import { FAQ_CANDIDATE_INSIGHT_AT, RECOMMENDATIONS_PER_CONVERSATION_MAX } from '../ai.constants';
 import { CatalogueService, nearestId, sellingPrice, type CatalogueProduct } from '../catalogue.service';
 import { foreignPhones } from '../turn-context.service';
 import { stockWord } from '../prompt/sections/catalogue';
@@ -17,13 +17,15 @@ import { aiDateTime } from '../../../core/time/algiers';
 import { contextOf } from '../../messaging/messaging.presenter';
 import { FlagsService } from '../../../core/flags/flags.service';
 import { PROVIDER_NAMES } from '../../delivery/adapters/courier-adapter';
+import { packsOf, packsToOffer } from '../../recommendations/pack.rules';
 import type { OwnOrderLimit } from '../client-rules';
 import type { CatalogueStock } from '../reply-guard';
-import { articleless, fold, foldText, WILAYA_ALIASES } from './wilaya-aliases';
+import { articleless, fold, foldText, matchWilaya, type WilayaRow } from './wilaya-aliases';
 import { colourKeys } from './colour-words';
 import { handoffReason, handoffRefusedInstruction, judgeHandoff } from '../handoff-judge';
-import { storedOrderArgs, recapPending, recapRefused, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, lookupOnlyPhones, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
+import { packOfferOf, type PackOffer, storedOrderArgs, recapPending, recapRefused, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, lookupOnlyPhones, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
 import { asksSomething, withoutPlaceSegments } from './order-confirmation-text';
+export { matchWilaya } from './wilaya-aliases';
 
 export type ToolName = 'search_products' | 'get_product' | 'check_availability' | 'quote_delivery' | 'create_order' | 'cancel_order' | 'lookup_order' | 'handoff_to_human' | 'add_faq_candidate' | 'create_payment_link';
 export type ToolRunContext = {
@@ -51,6 +53,8 @@ export type ToolRunContext = {
   established?: string[];
   /** Houssem live 23/11: the AI's last message was the server recap (its request to answer yes) — else a recap that waits is shown again */
   recapShownLast?: boolean;
+  /** R8: the customer left the pack the recap offered (« non », « sans le pack ») — the same recap is sent again without it */
+  packLeft?: boolean;
 };
 
 /** journey 16/11 J04-7: an FAQ suggestion that carries a customer's phone, address or « Cliente X » (a note about one customer). */
@@ -275,25 +279,6 @@ export const malformedItemsResult = (): ToolResult => ({
   error: { code: 'VALIDATION', field: 'items', malformed: true, example: '[{"productId":"<ID>","variantId":"<VID>","quantity":1}]' },
   say: 'items could not be read: send it as a JSON array of objects { "productId": "<ID of the CATALOGUE>", "variantId": "<VID>" (when the product has variants), "quantity": <number> } — never a string, a code expression or text. Nothing is wrong with the customer\'s details: call create_order again now with the same other values and items as an array. Never ask the customer for the product again and never ask them to confirm.',
 });
-type WilayaRow = { id: number; code: string; nameFr: string; nameAr: string };
-/**
- * The wilaya a customer text names — the official name (fr / ar), the code, a known spelling (`WILAYA_ALIASES`), also inside a
- * longer answer (« pour Oran svp », « wilaya de Sétif »): the longest phrase wins. `quote_delivery` and `create_order` share it.
- */
-export const matchWilaya = <W extends WilayaRow>(all: W[], text: string): W | null => {
-  const wanted = fold(text);
-  if (!wanted) return null;
-  const exact = all.find((w) => fold(w.nameFr) === wanted || fold(w.nameAr) === wanted || w.code === wanted || String(w.id) === wanted);
-  if (exact) return exact;
-  const alias = WILAYA_ALIASES[wanted];
-  if (alias) return all.find((w) => w.id === alias) ?? null;
-  // journey retest R12-1 (17/11): inside a longer text every word loses its article (« … بوفاريك، البليدة », « ana f el Oued »), on
-  // both sides — `fold` only drops it at the very start
-  const padded = ` ${articleless(wanted)} `;
-  const longest = (pairs: [string, number][]) => pairs.filter(([n]) => n && padded.includes(` ${n} `)).sort((a, b) => b[0].length - a[0].length)[0]?.[1];
-  const id = longest(all.flatMap((w) => [[articleless(fold(w.nameFr)), w.id], [articleless(fold(w.nameAr)), w.id]] as [string, number][])) ?? longest(Object.entries(WILAYA_ALIASES).filter(([a]) => /\p{L}/u.test(a)).map(([a, v]) => [articleless(a), v] as [string, number]));
-  return id ? (all.find((w) => w.id === id) ?? null) : null;
-};
 /**
  * journey retest R2-4: did the customer name this wilaya in the conversation (one of their messages, « wilaya 16 »), or a
  * commune of it (« Bab Ezzouar » ⇒ Alger)? `create_order { wilayaId: 1 }` sent before any wilaya was named (Adrar as a default)
@@ -905,15 +890,10 @@ export class ToolRegistry {
    * complementary product of a CROSS-SELL rule of an ordered product (CDC §6.6.1 « Cross-sell — après sélection ») — active, in
    * stock (or sold beyond stock), not in the order, never offered before in this conversation (an earlier create_order « suggest »).
    */
-  private async crossSellAfterOrder(ctx: ToolRunContext, productIds: string[]): Promise<{ suggest: { id: string; name: string; price: number } } | Record<string, never>> {
+  private async crossSellAfterOrder(ctx: ToolRunContext, productIds: string[]): Promise<{ suggest: { id: string; sourceId: string; name: string; price: number } } | Record<string, never>> {
     if ((ctx.agent.capabilities as { crossSell?: boolean } | null)?.crossSell === false) return {};
-    const offered = new Set((ctx.orderHistory ?? []).map((h) => (h.result as { suggest?: { id?: string } } | null)?.suggest?.id).filter((x): x is string => !!x));
-    // retest 16:23 (QA Test 2): the bag the agent had already proposed — and the customer declined — was offered again after the order.
-    // Every product already suggested in this conversation (REC-03 impressions of the model's suggestions) is left out.
-    if (ctx.conversationId && !ctx.dryRun) {
-      const shown = await prisma.recommendationEvent.findMany({ where: { conversationId: ctx.conversationId }, select: { recommendation: { select: { recommendedId: true } } } });
-      for (const e of shown) offered.add(e.recommendation.recommendedId);
-    }
+    const offered = await this.suggestedBefore(ctx);
+    if (offered.size >= RECOMMENDATIONS_PER_CONVERSATION_MAX) return {};
     for (const id of [...new Set(productIds)]) {
       const p = await this.oneProduct(ctx.agent, id, true);
       for (const a of p?.also ?? []) {
@@ -921,10 +901,52 @@ export class ToolRegistry {
         const rec = await this.oneProduct(ctx.agent, a.id, false);
         const inStock = !!rec && (rec.stock === null || rec.stock > 0 || rec.sellOutOfStock || rec.variants.some((v) => v.stock > 0));
         // UX-139: the price it is sold at (its variants'), with the stock left after the unconfirmed orders
-        if (inStock) return { suggest: { id: a.id, name: a.name, price: sellingPrice(rec) } };
+        if (inStock) return { suggest: { id: a.id, sourceId: id, name: a.name, price: sellingPrice(rec) } };
       }
     }
     return {};
+  }
+
+  /**
+   * Every product already suggested in this conversation: the server's own offers (pack at the recap, cross-sell after the order) and the
+   * REC-03 impressions (retest 16:23, QA Test 2: the bag the agent had already proposed — and the customer declined — was offered again
+   * after the order). At most 3 different ones per conversation (CDC §6.6.2).
+   */
+  private async suggestedBefore(ctx: ToolRunContext): Promise<Set<string>> {
+    const offered = new Set((ctx.orderHistory ?? []).flatMap((h) => [(h.result as { suggest?: { id?: string } } | null)?.suggest?.id, packOfferOf(h.result)?.id]).filter((x): x is string => !!x));
+    if (ctx.conversationId && !ctx.dryRun) {
+      const shown = await prisma.recommendationEvent.findMany({ where: { conversationId: ctx.conversationId, kind: 'impression', recommendation: { type: { not: 'bundle' } } }, select: { recommendation: { select: { recommendedId: true } } } });
+      for (const e of shown) offered.add(e.recommendation.recommendedId);
+    }
+    return offered;
+  }
+
+  /**
+   * R8 (PV-DJABER-02, CDC §6.6.1 « pack à prix réduit — au récapitulatif »): the packs of the agent's products for this order — what they take
+   * off, and the one product a recap may offer to complete a pack: in stock (or sold beyond it), never suggested before in the conversation.
+   */
+  private async packTerms(ctx: ToolRunContext, items: CreateOrderRequest['items']): Promise<{ discount: number; offer: () => Promise<PackOffer | null> }> {
+    const rules = typeof this.catalogue.packsFor === 'function' ? await this.catalogue.packsFor(ctx.agent, [...new Set(items.map((i) => i.productId))]) : [];
+    const { discount } = packsOf(items, rules);
+    const offer = async (): Promise<PackOffer | null> => {
+      if (ctx.packLeft || (ctx.agent.capabilities as { crossSell?: boolean } | null)?.crossSell === false) return null;
+      const candidates = packsToOffer(items, rules);
+      if (!candidates.length) return null;
+      const offered = await this.suggestedBefore(ctx);
+      if (offered.size >= RECOMMENDATIONS_PER_CONVERSATION_MAX) return null;
+      for (const c of candidates) {
+        if (offered.has(c.addId)) continue;
+        const rec = await this.oneProduct(ctx.agent, c.addId, false);
+        const inStock = !!rec && (rec.stock === null || rec.stock > 0 || rec.sellOutOfStock || rec.variants.some((v) => v.stock > 0));
+        if (!rec || !inStock) continue;
+        const was = sellingPrice(rec);
+        // what the order would really lose with one unit of it
+        const off = packsOf([...items, { productId: rec.id, quantity: 1, unitPrice: was }], rules).discount - discount;
+        if (off > 0 && off < was) return { id: rec.id, sourceId: c.sourceId, name: rec.name, price: was - off, was, discount: off };
+      }
+      return null;
+    };
+    return { discount, offer };
   }
 
   /** PV-DJABER-01 R2: the units of this product / variant held by the customer's latest order that can still be changed (`new`, not sent). */
@@ -1223,15 +1245,18 @@ export class ToolRegistry {
     // PV 28/10: an empty limit is no limit (the agent page shows ∞); it used to mean 10 units / 50 000 DA
     const maxQty = ctx.agent.maxQtyPerOrder ?? null;
     const maxAmount = ctx.agent.maxAmountPerOrder ?? null;
-    const quote: ToolResult = noDelivery ? { ok: true, fee: 0, wilayaName: '' } : await this.quote({ wilayaId: d.wilayaId, isStopdesk: d.isStopdesk, subtotal });
+    // R8: the packs of the order; as the orders module, the free-delivery threshold is read on the amount after the discount
+    const packs = await this.packTerms(ctx, items);
+    const net = subtotal - packs.discount;
+    const quote: ToolResult = noDelivery ? { ok: true, fee: 0, wilayaName: '' } : await this.quote({ wilayaId: d.wilayaId, isStopdesk: d.isStopdesk, subtotal: net });
     if (quote.ok === false) return fail(quote);
     const deliveryFee = Number(quote.fee ?? 0);
     // no order, no error code: the turn is handed to the team (statusDetail=order_limits)
     // journey re-run J03r-1 (18/11, Major): the server hands off itself (`forcedHandoff`) — the model re-sent the call with the maximum
     // (« 6 tapis » ⇒ `create_order {5}` ⇒ a recap of 5) instead of handing off; which limit was hit is named for the limit sentence
     const overQty = maxQty !== null && quantity > maxQty;
-    if (overQty || (maxAmount !== null && subtotal + deliveryFee > maxAmount))
-      return fail({ ok: false, hint: 'order_limit', limit: overQty ? 'quantity' : 'amount', maxQty, maxAmount, quantity, total: subtotal + deliveryFee, say: 'Above the shop order limit: nothing is ordered and no other quantity is offered — the conversation goes to the team.' });
+    if (overQty || (maxAmount !== null && net + deliveryFee > maxAmount))
+      return fail({ ok: false, hint: 'order_limit', limit: overQty ? 'quantity' : 'amount', maxQty, maxAmount, quantity, total: net + deliveryFee, say: 'Above the shop order limit: nothing is ordered and no other quantity is offered — the conversation goes to the team.' });
     // journey retest R11-4 (17/11): the address is stored (and shown) without the commune / wilaya it starts or ends with — the recap
     // adds them back as « street, commune, wilaya » (N21 T4 « البليدة، بوفاريك، حي الورود رقم 12 » was shown and stored wilaya first)
     const communeRow = place && d.communeName ? place.communes.find((c) => samePlace(c.nameFr, d.communeName!) || samePlace(c.nameAr, d.communeName!)) : undefined;
@@ -1240,7 +1265,7 @@ export class ToolRegistry {
     // journey retest R13-3 (18/11): a street the model translated (« Cité 1000 logements, immeuble 5 » for « حي 1000 مسكن عمارة 5 ») is
     // the customer's own words — as the name (R8-2)
     if (street && ctx.customerHistory !== undefined) street = customerOwnStreet(street, ctx.customerHistory, placeNames) ?? street;
-    const request: CreateOrderRequest = { clientName: d.clientName, clientPhone: phone, secondPhone: phone2, wilayaId: d.wilayaId, communeName: d.communeName || null, address: street, isStopdesk: d.isStopdesk, stopdeskId: d.stopdeskId || null, notes: d.notes || null, items, subtotal, deliveryFee, total: subtotal + deliveryFee, replaces };
+    const request: CreateOrderRequest = { clientName: d.clientName, clientPhone: phone, secondPhone: phone2, wilayaId: d.wilayaId, communeName: d.communeName || null, address: street, isStopdesk: d.isStopdesk, stopdeskId: d.stopdeskId || null, notes: d.notes || null, items, subtotal, ...(packs.discount ? { discount: packs.discount } : {}), deliveryFee, total: net + deliveryFee, replaces };
     // full-test 15/11 AI-CHAT-01 (Blocker): the order exists only after the customer said yes, in a later message, to the
     // recap the server sent — the model's `customerConfirmed` is never enough on its own
     let draft = draftKey(request);
@@ -1270,7 +1295,7 @@ export class ToolRegistry {
     const recap = {
       items: items.map((i) => ({ name: i.name, variant: i.variant, quantity: i.quantity, unitPrice: i.unitPrice })),
       // J03-10: the wording of the request (the confirmed recap's, when the call only reworded it)
-      subtotal, deliveryFee, total: subtotal + deliveryFee, clientName: request.clientName, clientPhone: phone, ...(request.secondPhone ? { secondPhone: request.secondPhone } : {}),
+      subtotal, ...(packs.discount ? { discount: packs.discount } : {}), deliveryFee, total: net + deliveryFee, clientName: request.clientName, clientPhone: phone, ...(request.secondPhone ? { secondPhone: request.secondPhone } : {}),
       wilaya: String(quote.wilayaName ?? ''), communeName: request.communeName, address: request.address, isStopdesk: d.isStopdesk,
       // journey retest R2-7: the Arabic recap writes the wilaya (and a commune of the list) in Arabic script
       ...(place?.nameAr ? { wilayaAr: place.nameAr } : {}),
@@ -1288,10 +1313,13 @@ export class ToolRegistry {
     // journey retest R8-1: the order this recap stands for, as the server built it — a « oui » to it places exactly this
     const draftOrder: DraftOrder = { clientName: request.clientName, clientPhone: request.clientPhone, secondPhone: request.secondPhone ?? null, wilayaId: request.wilayaId, communeName: request.communeName, address: request.address, isStopdesk: request.isStopdesk, stopdeskId: request.stopdeskId, notes: request.notes, items: request.items.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity })), replacesOrder: d.replacesOrder?.trim() || null };
     if (!hasDraft(ctx.orderHistory, draft)) {
+      const packOffer = await packs.offer();
       // journey retest R1-6 / R1-7: `recapToShow` — the platform sends this recap to the customer in their language (the
       // reply never replaces it — journey retest R4-3)
-      return fail({ ok: false, error: { code: 'CONFIRMATION_REQUIRED', draft, core }, recap, recapToShow: true, draftOrder, say: 'Nothing is ordered yet. The platform sends this recap to the customer right after your reply, as given (items with their catalogue names, quantities, prices, delivery mode and fee, total, name, phone, address) with the request to answer yes: write no recap of your own — "reply" only answers anything else the customer asked in this message, in one short sentence, or stays empty. Do not call create_order again in this turn: call it with the same values when the customer answers yes in their next message.' });
+      return fail({ ok: false, error: { code: 'CONFIRMATION_REQUIRED', draft, core }, recap: { ...recap, ...(packOffer ? { packOffer } : {}) }, recapToShow: true, draftOrder, say: 'Nothing is ordered yet. The platform sends this recap to the customer right after your reply, as given (items with their catalogue names, quantities, prices, delivery mode and fee, total, name, phone, address) with the request to answer yes: write no recap of your own — "reply" only answers anything else the customer asked in this message, in one short sentence, or stays empty. Do not call create_order again in this turn: call it with the same values when the customer answers yes in their next message.' });
     }
+    // R8: « non » / « sans le pack » answered the offer of that recap — nothing is dropped, the order is asked again as it was
+    if (ctx.packLeft) return fail({ ok: false, error: { code: 'CONFIRMATION_REQUIRED', draft, core }, recap: { ...recap, packLeft: true }, recapToShow: true, draftOrder, say: 'Nothing is ordered yet. The customer does not want the pack: the platform sends the recap again without it, with the request to answer yes. Write nothing about the pack. Do not call create_order again in this turn.' });
     const said = confirmation(ctx.customerText ?? '');
     if (said === 'no') return fail({ ok: false, error: { code: 'CONFIRMATION_REFUSED', draft, core }, say: 'The customer did not confirm this recap: nothing is ordered. Ask what they want to change (or whether they still want to order).' });
     // Houssem live 23/11 (H-07 13:21–13:24): the recap shown a few messages earlier was never shown again — « donne moi le recap » got
@@ -1436,7 +1464,7 @@ export class ToolRegistry {
     const beyond = { ...(prepared.beyondStock ? { beyondStock: prepared.beyondStock } : {}), ...(prepared.beyondAll ? { beyondAll: true } : {}), ...(prepared.noDelivery ? { noDelivery: true } : {}), draft: prepared.draft, ...(prepared.core ? { core: prepared.core } : {}), etaDays: '2–5', ...(await this.crossSellAfterOrder(ctx, r.items.map((i) => i.productId))) };
     // §8 dry run: everything validated, nothing written; a blocked phone is refused like live (journey J09-14, 04 §13)
     if (ctx.dryRun && (await this.orders.isBlocked?.({ conversationId: ctx.conversationId }, r.clientPhone))) return customerBlockedResult();
-    if (ctx.dryRun) return { ok: true, orderId: null, number: `TEST-${seqOf(ctx.callId)}`, simulated: true, subtotal: r.subtotal, deliveryFee: r.deliveryFee, total: r.total, items: r.items.map((i) => ({ name: i.name, variant: i.variant, quantity: i.quantity, unitPrice: i.unitPrice })), duplicateOf: null, paymentOptions: ['cod'], ...(r.replaces ? { replaced: { number: r.replaces.number } } : {}), ...beyond };
+    if (ctx.dryRun) return { ok: true, orderId: null, number: `TEST-${seqOf(ctx.callId)}`, simulated: true, subtotal: r.subtotal, ...(r.discount ? { discount: r.discount } : {}), deliveryFee: r.deliveryFee, total: r.total, items: r.items.map((i) => ({ name: i.name, variant: i.variant, quantity: i.quantity, unitPrice: i.unitPrice })), duplicateOf: null, paymentOptions: ['cod'], ...(r.replaces ? { replaced: { number: r.replaces.number } } : {}), ...beyond };
     const created = await this.orders.createOrder({ workspaceId: ctx.workspaceId, agentId: ctx.agent.id, conversationId: ctx.conversationId, clientId: ctx.clientId, channelId: ctx.channelId, runId: ctx.runId, callId: ctx.callId }, r);
     return created && typeof created === 'object' && (created as { ok?: unknown }).ok !== false ? { ...(created as object), ...beyond } : created;
   }

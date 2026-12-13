@@ -6,6 +6,8 @@ import type { Channel, Conversation, Prisma, Tx } from '@djaber/db';
 import type { MetaProfile } from '../meta/meta.gateway';
 
 export const placeholderName = (platform: 'facebook' | 'instagram', senderId: string) => `${platform === 'instagram' ? 'IG' : 'FB'} User ·${senderId.slice(-6)}`;
+/** « FB User ·123456 »: the customer's profile gave no name. */
+export const isGenericName = (name: string) => /^(FB|IG) User ·/.test(name);
 
 @Injectable()
 export class ConversationResolver {

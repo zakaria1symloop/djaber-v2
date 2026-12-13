@@ -68,8 +68,8 @@ Vous pouvez aussi extraire des produits de vos publications Facebook : « Pages 
 
 Chaque nouveau produit, importé ou dupliqué, est vérifié par l'équipe Djaber avant d'être proposé aux clients, en général en moins de 2 heures ouvrées.
 
-- Changer le titre, les images, la catégorie, la description ou les variantes relance la validation ; en attendant, l'IA vend la dernière version validée.
-- Le prix, le stock, le coût et le seuil changent tout de suite, sans validation.
+- Un produit est vérifié une seule fois, à sa création. Une fois validé, toutes vos modifications (titre, images, catégorie, description, variantes, prix, stock) s'appliquent tout de suite.
+- Un mot interdit sur Djaber reste refusé automatiquement, même dans une modification.
 - « REFUSÉ » : le produit est masqué des clients et de l'IA (le stock et la vente au comptoir restent possibles). Lisez le motif, corrigez puis « Resoumettre », ou « Contester » une seule fois dans les 7 jours.
 
 > Un mot interdit sur Djaber (dans le nom, la description, les variantes, les mots-clés ou la catégorie) fait refuser le produit automatiquement, avec le message « Refusé automatiquement : « mot » est un mot interdit sur Djaber ». Retirez le mot puis « Resoumettre ».

@@ -4,6 +4,7 @@
 import { rawPrisma as db, TenantContext, type Agent } from '@djaber/db';
 import { jobId, QueueService } from '../../src/core/queue/queue.service';
 import { RedisService } from '../../src/core/redis/redis.provider';
+import { BatchingService } from '../../src/modules/messaging/batching.service';
 import { TenantResolver } from '../../src/core/tenancy/tenant.resolver';
 import { ReplyProcessor, type ReplyOutcome } from '../../src/modules/ai/reply.processor';
 import { AI_GATEWAY } from '../../src/modules/ai/provider/ai.gateway';
@@ -41,7 +42,8 @@ export const replyJob = async (app: TestApp, conversationId: string, suffix = ''
  * Runs the scheduled reply job of a conversation as the worker would (and removes it from the queue).
  * `attempt` / `attempts` simulate BullMQ's retry bookkeeping; `keep` leaves the job data for a second run.
  */
-export const runReply = async (app: TestApp, conversationId: string, o: { attempt?: number; attempts?: number; data?: AiReplyJob } = {}): Promise<{ outcome: ReplyOutcome; data: AiReplyJob } | null> => {
+export const runReply = async (app: TestApp, conversationId: string, o: { attempt?: number; attempts?: number; data?: AiReplyJob; /** keep the customer's window (MSG-05): the answer waits for its end */ window?: boolean } = {}): Promise<{ outcome: ReplyOutcome; data: AiReplyJob } | null> => {
+  if (!o.window) await app.app.get(RedisService).client.del(`turn:${conversationId}:until`);
   const job = o.data ? null : await replyJob(app, conversationId);
   const data = o.data ?? (job?.data as AiReplyJob | undefined);
   if (!data) return null;
@@ -92,3 +94,5 @@ export const withLimits = async (app: TestApp, workspaceId: string, limits: Reco
 
 /** The M4 suites leave thousands of WS / notification rows nobody relays: closed here so later suites that run the real relay start clean. */
 export const closeOutbox = () => db.outbox.updateMany({ where: { processedAt: null }, data: { processedAt: new Date() } });
+/** ms left before the end of the customer's window: the AI's answer waits for it (MSG-05). */
+export const windowLeft = (app: TestApp, conversationId: string) => app.app.get(BatchingService).windowLeft(conversationId);

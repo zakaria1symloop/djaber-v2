@@ -3,6 +3,8 @@ import type { CreditCosts } from '@djaber/shared';
 
 /** §4.2: 3 tool rounds + the final answer. */
 export const MAX_STEPS = 4;
+/** CDC §6.6.2 « Limitation nombre de suggestions (max 3) » — per conversation: cross-sell, up-sell and pack together (PV-DJABER-01 R8, 29/11; was 1). */
+export const RECOMMENDATIONS_PER_CONVERSATION_MAX = 3;
 /** §3: last messages of the conversation given to the model. */
 export const HISTORY_MESSAGES = 30;
 /**

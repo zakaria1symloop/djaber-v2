@@ -122,6 +122,8 @@ export const AUDIT_TARGETS: Record<string, AuditTargetSpec> = {
   QuickReply: { kind: 'named', load: async (i) => byId(await prisma.quickReply.findMany({ ...where(i), select: { id: true, title: true, shortcut: true } }), (x) => (x.shortcut ? `${x.shortcut} · ${x.title}` : x.title)) },
   CannedReply: { kind: 'named', load: async (i) => byId(await prisma.cannedReply.findMany({ ...where(i), select: { id: true, title: true } }), (x) => x.title) },
   SavedView: { kind: 'named', load: async (i, l) => byId(await prisma.savedView.findMany({ ...where(i), select: { id: true, name: true, page: true } }), (x) => `${x.name} (${words(`nav.${x.page}`, l, x.page)})`) },
+  // ORD-13: the customer (masked) and the page, like the conversation it comes from
+  UnfinishedOrder: { kind: 'named', load: async (i) => byId(await prisma.unfinishedOrder.findMany({ ...where(i), select: { id: true, name: true, conversation: { select: { client: { select: { name: true } }, channel: { select: { name: true } } } } } }), (x) => [maskName(x.name ?? x.conversation.client?.name ?? ''), x.conversation.channel.name].filter(Boolean).join(' · ')) },
   Client: { kind: 'named', load: async (i) => byId(await prisma.client.findMany({ ...where(i), select: { id: true, name: true } }), (x) => maskName(x.name)) },
   CustomerBlock: { kind: 'named', load: async (i) => byId(await prisma.customerBlock.findMany({ ...where(i), select: { id: true, phone: true, client: { select: { name: true } } } }), (x) => maskPhone(x.phone) ?? (x.client ? maskName(x.client.name) : null)) },
   Order: { kind: 'named', load: async (i) => byId(await prisma.order.findMany({ ...where(i), select: { id: true, number: true } }), (x) => x.number) },

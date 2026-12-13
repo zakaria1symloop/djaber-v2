@@ -532,6 +532,8 @@ enum ExpenseCategory {
 enum RecommendationType {
   cross_sell
   up_sell
+  /// R8 (PV-DJABER-02, CDC §6.6.1): two products at a reduced price when ordered together
+  bundle
 }
 
 enum RecommendationSource {
@@ -992,6 +994,18 @@ enum ModerationItemType {
   agent_name
 }
 
+enum UnfinishedOrderReason {
+  contact
+  cart
+  out_of_stock
+}
+
+enum UnfinishedOrderStatus {
+  open
+  ordered
+  dismissed
+}
+
 enum ModerationItemStatus {
   pending
   auto_approved
@@ -1341,6 +1355,7 @@ model User {
   cmsVersions           CmsEntryVersion[]
   channelEvents         ChannelEvent[]
   salesCancelled        Sale[]                  @relation("SaleCancelledBy")
+  unfinishedClosed      UnfinishedOrder[]       @relation("UnfinishedOrderClosedBy")
   workspaceTrustChanges Workspace[]             @relation("WorkspaceTrustSetBy")
 
   @@index([platformRole])
@@ -1478,6 +1493,7 @@ model Workspace {
   reports              Report[]                @relation("ReportWorkspace")
   reportsTargeted      Report[]                @relation("ReportTargetWorkspace")
   customerBlocks       CustomerBlock[]
+  unfinishedOrders     UnfinishedOrder[]
   blockedWordRows      BlockedWord[]
   supportTickets       SupportTicket[]
   impersonations       ImpersonationSession[]
@@ -1946,6 +1962,7 @@ model Conversation {
   insights  AgentInsight[]
   aiRuns    AiRun[]
   orders    Order[]
+  unfinished UnfinishedOrder[]
   recoEvents RecommendationEvent[]
   reports   Report[]
   learnedFaqs AgentFaq[] @relation("FaqSourceConversation")
@@ -1955,6 +1972,39 @@ model Conversation {
   @@index([workspaceId, assigneeId])
   @@index([workspaceId, clientId])
   @@index([workspaceId, createdAt]) // M8 analytics day buckets
+}
+
+/// PV-DJABER-02 R5 (CDC §2.3, §6.3.1), client rows 55 / 88 « طلبات معلقة »: a customer who wanted something and has no order — one open row per conversation
+model UnfinishedOrder {
+  id             String                @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  workspaceId    String                @db.Uuid
+  conversationId String                @db.Uuid
+  reason         UnfinishedOrderReason
+  status         UnfinishedOrderStatus @default(open)
+  name           String?
+  phone          String?
+  phone2         String?
+  wilaya         String?
+  commune        String?
+  address        String?
+  /// [{ productId, variantId, name, variantName, quantity, missing, available }] — missing: out of stock or fewer units than asked
+  items          Json                  @default("[]")
+  recapShownAt   DateTime?
+  orderId        String?               @db.Uuid
+  closedById     String?               @db.Uuid
+  closedAt       DateTime?
+  lastActivityAt DateTime
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  order        Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  closedBy     User?        @relation("UnfinishedOrderClosedBy", fields: [closedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status, lastActivityAt])
+  @@index([conversationId, status])
+  @@index([workspaceId, phone])
 }
 
 model Message {
@@ -2612,6 +2662,8 @@ model Recommendation {
   score         Int                  @default(50)
   reason        String?
   source        RecommendationSource @default(manual)
+  /// bundle only: DA taken off the order when both products are in it
+  discount      Int?
   impressions   Int                  @default(0)
   conversions   Int                  @default(0)
   revenue       Int                  @default(0)
@@ -2914,6 +2966,7 @@ model Order {
   createdBy    User?                @relation("OrderCreatedBy", fields: [createdById], references: [id])
   apiKey       ApiKey?              @relation(fields: [apiKeyId], references: [id])
   importJob    Job?                 @relation("OrderImportJob", fields: [importJobId], references: [id])
+  unfinished   UnfinishedOrder[]
   assignee     User?                @relation("OrderAssignee", fields: [assigneeId], references: [id])
   wilaya       Wilaya?              @relation(fields: [wilayaId], references: [id])
   commune      Commune?             @relation(fields: [communeId], references: [id])

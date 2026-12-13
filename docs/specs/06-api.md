@@ -111,6 +111,7 @@ GET|PATCH|DELETE /clients/:id · GET /clients/:id/orders · GET /clients/:id/met
 ### Orders
 ```
 GET /orders?…  (full query-param list in §10 — status, confirmation, payment, delivery, source, channelId, agentId, assigneeId, wilaya, amount, date, productId, risk, sort, view)
+GET /orders/unfinished?status&reason&q&page&pageSize · GET /orders/unfinished/stats · GET /orders/unfinished/:id/draft · POST /orders/unfinished/:id/{handle|reopen}   (ORD-13, no Figma frame)
 GET /orders/stats?…same filters · POST /orders · GET|PATCH|DELETE /orders/:id
 POST /orders/:id/status { to, reason?, note?, effectiveAt?, amountCollected?, restoreStock?, returnFee?, version } · POST /orders/bulk/status { ids[], to, reason? } (`to` ∈ confirmed|preparing|shipped|cancelled; `delivered` and `returned` are never bulk)
 GET|POST /orders/:id/calls { result: CallResult, callbackAt?, notes } · GET|POST /orders/:id/notes · GET /orders/:id/history
@@ -450,7 +451,8 @@ Mirror of `../implementation/01-nest-module-map.md` §3.2 (the single permission
 | Safety: block / report customer `[SAFE]` · unblock, auto-rules, blocked words | ● · ● | ● · ● | ● · — |
 | Support: open tickets, reply, see own `[HELP]` · see all workspace tickets (`support.read_all`) | ● · ● | ● · ● | ● · — |
 | Billing: plan change / checkout / cancel, billing info (`billing.plan`) | ● | — | — |
-| Billing: invoices read, invoice pay, promo validate / redeem, buy pack, IAP (`billing.write`) `[BIL-04]` | ● | ● | — |
+| Billing: invoices read (`billing.read`) `[BIL-04]` | ● | ● | — |
+| Billing: invoice pay, promo validate / redeem, buy pack, IAP (`billing.write`, Owner only since 13/12 — client L97) `[BIL-04]` | ● | — | — |
 | Credits: `GET /credits`, ledger (`billing.read_credits`) | ● | ● | ● |
 | Integrations: API keys, webhooks, Google Sheets | ● | ● | — |
 | Notifications, preferences, devices, prefs, legal acceptance, own deletion request | ● | ● | ● |

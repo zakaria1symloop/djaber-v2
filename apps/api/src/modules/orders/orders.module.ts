@@ -11,6 +11,7 @@ import { OrderToolsService } from './order-tools.service';
 import { OrderWorkflowService } from './order-workflow.service';
 import { OrderService } from './order.service';
 import { OrdersController } from './orders.controller';
+import { UnfinishedOrdersController } from './unfinished-orders.controller';
 
 /**
  * 01-nest-module-map `orders` (M5): numbering, creation (manual / mobile / API / AI), status machine + OrderEffects
@@ -20,7 +21,8 @@ import { OrdersController } from './orders.controller';
  */
 @Module({
   imports: [CatalogModule, ClientsModule, DeliveryModule, MessagingModule, RecommendationsModule],
-  controllers: [OrdersController],
+  // the literal path `orders/unfinished` before `orders/:id`
+  controllers: [UnfinishedOrdersController, OrdersController],
   providers: [OrderEffects, OrderService, OrderWorkflowService, OrderPrintService, OrderToolsService, OrderImportService],
   exports: [OrderEffects, OrderService, OrderWorkflowService, OrderToolsService],
 })

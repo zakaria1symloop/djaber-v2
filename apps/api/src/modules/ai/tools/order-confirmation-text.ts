@@ -5,10 +5,11 @@
 import { formatMoney } from '@djaber/shared';
 import { serverTextLanguage, type AiLanguage } from '../language';
 import { withMsaWording } from '../msa';
+import { packOfferOf, type PackOffer } from './order-confirmation';
 import { articleless, foldText } from './wilaya-aliases';
 
 type Line = { name?: unknown; variant?: unknown; quantity?: unknown; unitPrice?: unknown };
-type Placed = { number: string; items: Line[]; deliveryFee: number; total: number; duplicate: boolean; replaced: string | null; beyondStock: boolean; eta: string; /** every unit is beyond the stock */ beyondAll: boolean; /** UX-082: an order of services, not delivered */ noDelivery: boolean; suggest: { name: string; price: number } | null };
+type Placed = { number: string; items: Line[]; deliveryFee: number; total: number; duplicate: boolean; replaced: string | null; beyondStock: boolean; eta: string; /** every unit is beyond the stock */ beyondAll: boolean; /** UX-082: an order of services, not delivered */ noDelivery: boolean; suggest: { name: string; price: number } | null; /** R8: DA taken off by the packs of the order */ discount: number };
 
 /** « 12500 » → « 12 500 » (CLAUDE.md rule 11: Latin digits, space as thousands separator). */
 export const money = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -33,6 +34,7 @@ export const placedOrder = (calls: { name: string; result: unknown }[]): Placed 
       beyondAll: r.beyondAll === true,
       noDelivery: r.noDelivery === true,
       suggest: r.suggest && typeof r.suggest === 'object' && typeof (r.suggest as { name?: unknown }).name === 'string' ? (r.suggest as { name: string; price: number }) : null,
+      discount: Number(r.discount ?? 0) || 0,
     };
   }
   return null;
@@ -101,8 +103,15 @@ const T: Record<Loc, { head: (n: string) => string; again: (n: string) => string
 const locOf = (lang: AiLanguage | string | undefined): Loc => serverTextLanguage(lang);
 
 // --- the recap (journey retest R1-6 / R1-7, 17/11) ---------------------------------------------------------------------------
-type Recap = { items: Line[]; deliveryFee: number; total: number; clientName: string; clientPhone: string; secondPhone: string | null; wilaya: string; communeName: string | null; address: string | null; isStopdesk: boolean; replaces: string | null; /** journey retest R2-7 */ wilayaAr?: string | null; communeAr?: string | null; /** journey retest R6-3: part of it is sold beyond the stock */ beyondStock?: boolean; /** every unit of it is */ beyondAll?: boolean; /** UX-082: an order of services, not delivered */ noDelivery?: boolean };
+type Recap = { items: Line[]; deliveryFee: number; total: number; clientName: string; clientPhone: string; secondPhone: string | null; wilaya: string; communeName: string | null; address: string | null; isStopdesk: boolean; replaces: string | null; /** journey retest R2-7 */ wilayaAr?: string | null; communeAr?: string | null; /** journey retest R6-3: part of it is sold beyond the stock */ beyondStock?: boolean; /** every unit of it is */ beyondAll?: boolean; /** UX-082: an order of services, not delivered */ noDelivery?: boolean; /** R8 */ discount?: number; packOffer?: PackOffer | null; packLeft?: boolean };
 const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+/** R8 (PV-DJABER-02, CDC §6.6.1): the lines of a pack — its discount, the offer of a recap (how to take it: « pack »), the recap sent again without it. */
+const PACK: Record<Loc, { off: (v: string) => string; offer: (name: string, price: string, was: string) => string; left: string }> = {
+  fr: { off: (v) => `Remise pack : -${v}`, offer: (n, p, w) => `🎁 Pack : ajoutez ${n} pour ${p} au lieu de ${w}. Écrivez « pack » pour l’ajouter.`, left: 'D’accord, sans le pack.' },
+  ar: { off: (v) => `تخفيض الباك: ${v}`, offer: (n, p, w) => `🎁 باك: زيد ${n} بـ ${p} بدل ${w}. اكتب «باك» باش نزيدوه.`, left: 'ماشي مشكل، بلا الباك.' },
+  arabizi: { off: (v) => `Remise pack: -${v}`, offer: (n, p, w) => `🎁 Pack: zid ${n} b ${p} f blaset ${w}. Ktb « pack » bach nzidouh.`, left: 'Machi mochkil, bla pack.' },
+  en: { off: (v) => `Pack discount: -${v}`, offer: (n, p, w) => `🎁 Pack: add ${n} for ${p} instead of ${w}. Reply “pack” to add it.`, left: 'No problem, without the pack.' },
+};
 /**
  * The recap a `create_order` of this turn returned for the customer to confirm (`CONFIRMATION_REQUIRED` of a first recap,
  * `recapToShow`), the latest one; null when there is none or an order was placed this turn.
@@ -131,6 +140,9 @@ export const pendingRecap = (calls: { name: string; result: unknown }[]): Recap 
       beyondStock: Array.isArray(p.beyondStock) && p.beyondStock.length > 0,
       beyondAll: p.beyondAll === true,
       noDelivery: p.noDelivery === true,
+      discount: Number(p.discount ?? 0) || 0,
+      packOffer: packOfferOf(r),
+      packLeft: p.packLeft === true,
     };
   }
   return null;
@@ -278,10 +290,12 @@ export const orderRecapText = (recap: Recap, lang: AiLanguage | string | undefin
   const place = recap.isStopdesk ? (wilaya.find(Boolean) ?? '') : placeOf(t.comma, null, commune, wilaya);
   const fee = recap.deliveryFee > 0 ? amount(recap.deliveryFee) : t.free;
   return [
+    ...(recap.packLeft ? [PACK[loc].left] : []),
     t.head,
     ...recap.items.map((i) => itemLine(i, amount)),
     // UX-082: an order of services is not delivered — no delivery line, no « à payer à la livraison »
     ...(recap.noDelivery ? [] : [`- ${recap.isStopdesk ? t.stop(place) : t.home(place)}${t.sep}${fee}`]),
+    ...(recap.discount ? [PACK[loc].off(amount(recap.discount))] : []),
     recap.noDelivery ? t.totalOnly(amount(recap.total)) : t.total(amount(recap.total)),
     ...(recap.clientName ? [`${t.name}${t.sep}${recap.clientName}`] : []),
     ...(recap.clientPhone ? [`${t.phone}${t.sep}${recap.clientPhone}`] : []),
@@ -290,6 +304,8 @@ export const orderRecapText = (recap: Recap, lang: AiLanguage | string | undefin
     ...(recap.replaces ? [t.replaces(recap.replaces)] : []),
     // journey retest R6-3: the model said it as « commandée au-delà du stock » (the internal idea); the server says it plainly
     ...(recap.beyondStock ? [recap.beyondAll ? t.beyondAll : t.beyond] : []),
+    // (before the request to answer yes: the « oui » is about the order as written, the pack is taken with its own word)
+    ...(recap.packOffer ? [PACK[loc].offer(recap.packOffer.name, amount(recap.packOffer.price), amount(recap.packOffer.was))] : []),
     t.ask,
   ].join('\n');
 };
@@ -646,7 +662,7 @@ export const orderConfirmationText = (calls: { name: string; result: unknown }[]
     o.duplicate ? t.again(o.number) : t.head(o.number),
     ...items,
     // UX-082: an order of services is not delivered — no delivery line, no « à payer à la livraison », no delivery delay
-    ...(o.noDelivery ? [t.totalOnly(amount(o.total))] : [o.deliveryFee > 0 ? t.fee(amount(o.deliveryFee)) : t.free, t.total(amount(o.total)), t.eta(a ?? '2', b ?? '5')]),
+    ...(o.noDelivery ? [...(o.discount ? [PACK[locOf(lang)].off(amount(o.discount))] : []), t.totalOnly(amount(o.total))] : [o.deliveryFee > 0 ? t.fee(amount(o.deliveryFee)) : t.free, ...(o.discount ? [PACK[locOf(lang)].off(amount(o.discount))] : []), t.total(amount(o.total)), t.eta(a ?? '2', b ?? '5')]),
     ...(o.beyondStock ? [o.beyondAll ? t.beyondAll : t.beyond] : []),
     ...(o.replaced ? [t.replaced(o.replaced)] : []),
     t.thanks,

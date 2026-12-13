@@ -22,6 +22,21 @@ Les filtres sont écrits dans l'adresse de la page : copiez-la pour retrouver la
 
 **Actions groupées** : cochez des commandes puis choisissez « Confirmer », « Préparer », « Marquer expédiées », « Assigner », « Envoyer au transporteur », « Bordereaux », « Imprimer », « Exporter » ou « Annuler ». Chaque commande est traitée séparément et le résultat s'affiche ligne par ligne. Livrer ou retourner se fait toujours une commande à la fois.
 
+## Les commandes non finalisées
+
+En haut de la page « Commandes », cliquez sur « Non finalisées ». Vous y trouvez les clients qui voulaient quelque chose sur Messenger ou Instagram et n'ont pas de commande :
+
+| Motif | Ce qui s'est passé |
+|---|---|
+| « Rupture de stock » | Le client voulait un produit en rupture, ou plus de pièces qu'il n'en restait. La ligne garde ce qu'il a demandé et ce qu'il restait. |
+| « Produit choisi » | Le client a choisi un produit sans aller jusqu'au bout. « Récapitulatif envoyé, pas confirmé » indique qu'il n'a pas répondu « oui ». |
+| « Numéro laissé » | Le client a laissé son numéro sans préciser de produit. |
+
+- « Appeler le client » compose son numéro ; « Créer la commande » ouvre le formulaire déjà rempli avec ce qu'il a donné.
+- Une ligne disparaît toute seule de « À traiter » dès que le client commande. Un produit qui manquait et qu'il n'a pas commandé y reste.
+- « Marquer comme traitée » la passe dans « Clôturées » ; « Remettre à traiter » fait l'inverse.
+- « En discussion » signale un client qui a écrit il y a moins de 30 minutes : laissez l'agent finir.
+
 ## Les statuts et les passages permis
 
 | Statut | Signification | Passages possibles |
