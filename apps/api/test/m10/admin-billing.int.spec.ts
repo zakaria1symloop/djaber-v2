@@ -55,12 +55,12 @@ describe('ADM-04 plans', () => {
     expect((await fin.post(`/admin/plans/${plan.id}/migrate`, { toPlanId: starter, when: 'now', reason: REASON }).expect(200)).body.data).toEqual({ migrated: 2 });
     for (const w of [a, b]) expect((await db.subscription.findFirstOrThrow({ where: { workspaceId: w.workspaceId, status: 'active' } })).planId).toBe(starter);
     // archive / restore, then delete without subscribers ⇒ archived (history) → 204
-    expect((await fin.post(`/admin/plans/${plan.id}/archive`, {}).expect(200)).body.data.archivedAt).not.toBeNull();
-    expect((await fin.post(`/admin/plans/${plan.id}/archive`, {}).expect(409)).body.error.code).toBe('CONFLICT');
-    expect((await fin.post(`/admin/plans/${plan.id}/restore`, {}).expect(200)).body.data.archivedAt).toBeNull();
+    expect((await fin.post(`/admin/plans/${plan.id}/archive`, { reason: 'QA archive et restauration' }).expect(200)).body.data.archivedAt).not.toBeNull();
+    expect((await fin.post(`/admin/plans/${plan.id}/archive`, { reason: 'QA archive et restauration' }).expect(409)).body.error.code).toBe('CONFLICT');
+    expect((await fin.post(`/admin/plans/${plan.id}/restore`, { reason: 'QA archive et restauration' }).expect(200)).body.data.archivedAt).toBeNull();
     expect((await fin.get(`/admin/plans/${plan.id}/versions`).expect(200)).body.data.map((v: any) => v.version)).toEqual([1]);
     // migrated subscriptions no longer reference the plan ⇒ deleted
-    await fin.delete(`/admin/plans/${plan.id}`).expect(204);
+    await fin.delete(`/admin/plans/${plan.id}`).send({ reason: 'QA suppression du plan' }).expect(204);
     expect(await db.plan.findUnique({ where: { id: plan.id } })).toBeNull();
     await fin.get(`/admin/plans/${randomUUID()}`).expect(404);
     expect((await fin.delete(`/admin/plans/${(await db.plan.findUniqueOrThrow({ where: { slug: 'free' } })).id}`).expect(409)).body.error.code).toBe('CONFLICT');
@@ -71,6 +71,7 @@ describe('ADM-04 plans', () => {
     const slug = `g-${randomUUID().slice(0, 6)}`;
     const plan = (await sa.post('/admin/plans', planBody(slug)).expect(201)).body.data;
     const owner = await asOwner(app, slug);
+    const paid = await makePaid(app, owner.workspaceId, slug); // a price reaches the subscribers who pay
     const meta = fakeMeta(app);
     for (let i = 0; i < 3; i++) {
       const s = await startConnect(owner);
@@ -86,7 +87,7 @@ describe('ADM-04 plans', () => {
     expect((await sa.patch(`/admin/plans/${plan.id}`, { maxPages: 2, priceMonthly: 3200 }).expect(422)).body.error.code).toBe('ADMIN_REASON_REQUIRED');
     const res = (await sa.patch(`/admin/plans/${plan.id}`, { maxPages: 2, priceMonthly: 3200, reason: 'Ajustement grille' }).expect(200)).body.data;
     expect(res.plan).toMatchObject({ version: 2, limits: { maxPages: 2 }, priceMonthly: 3200 });
-    expect(res.impact.priceChangeAt).not.toBeNull();
+    expect(res.impact.priceChangeAt).toBe(paid.currentPeriodEnd.toISOString());
     expect(await db.channel.count({ where: { workspaceId: owner.workspaceId, status: 'active', parentChannelId: null } })).toBe(3);
     const s = await startConnect(owner);
     meta.setPages(s.seed, [{ id: `8${Date.now()}`.slice(0, 15), name: 'P4', accessToken: 'fake-page-token.x', tasks: ['MANAGE', 'MESSAGING'], pictureUrl: null, followersCount: 1 }]);

@@ -5,6 +5,7 @@ import {
   planIntentOf,
   supportMailto,
   bestYearlyDiscount,
+  yearlyDiscountVaries,
   canStartExport,
   cardPrice,
   cheapestPack,
@@ -78,6 +79,12 @@ describe('pricing', () => {
   it('yearly toggle label = best yearly saving of the paid plans', () => {
     expect(bestYearlyDiscount([plan({ priceMonthly: 0, priceYearly: 0, yearlyDiscountPct: 0 }), plan(), plan({ yearlyDiscountPct: undefined, priceMonthly: 4900, priceYearly: 49000 })])).toBe(17);
     expect(bestYearlyDiscount([plan({ priceMonthly: 0, priceYearly: 0, yearlyDiscountPct: 0 })])).toBe(0);
+  });
+  it('« jusqu’à » only when the paid plans do not all save the same (QA 13/12)', () => {
+    const free = plan({ priceMonthly: 0, priceYearly: 0, yearlyDiscountPct: 0 });
+    expect(yearlyDiscountVaries([free, plan(), plan()])).toBe(false);
+    expect(yearlyDiscountVaries([free, plan(), plan({ yearlyDiscountPct: 31 })])).toBe(true);
+    expect(yearlyDiscountVaries([])).toBe(false);
   });
   it('card price: monthly, or the monthly equivalent of the yearly price; free stays 0', () => {
     expect(cardPrice(plan(), 'monthly')).toBe(1900);

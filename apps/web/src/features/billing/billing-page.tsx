@@ -20,7 +20,7 @@ import { usePlans, useSubscription } from './api';
 import { CancelDialog, ChangePlanDialog, UndoCancelButton } from './billing-dialogs';
 import type { Cycle, Plan, Subscription } from './contracts';
 import { InvoicesCard, usePayInvoice } from './invoices';
-import { bestYearlyDiscount, cyclePrice, daysLeft, deepLinkAction, defaultCycle, isFreePlan, isPaidSubscription, monthlyEquivalent, parseCycle, planBanner, planCta, type PlanCta } from './logic';
+import { bestYearlyDiscount, cyclePrice, daysLeft, deepLinkAction, defaultCycle, isFreePlan, isPaidSubscription, monthlyEquivalent, parseCycle, planBanner, planCta, yearlyDiscountVaries, type PlanCta } from './logic';
 import { RecentLedger } from './recent-ledger';
 
 export function BillingPage() {
@@ -46,7 +46,18 @@ export function describe(s: Subscription, t: TFunction, locale: AppLocale): stri
   if (s.status === 'trial') return t('billing.description.trial', { plan: s.plan.name, date: formatDate(s.trialEndsAt ?? s.currentPeriodEnd, locale) });
   if (s.status === 'expired' || isFreePlan(s.plan)) return t('billing.description.free', { credits: formatNumber(s.plan.limits.monthlyCredits), creditsN: s.plan.limits.monthlyCredits });
   if (s.cancelAtPeriodEnd) return t('billing.description.cancelling', { plan: s.plan.name, date });
+  // QA 13/12 Q1: what the next payment is, and for which cycle — a price or a cycle set by the platform was shown nowhere
+  const next = s.status === 'active' ? s.nextPayment : null;
+  if (next) return t(s.provider === 'manual' ? 'billing.description.manualNext' : 'billing.description.paidNext', { plan: s.plan.name, date, amount: formatNumber(next.amount), cycle: t(`billing.cycle.short.${next.cycle}`) });
   return t(s.provider === 'manual' ? 'billing.description.manual' : 'billing.description.paid', { plan: s.plan.name, date });
+}
+
+/** The change booked for the renewal, in words: another plan, or the same one paid in the other cycle. */
+function scheduledNote(s: Subscription, t: TFunction, locale: AppLocale): string | null {
+  if (!s.nextPlan || s.cancelAtPeriodEnd) return null;
+  const date = formatDate(s.nextPlan.at, locale);
+  if (s.nextPlan.id !== s.plan.id) return t('billing.plan.note.scheduled', { plan: s.nextPlan.name, date });
+  return t(s.nextPlan.cycle === 'yearly' ? 'billing.plan.note.toYearly' : 'billing.plan.note.toMonthly', { date });
 }
 
 function BillingSkeleton() {
@@ -69,6 +80,7 @@ function BillingBody({ sub }: { sub: Subscription }) {
   const { can } = useSession();
   const plans = usePlans();
   const yearlyPct = bestYearlyDiscount(plans.data ?? []);
+  const yearlyKey = yearlyDiscountVaries(plans.data ?? []) ? 'billing.cycle.yearlyUpTo' : 'billing.cycle.yearlyDiscount';
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -175,7 +187,7 @@ function BillingBody({ sub }: { sub: Subscription }) {
             onChange={(v) => setParams({ cycle: v === defaultCycle(sub) ? null : v })}
             options={[
               { value: 'monthly', label: t('billing.cycle.monthly') },
-              { value: 'yearly', label: yearlyPct > 0 ? t('billing.cycle.yearlyDiscount', { pct: yearlyPct }) : t('billing.cycle.yearly') },
+              { value: 'yearly', label: yearlyPct > 0 ? t(yearlyKey, { pct: yearlyPct }) : t('billing.cycle.yearly') },
             ]}
           />
         </div>
@@ -219,11 +231,9 @@ function BillingBody({ sub }: { sub: Subscription }) {
           {sub.cancelAtPeriodEnd || sub.nextPlan ? (
             <>
               <p className="text-[13px] text-text-secondary">
-                {sub.nextPlan && !sub.cancelAtPeriodEnd
-                  ? t('billing.plan.note.scheduled', { plan: sub.nextPlan.name, date: formatDate(sub.nextPlan.at, locale) })
-                  : t('billing.cancel.scheduled', { plan: sub.plan.name, date: formatDate(sub.currentPeriodEnd, locale) })}
+                {scheduledNote(sub, t, locale) ?? t('billing.cancel.scheduled', { plan: sub.plan.name, date: formatDate(sub.currentPeriodEnd, locale) })}
               </p>
-              <UndoCancelButton owner={owner} />
+              <UndoCancelButton owner={owner} change={!sub.cancelAtPeriodEnd} />
             </>
           ) : (
             <>
@@ -247,7 +257,7 @@ function BillingBody({ sub }: { sub: Subscription }) {
 function ctaReason(t: TFunction, cta: PlanCta, plan: Plan, sub: Subscription, locale: AppLocale): string {
   const free = isFreePlan(plan);
   if (cta.kind === 'renew_later') return t('billing.plan.renewLater', { date: formatDate(cta.from, locale) });
-  if (cta.kind === 'resume') return t('billing.plan.note.cancelling', { date: formatDate(sub.currentPeriodEnd, locale) });
+  if (cta.kind === 'resume') return scheduledNote(sub, t, locale) ?? t('billing.plan.note.cancelling', { date: formatDate(sub.currentPeriodEnd, locale) });
   if (sub.status === 'trial' && free) return t('billing.plan.freeAfterTrial', { date: formatDate(sub.trialEndsAt ?? sub.currentPeriodEnd, locale) });
   if (sub.cancelAtPeriodEnd && free) return t('billing.plan.note.cancelling', { date: formatDate(sub.currentPeriodEnd, locale) });
   return t('billing.plan.isCurrent');
@@ -273,7 +283,7 @@ function PlanCardFor({ plan, sub, cycle, owner, onChange, onCancel }: { plan: Pl
       : current && sub.cancelAtPeriodEnd
         ? t('billing.plan.note.cancelling', { date: formatDate(sub.currentPeriodEnd, locale) })
         : sub.nextPlan && sub.nextPlan.id === plan.id
-          ? t('billing.plan.note.scheduled', { plan: plan.name, date: formatDate(sub.nextPlan.at, locale) })
+          ? (scheduledNote(sub, t, locale) ?? undefined)
           : !free && cycle === 'yearly'
             ? t('billing.plan.billedYearly', { amount: formatNumber(cyclePrice(plan, 'yearly')) })
             : undefined;
@@ -289,12 +299,12 @@ function PlanCardFor({ plan, sub, cycle, owner, onChange, onCancel }: { plan: Pl
       badge={badge}
       current={current}
       note={note}
-      action={<PlanAction cta={cta} plan={plan} owner={owner} onChange={onChange} onCancel={onCancel} currentReason={currentReason} switchCycle={current && isPaidSubscription(sub) && sub.billingCycle !== cycle ? cycle : null} />}
+      action={<PlanAction cta={cta} plan={plan} owner={owner} change={!sub.cancelAtPeriodEnd} onChange={onChange} onCancel={onCancel} currentReason={currentReason} switchCycle={current && isPaidSubscription(sub) && sub.billingCycle !== cycle ? cycle : null} />}
     />
   );
 }
 
-function PlanAction({ cta, plan, owner, onChange, onCancel, switchCycle, currentReason }: { cta: PlanCta; plan: Plan; owner: boolean; onChange: () => void; onCancel: () => void; switchCycle?: Cycle | null; currentReason?: string }) {
+function PlanAction({ cta, plan, owner, change, onChange, onCancel, switchCycle, currentReason }: { cta: PlanCta; plan: Plan; owner: boolean; change: boolean; onChange: () => void; onCancel: () => void; switchCycle?: Cycle | null; currentReason?: string }) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
   const ownerReason = owner ? undefined : t('billing.ownerOnly');
@@ -325,7 +335,7 @@ function PlanAction({ cta, plan, owner, onChange, onCancel, switchCycle, current
         </Button>
       );
     case 'resume':
-      return <UndoCancelButton owner={owner} className="w-full" testid={testid} />;
+      return <UndoCancelButton owner={owner} change={change} className="w-full" testid={testid} />;
     case 'change':
       return (
         <Button className="w-full" variant={cta.direction === 'downgrade' ? 'secondary' : 'primary'} onClick={onChange} disabled={!owner} disabledReason={ownerReason} data-testid={testid} data-cta={cta.direction}>

@@ -249,8 +249,13 @@ export const NOTIFICATION_VARIANTS: Partial<Record<NotificationType, { suffix: s
     { suffix: 'plan', params: ['plan', 'date'], when: (d) => d.kind === 'plan', example: { kind: 'plan', plan: 'Pro', date: '31/01/2027' } },
     { suffix: 'planNext', params: ['plan', 'date'], when: (d) => d.kind === 'plan_next', example: { kind: 'plan_next', plan: 'Pro', date: '31/01/2027' } },
     { suffix: 'planFree', params: ['plan'], when: (d) => d.kind === 'plan_free', example: { kind: 'plan_free', plan: 'Gratuit' } },
+    // QA 13/12: the plan stopped at the end of its period, a price or a cycle changed by the platform (one shop, or a plan's new price)
+    { suffix: 'planEnd', params: ['plan', 'date'], when: (d) => d.kind === 'plan_end', example: { kind: 'plan_end', plan: 'Starter', date: '31/01/2027' } },
+    ...(['priceMonthly', 'priceYearly', 'cycleMonthly', 'cycleYearly'] as const).map((suffix) => ({ suffix, params: ['plan', 'amount', 'date'], when: (d: Data) => d.kind === suffix, example: { kind: suffix, plan: 'Starter', amount: '19 000', date: '31/01/2027' } })),
     { suffix: 'corrected', params: ['date'], when: (d) => d.kind === 'correction', example: { kind: 'correction', date: '31/01/2027' } }, { suffix: 'period', params: ['date'], when: (d) => d.kind === 'period', example: { kind: 'period', date: '31/01/2027' } },
   ],
+  // QA 13/12 (2.4): « Cancel now » by the platform read « Plan expired »
+  subscription_expired: [{ suffix: 'platform', params: ['plan'], when: (d) => d.kind === 'platform', example: { kind: 'platform', plan: 'Starter' } }],
   channel_needs_reconnect: [{ suffix: 'released', params: ['page'], when: (d) => d.kind === 'released', example: { kind: 'released', page: 'Ma page' } }],
   // tester 02/12 (S4): the « scheduled » notice stayed alone in the bell after the deletion was cancelled; a member made read-only by the
   // plan (or free again) read nothing
@@ -304,7 +309,7 @@ const display = (type: string, key: string, value: string | number, messages: Re
   const own = messages[`notification.value.${key}.${v}`];
   if (own) return own;
   // UX-133: a plan named by the platform in the three languages
-  if (type === 'subscription_trial_extended' && key === 'plan' && typeof data[`plan_${locale}`] === 'string' && data[`plan_${locale}`]) return String(data[`plan_${locale}`]);
+  if (type.startsWith('subscription_') && key === 'plan' && typeof data[`plan_${locale}`] === 'string' && data[`plan_${locale}`]) return String(data[`plan_${locale}`]);
   // an announcement's title in the reader's language (its producer sends the three; older rows hold the French one only)
   if (type === 'platform_announcement' && key === 'title' && typeof data[`title_${locale}`] === 'string' && data[`title_${locale}`]) return String(data[`title_${locale}`]);
   if (type.startsWith('member_') && ROLE_PARAMS.has(key)) return messages[`enum.Membership.role.${v}`] ?? v;

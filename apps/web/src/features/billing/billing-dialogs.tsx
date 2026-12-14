@@ -335,8 +335,11 @@ export function CancelDialog({ open, sub, free, onClose }: { open: boolean; sub:
   );
 }
 
-/** "Annuler la résiliation" — undoes a cancel / downgrade scheduled for the period end. */
-export function UndoCancelButton({ owner, className, testid = 'undo-cancel' }: { owner: boolean; className?: string; testid?: string }) {
+/**
+ * Undoes what is scheduled for the period end: « Annuler la résiliation », or (`change`) « Garder mon plan actuel » for a plan or a cycle
+ * booked by the Owner or by the platform — it said « Résiliation annulée » for a subscription nobody had cancelled (QA 13/12 Q4).
+ */
+export function UndoCancelButton({ owner, change = false, className, testid = 'undo-cancel' }: { owner: boolean; change?: boolean; className?: string; testid?: string }) {
   const t = useT();
   const refresh = useBillingRefresh();
   const undo = useMutation({ mutationFn: billingApi.undoCancel });
@@ -344,14 +347,14 @@ export function UndoCancelButton({ owner, className, testid = 'undo-cancel' }: {
     try {
       await undo.mutateAsync();
       await refresh();
-      toast({ tone: 'success', message: t('billing.cancel.undone') });
+      toast({ tone: 'success', message: t(change ? 'billing.cancel.kept' : 'billing.cancel.undone') });
     } catch (e) {
       toast({ tone: 'danger', message: errorMessage(e, t) });
     }
   };
   return (
     <Button className={className} onClick={run} loading={undo.isPending} disabled={!owner} disabledReason={owner ? undefined : t('billing.ownerOnly')} data-testid={testid} data-cta="resume">
-      {t('billing.cancel.undo')}
+      {t(change ? 'billing.cancel.keep' : 'billing.cancel.undo')}
     </Button>
   );
 }

@@ -48,6 +48,7 @@
   "public.landing.pricing.title": "بائع ذكي لصفحتك، ابتداءً من {price} DA",
   "public.landing.pricing.cta": "عرض الأسعار",
   "public.features.cta": "تجربة مجانية 14 يومًا",
+  "public.pricing.cycle.yearlyUpTo": "سنوي، حتى −{pct} %",
   "public.pricing.title": "بائع ذكي لصفحتك، ابتداءً من {price} DA",
   "public.pricing.sub": "أرصدة مشمولة كل شهر · الدفع بـ CIB / الذهبية · دون التزام · الأسعار بالدينار شاملة الرسوم",
   "public.pricing.cycle.label": "دورة الفوترة",

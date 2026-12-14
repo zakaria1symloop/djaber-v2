@@ -104,7 +104,7 @@ export class PaymentService implements OnModuleInit {
   async activateManually(tx: Tx, o: { intent: PaymentIntent; amount: number; method: PaymentMethodBilling | null; reference: string | null; invoiceId?: string | null; recordedById?: string | null; proofUploadId?: string | null; paidAt?: Date }) {
     const id = randomUUID();
     const paidAt = o.paidAt ?? new Date();
-    await tx.billingPayment.create({ data: { id, workspaceId: TenantContext.workspaceId(), invoiceId: o.invoiceId ?? null, amount: o.amount, status: 'paid', provider: 'manual', providerCheckoutId: `manual:${id}`, reference: o.reference, recordedById: o.recordedById ?? null, proofUploadId: o.proofUploadId ?? null, paidAt, raw: { intent: o.intent } as unknown as Prisma.InputJsonValue } });
+    await tx.billingPayment.create({ data: { id, workspaceId: TenantContext.workspaceId(), invoiceId: o.invoiceId ?? null, amount: o.amount, status: 'paid', provider: 'manual', providerCheckoutId: `manual:${id}`, reference: o.reference, recordedById: o.recordedById ?? null, proofUploadId: o.proofUploadId ?? null, paidAt, raw: { intent: o.intent, ...(o.method ? { manual: { method: o.method } } : {}) } as unknown as Prisma.InputJsonValue } });
     const fn = this.activators.get(o.intent.kind);
     const r = fn ? await fn(tx, o.intent, { paymentId: id, amount: o.amount, method: o.method, provider: 'manual', reference: o.reference, paidAt }) : { invoiceId: null };
     if (r.invoiceId) await tx.billingPayment.update({ where: { id }, data: { invoiceId: r.invoiceId } });

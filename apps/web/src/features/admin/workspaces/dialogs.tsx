@@ -229,8 +229,12 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
     s.setErrors(NO_ERRORS);
   });
   if (!ws) return null;
-  const options = (plans.data ?? []).filter((p) => !p.archivedAt && p.slug !== ws.plan.slug);
+  // QA 13/12 (2.9): the running plan stays in the list of a shop that pays — its other cycle could not be booked from here
+  const paying = ws.subscriptionStatus === 'active' || ws.subscriptionStatus === 'dunning';
+  const isCurrent = (x: PlanAdminDto) => x.slug === ws.plan.slug;
+  const options = (plans.data ?? []).filter((x) => (isCurrent(x) ? paying && x.priceMonthly > 0 : !x.archivedAt));
   const p = preview.data;
+  const same = !!p?.before && options.some((x) => x.id === planId && isCurrent(x)) && p.before.cycle === cycle;
   const credits = (n: number) => (n < 0 ? t('admin.ws.plan.preview.unlimited') : f.num(n));
   const line = (x: { plan: string; cycle: 'monthly' | 'yearly' | 'none'; price: number }) => (x.cycle === 'none' ? x.plan : `${x.plan} · ${f.money(x.price)} · ${t(`admin.common.cycleOpt.${x.cycle}`).toLowerCase()}`);
   return (
@@ -241,7 +245,7 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
       title={t('admin.ws.plan.title')}
       context={`${ws.name} · ${ws.plan.name}`}
       submitLabel={t('action.save')}
-      disabled={!planId || !reasonOk(reason) || !preview.data}
+      disabled={!planId || same || !reasonOk(reason) || !preview.data}
       pending={s.pending}
       error={s.errors.form}
       onSubmit={() => void s.run(() => adminWrite(`/admin/workspaces/${ws.id}/plan`, 'POST', { planId, cycle, when, reason: reason.trim() }), ['planId', 'reason'], t('admin.ws.plan.done'), { ADMIN_REASON_REQUIRED: 'reason' })}
@@ -252,7 +256,7 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
             <option value="">—</option>
             {options.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {isCurrent(p) ? t('admin.ws.plan.current', { name: p.name }) : p.name}
               </option>
             ))}
           </Select>
@@ -273,11 +277,14 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
         ))}
       </div>
       {preview.isError ? <FormAlert>{errorMessage(preview.error, t)}</FormAlert> : null}
-      {p ? (
+      {same ? <FormAlert tone="info">{t('admin.ws.plan.same')}</FormAlert> : null}
+      {p && !same ? (
         <dl className="flex flex-col gap-1.5 rounded-card border border-border-default p-3 text-[13px]" data-testid="plan-preview">
           <div>{t('admin.ws.plan.preview.plan', { from: p.before ? line(p.before) : '—', to: line(p.after) })}</div>
           <div>{p.mode === 'next_period' ? t('admin.ws.plan.preview.later', { date: f.date(p.after.startsAt) }) : p.after.endsAt ? t(p.mode === 'trial' ? 'admin.ws.plan.preview.trial' : 'admin.ws.plan.preview.ends', { date: f.date(p.after.endsAt) }) : t('admin.ws.plan.preview.noEnd')}</div>
           {p.mode === 'now' ? <div>{t('admin.ws.plan.preview.credits', { from: p.before ? credits(p.before.credits) : '0', to: credits(p.after.credits), packs: f.num(p.packs) })}</div> : null}
+          {/* QA 13/12 Q5: a plan given by the platform makes no invoice — said before saving */}
+          {p.mode === 'now' && p.after.cycle !== 'none' && p.after.endsAt ? <div data-testid="plan-preview-no-invoice">{t('admin.ws.plan.preview.noInvoice', { amount: f.money(p.after.price), date: f.date(p.after.endsAt) })}</div> : null}
           {p.lostPaidUntil ? <div className="text-accent-alert" data-testid="plan-preview-lost">{t('admin.ws.plan.preview.lost', { date: f.date(p.lostPaidUntil) })}</div> : null}
           <div className="text-text-muted">{t('admin.ws.plan.preview.told')}</div>
         </dl>

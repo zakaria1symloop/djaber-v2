@@ -64,7 +64,16 @@ export const AUDIT_TARGETS: Record<string, AuditTargetSpec> = {
   FakeCheckout: { kind: 'identifier' },
 
   // platform catalogue
-  Plan: { kind: 'named', load: async (i) => byId(await prisma.plan.findMany({ ...where(i), select: { id: true, slug: true, name: true } }), (p) => `${pickLocal(p.name)} (${p.slug})`) },
+  // a deleted plan is named by its `plan.delete` row (QA 13/12: every row of « QA plan 1312 » read « Plan 01a26fb6 »)
+  Plan: {
+    kind: 'named',
+    load: async (i) => {
+      const live = byId(await prisma.plan.findMany({ ...where(i), select: { id: true, slug: true, name: true } }), (p) => `${pickLocal(p.name)} (${p.slug})`);
+      const gone = i.filter((id) => !live.some((p) => p.id === id));
+      const rows = gone.length ? await prisma.auditLog.findMany({ where: { entity: 'Plan', action: 'plan.delete', entityId: { in: gone } }, select: { entityId: true, before: true } }) : [];
+      return [...live, ...rows.map((r) => ({ id: r.entityId!, name: [pickLocal(obj(r.before).name), str(obj(r.before).slug) ? `(${str(obj(r.before).slug)})` : null].filter(Boolean).join(' ') || null }))];
+    },
+  },
   CreditPack: { kind: 'named', load: async (i) => byId(await prisma.creditPack.findMany({ ...where(i), select: { id: true, slug: true, name: true } }), (p) => `${pickLocal(p.name)} (${p.slug})`) },
   CreditPricing: { kind: 'named', load: async (i, l) => byId(await prisma.creditPricing.findMany({ ...where(i), select: { id: true, version: true, effectiveAt: true } }), (p) => `v${p.version} · ${formatDate(p.effectiveAt, l)}`) },
   PromoCode: { kind: 'named', load: async (i) => byId(await prisma.promoCode.findMany({ ...where(i), select: { id: true, code: true } }), (c) => c.code) },

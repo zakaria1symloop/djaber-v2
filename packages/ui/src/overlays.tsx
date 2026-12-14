@@ -78,6 +78,7 @@ const FIELD = 'input:not([disabled]):not([type="hidden"]), textarea:not([disable
  * « Renommer… » of the « Vues » panel) lost the focus to the popover's trigger behind the overlay — typed letters went nowhere and Tab
  * walked the page behind the modal. While it opens (0.5 s), a focus outside the box is brought back to its first field (else its first
  * control); a focus already inside (the ✕, an autoFocus field) is left as it is. Radix's trap then keeps it inside.
+ * A list opened from the box within that half second (a picker, rendered in a portal) counts as inside: it closed at once.
  */
 export function useFocusInside<T extends HTMLElement>(open: boolean) {
   const ref = React.useRef<T | null>(null);
@@ -86,6 +87,7 @@ export function useFocusInside<T extends HTMLElement>(open: boolean) {
     const fix = () => {
       const box = ref.current;
       if (!box || !box.isConnected || box.contains(document.activeElement)) return;
+      if (box.querySelector('[aria-expanded="true"]') && document.activeElement?.closest('[data-radix-popper-content-wrapper]')) return;
       const target = [...box.querySelectorAll<HTMLElement>(FIELD)].find(canFocus) ?? [...box.querySelectorAll<HTMLElement>(TABBABLE)].find(canFocus) ?? box;
       target.focus({ preventScroll: true });
     };

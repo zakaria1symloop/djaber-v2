@@ -13,6 +13,8 @@ export const reasonOk = (r: string) => r.trim().length >= REASON_MIN;
 
 export type ServerErrors = { form: string | null; fields: Record<string, string> };
 export const NO_ERRORS: ServerErrors = { form: null, fields: {} };
+/** The errors once a field was corrected: its message goes as soon as it is edited (QA 13/12), the others stay. */
+export const without = (e: ServerErrors, field: string): ServerErrors => (e.fields[field] || e.form ? { form: null, fields: Object.fromEntries(Object.entries(e.fields).filter(([k]) => k !== field)) } : e);
 
 /**
  * One field message. `validation.range` names its bounds only when the envelope carries them (`params.min` / `max`); without

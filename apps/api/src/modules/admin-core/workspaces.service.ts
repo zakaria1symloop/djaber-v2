@@ -3,7 +3,7 @@
 // Reads run in the platform (bypass) tenant scope; writes on a workspace run in `TenantContext.runAs(workspaceId)`.
 import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { ADMIN_EXTEND_MAX_DAYS } from '@djaber/shared';
+import { ADMIN_EXTEND_MAX_DAYS, formatNumber } from '@djaber/shared';
 import type {
   ActionDescriptor,
   AdminChangePlanInput,
@@ -23,7 +23,7 @@ import type {
   AdminWorkspaceRowDto,
   AdminWorkspacesQuery,
 } from '@djaber/shared';
-import { Prisma, prisma, TenantContext, type Tx, type Plan } from '@djaber/db';
+import { Prisma, prisma, TenantContext, type Tx, type Plan, type Subscription } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
@@ -36,7 +36,7 @@ import { canPlatform } from '../../core/rbac/permission-matrix';
 import { algiersDay } from '../../core/time/algiers';
 import { liveWorkspaceStatus, TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { EmailTokenService } from '../auth/email-token.service';
-import { CURRENT_STATUSES, addCycle, lockBilling, priceOf } from '../billing/billing.util';
+import { CURRENT_STATUSES, addCycle, isFreePlan, isPaid, lockBilling, priceOf } from '../billing/billing.util';
 import { LimitService } from '../billing/limit.service';
 import { SubscriptionService } from '../billing/subscription.service';
 import { ChannelService } from '../channels/channel.service';
@@ -442,9 +442,9 @@ export class AdminWorkspacesService {
           const cur = await tx.subscription.findFirst({ where: { workspaceId: id, status: { in: [...CURRENT_STATUSES] } }, include: { plan: true } });
           const now = new Date();
           const free = plan.priceMonthly === 0 && plan.priceYearly === 0;
-          if (input.when === 'next_period' && cur && cur.billingCycle !== 'none') {
-            await tx.subscription.update({ where: { id: cur.id }, data: { nextPlanId: plan.id, nextBillingCycle: input.cycle } });
-            await this.subs.syncUpcoming(tx, (await tx.subscription.findUniqueOrThrow({ where: { id: cur.id } })));
+          const booked = input.when === 'next_period' && !!cur && cur.billingCycle !== 'none';
+          if (booked) {
+            await this.bookChange(tx, cur, plan, input.cycle, String(now.getTime()));
           } else if (cur && cur.status === 'trial' && !free) {
             await tx.subscription.update({ where: { id: cur.id }, data: { planId: plan.id, planVersion: plan.version } });
           } else {
@@ -457,7 +457,7 @@ export class AdminWorkspacesService {
             await this.credits.ensurePeriod(tx, id, plan.monthlyCredits, now);
           }
           // UX-133 (owner 02/12): the Owner is told (in-app + e-mail), with the date that counts
-          await this.notifyPlanChange(tx, id, plan, { later: input.when === 'next_period', key: String(now.getTime()) });
+          if (!booked) await this.notifyPlanChange(tx, id, plan, { key: String(now.getTime()) });
           await this.subs.emitWorkspace(tx, id);
         },
         { timeout: 30_000 },
@@ -468,15 +468,49 @@ export class AdminWorkspacesService {
     return this.detail(id, actor);
   }
 
-  /** UX-133: the Owner is told of a plan changed by the platform, with the date that counts (one shop, or the migration of a plan). */
-  async notifyPlanChange(tx: Tx, workspaceId: string, plan: Pick<Plan, 'slug' | 'name' | 'priceMonthly' | 'priceYearly'>, o: { later: boolean; key: string }) {
+  /** UX-133: the Owner is told of a plan changed by the platform at once, with the date that counts (one shop, or the migration of a plan). */
+  async notifyPlanChange(tx: Tx, workspaceId: string, plan: Plan, o: { key: string }) {
     const after = await tx.subscription.findFirst({ where: { workspaceId, status: { in: [...CURRENT_STATUSES] } } });
-    if (!after) return;
-    const later = !!after.nextPlanId && o.later;
-    const free = plan.priceMonthly === 0 && plan.priceYearly === 0;
-    const day = algiersDay(after.currentPeriodEnd);
-    const names = plan.name as { fr?: string; ar?: string; en?: string };
-    await this.notifications.emit(tx, { type: 'subscription_trial_extended', workspaceId, target: { owner: true }, key: `subscription_plan_changed:${after.id}:${o.key}`, data: { kind: later ? 'plan_next' : free ? 'plan_free' : 'plan', plan: names.fr ?? plan.slug, plan_fr: names.fr ?? plan.slug, plan_ar: names.ar ?? names.fr ?? plan.slug, plan_en: names.en ?? names.fr ?? plan.slug, date: `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}` } });
+    if (after) await this.tell(tx, after, isFreePlan(plan) ? 'plan_free' : 'plan', plan.id, o.key);
+  }
+
+  /**
+   * A change booked for the renewal of a paid subscription, and its notice. Free = the plan ends with its period (booked as a plan, its
+   * « renewal » was an invoice of 0 DA then reminders to pay it — QA 13/12); the running plan = its cycle only.
+   */
+  async bookChange(tx: Tx, cur: Subscription, plan: Plan, cycle: 'monthly' | 'yearly', key: string) {
+    if (isFreePlan(plan)) return this.bookEnd(tx, cur, key);
+    const same = cur.planId === plan.id;
+    const row = await tx.subscription.update({ where: { id: cur.id }, data: { nextPlanId: same ? null : plan.id, nextBillingCycle: same && cycle === cur.billingCycle ? null : cycle, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
+    await this.subs.syncUpcoming(tx, row);
+    if (same) await this.tellNextPayment(tx, cur, row, key);
+    else await this.tell(tx, row, 'plan_next', plan.id, key);
+    return row;
+  }
+
+  /** The plan stops at the end of its period (« Résilier à la fin de période »): the Owner is told (KO 2.3, 04 « Plan changed by the platform »). */
+  async bookEnd(tx: Tx, cur: Subscription, key: string) {
+    const row = await tx.subscription.update({ where: { id: cur.id }, data: { cancelAtPeriodEnd: true, cancelledAt: new Date(), cancelReason: 'admin', nextPlanId: null, nextBillingCycle: null } });
+    await this.subs.syncUpcoming(tx, row);
+    await this.tell(tx, row, 'plan_end', cur.planId, key);
+    return row;
+  }
+
+  /**
+   * QA 13/12 Q1 / D63: the renewal will not cost what it did, or not for the same cycle (price set by hand, cycle booked, new price of the
+   * plan). Says the amount really due and its day; nothing when nothing changes for this shop.
+   */
+  async tellNextPayment(tx: Tx, before: Subscription & { plan?: Plan }, after: Subscription & { plan?: Plan }, key: string) {
+    if (!isPaid(after) || after.cancelAtPeriodEnd) return;
+    const [a, b] = [await this.subs.renewalTerms(tx, before), await this.subs.renewalTerms(tx, after)];
+    if (a.amount === b.amount && a.cycle === b.cycle) return;
+    const yearly = b.cycle === 'yearly';
+    await this.tell(tx, after, a.cycle !== b.cycle ? (yearly ? 'cycleYearly' : 'cycleMonthly') : yearly ? 'priceYearly' : 'priceMonthly', b.plan.id, key, { amount: formatNumber(b.amount) });
+  }
+
+  private async tell(tx: Tx, s: Subscription, kind: string, planId: string, key: string, data: Record<string, string> = {}) {
+    const day = algiersDay(s.currentPeriodEnd);
+    await this.notifications.emit(tx, { type: 'subscription_trial_extended', workspaceId: s.workspaceId, target: { owner: true }, key: `subscription_plan_changed:${s.id}:${key}`, data: { kind, ...(await this.subs.planNames(planId)), date: `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`, ...data } });
   }
 
   /** UX-133: what a plan change does, before it is saved (price, end of the period, credits). No refund is ever made automatically. */

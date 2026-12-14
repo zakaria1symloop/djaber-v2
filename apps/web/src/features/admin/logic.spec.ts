@@ -4,7 +4,7 @@ import { algiersDayOf, platformCan } from '@djaber/shared';
 import { describe, expect, it } from 'vitest';
 import { decideAdmin } from '@/lib/guards';
 import { impersonation, minutesLeft } from '@/lib/impersonation';
-import { reasonOk } from './dialog-kit';
+import { NO_ERRORS, reasonOk, without } from './dialog-kit';
 import { adminReason } from './reasons';
 import { courierLabel, ledgerReason, paymentMethodLabel } from './ui';
 import { EMPTY_PLAN, hasOneLimit, yearlyDiscount } from './plans/form';
@@ -136,5 +136,14 @@ describe('admin reasons and coded values (full-test 15/11 ADMIN-05 / ADMIN-19)',
     expect(ledgerReason(t as never, 'adjustment', 'plan_change:business', -1500)).toBe('Changement de plan : crédits restants de l’ancien plan · business');
     expect(paymentMethodLabel(t as never, 'chargily')).toBe('Chargily (CIB / Edahabia)');
     expect(courierLabel(t as never, 'zrexpress')).toBe('ZR Express');
+  });
+});
+
+describe('dialog errors (QA 13/12)', () => {
+  it('editing a field removes its message and the form one, and keeps the others', () => {
+    const e = { form: 'x', fields: { amount: 'a', reference: 'b' } };
+    expect(without(e, 'amount')).toEqual({ form: null, fields: { reference: 'b' } });
+    expect(without({ form: null, fields: { reference: 'b' } }, 'amount')).toEqual({ form: null, fields: { reference: 'b' } });
+    expect(without(NO_ERRORS, 'amount')).toBe(NO_ERRORS); // nothing to clear ⇒ no new render
   });
 });

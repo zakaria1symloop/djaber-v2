@@ -153,7 +153,7 @@ export function FeatureChips({ value, onChange, disabled }: { value: string[]; o
     <div role="group" aria-label={t('admin.plans.form.features')} className="flex flex-wrap gap-2">
       {PLAN_FEATURES.map((k) => (
         <CheckChip key={k} name={`feature-${k}`} checked={value.includes(k)} disabled={disabled} onChange={(on) => onChange(on ? [...value, k] : value.filter((x) => x !== k))}>
-          <span className="font-mono text-[12px]">{k}</span>
+          {t(`admin.plans.feature.${k}`)}
         </CheckChip>
       ))}
     </div>

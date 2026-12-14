@@ -3,6 +3,7 @@
 // centre query, the account-deletion page view. No React here.
 import { HELP_CATEGORIES, type HelpCategory } from '@djaber/shared';
 import { bestYearlyDiscount as yearlyDiscountOf, monthlyEquivalent, type Cycle } from '@/features/billing/logic';
+export { yearlyDiscountVaries } from '@/features/billing/logic';
 import type { Params } from '@/lib/format-message';
 
 /* ---------- CMS Markdown ---------- */

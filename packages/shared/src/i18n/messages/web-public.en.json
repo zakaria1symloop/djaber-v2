@@ -48,6 +48,7 @@
   "public.landing.pricing.title": "An AI salesperson for your page, from {price} DA",
   "public.landing.pricing.cta": "See pricing",
   "public.features.cta": "14-day free trial",
+  "public.pricing.cycle.yearlyUpTo": "Yearly, up to −{pct} %",
   "public.pricing.title": "An AI salesperson for your page, from {price} DA",
   "public.pricing.sub": "Credits included every month · CIB / Edahabia payment · no commitment · prices in dinars, taxes included",
   "public.pricing.cycle.label": "Billing cycle",

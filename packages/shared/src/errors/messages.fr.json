@@ -162,7 +162,7 @@
   "PAYMENT_EXPIRED": "Session de paiement expirée.",
   "PAYMENT_FAILED": "Paiement refusé.",
   "PLAN_FEATURE_REQUIRED": "Fonction réservée aux plans supérieurs.",
-  "PLAN_IN_USE": "Plan utilisé par {count} espaces : désactivez-le.",
+  "PLAN_IN_USE": "Plan utilisé par {count} espaces : archivez-le ou migrez ses abonnés.",
   "PLAN_IS_FREE": "Aucun paiement requis pour ce plan.",
   "PLAN_LIMIT": "Limite du plan atteinte ({current}/{limit} {resource}).",
   "PLAN_LIMIT_GRANDFATHERED": "Vous dépassez la nouvelle limite ({current}/{limit} {resource}) : ajout impossible, l'existant est conservé.",

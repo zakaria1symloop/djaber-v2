@@ -198,8 +198,10 @@ export type SubscriptionDto = {
   trialEndsAt: string | null;
   usage: PlanUsageView;
   pausedResources: PausedResourceView[];
-  /** downgrade booked for the renewal (lower paid plan / cycle), null otherwise */
+  /** change booked for the renewal, by the Owner or by the platform (another plan, or the same one in the other cycle), null otherwise */
   nextPlan: { id: string; slug: string; name: string; cycle: 'monthly' | 'yearly'; at: string } | null;
+  /** what the renewal will cost and when (booked change, price set by the platform, running discount); null when nothing is due */
+  nextPayment: { amount: number; cycle: 'monthly' | 'yearly'; at: string } | null;
   /** unpaid invoice of the workspace (dunning banner, "Payer maintenant"), null otherwise */
   unpaidInvoice: { id: string; number: string; amount: number; remaining: number; dueAt: string | null } | null;
   /** previous paid subscription expired (02 §5 banner "Plan expiré") */

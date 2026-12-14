@@ -181,25 +181,32 @@ export class SubscriptionService implements OnModuleInit {
     await this.auditChange('subscription.cancel', { reason: reason ?? null });
   }
 
-  /** `DELETE /billing/cancel` — keeps the plan: clears a cancel at period end and a booked downgrade. */
+  /**
+   * `DELETE /billing/cancel` — keeps the plan: clears a cancel at period end and a change booked for the renewal (plan and / or cycle),
+   * by the Owner or by the platform. QA 13/12 Q4: the audit says which one (`cancel_undone` / `change_undone`) and what was booked.
+   */
   async undoCancel() {
     const workspaceId = TenantContext.workspaceId();
-    await prisma.$transaction(async (db) => {
+    const undone = await prisma.$transaction(async (db) => {
       const tx = db as Tx;
       await lockBilling(tx, workspaceId);
       const cur = await currentSub(tx, workspaceId);
-      if (!cur || !isPaid(cur) || (!cur.cancelAtPeriodEnd && !cur.nextPlanId)) throw new AppException('CONFLICT');
+      if (!cur || !isPaid(cur) || (!cur.cancelAtPeriodEnd && !cur.nextPlanId && !cur.nextBillingCycle)) throw new AppException('CONFLICT');
       const row = await tx.subscription.update({ where: { id: cur.id }, data: { cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null, nextPlanId: null, nextBillingCycle: null } });
       await this.syncUpcoming(tx, row);
       await this.emitWorkspace(tx, workspaceId);
+      const next = cur.nextPlanId ? await this.plans.byId(cur.nextPlanId) : cur.plan;
+      return { id: cur.id, cancelled: cur.cancelAtPeriodEnd, planSlug: cur.plan.slug, cycle: cur.billingCycle, at: cur.currentPeriodEnd.toISOString(), nextPlanSlug: next?.slug ?? null, nextCycle: cur.nextBillingCycle ?? cur.billingCycle };
     });
     await this.tenants.invalidate(workspaceId);
-    await this.auditChange('subscription.cancel_undone', {});
+    const { id, cancelled, planSlug, cycle, at, nextPlanSlug, nextCycle } = undone;
+    if (cancelled) await this.auditChange('subscription.cancel_undone', { planSlug, cancelAtPeriodEnd: false }, { planSlug, cancelAtPeriodEnd: true, at }, id);
+    else await this.auditChange('subscription.change_undone', { planSlug, cycle }, { planSlug, cycle, nextPlanSlug, nextCycle, at }, id);
   }
 
-  private async auditChange(action: string, after: Record<string, unknown>) {
+  private async auditChange(action: string, after: Record<string, unknown>, before?: Record<string, unknown>, entityId?: string) {
     const t = TenantContext.get();
-    await this.audit.write({ workspaceId: t.workspaceId, actorType: 'user', actorId: t.userId ?? null, actorRole: t.role ?? null, action, entity: 'Subscription', after });
+    await this.audit.write({ workspaceId: t.workspaceId, actorType: 'user', actorId: t.userId ?? null, actorRole: t.role ?? null, action, entity: 'Subscription', ...(entityId ? { entityId } : {}), ...(before ? { before } : {}), after });
   }
 
   // --- renewal amounts & the upcoming invoice -----------------------------------------------------------------------------
@@ -226,7 +233,7 @@ export class SubscriptionService implements OnModuleInit {
   }
 
   /** Keeps the J−7 `upcoming` / `unpaid` renewal invoice in line with a booked change (cancel ⇒ void). */
-  async syncUpcoming(tx: Tx, sub: Subscription) {
+  async syncUpcoming(tx: Tx, sub: Subscription & { plan?: Plan }) {
     const inv = await tx.invoice.findFirst({ where: { subscriptionId: sub.id, kind: 'subscription', status: { in: ['upcoming', 'unpaid'] } }, orderBy: { createdAt: 'desc' } });
     if (!inv) return;
     if (sub.cancelAtPeriodEnd) {
@@ -385,18 +392,27 @@ export class SubscriptionService implements OnModuleInit {
   // --- the 02 §5 single rule ----------------------------------------------------------------------------------------------
   /**
    * Ends `sub` (trial at `trialEndsAt`, cancelled at period end, dunning at J+7) and starts the free subscription the same
-   * instant. Pauses what exceeds the free plan. Inside the caller's transaction, tenant of the workspace set.
+   * instant. Pauses what exceeds the free plan. Inside the caller's transaction, tenant of the workspace set. `platform` = stopped by the
+   * platform before its end (« Résilier maintenant »): the Owner reads that, not « Plan expiré ».
    */
-  async expire(tx: Tx, sub: Subscription, cause: 'trial' | 'cancelled' | 'dunning', now = new Date()): Promise<Subscription> {
+  async expire(tx: Tx, sub: Subscription, cause: 'trial' | 'cancelled' | 'dunning' | 'platform', now = new Date()): Promise<Subscription> {
     const workspaceId = sub.workspaceId;
     const free = await this.plans.free();
     await tx.subscription.update({ where: { id: sub.id }, data: { status: 'expired', ...(cause === 'dunning' ? { dunningStage: 'expired' } : {}), nextPlanId: null, nextBillingCycle: null } });
     const row = await tx.subscription.create({ data: { workspaceId, planId: free.id, planVersion: free.version, status: 'active', billingCycle: 'none', provider: 'none', appliedPrice: 0, currentPeriodStart: now, currentPeriodEnd: addMonths(now, 12) } });
     await this.limits.apply(tx, workspaceId, free, row.id);
     await this.credits.ensurePeriod(tx, workspaceId, free.monthlyCredits, now);
-    await this.notifications.emit(tx, { type: 'subscription_expired', workspaceId, target: { owner: true }, key: `subscription_expired:${sub.id}`, data: { periodEnd: (sub.trialEndsAt ?? sub.currentPeriodEnd).toISOString(), planSlug: 'free' } });
+    await this.notifications.emit(tx, { type: 'subscription_expired', workspaceId, target: { owner: true }, key: `subscription_expired:${sub.id}`, data: { periodEnd: (sub.trialEndsAt ?? sub.currentPeriodEnd).toISOString(), planSlug: 'free', ...(cause === 'platform' ? { kind: 'platform', ...(await this.planNames(sub.planId)) } : {}) } });
     await this.emitWorkspace(tx, workspaceId, { ...row, plan: free });
     return row;
+  }
+
+  /** The plan of a notice, in the three languages (the reader's is picked when it is rendered). */
+  async planNames(planId: string): Promise<{ plan: string; plan_fr: string; plan_ar: string; plan_en: string }> {
+    const p = await this.plans.byId(planId);
+    const n = (p?.name ?? {}) as { fr?: string; ar?: string; en?: string };
+    const fr = n.fr || p?.slug || '—';
+    return { plan: fr, plan_fr: fr, plan_ar: n.ar || fr, plan_en: n.en || fr };
   }
 
   /** WS `workspace.updated` with the subscription block (03-events §2). */
@@ -431,6 +447,9 @@ export class SubscriptionService implements OnModuleInit {
       sub.provider === 'none' && sub.billingCycle === 'none' && sub.status === 'active' ? prisma.subscription.findFirst({ where: { status: 'expired' }, orderBy: { updatedAt: 'desc' }, include: { plan: true } }) : Promise.resolve(null),
     ]);
     const paidSub = isPaid(sub);
+    // QA 13/12 Q1: what the shop will pay next (price or cycle changed by the platform, running discount, booked change)
+    const terms = paidSub && sub.id && !sub.cancelAtPeriodEnd ? await this.renewalTerms(db, sub) : null;
+    const booked = next ?? (terms && sub.nextBillingCycle && sub.nextBillingCycle !== sub.billingCycle ? sub.plan : null);
     const actions: SubscriptionDto['actions'] = [
       { key: 'change_plan', enabled: true },
       { key: 'cancel', enabled: paidSub && sub.status === 'active' && !sub.cancelAtPeriodEnd, ...(paidSub && sub.status === 'active' && !sub.cancelAtPeriodEnd ? {} : { reasonCode: sub.cancelAtPeriodEnd ? 'CONFLICT' : 'PLAN_IS_FREE' }) },
@@ -452,7 +471,8 @@ export class SubscriptionService implements OnModuleInit {
       trialEndsAt: iso(sub.trialEndsAt),
       usage,
       pausedResources: paused,
-      nextPlan: next ? { id: next.id, slug: next.slug, name: this.plans.name(next, locale), cycle: (sub.nextBillingCycle === 'yearly' ? 'yearly' : 'monthly') as 'monthly' | 'yearly', at: sub.currentPeriodEnd.toISOString() } : null,
+      nextPlan: booked ? { id: booked.id, slug: booked.slug, name: this.plans.name(booked, locale), cycle: (sub.nextBillingCycle ?? sub.billingCycle) === 'yearly' ? 'yearly' : 'monthly', at: sub.currentPeriodEnd.toISOString() } : null,
+      nextPayment: terms ? { amount: terms.amount, cycle: terms.cycle === 'yearly' ? 'yearly' : 'monthly', at: sub.currentPeriodEnd.toISOString() } : null,
       unpaidInvoice: unpaid ? { id: unpaid.id, number: unpaid.number, amount: unpaid.amount, remaining: await this.invoices.remaining(db, unpaid), dueAt: iso(unpaid.dueAt) } : null,
       expiredFrom: expired && expired.plan.slug !== 'free' ? { planSlug: expired.plan.slug, planName: this.plans.name(expired.plan, locale), at: expired.updatedAt.toISOString() } : null,
       actions,

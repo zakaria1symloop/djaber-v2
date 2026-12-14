@@ -52,6 +52,8 @@ Les étapes si vous ne payez pas :
 
 Le plan reste actif jusqu'à la date affichée, puis le plan Gratuit s'applique. « Annuler la résiliation » garde votre plan.
 
+Quand un changement de plan ou de cycle est programmé, par vous ou par Djaber, la page affiche sa date, et « Garder mon plan actuel » l'annule. La ligne sous le titre indique toujours votre prochain paiement : date, montant et cycle.
+
 ## Codes promo
 
 Dans « Changer de plan », champ « Code promo » :

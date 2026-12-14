@@ -322,9 +322,29 @@ export class CreditService implements OnModuleInit {
   async closePlanPeriod(tx: Tx, workspaceId: string, subscriptionId: string, planSlug: string, monthlyCredits: number): Promise<void> {
     await this.lock(tx, workspaceId);
     const b = await this.balanceIn(tx, workspaceId, monthlyCredits);
+    await this.closePlanCredits(tx, workspaceId, b, planSlug, subscriptionId);
+  }
+  private async closePlanCredits(tx: Tx, workspaceId: string, b: Balance, planSlug: string, key: string): Promise<void> {
     if (b.unlimited || b.plan <= 0) return;
     await tx.creditLedger.createMany({
-      data: [{ workspaceId, periodStart: b.periodStart, bucket: 'plan', action: 'adjustment', kind: 'debit', credits: -b.plan, balanceAfter: b.total - b.plan, reason: `plan_change:${planSlug}`, idempotencyKey: `plan-change:${subscriptionId}` }],
+      data: [{ workspaceId, periodStart: b.periodStart, bucket: 'plan', action: 'adjustment', kind: 'debit', credits: -b.plan, balanceAfter: b.total - b.plan, reason: `plan_change:${planSlug}`, idempotencyKey: `plan-change:${key}` }],
+      skipDuplicates: true,
+    });
+  }
+
+  /**
+   * QA 13/12 (D5): the plan of a running subscription replaced at once, its paid period kept (« Migrer les abonnés »). The credit period does
+   * not restart, so nothing opened the new plan's credits: what is left of the old plan is closed, the new plan's month is given. `key` names
+   * the change (the same subscription may be moved more than once).
+   */
+  async swapPlan(tx: Tx, workspaceId: string, from: { slug: string; monthlyCredits: number }, to: { monthlyCredits: number }, key: string): Promise<void> {
+    await this.lock(tx, workspaceId);
+    const b = await this.balanceIn(tx, workspaceId, from.monthlyCredits);
+    await this.closePlanCredits(tx, workspaceId, b, from.slug, key);
+    if (to.monthlyCredits < 0) return;
+    const pack = b.unlimited ? await this.sum(tx, workspaceId, { bucket: 'pack' }) : b.total - b.plan;
+    await tx.creditLedger.createMany({
+      data: [{ workspaceId, periodStart: b.periodStart, bucket: 'plan', action: 'renewal', kind: 'credit', credits: to.monthlyCredits, balanceAfter: to.monthlyCredits + pack, reason: 'planStart', idempotencyKey: `plan-start:${key}` }],
       skipDuplicates: true,
     });
   }

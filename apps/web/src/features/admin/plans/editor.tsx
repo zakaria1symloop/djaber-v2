@@ -111,7 +111,7 @@ export function PlanEditor({ plan, onClose, onArchive, canWrite }: { plan: PlanA
             <SignedField key={k} id={`e-${k}`} label={t(`admin.plans.form.${k}`)} value={d[k]} onChange={(v) => set(k, v)} error={errors.fields[k]} />
           ))}
         </div>
-        <div className="ts-label-micro uppercase text-text-muted">{t('admin.plans.form.featuresJson')}</div>
+        <div className="ts-label-micro uppercase text-text-muted">{t('admin.plans.form.features')}</div>
         <FeatureChips value={d.features} onChange={(v) => set('features', v)} disabled={!canWrite} />
         <div className="ts-label-micro uppercase text-text-muted">{t('admin.plans.form.visibility')}</div>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -136,7 +136,7 @@ export function PlanEditor({ plan, onClose, onArchive, canWrite }: { plan: PlanA
             <>
               {t('admin.plans.edit.impact', { count: im.subscribers })}{' '}
               {im.overLimit.map((o) => t('admin.plans.edit.overLimit', { limit: t(`admin.plans.edit.${o.limit}`), count: o.count })).join(' ')}{' '}
-              {im.priceChangeAt ? t('admin.plans.edit.priceNotice', { date: f.date(im.priceChangeAt) }) : t('admin.plans.edit.priceRule')}
+              {im.priceChangeAt ? t('admin.plans.edit.priceNotice', { date: f.date(im.priceChangeAt) }) : im.subscribers > 0 ? t('admin.plans.edit.priceRule') : null}
             </>
           ) : null}
         </div>

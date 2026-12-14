@@ -25,11 +25,13 @@ Chaque carte de plan montre le prix mensuel, les limites, les crédits par mois,
 2. Cliquez « Enregistrer la version … » et saisissez la raison.
 3. « Historique des versions » montre toutes les versions et leur impact.
 
+Un nouveau prix s'applique à chaque abonné à son prochain renouvellement. Chaque abonné concerné est prévenu dès l'enregistrement (application et e-mail), avec son montant et sa date.
+
 ### Archiver, migrer ou supprimer
 
-- « Archiver » cache le plan aux nouvelles souscriptions. Les abonnés le gardent. « Restaurer » l'annule.
-- « Migrer les abonnés » fait passer tous les abonnés vers un autre plan, tout de suite ou à leur prochaine période. Chaque propriétaire est prévenu.
-- « Supprimer » n'est possible que si le plan n'a aucun abonné actif. Sinon, archivez-le ou utilisez « Migrer puis archiver » (les abonnés changent de plan à leur prochaine période).
+- « Archiver » cache le plan aux nouvelles souscriptions. Les abonnés le gardent. « Restaurer » l'annule. Une raison est demandée à chaque fois.
+- « Migrer les abonnés » fait passer tous les abonnés vers un autre plan, tout de suite ou à leur prochaine période. La fenêtre explique ce qui se passe. « Immédiatement » garde la période déjà payée et remplace les crédits du plan. Vers le plan gratuit, les abonnés payants gardent leur plan jusqu'à la fin de leur période. Chaque propriétaire est prévenu.
+- « Supprimer » n'est possible que si le plan n'a aucun abonné actif. Sinon, archivez-le ou utilisez « Migrer puis archiver » (les abonnés changent de plan à leur prochaine période). Une raison est demandée.
 - Le plan gratuit ne peut être ni archivé ni supprimé : c'est le plan de repli de toutes les boutiques.
 
 ## Suivre les abonnements et les factures
@@ -60,18 +62,18 @@ Le marchand paie chaque renouvellement en ligne (carte CIB ou Edahabia), ou hors
 
 ### Créer ou modifier un abonnement à la main
 
-- « Créer un abonnement » sert pour une vente hors ligne ou une offre. Indiquez la boutique, le plan, le cycle, le « Début », le « Prix appliqué (DA) » (vous pouvez y mettre une remise), le paiement (« Manuel (virement) » ou « Aucun (offert) ») et la raison. Un essai ou un plan gratuit en cours est remplacé.
-- « Modifier l'abonnement » change le prix appliqué ou le cycle. Un nouveau cycle prend effet au renouvellement.
+- « Créer un abonnement » sert pour une vente hors ligne ou une offre. Indiquez la boutique, le plan, le cycle, le « Début », le « Prix appliqué (DA) » (vous pouvez y mettre une remise), le paiement (« Manuel (virement) » ou « Aucun (offert) ») et la raison. Un essai ou un plan gratuit en cours est remplacé. Aucune facture n'est créée pour cette première période : le prochain paiement est dû à son terme. Le propriétaire est prévenu.
+- « Modifier l'abonnement » change le prix appliqué ou le cycle. Un nouveau cycle prend effet au renouvellement, au prix du plan. Le propriétaire est prévenu quand son prochain paiement change ; il le voit aussi dans « Plan & facturation ».
 
 ### Autres actions d'une ligne d'abonnement
 
-- « Voir les factures ».
+- « Voir les factures » : les factures de cette boutique seulement.
 - « Renvoyer la relance » : renvoie au propriétaire le rappel de la facture impayée (seulement en relance).
 - « Prolonger la période (+3 j / +7 j, motif) » : mêmes règles qu'au chapitre 3.
 - « Changer de plan / cycle » : Super admin, voir le chapitre 3.
 - « Accorder une remise » : en % ou en DA, sur 1 à 12 périodes, avec un code promo facultatif. La remise s'applique aux prochaines factures.
-- « Résilier à la fin de période » : la boutique garde son accès jusqu'au terme, puis passe au plan gratuit.
-- « Résilier immédiatement » : la boutique passe au plan gratuit tout de suite, rien n'est supprimé. Un éventuel remboursement se fait hors de l'outil.
+- « Résilier à la fin de période » : la boutique garde son accès jusqu'au terme, puis passe au plan gratuit. Le propriétaire est prévenu et peut garder son plan.
+- « Résilier immédiatement » : la boutique passe au plan gratuit et à ses crédits tout de suite, rien n'est supprimé. Le propriétaire est prévenu. Un éventuel remboursement se fait hors de l'outil.
 
 ### Exporter la comptabilité
 

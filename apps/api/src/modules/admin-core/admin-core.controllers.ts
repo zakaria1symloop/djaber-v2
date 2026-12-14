@@ -87,6 +87,8 @@ class PatchWorkspaceDto extends createZodDto(AdminPatchWorkspaceSchema) {}
 class SuspendDto extends createZodDto(AdminSuspendSchema) {}
 class ReasonDto extends createZodDto(AdminReasonSchema) {}
 class OptionalReasonDto extends createZodDto(OptionalReasonSchema) {}
+/** A DELETE sent with no body at all still gets the rule that refuses it (`PLAN_IN_USE`, `ADMIN_REASON_REQUIRED`), not a form error. */
+class DeleteReasonDto extends createZodDto(OptionalReasonSchema.default({})) {}
 class PlanPreviewQueryDto extends createZodDto(AdminPlanPreviewQuerySchema) {}
 class ChangePlanDto extends createZodDto(AdminChangePlanSchema) {}
 class ExtendDto extends createZodDto(AdminExtendSchema) {}
@@ -462,8 +464,8 @@ export class AdminBillingCatalogController {
   @Delete('plans/:id')
   @HttpCode(204)
   @RequirePlatformRole('admin.billing.write')
-  async deletePlan(@Param('id') id: string, @Admin() a: AdminActor) {
-    await this.billing.deletePlan(id, a);
+  async deletePlan(@Param('id') id: string, @Body() dto: DeleteReasonDto, @Admin() a: AdminActor) {
+    await this.billing.deletePlan(id, dto.reason, a);
   }
 
   @Get('subscriptions')

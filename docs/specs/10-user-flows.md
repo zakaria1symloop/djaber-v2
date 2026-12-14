@@ -304,7 +304,7 @@ Same notation. Decisions D36–D78 (README) are final (DECIDED 2026-10-11); the 
 |---|---|
 | 1 | U(finance / super admin): Plans › + Nouveau plan: slug (immutable), names FR/AR/EN, descriptions, monthly / yearly price (−17 % label computed), trial days, display order, limits (−1 unlimited: pages, agents, products, conversations / month, members, credits / month, API keys, webhooks, sync history days, scheduled reports), features[], visibility (active, featured, visible on pricing). Card preview on the right. |
 | 2 | S: validation (slug unique `PLAN_SLUG_TAKEN`; yearly ≥ 0; ≥ 1 limit > 0; one featured plan) ⇒ `Plan(version=1)`; audited `plan.create`; pricing page shows it when visible. |
-| 3 | U: edit an existing plan ⇒ form shows "Plan.version n → n+1" and the impact line (subscribers; limits lowered below usage ⇒ n workspaces `PLAN_LIMIT_GRANDFATHERED`; prices apply at next renewal, e-mail 30 d before). |
+| 3 | U: edit an existing plan ⇒ form shows "Plan.version n → n+1" and the impact line (subscribers; limits lowered below usage ⇒ n workspaces `PLAN_LIMIT_GRANDFATHERED`; prices apply at next renewal — the first one concerned is shown — and the subscribers are told on save). |
 | 4 | S: `Plan.version+1`; subscriptions keep `planVersion` until renewal; audit row with before/after diff (ADM-09). |
 | 5 | U: delete ⇒ blocked when subscribers (`PLAN_IN_USE n`) ⇒ "Migrer les abonnés vers … (à la prochaine période)" then archive, or archive only (hidden, subscribers kept). |
 

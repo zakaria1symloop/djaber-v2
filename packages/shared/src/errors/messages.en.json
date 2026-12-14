@@ -162,7 +162,7 @@
   "PAYMENT_EXPIRED": "Payment session expired.",
   "PAYMENT_FAILED": "Payment declined.",
   "PLAN_FEATURE_REQUIRED": "Feature available on higher plans.",
-  "PLAN_IN_USE": "Plan used by {count} workspaces: deactivate it.",
+  "PLAN_IN_USE": "Plan used by {count} workspaces: archive it or migrate its subscribers.",
   "PLAN_IS_FREE": "No payment required for this plan.",
   "PLAN_LIMIT": "Plan limit reached ({current}/{limit} {resource}).",
   "PLAN_LIMIT_GRANDFATHERED": "Over the new limit ({current}/{limit} {resource}): cannot add, existing kept.",

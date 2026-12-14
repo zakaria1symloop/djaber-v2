@@ -37,6 +37,9 @@ export const yearlyDiscountPct = (p: PlanLike): number => {
  */
 export const bestYearlyDiscount = (plans: readonly PlanLike[]): number => plans.reduce((best, p) => Math.max(best, p.priceMonthly > 0 ? yearlyDiscountPct(p) : 0), 0);
 
+/** QA 13/12 (D4): the paid plans do not all save the same — the toggle says « jusqu'à −31 % », true for every card. */
+export const yearlyDiscountVaries = (plans: readonly PlanLike[]): boolean => new Set(plans.filter((p) => p.priceMonthly > 0).map(yearlyDiscountPct)).size > 1;
+
 /** The subscription is a paid plan that renews (not the free plan, not a trial). */
 export const isPaidSubscription = (s: SubscriptionLike): boolean => s.status !== 'trial' && !isFreePlan(s.plan) && s.billingCycle !== 'none';
 

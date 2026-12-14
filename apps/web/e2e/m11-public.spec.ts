@@ -11,7 +11,7 @@ import { inviteMember } from './support/m9';
 
 test.describe.configure({ timeout: 180_000 });
 
-const digits = (s: string) => s.replace(/[\s  ]/g, '');
+const digits = (s: string) => s.replace(/\s/g, '');
 const ip = () => `10.${1 + Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
 async function visitor(browser: Browser) {
   return browser.newContext({ locale: 'fr-DZ', timezoneId: 'Africa/Algiers', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
@@ -79,7 +79,8 @@ test('AT-PUB-01 — pricing lists the visible plans only, yearly toggle −17 %,
   expect(digits(await page.getByTestId('pricing-note').innerText())).toContain(`${Math.min(...packs.map((p) => p.priceWebDzd))}DA`);
 
   // monthly → yearly: −17 % label computed from the plans, monthly equivalent + "facturé … DA / an", URL keeps the cycle
-  const yearly = page.getByRole('radio', { name: `Annuel −${pct} %` });
+  // « jusqu'à » when the plans do not all save the same (QA 13/12)
+  const yearly = page.getByRole('radio', { name: new RegExp(`^Annuel(, jusqu’à)? −${pct} %$`) });
   await expect(page.getByRole('radio', { name: 'Mensuel' })).toHaveAttribute('aria-checked', 'true');
   await yearly.click();
   await expect(yearly).toHaveAttribute('aria-checked', 'true');

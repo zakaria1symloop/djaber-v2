@@ -32,7 +32,7 @@ export const USERS_LIST: ListSpec = {
 };
 
 export const SUBSCRIPTIONS_LIST: ListSpec = {
-  filters: { planSlug: 'list', status: 'list', cycle: 'list', method: 'list', renewal: 'text', kind: 'list', from: 'date', to: 'date', provider: 'list', channel: 'list' },
+  filters: { planSlug: 'list', status: 'list', cycle: 'list', method: 'list', renewal: 'text', kind: 'list', from: 'date', to: 'date', provider: 'list', channel: 'list', workspaceId: 'text' },
   sorts: ['currentPeriodEnd', 'createdAt', 'date', 'paidAt'],
   defaultSort: 'currentPeriodEnd',
   tabs: ['invoices', 'payments', 'packs'],

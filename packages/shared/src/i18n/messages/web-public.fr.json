@@ -48,6 +48,7 @@
   "public.landing.pricing.title": "Un vendeur IA pour votre page, à partir de {price} DA",
   "public.landing.pricing.cta": "Voir les tarifs",
   "public.features.cta": "Essai gratuit 14 j",
+  "public.pricing.cycle.yearlyUpTo": "Annuel, jusqu’à −{pct} %",
   "public.pricing.title": "Un vendeur IA pour votre page, à partir de {price} DA",
   "public.pricing.sub": "Crédits inclus chaque mois · paiement CIB / Edahabia · sans engagement · prix TTC en dinars",
   "public.pricing.cycle.label": "Cycle de facturation",

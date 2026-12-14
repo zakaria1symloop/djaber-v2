@@ -32,7 +32,7 @@ test.afterAll(async ({ request }) => {
   await page?.context().close();
   // the e2e plan must not stay in the public catalogue of the shared dev database
   const plans = await (await request.get(`${API}/admin/plans`, { headers: adminHeaders(admin) })).json().catch(() => null);
-  for (const p of (plans?.data ?? []) as { id: string; slug: string }[]) if (p.slug === `business-${tag}`) await request.delete(`${API}/admin/plans/${p.id}`, { headers: adminHeaders(admin) });
+  for (const p of (plans?.data ?? []) as { id: string; slug: string }[]) if (p.slug === `business-${tag}`) await request.delete(`${API}/admin/plans/${p.id}`, { headers: adminHeaders(admin), data: { reason: 'Nettoyage du plan e2e' } });
 });
 
 test('AT-DLG-68 / AT-BIL-09 Créer un plan: card preview follows the inputs, all limits 0 blocked, duplicate slug ⇒ PLAN_SLUG_TAKEN inline', async () => {
@@ -54,8 +54,8 @@ test('AT-DLG-68 / AT-BIL-09 Créer un plan: card preview follows the inputs, all
   const preview = page.getByTestId('plan-preview');
   await expect(preview).toContainText(`Business ${tag}`);
   await expect(preview).toContainText('9 900');
-  await expect(preview).toContainText('10 pages');
-  await expect(preview).toContainText('12 000 crédits / mois');
+  await expect(preview).toContainText('Pages : 10');
+  await expect(preview).toContainText(/Crédits \/ mois : 12\s000/);
   await page.getByTestId('dlg-plan-create-submit').click();
   await expect(page.getByText(`Plan « Business ${tag} » créé (version 1).`)).toBeVisible();
   await expect(page.getByTestId('plan-cards').locator(`[data-plan="business-${tag}"]`)).toBeVisible();
@@ -76,7 +76,7 @@ test('ADM-04 editor: impact preview while editing, "Enregistrer la version 2", l
   const editor = page.getByTestId('plan-editor');
   await expect(editor).toContainText(`Modifier « Business ${tag} » (Plan.version 1 → 2)`);
   await editor.getByLabel('Pages max').fill('8');
-  await expect(page.getByTestId('plan-impact')).toContainText('Impact : 0 abonnés.');
+  await expect(page.getByTestId('plan-impact')).toContainText('Impact : 0 abonné.');
   // leave guard on an in-app link
   await page.getByRole('link').filter({ has: page.getByText('Utilisateurs', { exact: true }) }).click();
   await expect(page.getByRole('dialog', { name: 'Quitter sans enregistrer ?' })).toBeVisible();
@@ -94,16 +94,32 @@ test('AT-DLG-69 Supprimer le plan with subscribers ⇒ greyed with PLAN_IN_USE (
   await starter.getByRole('button', { name: 'Actions' }).click();
   const del = page.getByRole('menuitem', { name: 'Supprimer' });
   await expect(del).toHaveAttribute('data-disabled', '');
-  await expect(page.getByRole('menu')).toContainText('(PLAN_IN_USE)');
+  await expect(page.getByRole('menu')).toContainText(/Plan utilisé par \d+ espace/);
   await page.getByRole('menuitem', { name: 'Migrer les abonnés' }).click();
   const dlg = page.getByTestId('dlg-plan-migrate');
   await expect(dlg).toBeVisible();
   await expect(page.getByTestId('dlg-plan-migrate-submit')).toBeDisabled();
   await dlg.getByLabel('Migrer les abonnés vers').selectOption({ label: 'Pro' });
+  // QA 13/12: the dialog says what happens to the subscribers
+  await expect(page.getByTestId('plan-migrate-note')).toContainText('gardent Starter jusqu');
+  await dlg.getByLabel('Immédiatement').check();
+  await expect(page.getByTestId('plan-migrate-note')).toContainText('aucune facture avant leur renouvellement');
   await expect(page.getByTestId('dlg-plan-migrate-submit')).toBeDisabled();
   await dlg.getByLabel('Raison').fill('Fusion des offres Starter et Pro');
   await expect(page.getByTestId('dlg-plan-migrate-submit')).toBeEnabled();
   await page.getByRole('dialog').getByRole('button', { name: 'Annuler' }).click();
+});
+
+test('QA 13/12 archive / restore a plan: a reason is asked each time', async () => {
+  const card = page.getByTestId('plan-cards').locator(`[data-plan="business-${tag}"]`);
+  for (const [item, action, done] of [['Archiver', 'archive', 'Plan archivé : masqué, abonnés conservés.'], ['Restaurer', 'restore', 'Plan restauré.']] as const) {
+    await card.getByRole('button', { name: 'Actions' }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+    await expect(page.getByTestId(`dlg-plan-${action}-submit`)).toBeDisabled();
+    await page.getByTestId(`dlg-plan-${action}`).getByLabel('Raison').fill('Vérification du motif demandé');
+    await page.getByTestId(`dlg-plan-${action}-submit`).click();
+    await expect(page.getByText(done)).toBeVisible();
+  }
 });
 
 test('12 §26 subscriptions: dunning row RELANCE J0, manual payment partial (INVOICE_PARTIAL_PAYMENT) then full ⇒ paid + reactivation', async ({ request }) => {
@@ -131,7 +147,7 @@ test('12 §26 subscriptions: dunning row RELANCE J0, manual payment partial (INV
   await page.getByTestId('manual-payment-cta').click();
   const pick = page.getByTestId('dlg-record-payment');
   await pick.getByRole('combobox').first().click();
-  await page.getByRole('textbox', { name: "Nom de l'espace, propriétaire…" }).fill(wsName);
+  await page.getByRole('textbox', { name: 'Nom, identifiant, e-mail du propriétaire…' }).fill(wsName);
   await page.getByRole('option', { name: new RegExp(wsName) }).click();
   await pick.getByTestId('rp-invoices').getByRole('radio').first().check();
   await page.getByTestId('dlg-record-payment-submit').click();
@@ -147,7 +163,7 @@ test('AT-DLG-69 Abonnement — créer: an active subscription exists ⇒ SUBSCRI
   await page.getByTestId('new-subscription').click();
   const dlg = page.getByTestId('dlg-subscription');
   await dlg.getByRole('combobox').first().click();
-  await page.getByRole('textbox', { name: "Nom de l'espace, propriétaire…" }).fill(wsName);
+  await page.getByRole('textbox', { name: 'Nom, identifiant, e-mail du propriétaire…' }).fill(wsName);
   await page.getByRole('option', { name: new RegExp(wsName) }).click();
   await dlg.locator('#s-plan').selectOption({ label: 'Pro' });
   await dlg.getByLabel('Raison').fill('Contrat signé salon Expo (offre privée)');

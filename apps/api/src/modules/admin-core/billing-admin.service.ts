@@ -38,7 +38,7 @@ import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { canPlatform } from '../../core/rbac/permission-matrix';
 import { StorageService } from '../../core/storage/storage.service';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
-import { CURRENT_STATUSES, addCycle, isPaid, lockBilling, priceOf } from '../billing/billing.util';
+import { CURRENT_STATUSES, addCycle, isFreePlan, isPaid, lockBilling, priceOf } from '../billing/billing.util';
 import { InvoiceService } from '../billing/invoice.service';
 import { LimitService } from '../billing/limit.service';
 import { PackService } from '../billing/pack.service';
@@ -51,8 +51,12 @@ import { AdminWorkspacesService } from './workspaces.service';
 
 const LIMIT_KEYS = ['maxPages', 'maxAgents', 'maxProducts', 'maxConversationsPerMonth', 'maxMembers', 'maxApiKeys', 'maxWebhooks', 'monthlyCredits'] as const;
 const PLAN_SNAPSHOT_KEYS = ['name', 'description', 'priceMonthly', 'priceYearly', 'trialDays', ...LIMIT_KEYS, 'syncHistoryDays', 'features', 'isVisible', 'isFeatured', 'sortOrder'] as const;
-/** D63: a price change applies at the next renewal, with an information e-mail 30 days before. */
-const PRICE_NOTICE_DAYS = 30;
+/** A paid plan that renews within 7 days: the « Renouvellement › Sous 7 jours » filter and its card (QA 13/12 Q3) — a trial or a plan that ends is not one. */
+const renewsWithin7d = (now = new Date()): Prisma.SubscriptionWhereInput => ({ status: 'active', billingCycle: { not: 'none' }, provider: { not: 'none' }, cancelAtPeriodEnd: false, currentPeriodEnd: { gte: now, lt: new Date(now.getTime() + 7 * DAY) } });
+/** The billing desk's transactions pause / resume pages, agents and members too: the 5 s default was short for them (QA 13/12, « Internal error » then OK). */
+const TX = { timeout: 30_000 } as const;
+/** « Espace, propriétaire » of the search box, the same on the four tabs (QA 13/12: three of them searched the shop's name only). */
+const shopMatches = (q: string) => [{ workspace: { name: { contains: q, mode: 'insensitive' as const } } }, { workspace: { owner: { email: { contains: q, mode: 'insensitive' as const } } } }];
 
 @Injectable()
 export class AdminBillingCatalogService {
@@ -198,11 +202,16 @@ export class AdminBillingCatalogService {
       }
     }
     const priceChanged = (next.priceMonthly !== undefined && next.priceMonthly !== p.priceMonthly) || (next.priceYearly !== undefined && next.priceYearly !== p.priceYearly);
-    const priceChangeAt = priceChanged ? new Date(Date.now() + PRICE_NOTICE_DAYS * DAY) : null;
-    return { subscribers: ids.length, overLimit, priceChangeAt: iso(priceChangeAt), emailDueBy: priceChanged ? new Date().toISOString() : null };
+    // QA 13/12: the first renewal really concerned — « today + 30 days » was nobody's
+    const first = priceChanged ? (await this.priceConcerned(prisma as unknown as Tx, p.id)).find((s) => s.currentPeriodEnd > new Date()) : null;
+    return { subscribers: ids.length, overLimit, priceChangeAt: iso(first?.currentPeriodEnd), emailDueBy: priceChanged ? new Date().toISOString() : null };
+  }
+  /** The subscriptions a new price of the plan reaches at their renewal, the first one first. An overdue renewal (`dunning`) keeps the price of its invoice. */
+  private priceConcerned(db: Tx, planId: string) {
+    return db.subscription.findMany({ where: { planId, status: 'active', billingCycle: { not: 'none' }, provider: { not: 'none' }, cancelAtPeriodEnd: false, nextPlanId: null }, orderBy: { currentPeriodEnd: 'asc' } });
   }
 
-  /** `PATCH /admin/plans/:id` (D63): version n+1; existing subscribers keep their price until renewal (+ notice e-mail 30 d before). */
+  /** `PATCH /admin/plans/:id` (D63): version n+1; existing subscribers keep their price until renewal and are told the new one at once. */
   async updatePlan(id: string, input: AdminUpdatePlanInput, actor: AdminActor): Promise<PlanUpdateResultDto> {
     const p = await this.planOr404(id);
     if (p.archivedAt && !input.dryRun) throw new AppException('CONFLICT', {}, {}, { reason: 'ARCHIVED' });
@@ -219,17 +228,17 @@ export class AdminBillingCatalogService {
     const updated = await prisma.$transaction(async (db) => {
       const row = await db.plan.update({ where: { id }, data: { ...(next as Prisma.PlanUpdateInput), version: { increment: 1 } } });
       await db.planVersion.create({ data: { planId: id, version: row.version, snapshot: this.snapshot(row) as Prisma.InputJsonValue, changedById: actor.userId, impactCount: impact.subscribers } });
-      // D63: price change ⇒ information to every subscriber now (applies at their next renewal, ≥ 30 days)
-      if (impact.priceChangeAt) {
-        const subs = await db.subscription.findMany({ where: { planId: id, status: { in: ['active', 'dunning'] }, billingCycle: { not: 'none' } }, select: { workspaceId: true } });
-        for (const s of subs) {
-          await TenantContext.runAs(s.workspaceId, () =>
-            this.notifications.emit(db as Tx, { type: 'subscription_expiring', workspaceId: s.workspaceId, target: { owner: true }, key: `plan_price_notice:${id}:${row.version}:${s.workspaceId}`, data: { periodEnd: impact.priceChangeAt, planSlug: row.slug, priceChange: true } }).catch(() => undefined),
-          );
-        }
-      }
+      // D63: a new price ⇒ every subscriber it reaches is told now, with their own amount and day (KO 13/12: the notice was the « plan
+      // expiring » one, with no date and no price)
+      if (impact.emailDueBy)
+        for (const s of await this.priceConcerned(db as Tx, id))
+          await TenantContext.runAs(s.workspaceId, async () => {
+            // the renewal invoice already made (J−7) follows, or it asked the old price while the page and the notice say the new one
+            await this.subs.syncUpcoming(db as Tx, { ...s, plan: row });
+            await this.workspaces.tellNextPayment(db as Tx, { ...s, plan: p }, { ...s, plan: row }, `price:${id}:${row.version}`);
+          });
       return row;
-    });
+    }, TX);
     for (const s of await prisma.subscription.findMany({ where: { planId: id, status: { in: [...CURRENT_STATUSES] } }, select: { workspaceId: true } })) await this.tenants.invalidate(s.workspaceId);
     const before = this.snapshot(p);
     const after = this.snapshot(updated);
@@ -248,24 +257,26 @@ export class AdminBillingCatalogService {
     const p = await this.planOr404(id);
     if (archive && p.slug === 'free') throw new AppException('CONFLICT', {}, {}, { reason: 'FREE_PLAN' });
     if (archive === !!p.archivedAt) throw new AppException('CONFLICT', {}, {}, { archivedAt: iso(p.archivedAt) });
+    const why = requireReason(reason);
     const row = await prisma.plan.update({ where: { id }, data: archive ? { archivedAt: new Date(), isVisible: false } : { archivedAt: null } });
-    await this.log(actor, archive ? 'plan.archive' : 'plan.restore', 'Plan', id, { archivedAt: iso(p.archivedAt) }, { archivedAt: iso(row.archivedAt) }, reason?.trim() || null);
+    await this.log(actor, archive ? 'plan.archive' : 'plan.restore', 'Plan', id, { archivedAt: iso(p.archivedAt) }, { archivedAt: iso(row.archivedAt) }, why);
     return this.planDto(row, (await this.subscriberCounts()).get(id) ?? 0, actor);
   }
 
-  async deletePlan(id: string, actor: AdminActor) {
+  async deletePlan(id: string, reason: string | undefined, actor: AdminActor) {
     const p = await this.planOr404(id);
     if (p.slug === 'free') throw new AppException('CONFLICT', {}, {}, { reason: 'FREE_PLAN' });
     const count = await prisma.subscription.count({ where: { planId: id } });
     const live = await prisma.subscription.count({ where: { planId: id, status: { in: [...CURRENT_STATUSES] } } });
     if (live) throw new AppException('PLAN_IN_USE', { count: live });
+    const why = requireReason(reason);
     if (count) {
       // history keeps the plan row: archived instead of deleted (subscriptions reference it)
       await prisma.plan.update({ where: { id }, data: { archivedAt: p.archivedAt ?? new Date(), isVisible: false, isActive: false } });
     } else {
       await prisma.plan.delete({ where: { id } });
     }
-    await this.log(actor, 'plan.delete', 'Plan', id, this.snapshot(p), { deleted: !count, archived: !!count }, null);
+    await this.log(actor, 'plan.delete', 'Plan', id, { slug: p.slug, ...this.snapshot(p) }, { deleted: !count, archived: !!count }, why);
   }
 
   /** `POST /admin/plans/:id/migrate { toPlanId, when }` — `next_period` books the change for each renewal, `now` switches at once. */
@@ -274,30 +285,37 @@ export class AdminBillingCatalogService {
     const from = await this.planOr404(id);
     const to = await this.planOr404(input.toPlanId);
     if (to.id === from.id || to.archivedAt) throw new AppException('VALIDATION_ERROR', {}, { toPlanId: 'validation.invalid' });
-    const subs = await prisma.subscription.findMany({ where: { planId: id, status: { in: [...CURRENT_STATUSES] } } });
+    const subs = await prisma.subscription.findMany({ where: { planId: id, status: { in: [...CURRENT_STATUSES] } }, select: { id: true, workspaceId: true } });
+    const key = `migrate:${to.id}:${Date.now()}`;
     let migrated = 0;
-    for (const s of subs) {
-      const tenant = await this.tenants.forWorker(s.workspaceId);
-      await TenantContext.run(tenant, () =>
+    for (const { id: subId, workspaceId } of subs) {
+      const tenant = await this.tenants.forWorker(workspaceId);
+      const done = await TenantContext.run(tenant, () =>
         prisma.$transaction(async (db) => {
           const tx = db as Tx;
-          await lockBilling(tx, s.workspaceId);
-          if (input.when === 'next_period' && isPaid(s)) {
-            const row = await tx.subscription.update({ where: { id: s.id }, data: { nextPlanId: to.id, nextBillingCycle: s.billingCycle } });
-            await this.subs.syncUpcoming(tx, row);
+          await lockBilling(tx, workspaceId);
+          // read under the lock: the shop may have changed plan since the list
+          const s = await tx.subscription.findFirst({ where: { id: subId, planId: id, status: { in: [...CURRENT_STATUSES] } } });
+          if (!s) return false;
+          if (isPaid(s) && (input.when === 'next_period' || isFreePlan(to))) {
+            // a paid period is never thrown away: « Gratuit » comes at its end, whenever it was asked for
+            await this.workspaces.bookChange(tx, s, to, s.billingCycle === 'yearly' ? 'yearly' : 'monthly', key);
           } else {
             const row = await tx.subscription.update({ where: { id: s.id }, data: { planId: to.id, planVersion: to.version, ...(isPaid(s) ? { appliedPrice: priceOf(to, s.billingCycle) } : {}) } });
             // the renewal invoice already issued (J−7) follows the new plan
             if (isPaid(s)) await this.subs.syncUpcoming(tx, row);
-            await this.limits.apply(tx, s.workspaceId, to, `plan-migrate:${s.id}:${to.id}`);
+            await this.limits.apply(tx, workspaceId, to, `plan-migrate:${s.id}:${to.id}`);
+            // KO 13/12 (D5): the shop kept the old plan's credits (0 / 80 on Pro). A trial keeps its own, as for a single plan change
+            if (s.status !== 'trial') await this.credits.swapPlan(tx, workspaceId, from, to, `${s.id}:${key}`);
+            // UX-133: the Owner is told, as for a single plan change
+            await this.workspaces.notifyPlanChange(tx, workspaceId, to, { key });
           }
-          // UX-133: the Owner is told, as for a single plan change
-          await this.workspaces.notifyPlanChange(tx, s.workspaceId, to, { later: input.when === 'next_period' && isPaid(s), key: `migrate:${to.id}` });
-          await this.subs.emitWorkspace(tx, s.workspaceId);
-        }),
+          await this.subs.emitWorkspace(tx, workspaceId);
+          return true;
+        }, TX),
       );
-      await this.tenants.invalidate(s.workspaceId);
-      migrated++;
+      await this.tenants.invalidate(workspaceId);
+      if (done) migrated++;
     }
     await this.log(actor, 'plan.migrate', 'Plan', id, { planSlug: from.slug, subscribers: subs.length }, { toPlanSlug: to.slug, when: input.when, migrated }, reason);
     return { migrated };
@@ -313,8 +331,10 @@ export class AdminBillingCatalogService {
       prisma.invoice.findMany({ where: { workspaceId: { in: ws }, status: 'unpaid' }, orderBy: { createdAt: 'desc' } }),
       prisma.billingPayment.findMany({ where: { workspaceId: { in: ws }, status: 'paid' }, orderBy: { paidAt: 'desc' } }),
     ]);
+    const nextPlans = rows.some((s) => s.nextPlanId) ? await prisma.plan.findMany({ where: { id: { in: rows.flatMap((s) => s.nextPlanId ?? []) } }, select: { id: true, slug: true, name: true } }) : [];
     const out: AdminSubscriptionRowDto[] = [];
     for (const s of rows) {
+      const next = nextPlans.find((p) => p.id === s.nextPlanId);
       const inv = unpaid.find((i) => i.workspaceId === s.workspaceId);
       const pay = payments.find((p) => p.workspaceId === s.workspaceId);
       const remaining = inv ? await this.invoices.remaining(prisma as unknown as Tx, inv) : 0;
@@ -332,6 +352,8 @@ export class AdminBillingCatalogService {
         appliedPrice: s.appliedPrice,
         // what the renewal will really cost (running code, booked change): « Prochain paiement » showed the last price paid
         nextAmount: isPaid(s) ? (await this.subs.renewalTerms(prisma as unknown as Tx, s)).amount : s.appliedPrice,
+        nextPlan: next ? { id: next.id, slug: next.slug, name: pickLocal(next.name) } : null,
+        nextCycle: s.nextBillingCycle && s.nextBillingCycle !== 'none' && s.nextBillingCycle !== s.billingCycle ? s.nextBillingCycle : null,
         discountPct: s.discountPct,
         currentPeriodStart: s.currentPeriodStart.toISOString(),
         currentPeriodEnd: s.currentPeriodEnd.toISOString(),
@@ -361,17 +383,20 @@ export class AdminBillingCatalogService {
 
   async subscriptions(q: AdminSubscriptionsQuery, actor: AdminActor) {
     const and: Prisma.SubscriptionWhereInput[] = [];
+    // QA 13/12 (2.8, Q2): the Free shops are listed when « Plan › Gratuit » is asked for, by no other filter — « État › Actif » alone added 53
+    // of them, « Plan › Gratuit » found none. Asked for, a row is what the shop is on now (Free, or the paid plan), never its ended plan.
+    const free = !!q.planSlug?.includes('free');
     // one row per workspace: its current subscription, or its last one when none is current — S-1 (QA 07/12): every ended
     // subscription of such a workspace was listed (68 rows for 66 shops), each with the shop's unpaid invoice
     const lastEnded = await prisma.$queryRaw<{ id: string }[]>`
-      SELECT DISTINCT ON ("workspaceId") id FROM "Subscription" WHERE status IN ('expired', 'cancelled') ORDER BY "workspaceId", "createdAt" DESC, id DESC`;
-    and.push({ OR: [{ status: { in: [...CURRENT_STATUSES] } }, { id: { in: lastEnded.map((r) => r.id) }, workspace: { subscriptions: { none: { status: { in: [...CURRENT_STATUSES] }, NOT: { plan: { slug: 'free' } } } } } }] });
+      SELECT DISTINCT ON (s."workspaceId") s.id FROM "Subscription" s JOIN "Plan" p ON p.id = s."planId" WHERE s.status IN ('expired', 'cancelled') AND p.slug <> 'free' ORDER BY s."workspaceId", s."createdAt" DESC, s.id DESC`;
+    if (free) and.push({ status: { in: [...CURRENT_STATUSES] } });
+    else and.push({ NOT: { plan: { slug: 'free' } } }, { OR: [{ status: { in: [...CURRENT_STATUSES] } }, { id: { in: lastEnded.map((r) => r.id) }, workspace: { subscriptions: { none: { status: { in: [...CURRENT_STATUSES] }, NOT: { plan: { slug: 'free' } } } } } }] });
     if (q.status?.length) and.push({ status: { in: q.status as never } });
-    else and.push({ NOT: { plan: { slug: 'free' } } });
     if (q.planSlug?.length) and.push({ plan: { slug: { in: q.planSlug } } });
     if (q.cycle?.length) and.push({ billingCycle: { in: q.cycle as never } });
     if (q.method?.length) and.push({ OR: q.method.map((m) => (m.startsWith('manual') ? { provider: 'manual' as const } : { provider: m as never })) });
-    if (q.renewal === 'lt7d') and.push({ currentPeriodEnd: { gte: new Date(), lt: new Date(Date.now() + 7 * DAY) } });
+    if (q.renewal === 'lt7d') and.push(renewsWithin7d());
     if (q.renewal === 'overdue') and.push({ currentPeriodEnd: { lt: new Date() }, status: { in: ['active', 'dunning'] } });
     if (q.q) and.push({ OR: [{ workspace: { name: { contains: q.q, mode: 'insensitive' } } }, { workspace: { owner: { email: { contains: q.q, mode: 'insensitive' } } } }, { invoices: { some: { number: { contains: q.q, mode: 'insensitive' } } } }] });
     const where: Prisma.SubscriptionWhereInput = { AND: and };
@@ -385,7 +410,8 @@ export class AdminBillingCatalogService {
     const mrr = paid.reduce((n, s) => n + (s.billingCycle === 'yearly' ? Math.round(s.appliedPrice / 12) : s.appliedPrice), 0);
     const prev = await prisma.platformDailyStat.findFirst({ where: { day: { lte: new Date(now - 30 * DAY) } }, orderBy: { day: 'desc' } }).catch(() => null);
     const prevMrr = (prev?.metrics as { mrr?: number } | null)?.mrr;
-    const r7 = paid.filter((s) => s.status === 'active' && s.currentPeriodEnd.getTime() >= now && s.currentPeriodEnd.getTime() < now + 7 * DAY);
+    const r7 = await prisma.subscription.findMany({ where: renewsWithin7d(new Date(now)), include: { plan: true } });
+    const expected = await Promise.all(r7.map(async (s) => (await this.subs.renewalTerms(prisma as unknown as Tx, s)).amount));
     const dunning = paid.filter((s) => s.status === 'dunning');
     const monthStart = new Date(new Date(now + 3600_000).toISOString().slice(0, 7) + '-01T00:00:00+01:00');
     const [trialsEnded, trialsConverted, manualToConfirm, subsCount, invCount, manualCount, packCount] = await Promise.all([
@@ -400,7 +426,7 @@ export class AdminBillingCatalogService {
     return {
       mrr,
       mrrDeltaPct: prevMrr ? Math.round(((mrr - prevMrr) / prevMrr) * 100) : null,
-      renewals7d: { count: r7.length, amount: r7.reduce((n, s) => n + s.appliedPrice, 0) },
+      renewals7d: { count: r7.length, amount: expected.reduce((n, a) => n + a, 0) },
       dunning: { count: dunning.length, expiringTomorrow: dunning.filter((s) => s.currentPeriodEnd.getTime() + 7 * DAY < now + DAY).length },
       trialConversionPct: trialsEnded ? Math.round((trialsConverted / trialsEnded) * 100) : null,
       trialsConverted,
@@ -440,13 +466,17 @@ export class AdminBillingCatalogService {
         await lockBilling(tx, input.workspaceId);
         const cur = await tx.subscription.findFirst({ where: { workspaceId: input.workspaceId, status: { in: [...CURRENT_STATUSES] } }, include: { plan: true } });
         if (cur && (isPaid(cur) || cur.status === 'dunning')) throw new AppException('SUBSCRIPTION_ALREADY_ACTIVE', {}, {}, { subscriptionId: cur.id });
+        // KO 13/12 (2.4): the credits of the plan it replaces disappeared with no line
+        if (cur) await this.credits.closePlanPeriod(tx, input.workspaceId, cur.id, cur.plan.slug, cur.plan.monthlyCredits);
         if (cur) await tx.subscription.update({ where: { id: cur.id }, data: { status: cur.status === 'trial' ? 'expired' : 'cancelled', cancelledAt: new Date(), cancelReason: 'admin_subscription' } });
+        await this.subs.voidOpenRenewals(tx, input.workspaceId);
         const row = await tx.subscription.create({ data: { workspaceId: input.workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: input.cycle, provider: input.provider, appliedPrice: input.appliedPrice ?? priceOf(plan, input.cycle), currentPeriodStart: start, currentPeriodEnd: addCycle(start, input.cycle) } });
         await this.limits.apply(tx, input.workspaceId, plan, `admin-sub:${row.id}`);
         await this.credits.ensurePeriod(tx, input.workspaceId, plan.monthlyCredits, new Date());
+        await this.workspaces.notifyPlanChange(tx, input.workspaceId, plan, { key: 'create' });
         await this.subs.emitWorkspace(tx, input.workspaceId);
         return row;
-      }),
+      }, TX),
     );
     await this.tenants.invalidate(input.workspaceId);
     await this.log(actor, 'subscription.create', 'Subscription', sub.id, null, { planSlug: plan.slug, cycle: input.cycle, appliedPrice: sub.appliedPrice, provider: input.provider, startsAt: start.toISOString() }, reason, input.workspaceId);
@@ -457,21 +487,31 @@ export class AdminBillingCatalogService {
     const reason = requireReason(input.reason);
     const s = await this.subOr404(id);
     if (!(CURRENT_STATUSES as readonly string[]).includes(s.status)) throw new AppException('CONFLICT', {}, {}, { status: s.status });
-    const data: Prisma.SubscriptionUpdateInput = {};
     // the same extension as the workspace's (Owner told, Free refused, reminders moved — UX-083 / 120 / 122 were fixed there only)
     if (input.extendDays) await this.workspaces.extend(s.workspaceId, { days: input.extendDays, reason }, actor);
     if (input.appliedPrice === undefined && !input.cycle) return this.subRow(id, actor);
-    if (input.appliedPrice !== undefined) data.appliedPrice = input.appliedPrice;
-    if (input.cycle && isPaid(s)) data.nextBillingCycle = input.cycle;
-    await TenantContext.runAs(s.workspaceId, () =>
+    const saved = await TenantContext.runAs(s.workspaceId, () =>
       prisma.$transaction(async (db) => {
-        const row = await db.subscription.update({ where: { id }, data });
-        await this.subs.syncUpcoming(db as Tx, row);
-        await this.subs.emitWorkspace(db as Tx, s.workspaceId);
-      }),
+        const tx = db as Tx;
+        await lockBilling(tx, s.workspaceId);
+        const cur = await tx.subscription.findUniqueOrThrow({ where: { id }, include: { plan: true } });
+        // the running cycle asked for = no cycle change booked any more
+        const next = input.cycle && isPaid(cur) ? (input.cycle === cur.billingCycle ? null : input.cycle) : cur.nextBillingCycle;
+        const price = input.appliedPrice ?? cur.appliedPrice;
+        // QA 13/12 (2.5): « Enregistrer » with nothing changed wrote an audit row for nothing
+        if (price === cur.appliedPrice && (next ?? cur.billingCycle) === (cur.nextBillingCycle ?? cur.billingCycle)) return null;
+        const row = await tx.subscription.update({ where: { id }, data: { appliedPrice: price, nextBillingCycle: next } });
+        await this.subs.syncUpcoming(tx, row);
+        // KO 13/12 (2.5, Q1): the shop was never told that its next payment changes
+        await this.workspaces.tellNextPayment(tx, cur, { ...row, plan: cur.plan }, `edit:${Date.now()}`);
+        await this.subs.emitWorkspace(tx, s.workspaceId);
+        return { before: cur, row };
+      }, TX),
     );
+    if (!saved) return this.subRow(id, actor);
     await this.tenants.invalidate(s.workspaceId);
-    await this.log(actor, 'subscription.update', 'Subscription', id, { currentPeriodEnd: s.currentPeriodEnd.toISOString(), appliedPrice: s.appliedPrice, cycle: s.billingCycle }, { ...input, reason: undefined }, reason, s.workspaceId);
+    const view = (x: { appliedPrice: number; billingCycle: string; nextBillingCycle: string | null }) => ({ appliedPrice: x.appliedPrice, cycle: x.billingCycle, nextCycle: x.nextBillingCycle });
+    await this.log(actor, 'subscription.update', 'Subscription', id, view(saved.before), view(saved.row), reason, s.workspaceId);
     return this.subRow(id, actor);
   }
 
@@ -486,13 +526,14 @@ export class AdminBillingCatalogService {
         await lockBilling(tx, s.workspaceId);
         if (kind === 'cancel') {
           if (!live || !isPaid(s) || s.cancelAtPeriodEnd) throw new AppException('CONFLICT', {}, {}, { status: s.status, cancelAtPeriodEnd: s.cancelAtPeriodEnd });
-          const row = await tx.subscription.update({ where: { id }, data: { cancelAtPeriodEnd: true, cancelledAt: new Date(), cancelReason: 'admin', nextPlanId: null, nextBillingCycle: null } });
-          await this.subs.syncUpcoming(tx, row);
+          await this.workspaces.bookEnd(tx, s, `end:${Date.now()}`);
         } else if (kind === 'cancel-now') {
           // 02 §5: the workspace goes to the free plan at once (never read-only, never suspended)
           if (!live || s.plan.slug === 'free') throw new AppException('CONFLICT', {}, {}, { status: s.status });
           await tx.invoice.updateMany({ where: { subscriptionId: id, status: 'upcoming' }, data: { status: 'void' } });
-          await this.subs.expire(tx, s, 'cancelled');
+          // KO 13/12 (2.4): the credits left on the plan are closed by one line, as for a plan change (04)
+          await this.credits.closePlanPeriod(tx, s.workspaceId, s.id, s.plan.slug, s.plan.monthlyCredits);
+          await this.subs.expire(tx, s, 'platform');
           await tx.subscription.update({ where: { id }, data: { status: 'cancelled', cancelledAt: new Date(), cancelReason: 'admin_now' } });
         } else {
           const inv = await tx.invoice.findFirst({ where: { workspaceId: s.workspaceId, status: 'unpaid' }, orderBy: { createdAt: 'desc' } });
@@ -501,7 +542,7 @@ export class AdminBillingCatalogService {
           await this.notifications.emit(tx, { type: 'invoice_unpaid', workspaceId: s.workspaceId, target: { owner: true }, key: `invoice_unpaid:${inv.id}:resend:${Date.now()}`, data: { invoiceId: inv.id, number: inv.number, amount: remaining, dueAt: s.currentPeriodEnd.toISOString(), stage: s.dunningStage ?? 'd0' } });
         }
         await this.subs.emitWorkspace(tx, s.workspaceId);
-      }),
+      }, TX),
     );
     await this.tenants.invalidate(s.workspaceId);
     await this.log(actor, `subscription.${kind.replace('-', '_')}`, 'Subscription', id, { status: s.status, cancelAtPeriodEnd: s.cancelAtPeriodEnd }, { kind }, reason, s.workspaceId);
@@ -522,7 +563,7 @@ export class AdminBillingCatalogService {
         const red = await tx.promoRedemption.create({ data: { promoCodeId: promo.id, workspaceId: s.workspaceId, userId: actor.userId } });
         const row = await tx.subscription.update({ where: { id }, data: { promoRedemptionId: red.id, discountPct: input.kind === 'percent' ? input.value : null } });
         await this.subs.syncUpcoming(tx, row);
-      }),
+      }, TX),
     );
     await this.log(actor, 'subscription.discount', 'Subscription', id, { discountPct: s.discountPct }, { kind: input.kind, value: input.value, periods: input.periods, code }, reason, s.workspaceId);
     return this.subRow(id, actor);
@@ -534,7 +575,7 @@ export class AdminBillingCatalogService {
       ...(q.kind?.length ? { kind: { in: q.kind as never } } : {}),
       ...(q.workspaceId ? { workspaceId: q.workspaceId } : {}),
       ...(q.from || q.to ? { createdAt: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+01:00`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+01:00`).getTime() + DAY) } : {}) } } : {}),
-      ...(q.q ? { OR: [{ number: { contains: q.q, mode: 'insensitive' } }, { workspace: { name: { contains: q.q, mode: 'insensitive' } } }] } : {}),
+      ...(q.q ? { OR: [{ number: { contains: q.q, mode: 'insensitive' } }, ...shopMatches(q.q)] } : {}),
     };
     const [total, rows] = await Promise.all([prisma.invoice.count({ where }), prisma.invoice.findMany({ where, include: { workspace: { select: { id: true, name: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) })]);
     const out: AdminInvoiceRowDto[] = [];
@@ -556,26 +597,29 @@ export class AdminBillingCatalogService {
   }
 
   async payments(q: { page: number; pageSize: number; provider?: string[]; status?: string[]; from?: string; to?: string; q?: string }): Promise<Page<AdminPaymentRowDto>> {
+    const between = q.from || q.to ? { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+01:00`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+01:00`).getTime() + DAY) } : {}) } : null;
     const where: Prisma.BillingPaymentWhereInput = {
       provider: { in: (q.provider?.length ? q.provider : ['manual']) as never },
       ...(q.status?.length ? { status: { in: q.status as never } } : {}),
-      ...(q.from || q.to ? { createdAt: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+01:00`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+01:00`).getTime() + DAY) } : {}) } } : {}),
-      ...(q.q ? { OR: [{ reference: { contains: q.q, mode: 'insensitive' } }, { workspace: { name: { contains: q.q, mode: 'insensitive' } } }] } : {}),
+      // QA 13/12 Q6: the period is the date the list shows — the day the shop paid, else the day the payment was recorded
+      ...(between ? { AND: [{ OR: [{ paidAt: between }, { paidAt: null, createdAt: between }] }] } : {}),
+      ...(q.q ? { OR: [{ reference: { contains: q.q, mode: 'insensitive' } }, { invoice: { number: { contains: q.q, mode: 'insensitive' } } }, ...shopMatches(q.q)] } : {}),
     };
     const [total, rows] = await Promise.all([
       prisma.billingPayment.count({ where }),
-      prisma.billingPayment.findMany({ where, include: { workspace: { select: { id: true, name: true } }, invoice: { select: { id: true, number: true } }, recordedBy: { select: userSelect }, proof: { select: { storageKey: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) }),
+      prisma.billingPayment.findMany({ where, include: { workspace: { select: { id: true, name: true } }, invoice: { select: { id: true, number: true, method: true } }, recordedBy: { select: userSelect }, proof: { select: { storageKey: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) }),
     ]);
     const out: AdminPaymentRowDto[] = [];
     for (const p of rows) {
       out.push({
         id: p.id,
         workspace: p.workspace,
-        invoice: p.invoice,
+        invoice: p.invoice ? { id: p.invoice.id, number: p.invoice.number } : null,
         amount: p.amount,
         status: p.status,
         provider: p.provider,
-        method: (p.raw as { manual?: { method?: string } } | null)?.manual?.method ?? null,
+        // the payment that settles an invoice kept its method on the invoice only (QA 13/12: « — »)
+        method: (p.raw as { manual?: { method?: string } } | null)?.manual?.method ?? p.invoice?.method ?? null,
         reference: p.reference,
         proofUrl: p.proof ? this.storage.signedUrl(p.proof.storageKey, 24 * 3600) : null,
         recordedBy: userRef(p.recordedBy),
@@ -678,7 +722,7 @@ export class AdminBillingCatalogService {
       ...(q.channel?.length ? { channel: { in: q.channel as never } } : {}),
       ...(q.status?.length ? { status: { in: q.status as never } } : {}),
       ...(q.from || q.to ? { createdAt: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+01:00`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+01:00`).getTime() + DAY) } : {}) } } : {}),
-      ...(q.q ? { workspace: { name: { contains: q.q, mode: 'insensitive' } } } : {}),
+      ...(q.q ? { OR: shopMatches(q.q) } : {}),
     };
     const [total, rows] = await Promise.all([prisma.creditPackPurchase.count({ where }), prisma.creditPackPurchase.findMany({ where, include: { workspace: { select: { id: true, name: true } }, pack: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) })]);
     return page(rows.map((r) => ({ id: r.id, workspace: r.workspace, pack: { id: r.pack.id, slug: r.pack.slug, name: this.packs.nameOf(r.pack, adminLocale()), credits: r.pack.credits }, channel: r.channel, status: r.status, amount: r.amount, storeTransactionId: r.storeTransactionId, createdAt: r.createdAt.toISOString(), creditedAt: iso(r.creditedAt), refundedAt: iso(r.refundedAt) })), total, q);

@@ -437,7 +437,7 @@ type IapValidateResult = { status: 'credited'|'already_credited'|'invalid'|'pend
 
 **M9 additions — billing, credits, packs, IAP, order payments** (zod schemas and view types in `packages/shared/src/schemas/billing.ts`; names there are the wire names):
 
-- `SubscriptionDto` adds `nextPlan { id, slug, name, cycle, at } | null` (downgrade booked for the renewal), `unpaidInvoice { id, number, amount, remaining, dueAt } | null`, `expiredFrom { planSlug, planName, at } | null` (02 §5 banner), `actions[{ key: change_plan|cancel|pay_invoice|buy_pack, enabled, reasonCode? }]`.
+- `SubscriptionDto` adds `nextPlan { id, slug, name, cycle, at } | null` (change booked for the renewal, by the Owner or the platform; the running plan when only its cycle changes), `nextPayment { amount, cycle, at } | null` (what the renewal will cost, QA 13/12; null when nothing is due), `unpaidInvoice { id, number, amount, remaining, dueAt } | null`, `expiredFrom { planSlug, planName, at } | null` (02 §5 banner), `actions[{ key: change_plan|cancel|pay_invoice|buy_pack, enabled, reasonCode? }]`.
 - `CheckoutPreviewDto` adds `mode: 'upgrade'|'new_period'|'renewal'|'downgrade'`, `targetPlan { id, slug, name, cycle }`, `amountBeforePromo`, `effectiveAt`. `POST /billing/checkout` → `{ checkoutUrl: string|null, ref: string|null, prorata: number|null, preview }` (`checkoutUrl: null` = downgrade booked or amount waived). Prorata (02 §5 corrected): same cycle `round((new − current) × daysLeft / periodDays)`; cycle change upward / from trial: new period, unused value deducted.
 - `GET /billing/checkout/return?ref` → `CheckoutReturnDto { status: verifying|success|pending|failed|expired, kind: subscription|pack|invoice, invoiceId, invoiceNumber, planUntil, planName, credits, failureReason }`; one gateway `verify` per poll.
 - `POST /billing/cancel { reason? }`, `DELETE /billing/cancel` (= `POST /billing/cancel/undo`) → `SubscriptionDto`. `GET|PUT /billing/info`, `GET /billing/payments` → `BillingPaymentDto`.
@@ -579,7 +579,8 @@ type AdminCmsQuery = Paging & { type?: CmsType[]; status?: CmsStatus[]; missingL
 | `GET /billing/checkout/return` | `failureReason`: `canceled`, the bank’s reason, or `null` — never `PAYMENT_FAILED`. |
 | `POST /admin/workspaces/:id/extend` | 422 `PLAN_IS_FREE` on a Free-plan workspace; the `extend_trial` action is disabled with that reason. |
 | `GET /admin/workspaces/:id/plan-preview?planId&cycle&when` | `admin.workspaces.write`; `AdminPlanPreviewDto { before, after, … }` (UX-133): price, end of period and credits of the change, nothing written. |
-| `GET /admin/subscriptions` rows | `nextAmount` (what the renewal will cost), action `edit`, sort `±currentPeriodEnd`. |
+| `GET /admin/subscriptions` rows | `nextAmount` (what the renewal will cost), action `edit`, sort `±currentPeriodEnd`; QA 13/12: `nextPlan { id, slug, name } \| null` and `nextCycle` (the change booked for the renewal). |
+| `POST /admin/plans/:id/archive\|restore`, `DELETE /admin/plans/:id` (QA 13/12) | Body `{ reason }` (≥ 10 characters, else `422 ADMIN_REASON_REQUIRED`); the delete answers `409 PLAN_IN_USE` first. `impact.priceChangeAt` = the first renewal the new price reaches, null when it reaches nobody. |
 | `AgentDto.productIds` | Used by the Knowledge tab for the products added one by one. |
 | Shipment `error` | `{ code: COURIER_VALIDATION, field, message }`: `field` names the refused field (phone, commune, address, wilaya, weight, cod, stopdesk). |
 | Config | `AI_STABLE_TOOLS` (`on` / `off`, default `off`), `AI_REPLY_THINKING` (`low` / `off`, default `low`), `PAYMENT_DRIVER`, `CHARGILY_MODE`. |

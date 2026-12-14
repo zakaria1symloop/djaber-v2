@@ -369,6 +369,9 @@ export type AdminSubscriptionRowDto = {
   appliedPrice: number;
   /** what the renewal will cost */
   nextAmount?: number;
+  /** change booked for the renewal (QA 13/12: the row read « Starter · Mensuel » while Pro or the yearly cycle was booked) */
+  nextPlan: { id: string; slug: string; name: string } | null;
+  nextCycle: 'monthly' | 'yearly' | null;
   discountPct: number | null;
   currentPeriodStart: string;
   currentPeriodEnd: string;
