@@ -609,6 +609,7 @@
  "admin.presets.check.agents.ok": "Publier ne modifie pas les {count} agents existants · ils verront « Mise à jour disponible » (facultatif)",
  "admin.presets.check.diff.ko": "Diff v{from} → v{to} indisponible ({changedChars})",
  "admin.presets.check.diff.ok": "Diff v{from} → v{to} : {changedChars, plural, =0 {aucun texte modifié} one {# caractère modifié} other {# caractères modifiés}} · {changedSettings, plural, =0 {aucun réglage modifié} one {# réglage modifié} other {# réglages modifiés}}",
+ "admin.presets.check.diff.first": "Première version (v{to}) : rien à comparer",
  "admin.presets.check.locales.ko": "Langues incomplètes : {missing}",
  "admin.presets.check.locales.ok": "FR complet · langues repliées sur FR : {missing}",
  "admin.presets.check.test.ko": "Prompt FR vide : rien à publier",

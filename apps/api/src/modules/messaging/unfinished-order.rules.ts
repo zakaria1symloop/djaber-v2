@@ -1,7 +1,8 @@
 // Rules of the unfinished orders list (03 ORD-13, PV-DJABER-02 R5, client rows 55 / 88) — pure, unit-tested.
 import { UNFINISHED_ITEMS_MAX, type UnfinishedOrderItem, type UnfinishedOrderReason } from '@djaber/shared';
 import { looksForOrder, phonesIn, type ChosenItem } from '../ai/tools/order-confirmation';
-import { productNamedIn } from '../ai/product-named';
+import { productsNamedIn } from '../ai/product-named';
+import { articleless, foldText } from '../ai/tools/wilaya-aliases';
 
 /** A product line before its names are read from the catalogue. */
 export type RawItem = Pick<UnfinishedOrderItem, 'productId' | 'variantId' | 'quantity' | 'missing' | 'available'>;
@@ -21,6 +22,22 @@ export const numberLeft = (text: string | null | undefined): string | null => {
   return null;
 };
 
+/**
+ * The products a customer text names. QA 14/12 G1: « qa 02/12 Nike C » was read as « QA 02/12 Nike A » too — the words of 2 letters or
+ * less are not compared, so both names were « nike » and the first of the list won. A name written in full (short words included) is
+ * that product; names told apart only by such words are ambiguous: none of them is kept (`productsNamedIn`). A whole name inside
+ * another whole name the text holds (« Robe » in « Robe satin ») gives way to the longer one.
+ */
+export const productsNamedInText = <P extends { id: string; name: string }>(text: string, products: readonly P[]): P[] => {
+  const padded = ` ${articleless(foldText(text))} `;
+  const full = (p: P) => articleless(foldText(p.name)).trim();
+  const whole = products.filter((p) => full(p).length >= 3 && padded.includes(` ${full(p)} `));
+  const longest = whole.filter((p) => !whole.some((o) => o !== p && full(o).length > full(p).length && ` ${full(o)} `.includes(` ${full(p)} `)));
+  const out = new Map(productsNamedIn(text, products).map((p) => [p.id, p]));
+  for (const p of longest) out.set(p.id, p);
+  return [...out.values()];
+};
+
 /** What the shop could not serve in this turn: refused by a tool, or chosen / named by the customer while the catalogue says it is short. */
 export const missingItems = (i: { tools: Tool[]; chosen: ChosenItem[]; text: string; stock?: readonly FreeStock[]; products?: readonly { id: string; name: string }[] }): RawItem[] => {
   const out = new Map<string, RawItem>();
@@ -32,8 +49,9 @@ export const missingItems = (i: { tools: Tool[]; chosen: ChosenItem[]; text: str
     return p.variants.length ? p.variants.reduce((n, v) => n + Math.max(0, v.stock), 0) : p.stock;
   };
   // « Vous avez la robe X ? » with X out of stock — the answer is « non », nothing is chosen
-  const named = i.products?.length ? productNamedIn(i.text, i.products) : null;
-  if (named && (free(named.id, null) ?? 1) <= 0) add({ productId: named.id, variantId: null, quantity: 1, missing: true, available: 0 });
+  for (const named of i.products?.length ? productsNamedInText(i.text, i.products) : []) {
+    if ((free(named.id, null) ?? 1) <= 0) add({ productId: named.id, variantId: null, quantity: 1, missing: true, available: 0 });
+  }
   for (const c of i.chosen) {
     const f = free(c.productId, c.variantId);
     const quantity = c.quantity ?? 1;

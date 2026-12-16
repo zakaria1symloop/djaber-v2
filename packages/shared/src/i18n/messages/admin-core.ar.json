@@ -609,6 +609,7 @@
  "admin.presets.check.agents.ok": "النشر لا يعدّل الوكلاء الحاليين ({count}) · سيرون « تحديث متاح » (اختياري)",
  "admin.presets.check.diff.ko": "الفرق v{from} ← v{to} غير متاح ({changedChars})",
  "admin.presets.check.diff.ok": "الفرق v{from} ← v{to}: {changedChars, plural, =0 {لا نص معدّل} one {حرف واحد معدّل} two {حرفان معدّلان} few {# أحرف معدّلة} many {# حرفًا معدّلًا} other {# حرف معدّل}} · {changedSettings, plural, =0 {لا إعداد معدّل} one {إعداد واحد معدّل} two {إعدادان معدّلان} few {# إعدادات معدّلة} many {# إعدادًا معدّلًا} other {# إعداد معدّل}}",
+ "admin.presets.check.diff.first": "النسخة الأولى (v{to}): لا شيء للمقارنة",
  "admin.presets.check.locales.ko": "لغات غير مكتملة: {missing}",
  "admin.presets.check.locales.ok": "FR مكتملة · لغات تعود إلى FR: {missing}",
  "admin.presets.check.test.ko": "تعليمات FR فارغة: لا شيء للنشر",

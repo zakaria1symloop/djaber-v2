@@ -57,6 +57,9 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
   const dirty = JSON.stringify(d) !== JSON.stringify(base);
   // tester report 22/10 UX-026: a link to a page that does not exist is refused before it is published
   const linkBad = !!d.link.trim() && !isAnnouncementLink(d.link);
+  // QA 15/12 UX-000…002: target, channels and link only send an announcement — on a help page, an e-mail template or a plan text they did
+  // nothing, so they are not shown there (the dates still say when a public page is online)
+  const ann = entry.type === 'announcement';
   // tester log 26/10 UX-037: the end comes after the start (the server refuses it too: endsAt validation.end_before_start)
   const endBad = !!d.startsAt && !!d.endsAt && d.endsAt <= d.startsAt;
   const blocked = linkBad ? t('validation.announcementLink') : endBad ? t('admin.cms.field.endBeforeStart') : undefined;
@@ -162,8 +165,9 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
           </div>
         ))}
       </fieldset>
-      <fieldset disabled={!canWrite || m.isPending} className="grid gap-3 md:grid-cols-5">
-        <Field label={t('admin.cms.field.target')} htmlFor="cm-target">
+      <fieldset disabled={!canWrite || m.isPending} className={`grid gap-3 ${ann ? 'md:grid-cols-5' : 'md:grid-cols-2'}`}>
+        {ann ? (
+          <Field label={t('admin.cms.field.target')} htmlFor="cm-target">
           <Select id="cm-target" value={d.target} onChange={(e) => setD((x) => ({ ...x, target: e.target.value }))}>
             {['all', 'paid', 'free', 'trial'].map((v) => (
               <option key={v} value={v}>
@@ -172,6 +176,8 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
             ))}
           </Select>
         </Field>
+        ) : null}
+        {ann ? (
         <Field label={t('admin.cms.field.channels')} htmlFor="cm-channels">
           <div id="cm-channels" className="flex min-h-10 flex-wrap items-center gap-2 rounded-card border border-line-edge px-2 py-1.5">
             {CHANNELS.map((c) => (
@@ -182,12 +188,14 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
             ))}
           </div>
         </Field>
+        ) : null}
         <Field label={t('admin.cms.field.start')} htmlFor="cm-start">
           <Input id="cm-start" type="datetime-local" value={d.startsAt} onChange={(e) => setD((x) => ({ ...x, startsAt: e.target.value }))} className="[color-scheme:dark]" />
         </Field>
         <Field label={t('admin.cms.field.end')} htmlFor="cm-end" error={endBad ? t('admin.cms.field.endBeforeStart') : undefined}>
           <Input id="cm-end" type="datetime-local" min={d.startsAt || undefined} value={d.endsAt} onChange={(e) => setD((x) => ({ ...x, endsAt: e.target.value }))} className="[color-scheme:dark]" />
         </Field>
+        {ann ? (
         <Field label={t('admin.cms.field.link')} htmlFor="cm-link" hint={t('admin.cms.field.linkHint')} error={linkBad ? t('validation.announcementLink') : undefined}>
           <div className="flex flex-col gap-2" data-testid="cms-link">
             <Combobox
@@ -209,6 +217,7 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
             ) : null}
           </div>
         </Field>
+        ) : null}
       </fieldset>
       {entry.type === 'announcement' ? <p className="ts-label-micro !normal-case text-text-muted" data-testid="cms-channels-hint">{t('admin.cms.channelsHint')}</p> : null}
       {missing !== null ? (

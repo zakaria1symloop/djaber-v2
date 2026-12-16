@@ -178,7 +178,7 @@ export function PresetEditor({ preset, locale, onLocale, canWrite }: { preset: A
           <ul className="flex flex-col">
             {checks.map((c) => (
               <ReadinessRow key={c.key} name={c.key} state={c.ok ? 'ok' : 'missing'}>
-                {t(`admin.presets.check.${c.key}.${c.ok ? 'ok' : 'ko'}`, { ...c.params, changedSettings: c.params.changedSettings ?? 0, missing: String(c.params.missing ?? '').toUpperCase().replace(/,/g, ', ') || '—', unknown: String(c.params.unknown ?? '').split(',').filter(Boolean).map((v) => `{{${v}}}`).join(', ') || '—' })}
+                {t(c.key === 'diff' && !c.params.from ? 'admin.presets.check.diff.first' /* QA 15/12 G18: no « v0 » */ : `admin.presets.check.${c.key}.${c.ok ? 'ok' : 'ko'}`, { ...c.params, changedSettings: c.params.changedSettings ?? 0, missing: String(c.params.missing ?? '').toUpperCase().replace(/,/g, ', ') || '—', unknown: String(c.params.unknown ?? '').split(',').filter(Boolean).map((v) => `{{${v}}}`).join(', ') || '—' })}
               </ReadinessRow>
             ))}
           </ul>

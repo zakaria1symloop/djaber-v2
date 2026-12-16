@@ -1,4 +1,4 @@
-import { leftAfterOrder, mergeItems, missingItems, numberLeft, reasonOf, type RawItem } from './unfinished-order.rules';
+import { leftAfterOrder, mergeItems, missingItems, numberLeft, productsNamedInText, reasonOf, type RawItem } from './unfinished-order.rules';
 
 const item = (productId: string, o: Partial<RawItem> = {}): RawItem => ({ productId, variantId: null, quantity: 1, missing: false, available: null, ...o });
 const STOCK = [
@@ -25,6 +25,17 @@ describe('unfinished orders (ORD-13, client rows 55 / 88)', () => {
     expect(missing({ chosen: [{ productId: 'abaya', variantId: 'm', quantity: 1 }], text: 'abaya lin en M' })).toEqual([item('abaya', { variantId: 'm', missing: true, available: 0 })]);
     expect(missing({ chosen: [{ productId: 'robe', variantId: null, quantity: 4 }, { productId: 'voile', variantId: null, quantity: 3 }, { productId: 'retouche', variantId: null, quantity: 2 }] })).toEqual([]);
     expect(missing({ text: 'Vous avez la robe satin ?' })).toEqual([]);
+  });
+  it('QA 14/12 G1: names told apart by one letter — « Nike C » asked is not « Nike A » out of stock', () => {
+    const nikes = [{ id: 'a', name: 'QA 02/12 Nike A' }, { id: 'c', name: 'QA 02/12 Nike C' }];
+    const stock = [{ id: 'a', stock: 0, sell: false, variants: [] }, { id: 'c', stock: 3, sell: false, variants: [] }];
+    expect(missingItems({ tools: [], chosen: [], text: 'نحب qa 02/12 Nike C', stock, products: nikes })).toEqual([]);
+    expect(missingItems({ tools: [], chosen: [], text: 'kayen QA 02/12 nike a ?', stock, products: nikes })).toEqual([item('a', { missing: true, available: 0 })]);
+    // « nike » alone names both: ambiguous, nothing is put on the row
+    expect(missingItems({ tools: [], chosen: [], text: 'wach kayen nike ?', stock, products: nikes })).toEqual([]);
+    expect(productsNamedInText('la robe satin svp', [{ id: 'r', name: 'Robe' }, { id: 'rs', name: 'Robe satin' }]).map((p) => p.id)).toEqual(['rs']);
+    // two products named, both checked
+    expect(missing({ text: 'le sac cuir noir et la robe satin' }).map((x) => x.productId)).toEqual(['sac']);
   });
   it('the refusals of the tools count, with the quantity asked; a change of the customer’s own order does not', () => {
     expect(missing({ tools: [{ name: 'check_availability', result: { ok: true, productId: 'robe', quantity: 9, available: false, availableQuantity: 4 } }] })).toEqual([item('robe', { quantity: 9, missing: true, available: 4 })]);

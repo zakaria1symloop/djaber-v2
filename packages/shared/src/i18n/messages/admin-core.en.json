@@ -609,6 +609,7 @@
  "admin.presets.check.agents.ok": "Publishing does not change the {count} existing agents · they will see “Update available” (optional)",
  "admin.presets.check.diff.ko": "Diff v{from} → v{to} unavailable ({changedChars})",
  "admin.presets.check.diff.ok": "Diff v{from} → v{to}: {changedChars, plural, =0 {no text changed} one {# character changed} other {# characters changed}} · {changedSettings, plural, =0 {no setting changed} one {# setting changed} other {# settings changed}}",
+ "admin.presets.check.diff.first": "First version (v{to}): nothing to compare yet",
  "admin.presets.check.locales.ko": "Incomplete languages: {missing}",
  "admin.presets.check.locales.ok": "FR complete · languages falling back to FR: {missing}",
  "admin.presets.check.test.ko": "Empty FR prompt: nothing to publish",

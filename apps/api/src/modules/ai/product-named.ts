@@ -64,6 +64,12 @@ export const offCatalogueWords = (text: string, placeOut?: (t: string) => string
   return productWords(placeOut ? placeOut(noName) : noName).filter((w) => !NOT_PRODUCT.has(w));
 };
 
+/** The product name, short words included, written as a whole in the text (`padded` = ` ${articleless(foldText(text))} `). */
+const wholeNameIn = (padded: string, name: string): boolean => {
+  const n = articleless(foldText(name)).trim();
+  return n.length >= 3 && padded.includes(` ${n} `);
+};
+
 export type NamedProduct = { id: string; name: string; keywords?: readonly string[] | null };
 /**
  * journey retest R13-1 (18/11): the first of these products the text names — the first word of its name (« sac » of « Sac à main
@@ -95,6 +101,10 @@ export function productNamedIn<P extends NamedProduct>(text: string, products: r
     }
   }
   if (hits.length < 2) return hits[0]?.p ?? null;
+  // QA 14/12 G1: « QA 02/12 Nike A » and « QA 02/12 Nike C » are both named « nike » (words of 2 letters or less are not compared) and
+  // the first of the list won — the name written in full, short words included, is the one the customer means
+  const whole = hits.filter((h) => wholeNameIn(padded, h.p.name));
+  if (whole.length) return whole.reduce((a, b) => (articleless(foldText(b.p.name)).length > articleless(foldText(a.p.name)).length ? b : a)).p;
   const fewer = (a: Set<string>, b: Set<string>) => a.size < b.size && [...a].every((w) => b.has(w));
   return (hits.find((h) => !hits.some((o) => o !== h && fewer(h.words, o.words))) ?? hits[0]!).p;
 }
@@ -122,6 +132,8 @@ export function productsNamedIn<P extends NamedProduct>(text: string, products: 
     if (byName || byKey) hits.push({ p, words: byKey && !byName ? new Set([`key:${p.id}`]) : own, at: byName ? Math.min(...[...own].map((w) => list.indexOf(w))) : list.length });
   }
   const within = (a: Set<string>, b: Set<string>) => [...a].every((w) => b.has(w));
+  // QA 14/12 G1: a name written in full is kept even when another product shares its words (« … Nike A » / « … Nike C »)
+  const full = (h: (typeof hits)[number]) => wholeNameIn(padded, h.p.name) && !hits.some((o) => o !== h && wholeNameIn(padded, o.p.name) && articleless(foldText(o.p.name)).length > articleless(foldText(h.p.name)).length && ` ${articleless(foldText(o.p.name))} `.includes(` ${articleless(foldText(h.p.name))} `));
   // (in the order the text names them)
-  return hits.filter((h) => !hits.some((o) => o !== h && within(h.words, o.words))).sort((a, b) => a.at - b.at).map((h) => h.p);
+  return hits.filter((h) => full(h) || !hits.some((o) => o !== h && !full(o) && within(h.words, o.words)) && !hits.some((o) => o !== h && full(o) && within(h.words, o.words))).sort((a, b) => a.at - b.at).map((h) => h.p);
 }

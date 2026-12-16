@@ -1,5 +1,5 @@
 // Houssem live 25/11 (UX-095 / UX-096): products that share their first word. « Recette Sac en cuir » was read as « Recette H-22 produit B ».
-import { productNamedIn } from './product-named';
+import { productNamedIn, productsNamedIn } from './product-named';
 import { withAskedPrice } from './reply-fixes';
 
 const p = (id: string, name: string, price = 1000) => ({ id, name, price, variants: [] });
@@ -28,5 +28,20 @@ describe('withAskedPrice', () => {
 
   it('still gives the price of the out-of-stock product that was asked', () => {
     expect(withAskedPrice('Désolé, ce produit est en rupture.', 'c est combien le recette h-22 produit B ?', [shop[0]!], 'fr', shop)).toMatch(/^Recette H-22 produit B est à 2.000.DA, mais ce produit n.est pas disponible/);
+  });
+});
+
+// QA 14/12 G1: names told apart only by a word of 1–2 letters (« QA 02/12 Nike A » / « … Nike C »): the name written in full wins.
+describe('names that differ by one short word', () => {
+  const nikes = [p('a', 'QA 02/12 Nike A'), p('c', 'QA 02/12 Nike C')];
+  it('the product named in full, not the first of the list', () => {
+    expect(productNamedIn('نحب qa 02/12 Nike C', nikes)?.id).toBe('c');
+    expect(productNamedIn('kayen QA 02/12 nike a ?', nikes)?.id).toBe('a');
+    expect(productsNamedIn('نحب qa 02/12 Nike C', nikes).map((x) => x.id)).toEqual(['c']);
+  });
+  it('« nike » alone stays ambiguous for the list; the longer full name wins over a shorter one inside it', () => {
+    expect(productsNamedIn('wach kayen nike', nikes)).toEqual([]);
+    expect(productNamedIn('la robe satin svp', [p('r', 'Robe'), p('rs', 'Robe satin')])?.id).toBe('rs');
+    expect(productsNamedIn('la robe satin svp', [p('r', 'Robe'), p('rs', 'Robe satin')]).map((x) => x.id)).toEqual(['rs']);
   });
 });

@@ -3485,7 +3485,7 @@
  "inbox.composer.template": "Send a template message",
  "inbox.conflict.someone": "A colleague",
  "inbox.delete.context": "The conversation leaves the inbox; the customer and their orders stay.",
- "inbox.delete.description": "The conversation disappears from the inbox (an admin can restore it for 30 days). The customer can still write: a new conversation will be created.",
+ "inbox.delete.description": "The conversation disappears from the inbox (an admin can restore it for 30 days). If the customer writes again, it comes back with its history.",
  "inbox.deleted.description": "Deleted on {date} · an admin can restore it for 30 days.",
  "inbox.deleted.title": "Conversation deleted",
  "inbox.delivery.failed": "Not delivered",

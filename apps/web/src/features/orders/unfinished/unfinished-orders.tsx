@@ -16,7 +16,7 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 import { refusal } from '../dialogs/common';
-import { algiersDay, algiersTime, pageLabel, shortName } from '../logic';
+import { algiersDay, algiersTime, pageLabel } from '../logic';
 import { useOffline } from '../offline';
 import { unfinishedApi, useUnfinishedOrders, useUnfinishedRefresh, useUnfinishedStats } from './api';
 import { itemLabel, placeLabel, reasonFilter, UNFINISHED_LIST, unfinishedQuery } from './spec';
@@ -120,7 +120,7 @@ export function UnfinishedOrders() {
         {docRef(t, r.order.number)}
       </Link>
     ) : (
-      <span className="text-[13px] text-text-secondary">{r.closedBy ? t('orders.unfinished.closedBy', { name: shortName(r.closedBy) }) : t('orders.unfinished.dropped')}</span>
+      <span className="text-[13px] text-text-secondary">{r.closedBy ? t('orders.unfinished.closedBy', { name: [r.closedBy.firstName, r.closedBy.lastName].filter(Boolean).join(' ') }) : t('orders.unfinished.dropped')}</span>
     );
 
   const columns: Column<Row>[] = [

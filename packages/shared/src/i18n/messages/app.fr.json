@@ -3485,7 +3485,7 @@
  "inbox.composer.template": "Envoyer un message modèle",
  "inbox.conflict.someone": "Un collègue",
  "inbox.delete.context": "La conversation quitte la boîte de réception ; le client et ses commandes restent.",
- "inbox.delete.description": "La conversation disparaît de la boîte (restaurable 30 j par un admin). Le client peut toujours écrire : une nouvelle conversation sera créée.",
+ "inbox.delete.description": "La conversation disparaît de la boîte (restaurable 30 j par un admin). Si le client écrit à nouveau, elle revient avec son historique.",
  "inbox.deleted.description": "Supprimée le {date} · restaurable par un admin pendant 30 j.",
  "inbox.deleted.title": "Conversation supprimée",
  "inbox.delivery.failed": "Non délivré",

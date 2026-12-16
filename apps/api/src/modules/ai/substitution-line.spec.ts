@@ -16,8 +16,10 @@ describe('substitutionLine', () => {
     expect(substitutionLine([{ name: 'Coffret cadeau Aïd' }], history, ['Parfum Oud 50 ml'], '', 'fr', catalogue)).toBe("Le produit Parfum Oud 50 ml n'est pas disponible pour le moment : à la place, ce récapitulatif est pour le produit Coffret cadeau Aïd.");
     // named by two of its words among products that share the first one
     expect(substitutionLine(recap, 'je veux la robe kabyle brodée', ['Robe kabyle brodée'], '', 'fr', [...catalogue, 'Robe kabyle brodée', 'Robe lin'])).toContain('Robe kabyle brodée');
-    // two products the words of the message cannot tell apart (« produit A » / « produit B »): nothing is claimed
-    expect(substitutionLine(recap, 'je veux le recette h-22 produit B', ['Recette H-22 produit B'], '', 'fr', catalogue)).toBeNull();
+    // QA 14/12 G1: « produit A » / « produit B » are told apart by the name written in full — B was asked, B is said
+    expect(substitutionLine(recap, 'je veux le recette h-22 produit B', ['Recette H-22 produit B'], '', 'fr', catalogue)).toContain('Recette H-22 produit B');
+    // the shared words alone cannot tell them apart: nothing is claimed
+    expect(substitutionLine(recap, 'je veux le recette h-22 produit', ['Recette H-22 produit B'], '', 'fr', catalogue)).toBeNull();
   });
 
   it('without the catalogue names it behaves as before', () => {
