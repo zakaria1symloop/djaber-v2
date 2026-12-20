@@ -1,0 +1,3 @@
+CUSTOMER: Bonjour, je commande le sac cuir noir. Amine Benali, 0555123456, Alger, Bab Ezzouar, Cité des 200 logements Bt 4
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique ddfd7d68 ! Comment puis-je vous aider ?
+SHOP (AI agent): Désolé, le Sac cuir noir est en rupture de stock, il ne peut pas être commandé pour le moment. Livraison à domicile : 400 DA. Voulez-vous voir nos autres produits ?

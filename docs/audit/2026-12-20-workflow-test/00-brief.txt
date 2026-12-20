@@ -1,0 +1,91 @@
+Deep workflow test of Djaber v2 with Playwright, then a report.
+
+WHAT TO TEST
+The online version (main = 59be2da), on a local copy on this PC, with
+Playwright driving Chrome visibly. Fake couriers, fake payments, test shops
+only. Workflows, not screens: each case combines several factors.
+Work on the branch qa/workflow-test-2026-12-20, in its own folder on drive D
+(C and G are almost full). Do not touch the files of the main project folder.
+
+PART A - KNOWN POINTS, EACH ONE GETS ITS OWN CASES
+Full text: C:\Users\Zakaria\Downloads\2026-12-20-DJABER-TOUS-LES-POINTS.md
+(copy it into the report folder).
+
+A1. Bugs to reproduce (say for each: reproduced or not, in which factors):
+ 1. Row 45: delay sentence in the recap and the confirmation when a product
+    sells out of stock, in French, Arabic, darija (Arabic and Latin letters).
+ 2. Row 80: Excel import of an order delivered to an office (export then
+    import; home, office and service rows; fee applied).
+ 3. Row 88: « Commandes non finalisées » keeps an old product and gives the
+    wrong reason (product chosen / out of stock / number left).
+ 4. Rows 55, 93: the AI lists a product that does not exist, or with no price.
+ 5. Row 94: photos sent for an out-of-stock product, and before the text.
+ 6. Row 95: manual stock removal accepted on units reserved by an open order.
+ 7. Row 100: « Où est ma commande » dates without the year, product names.
+ 8. Row 87: client filter of a report shows « 1 sélectionné » after reload.
+ 9. Row 85: supplier list of a report stops with no hint.
+10. Rows 61, 69: agent screen, one page = one agent, what the screen says.
+11. Super admin, « Rejetés » tab: reason in the row, 7-day count, wording.
+
+A2. « Already works » to confirm with a real case each:
+ row 104 (page of each order: column, filter, export; 1 page and 2 pages;
+ narrow and wide screen), row 97 (only the owner buys or pays), row 71
+ (product checked once), rows 85 and 87 for products, row 110 (confirm with
+ automatic send off and on), row 37 (what can be changed at each status),
+ EcoTrack accounts, payment link in test mode, row 86 (recommendations:
+ generate, ignore, history, related product, pack at the recap).
+
+A3. Open questions: test today's behaviour and write exactly what happens:
+ - row 110: order status when the parcel is created, then picked up;
+ - pack at the recap: how often it comes back (same order, same
+   conversation, after 2 hours);
+ - unfinished orders: what makes a new row;
+ - rows 4, 27: reply time over 20 messages, with the agent's wait at 3 s
+   and at 1 s, and where the time goes;
+ - product moderation: what is refused and by what (word list, category).
+
+A4. New requests of the client: record what exists today, as a baseline:
+ courier chosen by the customer, « Nom affiché » in the AI's replies and
+ messages, EcoTrack company names, delivery fee difference, value of losses
+ and breakage, review links after 4-5 stars, Excel of satisfied customers,
+ reviews on the product page.
+
+PART B - WORKFLOWS, EVERY FACTOR COMBINED
+ 1. Order life: source (AI chat / manual / import) x delivery (home / office
+    / none for a service) x product (simple / variants / service / pack) x
+    stock (in stock / 0 with « rupture » on / 0 with it off / reserved by
+    another order) x automatic send (on / off) x path (confirmed, prepared,
+    shipped, delivered, cancelled, returned, edited at each step).
+ 2. Stock: reservation, release on cancel and return, manual movements,
+    restock, alert threshold, per variant.
+ 3. AI sale in the test chat: French, Arabic, darija in Arabic and Latin
+    letters x product list, quantity above stock, alternative, pack and
+    recommendations, change and cancel an order, « où est ma commande »,
+    unfinished orders.
+ 4. Delivery: send, every courier status, failed, return, change courier,
+    fee grid home / office, label, tracking page.
+ 5. Import / export round trips: products and orders (home, office, service).
+ 6. Roles: owner, admin, agent on each workflow (billing owner-only).
+ 7. Moderation: create, review, approve, reject, appeal, forbidden word.
+ 8. Billing: plan, pack, credits used, limits reached.
+ 9. Numbers: after the workflows, reports, cash and dashboard match the orders.
+10. Timed messages: reminders at 1 h and 23 h, review after delivery.
+
+HOW
+- Expected result of each case comes from docs/specs, written before running.
+- One row per case: factors, steps, expected, seen, verdict, screenshot.
+- At least 150 cases and about 2 hours of execution. Every failure is run a
+  second time before it counts.
+- Test only: no fix, no deploy, no real message, shipment or payment,
+  nothing in the client's shops. Nothing is pushed without the owner's OK.
+
+DONE WHEN these exist in docs/audit/2026-12-20-workflow-test/ on the branch
+1. Report for the direction: totals, bugs by severity, each with steps,
+   expected, seen and screenshot; the verdict on every point of Part A; the
+   workflows that are safe; what could not be tested and why.
+2. Excel matrix of every case.
+3. The Playwright suite, re-runnable with one command, plus a one-page guide
+   for the developers: how to run it, how to add a case, how to write a bug.
+4. A test sheet for the client: simple steps Lella can follow, with the
+   expected result of each.
+And a final summary to the owner: top 10 bugs and what to fix first.

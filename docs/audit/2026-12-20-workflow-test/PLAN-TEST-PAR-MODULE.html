@@ -1,0 +1,414 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Djaber — test plan by module</title><style>
+@page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+* { box-sizing: border-box; }
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 9.5pt; line-height: 1.36; color: #1a1d21; margin: 0; }
+h1 { font-size: 22pt; margin: 0 0 2mm; letter-spacing: -0.2pt; }
+h2 { font-size: 14pt; margin: 0 0 1.5mm; color: #0b3d91; }
+h3 { font-size: 8.6pt; text-transform: uppercase; letter-spacing: 0.6pt; color: #5b6470; margin: 3mm 0 1mm; }
+p { margin: 0 0 2mm; }
+.sub { color: #5b6470; font-size: 10.5pt; margin-bottom: 6mm; }
+.module { break-before: page; }
+.head { border-bottom: 2px solid #0b3d91; padding-bottom: 2mm; margin-bottom: 3mm; display: flex; justify-content: space-between; align-items: flex-end; gap: 6mm; }
+.num { font-size: 9pt; color: #5b6470; text-transform: uppercase; letter-spacing: 0.8pt; }
+.tag { font-size: 8.6pt; white-space: nowrap; padding: 1mm 2.4mm; border-radius: 3mm; background: #e8eefb; color: #0b3d91; font-weight: 600; }
+.menu { font-size: 9.2pt; color: #3c4450; background: #f4f6f9; padding: 1.8mm 2.6mm; border-radius: 1.5mm; margin-bottom: 2.5mm; }
+table { border-collapse: collapse; width: 100%; }
+td, th { border: 1px solid #cfd5dd; padding: 1.15mm 1.8mm; vertical-align: top; text-align: left; }
+th { background: #f0f3f7; font-size: 8.8pt; }
+.checks td:first-child { width: 7mm; text-align: center; color: #5b6470; }
+.checks td:nth-child(3) { width: 14mm; }
+.checks td:nth-child(4) { width: 40mm; }
+.checks tr { break-inside: avoid; }
+ul { margin: 0; padding-left: 4.5mm; }
+li { margin-bottom: 0.8mm; }
+.known { background: #fff7e6; border: 1px solid #f0d9a8; border-radius: 1.5mm; padding: 2mm 2.6mm; break-inside: avoid; }
+.hand { background: #eaf6ee; border: 1px solid #b9dcc4; border-radius: 1.5mm; padding: 2mm 2.6mm; break-inside: avoid; }
+.auto { font-size: 8.8pt; color: #5b6470; margin-top: 2.5mm; }
+.rules li { margin-bottom: 1.2mm; }
+.plan td:nth-child(1) { width: 7mm; text-align: center; }
+.plan td:nth-child(3), .plan td:nth-child(4) { width: 17mm; text-align: center; white-space: nowrap; }
+.plan td:nth-child(5) { width: 62mm; font-size: 8.8pt; color: #3c4450; }
+.bug { font-family: Consolas, monospace; font-size: 9pt; background: #f4f6f9; padding: 2.5mm 3mm; border-radius: 1.5mm; white-space: pre-wrap; }
+</style></head><body>
+
+<h1>Djaber — test plan by module</h1>
+<div class="sub">Manual test of 21/12/2026 · the owner and two developers · version online (main 59be2da) · existing functions only</div>
+
+<h3>How to read this plan</h3>
+<p>The platform is cut into 16 modules, in the order of the menu. Each module has one page:</p>
+<ul>
+<li><b>What it is</b> — the module explained in plain words, so anyone can judge whether a result is right.</li>
+<li><b>What to test</b> — numbered checks. Tick OK or KO and write what you saw.</li>
+<li><b>Already known</b> — defects already recorded. Do not report them again; do say if one has disappeared.</li>
+<li><b>By hand first</b> — what the automatic test of 20/12 could not see (real AI model, real Messenger, real couriers, real payment). This is where tomorrow's time is worth the most.</li>
+</ul>
+
+<h3>Rules of the day</h3>
+<ul class="rules">
+<li><b>Test shops only.</b> Nothing is created, changed or deleted in the client's shops.</li>
+<li><b>No real parcel by accident.</b> Keep « Envoi automatique au transporteur » OFF in the test shop. « Envoyer au transporteur » on a real courier account creates a real parcel: use it only when the test is about the real courier, and cancel the parcel after.</li>
+<li><b>No real payment.</b> Payment tests use the gateway's test mode only.</li>
+<li><b>No message to a real customer.</b> Use a test page and your own personal account as the customer.</li>
+<li><b>Test, do not fix.</b> A defect is written down and the test goes on. Fixes start after the day's list is agreed.</li>
+<li><b>One defect = one entry</b>, in the format below the table.</li>
+</ul>
+
+<h3>Who tests what</h3>
+<p>Developer A takes the sales side (6 h 50), developer B the AI and platform side (6 h 50). The owner follows the modules marked in bold with each developer and decides what is a defect and what is a choice.</p>
+<table class="plan"><tr><th>N°</th><th>Module</th><th>Who</th><th>Time</th><th>Automatic test of 20/12</th></tr>
+<tr><td>1</td><td>Account, shop and members</td><td>Dev B</td><td>40 min</td><td>Roles: 27 cases, 26 OK</td></tr>
+<tr><td>2</td><td>Pages connectées (Facebook and Instagram)</td><td>Dev B</td><td>40 min</td><td>Not covered (the local copy uses a fake Meta)</td></tr>
+<tr><td>3</td><td><b>Agents IA</b></td><td>Dev B</td><td>90 min</td><td>AI: 103 cases (44 in the test chat with a fake model, 59 scripted conversations), 77 as expected</td></tr>
+<tr><td>4</td><td>Boîte de réception and File d'attente</td><td>Dev B</td><td>45 min</td><td>Not covered as a module (used inside the AI cases)</td></tr>
+<tr><td>5</td><td>Produits, Services and Catégories</td><td>Dev B</td><td>60 min</td><td>Moderation: 35 cases, 29 OK · product import / export inside 24 cases</td></tr>
+<tr><td>6</td><td>Stock</td><td>Dev A</td><td>45 min</td><td>Stock: 28 cases, 22 OK</td></tr>
+<tr><td>7</td><td><b>Commandes</b></td><td>Dev A</td><td>90 min</td><td>Orders: 60 cases, 57 OK · import / export: 24 cases, 17 OK</td></tr>
+<tr><td>8</td><td><b>Livraison &amp; suivi</b></td><td>Dev A</td><td>75 min</td><td>Delivery: 45 cases, 40 OK (fake couriers)</td></tr>
+<tr><td>9</td><td>Clients</td><td>Dev A</td><td>25 min</td><td>Client totals checked inside the numbers cases</td></tr>
+<tr><td>10</td><td>Achats, Fournisseurs, Ventes and Caisse</td><td>Dev A</td><td>60 min</td><td>Cash and totals checked inside the numbers cases; screens not covered</td></tr>
+<tr><td>11</td><td>Recommandations</td><td>Dev B</td><td>30 min</td><td>Recommendations: 9 cases, all OK</td></tr>
+<tr><td>12</td><td>Accueil, Statistiques and Rapports</td><td>Dev A</td><td>60 min</td><td>Numbers: 32 cases, 28 OK</td></tr>
+<tr><td>13</td><td><b>Plan, crédits and paiement en ligne</b></td><td>Dev B</td><td>45 min</td><td>Billing: 39 cases, 37 OK (fake payment gateway)</td></tr>
+<tr><td>14</td><td>Notifications and Aide</td><td>Dev A</td><td>25 min</td><td>Not covered as a module</td></tr>
+<tr><td>15</td><td>Super admin</td><td>Dev B</td><td>60 min</td><td>Moderation only: 35 cases, 29 OK</td></tr>
+<tr><td>16</td><td>Public pages, languages and screens</td><td>Dev A</td><td>30 min</td><td>Arabic amounts: 3 cases OK · page label at 4 widths: OK</td></tr>
+</table>
+
+<h3>How to write a defect</h3>
+<div class="bug">Module · screen · role
+Steps: 1 … 2 … 3 …
+Expected: …
+Seen: … (the exact text on the screen, between « »)
+Proof: screenshot, order or product number, time</div>
+
+<section class="module">
+<div class="head"><div><div class="num">Module 1 of 16</div><h2>Account, shop and members</h2></div><div class="tag">Dev B · 40 min</div></div>
+<div class="menu"><b>Where:</b> Sign-up and login pages · « Paramètres » (Profil, Sécurité, Boutique, Membres, Mode de stock, Notifications, Zone de danger)</div>
+<h3>What it is</h3>
+<p>How a merchant enters the platform and who can do what inside a shop. A shop has one owner; the owner invites members as admin or operator. Each role sees fewer menus and fewer buttons than the one above it. « Mode de stock » switches the shop between simple and advanced: the advanced mode adds the menus « Mouvements », « Fournisseurs », « Achats », « Ventes », « Caisse » and « Inventaires ».</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>1.1</td><td>Sign up a new shop, confirm the e-mail, finish the first-steps screens, log out and log in again.</td><td></td><td></td></tr>
+<tr><td>1.2</td><td>Wrong password, forgotten password, change of password, two-step code if it is switched on.</td><td></td><td></td></tr>
+<tr><td>1.3</td><td>Invite one admin and one operator. Log in as each one: check which menus are missing and which buttons are greyed, and that every greyed button says why.</td><td></td><td></td></tr>
+<tr><td>1.4</td><td>As admin: read « Plan &amp; facturation » but every buy / pay button is greyed. As operator: no « Plan &amp; facturation » entry at all.</td><td></td><td></td></tr>
+<tr><td>1.5</td><td>Type the address of a page the role may not open: the page says « Accès refusé », nothing is shown.</td><td></td><td></td></tr>
+<tr><td>1.6</td><td>Switch « Mode de stock » from simple to advanced and back: the six advanced menus appear and disappear; no data is lost.</td><td></td><td></td></tr>
+<tr><td>1.7</td><td>Change the shop name, logo, language. Remove a member: that member is logged out and can no longer enter.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>Rows 60 / 61 / 69: the agent screen says « one page = one agent » but does not explain pages and categories (an explanation is owed to the client).</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>The whole sign-up path and password pages were not part of the automatic test.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Roles: 27 cases, 26 OK.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 2 of 16</div><h2>Pages connectées (Facebook and Instagram)</h2></div><div class="tag">Dev B · 40 min</div></div>
+<div class="menu"><b>Where:</b> « IA &amp; CANAUX » › « Pages connectées » · page detail (Messages, IA, Analyse, Historique)</div>
+<h3>What it is</h3>
+<p>The link between a shop and its Facebook pages and Instagram accounts. Without a connected page no message arrives and the AI answers nobody. Each page can have its own agent, can be paused, disconnected and reconnected.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>2.1</td><td>Connect a test Facebook page, then its Instagram account. Both appear with their name and status.</td><td></td><td></td></tr>
+<tr><td>2.2</td><td>Send a message to the page from a personal account: it arrives in « Boîte de réception » under the right page.</td><td></td><td></td></tr>
+<tr><td>2.3</td><td>Pause the AI on one page: messages still arrive, the AI no longer answers on that page only.</td><td></td><td></td></tr>
+<tr><td>2.4</td><td>Disconnect the page, send a message, reconnect: say what happened to the message sent in between.</td><td></td><td></td></tr>
+<tr><td>2.5</td><td>Connect a page that is already connected to another shop: the refusal must say why.</td><td></td><td></td></tr>
+<tr><td>2.6</td><td>Open each tab of the page detail (Messages, IA, Analyse, Historique): figures and lists load and match the conversations of that page.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>PV-01 R1: the page « Bitilla » does not connect (to verify with the real page — it cannot be reproduced on a copy).</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>Everything in this module needs the real Meta: it is a priority by hand.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Not covered (the local copy uses a fake Meta).</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 3 of 16</div><h2>Agents IA</h2></div><div class="tag">Dev B · 90 min</div></div>
+<div class="menu"><b>Where:</b> « IA &amp; CANAUX » › « Agents IA » · agent › Configuration, Insights, chat de test</div>
+<h3>What it is</h3>
+<p>The AI seller. An agent reads the customer's message, searches the shop's validated products, answers in the customer's language (French, Arabic, darija in Arabic or Latin letters, English), writes a recap, and creates the order when the customer says yes. The server writes the recap, the confirmation, the product list and the reminders itself; the model writes the rest. The agent also sends two reminders (after 1 h and 23 h of silence) and asks for a review after delivery.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>3.1</td><td>Ask for a product by name, by category, and « what do you sell? », in French, Arabic, darija (both scripts). Every product and price named must exist in the shop.</td><td></td><td></td></tr>
+<tr><td>3.2</td><td>Order to the end: recap (products, quantity, delivery fee for home and for office, total), « oui » → order « Nouvelle » with the same figures.</td><td></td><td></td></tr>
+<tr><td>3.3</td><td>Quantity above the stock, product at stock 0 with and without « Accepter les commandes en rupture de stock », product fully reserved, digital product, product just restocked.</td><td></td><td></td></tr>
+<tr><td>3.4</td><td>Change the order and cancel it while it is « Nouvelle »; then confirm it in the shop and ask again: the AI must hand over to the team.</td><td></td><td></td></tr>
+<tr><td>3.5</td><td>« Où est ma commande ? » with no order, one order, several orders, a shipped order.</td><td></td><td></td></tr>
+<tr><td>3.6</td><td>Pack: with an active pack rule, the recap offers the second product; answer « pack », then « non » on another try.</td><td></td><td></td></tr>
+<tr><td>3.7</td><td>Reply time: time 10 answers with the delay at 3 s, then at 1 s (agent › Configuration › Comportement). Do it once on a shop with a long catalogue.</td><td></td><td></td></tr>
+<tr><td>3.8</td><td>Reminders at 1 h and 23 h; review question after an order is « Livrée »; rating 5 stars and 2 stars.</td><td></td><td></td></tr>
+<tr><td>3.9</td><td>Credits: with 0 credit the AI stops answering and the shop is told why.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>Row 45 (PV-03 D1, « à l'étude »): the delivery-delay sentence is in the recap and the confirmation, in every language.</li><li>Row 94: the card with photo is sent for a product that cannot be ordered; the card can leave before the text.</li><li>Row 88 (PV-01 R5): the row in « Commandes non finalisées » keeps the old product and the old reason.</li><li>Row 100: « CMD-1002 (20/12) » without the year; a product name misspelled by the AI reaches the customer.</li><li>The pack comes back every 2 hours, even after the customer bought the second product (question open with the client).</li><li>The search matches pieces of words: « mon numéro » returns « Montre dorée ».</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>Everything that depends on the REAL model: invented products (rows 55 / 93), the alternative offered when out of stock, the list on a general question, a confirmed cancellation.</li><li>Row 86 on the real Messenger: Houssem saw nothing offered on 20/12, the scripted test sees the pack line. Settle it tomorrow.</li><li>PV-01 D2: reply time with a long catalogue and the real model.</li></ul></div>
+<div class="auto">Automatic test of 20/12: AI: 103 cases (44 in the test chat with a fake model, 59 scripted conversations), 77 as expected.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 4 of 16</div><h2>Boîte de réception and File d'attente</h2></div><div class="tag">Dev B · 45 min</div></div>
+<div class="menu"><b>Where:</b> « Boîte de réception » · conversation · « File d'attente » · Paramètres › Réponses rapides, Messages système</div>
+<h3>What it is</h3>
+<p>Where the team reads and answers conversations. A conversation is handled by the AI until the AI hands it over or a member takes it; then a human answers, and can give it back to the AI. « File d'attente » lists what waits for a human. Quick replies and system messages are the shop's own texts.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>4.1</td><td>A new message appears without reloading; unread counters in the menu follow.</td><td></td><td></td></tr>
+<tr><td>4.2</td><td>Take a conversation over: the AI stops answering it. Give it back: the AI answers again.</td><td></td><td></td></tr>
+<tr><td>4.3</td><td>Answer with text, a photo, a quick reply. The message arrives in Messenger / Instagram.</td><td></td><td></td></tr>
+<tr><td>4.4</td><td>Filters (page, status, unread, assigned) and search; the filter stays in the address after a reload.</td><td></td><td></td></tr>
+<tr><td>4.5</td><td>A conversation handed over by the AI appears in « File d'attente » with its reason; handle it, it leaves the list.</td><td></td><td></td></tr>
+<tr><td>4.6</td><td>Create an order from a conversation: the order shows « FB · page » and the conversation shows the order.</td><td></td><td></td></tr>
+<tr><td>4.7</td><td>The 24-hour window: after 24 h without a customer message, say what the screen allows and what it says.</td><td></td><td></td></tr>
+<tr><td>4.8</td><td>Edit a system message and a quick reply, then check the new text is the one sent.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>The thread says « Commande … créée par l'IA » for an order created by hand from the conversation.</li><li>After a confirmed order the customer gets two general sentences in a row, without the reason.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>The real rendering in Messenger and Instagram (order of text and cards, reversed prices in Arabic — PV-01 R6) can only be seen on a phone.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Not covered as a module (used inside the AI cases).</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 5 of 16</div><h2>Produits, Services and Catégories</h2></div><div class="tag">Dev B · 60 min</div></div>
+<div class="menu"><b>Where:</b> « STOCK » › « Produits », « Services », « Catégories » · product page · product import</div>
+<h3>What it is</h3>
+<p>The catalogue the AI sells from. A product has a price, photos, a category, optional variants (size, colour) each with its own stock, and the option « Accepter les commandes en rupture de stock ». A service is a product without delivery. Every new product waits for « validation Djaber » (moderation by the platform); while it waits, or if it is refused, the AI does not see it.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>5.1</td><td>Create a simple product, a product with variants, a digital product, a service. Each field saves; photos upload; the list shows them.</td><td></td><td></td></tr>
+<tr><td>5.2</td><td>Validation: a clean product, a product with a forbidden word, a product with a protected brand. Status on the list and on the product page; the reason of a refusal is readable.</td><td></td><td></td></tr>
+<tr><td>5.3</td><td>Correct a refused product and submit it again; contest a refusal (appeal).</td><td></td><td></td></tr>
+<tr><td>5.4</td><td>Change name, price, description, photo and stock of a VALIDATED product: it stays « VALIDÉ DJABER » (row 71).</td><td></td><td></td></tr>
+<tr><td>5.5</td><td>Archive, restore, delete, duplicate; bulk actions on several products.</td><td></td><td></td></tr>
+<tr><td>5.6</td><td>Categories: create, rename, move a product, delete a category that still has products.</td><td></td><td></td></tr>
+<tr><td>5.7</td><td>Import products from the Excel model, export them, import the export again: nothing is lost or doubled.</td><td></td><td></td></tr>
+<tr><td>5.8</td><td>On a laptop screen: can you see, on the list, which products wait for validation?</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>After an appeal is maintained, the product stays « CONTESTATION EN COURS » with no « Modifier et resoumettre » (new, found 20/12).</li><li>The refusal notification carries no reason; some technical words are shown (« variants », « warranty »).</li><li>The columns IA and VALIDATION DJABER are hidden under 1536 px.</li><li>An order form accepts products that wait for validation or were refused.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>On the live platform, check the setting « Valider manuellement tous les produits »: when it is on, every product waits for a moderator.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Moderation: 35 cases, 29 OK · product import / export inside 24 cases.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 6 of 16</div><h2>Stock</h2></div><div class="tag">Dev A · 45 min</div></div>
+<div class="menu"><b>Where:</b> « STOCK » › « Tableau de bord stock », « Mouvements », « Inventaires »</div>
+<h3>What it is</h3>
+<p>How many units the shop has and where they went. An order that is « Nouvelle » RESERVES its units (stock unchanged); confirming it takes them OUT; cancelling gives them back. Manual movements (« Entrée », « Sortie », adjustment), purchases and sales also move the stock. Each variant has its own stock. A threshold raises a low-stock alert.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>6.1</td><td>Follow one product through: order new (reserved), confirmed (out), cancelled (back), returned with and without restocking. Check stock, reserved, available and the movement lines each time.</td><td></td><td></td></tr>
+<tr><td>6.2</td><td>Manual « Entrée » and « Sortie » with a note; a « Sortie » larger than the stock.</td><td></td><td></td></tr>
+<tr><td>6.3</td><td>Variants: an order on size M must not touch size L.</td><td></td><td></td></tr>
+<tr><td>6.4</td><td>Threshold: go under it → alert on the dashboard and a notification; go back above → alert gone.</td><td></td><td></td></tr>
+<tr><td>6.5</td><td>Two orders on the last units: the second one must be refused or warned.</td><td></td><td></td></tr>
+<tr><td>6.6</td><td>Inventory count (« Inventaires »): count a product differently from the system, validate, check the adjustment movement.</td><td></td><td></td></tr>
+<tr><td>6.7</td><td>« Tableau de bord stock »: value at cost and at retail equal the sum over products.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>Row 95: a quantity above the stock is accepted with no warning and no « Forcer »; the order then cannot be confirmed (« Stock insuffisant … »).</li><li>A product sold beyond its stock shows « réservé » units for a new order.</li><li>The movements page has no note column.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>Inventory counts were not part of the automatic test.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Stock: 28 cases, 22 OK.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 7 of 16</div><h2>Commandes</h2></div><div class="tag">Dev A · 90 min</div></div>
+<div class="menu"><b>Where:</b> « Commandes » · new order · order page · print · « Commandes non finalisées » · order import and export</div>
+<h3>What it is</h3>
+<p>The heart of the shop. An order comes from the AI, from a member typing it, or from an imported file. It goes « Nouvelle » → « Confirmée » → « En préparation » → « Expédiée » → « Livrée », or is cancelled or returned. What can be edited depends on the status. « Commandes non finalisées » lists customers who stopped before ordering (cart left, out of stock, phone number left).</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>7.1</td><td>Create by hand: home, office, service; simple product and variants; discount; deposit. Total = products + delivery fee − discount.</td><td></td><td></td></tr>
+<tr><td>7.2</td><td>Walk the whole status path, then cancel at each step and return after « Expédiée ». After every step check status, stock, payment and the history line.</td><td></td><td></td></tr>
+<tr><td>7.3</td><td>Edit items, contact, address and note at each status (new / confirmed / preparing: all; shipped: items locked; delivered, cancelled, returned: read only, notes allowed).</td><td></td><td></td></tr>
+<tr><td>7.4</td><td>Stock 8, order of 5: raise it to 8 (accepted), to 9 (refused with the figures).</td><td></td><td></td></tr>
+<tr><td>7.5</td><td>The list: filters, search, tabs, « Affichage » columns, saved views, bulk actions on several orders, the page label and the « Page » filter.</td><td></td><td></td></tr>
+<tr><td>7.6</td><td>Print an order. Export to Excel and CSV; open the files.</td><td></td><td></td></tr>
+<tr><td>7.7</td><td>Import: home orders with wilaya and commune; a file with errors; the same file twice.</td><td></td><td></td></tr>
+<tr><td>7.8</td><td>« Commandes non finalisées »: get a row from a chat, mark it « traitée », create the order from it.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>Row 80 (PV-03 D3): an imported OFFICE order comes back as home at the home fee, or is refused « Adresse invalide »; « bureau », « stop desk », « مكتب » are refused; the ZR Express export is not accepted back.</li><li>Saving items on an order shipped in the meantime shows « Passage shipped → shipped impossible. ».</li><li>A service order typed by hand cannot be confirmed (« Adresse et wilaya requises pour confirmer. »).</li><li>A pack discount is not applied to an order typed by hand. No duplicate detection at import.</li><li>Row 104, export: an Instagram account is written « '@… » in the « Canal » column.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>Row 104 on the client's real screen: under 1536 px the page name is small grey text under the order number, and it disappears when « Source » is unticked in « Affichage ».</li></ul></div>
+<div class="auto">Automatic test of 20/12: Orders: 60 cases, 57 OK · import / export: 24 cases, 17 OK.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 8 of 16</div><h2>Livraison &amp; suivi</h2></div><div class="tag">Dev A · 75 min</div></div>
+<div class="menu"><b>Where:</b> « Livraison &amp; suivi » · « Transporteurs » · « Tarifs » · tracking page sent to the customer · labels</div>
+<h3>What it is</h3>
+<p>How a confirmed order becomes a parcel. The shop connects courier accounts (ZR Express, Yalidine / Guepex, EcoTrack companies) or delivers itself (« Livraison propre »). The fee grid gives the price per wilaya for home and office. With « Envoi automatique au transporteur » on, confirming an order creates the parcel at the default courier and the order becomes « Expédiée ». The courier then reports each step; the customer gets messages and a tracking page.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>8.1</td><td>Add a courier account, test the connection, make it the default; two EcoTrack accounts side by side.</td><td></td><td></td></tr>
+<tr><td>8.2</td><td>Fee grid: home and office price per wilaya, free-delivery threshold; the order form and the AI use the same price.</td><td></td><td></td></tr>
+<tr><td>8.3</td><td>Automatic send OFF: confirm → « Confirmée », « Non envoyée ». ON: confirm → parcel and « Expédiée ».</td><td></td><td></td></tr>
+<tr><td>8.4</td><td>Send one order by hand; send several at once from the orders list; an order that cannot be sent is listed with its reason.</td><td></td><td></td></tr>
+<tr><td>8.5</td><td>Follow a parcel: created, picked up, in transit, out for delivery, delivered; failed delivery and new attempt; return with and without restocking.</td><td></td><td></td></tr>
+<tr><td>8.6</td><td>Change the courier of an order; cancel a parcel; the address is locked while a parcel exists.</td><td></td><td></td></tr>
+<tr><td>8.7</td><td>Print the label; open the tracking page as a customer; read the messages the customer receives at each step.</td><td></td><td></td></tr>
+<tr><td>8.8</td><td>Own delivery: mark shipped, delivered, returned without any courier.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>A parcel returned without restocking still shows « Retournée · stock réintégré ».</li><li>With automatic send on, an order created directly as « Confirmée », or an office order without an office, gets no parcel and nothing says why.</li><li>At delivery the customer gets only the review question; « a été livrée. Merci ! » is never sent (to decide).</li><li>A shop without courier shows « Envoyer au transporteur » as usable; the tracking page of an own delivery speaks of « le transporteur ».</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>Real couriers only: sending while the courier is down, keys the courier refuses, the couriers' limit on several orders at once (« about 20 »). Every real send creates a REAL parcel: decide before testing.</li><li>PV-03 D5 (row 110): read the automatic-send switch in the client's own shop.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Delivery: 45 cases, 40 OK (fake couriers).</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 9 of 16</div><h2>Clients</h2></div><div class="tag">Dev A · 25 min</div></div>
+<div class="menu"><b>Where:</b> « Clients » · client page</div>
+<h3>What it is</h3>
+<p>One card per customer, found by phone number. It gathers the customer's orders, conversations, totals and notes. A customer who orders again with the same phone is reused, not created twice.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>9.1</td><td>An order with a new phone creates the client; a second order with the same phone goes on the same card.</td><td></td><td></td></tr>
+<tr><td>9.2</td><td>The card: orders, total spent, delivered / returned counts match the orders.</td><td></td><td></td></tr>
+<tr><td>9.3</td><td>Edit name, phone, address, note; search by name and by phone; filters.</td><td></td><td></td></tr>
+<tr><td>9.4</td><td>Block or mark a customer if the screen offers it, and check what changes for the AI and for orders.</td><td></td><td></td></tr>
+<tr><td>9.5</td><td>Export the clients; open the file.</td><td></td><td></td></tr>
+<tr><td>9.6</td><td>Two customers with the same name and different phones stay two cards.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>There is no clients import.</li><li>An out-of-stock row keeps a placeholder name (« Client 0026 ») although the customer wrote his name.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>The client screens were not tested as a module on 20/12.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Client totals checked inside the numbers cases.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 10 of 16</div><h2>Achats, Fournisseurs, Ventes and Caisse</h2></div><div class="tag">Dev A · 60 min</div></div>
+<div class="menu"><b>Where:</b> « STOCK » › « Fournisseurs », « Achats », « Ventes », « Caisse » (advanced stock mode only)</div>
+<h3>What it is</h3>
+<p>The shop's back office in advanced mode. A purchase from a supplier brings units IN at a cost price. A sale at the counter takes units OUT and brings money in, without delivery. The cash register lists every entry and exit of money: delivered orders, sales, expenses, supplier payments.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>10.1</td><td>Create a supplier; create a purchase of 10 units at a cost; receive it: stock +10, a movement, the cost price of the product follows.</td><td></td><td></td></tr>
+<tr><td>10.2</td><td>Edit and cancel a purchase; pay it in part, then in full.</td><td></td><td></td></tr>
+<tr><td>10.3</td><td>Create a counter sale of 2 units: stock −2, cash +amount, the sale appears in the revenue of the day.</td><td></td><td></td></tr>
+<tr><td>10.4</td><td>Cancel the sale: stock and cash come back.</td><td></td><td></td></tr>
+<tr><td>10.5</td><td>Cash register: add an expense and a manual entry; the balance = entries − exits; close the day if the screen offers it.</td><td></td><td></td></tr>
+<tr><td>10.6</td><td>A delivered order adds its amount to the cash; a returned one takes it back.</td><td></td><td></td></tr>
+<tr><td>10.7</td><td>Exports of purchases, sales and cash.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>Row 85: the supplier list of a report filter stops at 100, with no hint and no search.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>These four screens were not tested as a module on 20/12: full pass by hand.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Cash and totals checked inside the numbers cases; screens not covered.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 11 of 16</div><h2>Recommandations</h2></div><div class="tag">Dev B · 30 min</div></div>
+<div class="menu"><b>Where:</b> « STOCK » › « Recommandations » (Ventes croisées, conseils de stock, Historique)</div>
+<h3>What it is</h3>
+<p>Two helpers. « Ventes croisées » holds the rules the AI uses to offer a second product: related product, higher version, or pack with a discount. Rules are found automatically from past orders (« Générer ») or written by hand. Stock advice gives cards: restock this product, change this price.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>11.1</td><td>« Générer » on a shop with orders: rules appear with their type and score; a second click within 10 minutes is refused.</td><td></td><td></td></tr>
+<tr><td>11.2</td><td>Manual rule of each type; edit, switch off, delete; the same pack the other way round is refused; the discount must be lower than each price.</td><td></td><td></td></tr>
+<tr><td>11.3</td><td>Then check in the test chat that the AI uses the rule (see Agents IA).</td><td></td><td></td></tr>
+<tr><td>11.4</td><td>Stock advice: « Régénérer maintenant », then ignore one card, postpone one (« Rappeler dans 7 j »), apply one.</td><td></td><td></td></tr>
+<tr><td>11.5</td><td>« Historique » lists what was ignored and applied.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>The wait message reads « Régénération possible dans 599 » (seconds, no unit).</li><li>In simple stock mode the tab « Ventes croisées » is missing, but its address still opens a broken screen.</li><li>« Historique » lists stock advice only, never the cross-sell rules.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>Row 86 / PV-01 R8: does the REAL AI offer the related product, and when?</li></ul></div>
+<div class="auto">Automatic test of 20/12: Recommendations: 9 cases, all OK.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 12 of 16</div><h2>Accueil, Statistiques and Rapports</h2></div><div class="tag">Dev A · 60 min</div></div>
+<div class="menu"><b>Where:</b> « Accueil » · « ANALYSE » › « Statistiques » (Vue d'ensemble, Commandes, Livraison, Produits, Conversations, Réponses IA, Agents, Canaux, Consommation) · « Rapports »</div>
+<h3>What it is</h3>
+<p>The figures. Revenue counts counter sales plus DELIVERED orders, at the delivery date, in Algiers time. Every figure on the home page, the statistics tabs and the reports must equal what the orders, sales and cash say. Reports can be filtered by period, product, client, supplier, and exported.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>12.1</td><td>Take a shop with a few known orders and calculate by hand: revenue, net, orders to confirm, cash collected, profit, stock value. Compare with each screen.</td><td></td><td></td></tr>
+<tr><td>12.2</td><td>Periods: today, 7 days, custom; an order delivered just after midnight falls on the right day.</td><td></td><td></td></tr>
+<tr><td>12.3</td><td>Open each statistics tab: no empty chart without a reason, no figure that contradicts another tab.</td><td></td><td></td></tr>
+<tr><td>12.4</td><td>Each report: filters by product, client, supplier; the filter names what is chosen, also after a reload; export Excel and CSV equal the screen.</td><td></td><td></td></tr>
+<tr><td>12.5</td><td>Home page: the tiles and alerts link to the right list with the right filter.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>« Taux de livraison » above 100 % (233,3 %) when the shop delivers itself; « Livraison propre » and the delivery tab are wrong for the same reason (new, found 20/12).</li><li>Row 87: the Client filter shows « 1 sélectionné » instead of the name.</li><li>Row 85: suppliers stop at 100. Typing a full product name in the product picker may not find it; the SKU does.</li><li>The CSV export has no totals line.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>The statistics tabs Conversations, Réponses IA, Agents, Canaux and Consommation were not checked against hand figures.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Numbers: 32 cases, 28 OK.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 13 of 16</div><h2>Plan, crédits and paiement en ligne</h2></div><div class="tag">Dev B · 45 min</div></div>
+<div class="menu"><b>Where:</b> Paramètres › « Plan &amp; facturation », « Crédits » · order page › « Lien de paiement »</div>
+<h3>What it is</h3>
+<p>What the merchant pays Djaber, and how a customer can pay an order online. A plan (Free, Starter, Pro) sets limits: products, members, agents. AI answers use credits; packs add credits. An unpaid invoice triggers reminders and then limits. Separately, the shop can send a customer a payment link for an order (Chargily: CIB / Edahabia).</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>13.1</td><td>Buy a plan in TEST mode, see the invoice, change plan up and down, cancel.</td><td></td><td></td></tr>
+<tr><td>13.2</td><td>Reach each limit (products, members, agents): the refusal says the limit and where to upgrade.</td><td></td><td></td></tr>
+<tr><td>13.3</td><td>Buy a credit pack; use credits in the test chat; the counter goes down; at 0 the AI stops and says why.</td><td></td><td></td></tr>
+<tr><td>13.4</td><td>Unpaid invoice: banner, reminders, what is blocked, payment brings everything back.</td><td></td><td></td></tr>
+<tr><td>13.5</td><td>Order payment link: create it, send it in the conversation, pay it in test mode → order « payée », a cash entry, a notification. Failed and expired links; a new link.</td><td></td><td></td></tr>
+<tr><td>13.6</td><td>Refusals: order already paid, cancelled, total 0.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>A payment made on a REPLACED link is lost: paid at the gateway, order still unpaid (found 20/12; to confirm with the real Chargily).</li><li>Reminder title « 1900 DA » instead of « 1 900 DA ». Reminder e-mails have no body.</li><li>No screen says whether Chargily is connected, in test mode or missing.</li><li>After paying, the customer lands on the merchant login page, not a thank-you page.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>Real Chargily in test mode: the lost payment above, the page the customer sees, the return to the shop.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Billing: 39 cases, 37 OK (fake payment gateway).</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 14 of 16</div><h2>Notifications and Aide</h2></div><div class="tag">Dev A · 25 min</div></div>
+<div class="menu"><b>Where:</b> « Notifications » · Paramètres › Notifications · « Aide » (articles, contact, tickets)</div>
+<h3>What it is</h3>
+<p>What the platform tells the merchant (new order, low stock, payment received, product refused, unpaid invoice), in the app, by e-mail and on the phone, and where the merchant asks for help: help articles and support tickets answered by the Djaber team.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>14.1</td><td>Trigger each event and check the notification: text, amount written « 12 500 DA », link opening the right screen.</td><td></td><td></td></tr>
+<tr><td>14.2</td><td>Switch a notification type off in Paramètres: it no longer arrives.</td><td></td><td></td></tr>
+<tr><td>14.3</td><td>Mark as read, mark all as read; the counter in the menu follows.</td><td></td><td></td></tr>
+<tr><td>14.4</td><td>Open a help article; search; send a ticket with a photo; answer it from the super admin; the merchant sees the answer.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>The notification of a refused product carries no reason.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>Whole module by hand.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Not covered as a module.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 15 of 16</div><h2>Super admin</h2></div><div class="tag">Dev B · 60 min</div></div>
+<div class="menu"><b>Where:</b> Admin area: Workspaces, Users, Moderation, Plans, Subscriptions, Credits, AI, Presets, CMS, Support, Audit, Health, Settings, Team, Reports</div>
+<h3>What it is</h3>
+<p>The Djaber team's own back office. It lists every shop and user, validates or refuses products (moderation queue « À vérifier »), manages plans, subscriptions and credits, the AI settings and presets, the public site texts, support tickets, the audit log and the platform health.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>15.1</td><td>Moderation: approve, refuse with a reason, answer an appeal; the merchant sees each decision. Forbidden word and protected brand are caught.</td><td></td><td></td></tr>
+<tr><td>15.2</td><td>Workspaces: open a shop, read its plan, credits and activity; suspend and restore it.</td><td></td><td></td></tr>
+<tr><td>15.3</td><td>Plans and subscriptions: change a plan's price or limit, give a shop a plan or credits by hand; the shop sees it.</td><td></td><td></td></tr>
+<tr><td>15.4</td><td>Support: answer a ticket, use a canned reply, close it.</td><td></td><td></td></tr>
+<tr><td>15.5</td><td>Audit: each sensitive action above appears with who and when. Phone numbers and names are masked in the viewers.</td><td></td><td></td></tr>
+<tr><td>15.6</td><td>Health: queues, jobs and services show their state.</td><td></td><td></td></tr>
+<tr><td>15.7</td><td>A merchant account can open none of these pages.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>« Rejetés » tab: wrong count and content (49 against 54 rows; it uses the 7-day figure).</li><li>The list hides columns under 1536 px. « Message du modérateur » is the label of an automatic sentence.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>Everything except moderation: by hand. This is also the module to present to the client.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Moderation only: 35 cases, 29 OK.</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 16 of 16</div><h2>Public pages, languages and screens</h2></div><div class="tag">Dev A · 30 min</div></div>
+<div class="menu"><b>Where:</b> Public site (home, pricing, features, help centre, legal) · tracking page · French / Arabic / English · phone, laptop, wide screen</div>
+<h3>What it is</h3>
+<p>What a visitor sees before signing up, what a customer sees without an account (tracking page, payment page), and how the whole app behaves in Arabic (right to left) and on a small screen.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>16.1</td><td>Public site in the three languages: no missing text, no French left in Arabic; links and sign-up work.</td><td></td><td></td></tr>
+<tr><td>16.2</td><td>Arabic interface on five main screens: layout mirrored, amounts and phones still read left to right (« 14 000 »).</td><td></td><td></td></tr>
+<tr><td>16.3</td><td>On a phone and on a 1366 px laptop: orders, products, inbox, order page — nothing cut, no column that hides needed information.</td><td></td><td></td></tr>
+<tr><td>16.4</td><td>Tracking page of a courier parcel and of an own delivery.</td><td></td><td></td></tr>
+<tr><td>16.5</td><td>An address that does not exist shows the « not found » page; a lost connection shows the offline message.</td><td></td><td></td></tr>
+</table>
+<h3>Already known — do not report again</h3>
+<div class="known"><ul><li>Columns hidden under 1536 px: SOURCE (orders), IA and VALIDATION DJABER (products), some moderation columns.</li></ul></div>
+<h3>By hand first — not seen by the automatic test</h3>
+<div class="hand"><ul><li>PV-01 R6: reversed price in Messenger on the customer's phone — only a phone shows it.</li></ul></div>
+<div class="auto">Automatic test of 20/12: Arabic amounts: 3 cases OK · page label at 4 widths: OK.</div>
+</section>
+</body></html>

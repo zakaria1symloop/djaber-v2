@@ -1,0 +1,18 @@
+CUSTOMER: Bonjour, je commande la robe satin bordeaux. Amine Benali, 0555123456, Alger, Bab Ezzouar, Cité des 200 logements Bt 4
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique f2be3456 ! Comment puis-je vous aider ?
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 1 × Robe satin bordeaux : 4 500 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Total : 4 900 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123456
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.
+      (… 1.08 h pass, the customer writes nothing …)
+      (the reminder scheduler runs)
+SHOP (automatic message « cartReminder »): Bonjour 👋 Votre commande chez Boutique f2be3456 n’est pas encore confirmée. Voulez-vous la finaliser ? Répondez simplement ici.
+      (… 10.92 h pass, the customer writes nothing …)
+      (the reminder scheduler runs)
+      (… 11 h pass, the customer writes nothing …)
+      (the reminder scheduler runs)
+SHOP (automatic message « cartReminderLast »): Bonjour 👋 Dernier rappel : votre commande chez Boutique f2be3456 attend votre confirmation. Répondez « oui » pour la confirmer, ou dites-nous ce que vous voulez changer.

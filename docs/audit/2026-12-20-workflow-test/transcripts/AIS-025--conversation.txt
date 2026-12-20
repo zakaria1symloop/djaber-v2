@@ -1,0 +1,11 @@
+CUSTOMER: Bonjour, je commande 2 robes satin bordeaux et 1 sac cuir noir. Amine Benali, 0555123456, Alger, Bab Ezzouar, Cité des 200 logements Bt 4
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique 716b7777 ! Comment puis-je vous aider ?
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 2 × Robe satin bordeaux : 9 000 DA
+- 1 × Sac cuir noir : 6 200 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Total : 15 600 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123456
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.

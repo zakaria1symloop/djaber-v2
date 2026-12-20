@@ -1,0 +1,3 @@
+CUSTOMER: Bonjour, je voudrais voir la robe satin bordeaux et la robe coton simple
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique 6089ab62 ! Comment puis-je vous aider ?
+SHOP (AI agent): La Robe satin bordeaux est à 4 500 DA et la Robe coton simple à 2 500 DA.

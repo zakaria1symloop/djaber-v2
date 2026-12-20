@@ -1,0 +1,3 @@
+CUSTOMER: Bonjour, je commande 5 robes satin bordeaux. Amine Benali, 0555123456, Alger, Bab Ezzouar, Cité des 200 logements Bt 4
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique 62972b37 ! Comment puis-je vous aider ?
+SHOP (AI agent): Il ne reste que 2 Robe satin bordeaux en stock. Robe satin bordeaux : 4 500 DA. Livraison à domicile : 400 DA. Voulez-vous que je vous en mette 2 ?
