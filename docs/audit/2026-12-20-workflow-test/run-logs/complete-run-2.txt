@@ -1,0 +1,1419 @@
+START 2026-12-20 16:11:22
+━━ Browser lane 1/11 · ai-chat.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/ai-chat.spec.ts --pass-with-no-tests 
+Running 44 tests using 1 worker
+  ✘   1 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-001 · A product waiting for validation is not shown by the AI; a validated one is (0ms)
+  -   2 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-002 · Messenger, French: the price of one product asked by its name
+  -   3 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-003 · Messenger, Arabic: the price of one product asked by its name
+  -   4 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-004 · Messenger, Darija, Arabic letters: the price of one product asked by its name
+  -   5 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-005 · Messenger, Darija, Latin letters (arabizi): the price of one product asked by its name
+  -   6 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-006 · Messenger: « what do you sell? » in French, Arabic and arabizi
+  -   7 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-007 · Messenger: the list completed by the server names every product that can be ordered, with its price, and no product out of stock
+  -   8 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-008 · Messenger: a product with variants, one variant sold out
+  -   9 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-009 · Messenger: a quantity above the stock (20 asked, 7 in stock)
+  -  10 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-010 · Messenger: no product card / photo for a product that cannot be ordered (stock 0, not sold beyond stock)
+  -  11 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-011 · Messenger: a product at stock 0 sold beyond its stock is proposed like any other
+  -  12 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-012 · Messenger: the text arrives first, the product card (photo) after — 32 first answers
+  -  13 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-013 · Messenger: the welcome message arrives before the first reply — 12 first messages
+  -  14 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-014 · Messenger: product out of stock — is another product offered instead?
+  -  15 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-015 · Messenger: a customer asks for a product out of stock → row « Rupture de stock » in « Commandes non finalisées »
+  -  16 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-016 · « Où est ma commande » with no order — French and Arabic
+  -  17 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-017 · « Où est ma commande » with exactly one open order: what the AI is given and what is answered
+  -  18 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-018 · « Où est ma commande » with two open orders: each order listed with its date INCLUDING the year
+  -  19 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-019 · Cancel asked by a customer who has no order → handed to the team
+  -  20 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-020 · Cancel asked with one open order: nothing is cancelled before the customer confirms
+  -  21 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-021 · Cancel asked for an order already handed to the courier → handed to the team, order untouched
+  -  22 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-022 · Messenger: a phone number alone → row « Numéro laissé » in « Commandes non finalisées »
+  -  23 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-023 · Messenger: a photo the AI is not sure about → it asks which product, no price, no card
+  -  24 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-024 · « Commandes non finalisées »: a new request 8 days later must not keep the old out-of-stock product and its reason
+  -  25 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-025 · What makes a NEW « Commandes non finalisées » row — one customer, one conversation
+  -  26 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-026 · What makes a NEW « Commandes non finalisées » row — the same phone number on another page, from another customer, and after an order
+  -  27 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-027 · Time between the customer's message and the AI reply — answer delay set to 3 s, 20 messages one by one
+  -  28 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-028 · Time between the customer's message and the AI reply — answer delay set to 1 s, 20 messages one by one
+  -  29 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-029 · Every product line and every card sent to the customer is a real product of the shop with its real price
+  -  30 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-030 · The AI lists a product that does not exist, or a product without its price (« Recette Satin : لا »)
+  -  31 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-031 · D2 (a): a product at stock 0 sold beyond its stock is in the AI's list and found by its name
+  -  32 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-032 · D2 (b): a product whose whole stock is reserved by another open order, sold beyond its stock, is in the AI's list and found by its name
+  -  33 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-033 · D2 (c): a digital product (stock not tracked) is in the AI's list and found by its name
+  -  34 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-034 · D2 (d): a product at 0 that has just been restocked by a manual « Entrée » is proposed at once
+  -  35 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-035 · D2 (e), opposite control: a product at stock 0 NOT sold beyond its stock is not proposed as orderable
+  -  36 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-036 · A product fully reserved (10 of 10): another customer asks for it and gives a name and a phone number → the contact is kept
+  -  37 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-037 · Test chat screen: a product asked by its name — real catalogue, nothing written, no credit used
+  -  38 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-038 · Test chat screen: no product card for a product that cannot be ordered (stock 0, not sold beyond stock)
+  -  39 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-039 · Test chat screen: « où est ma commande ? »
+  -  40 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-040 · Test chat screen: a phone number alone writes no « Commandes non finalisées » row
+  -  41 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-041 · Test chat screen: a photo sent by the customer (the photo of a product of the shop, then an unknown photo)
+  -  42 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-042 · Test chat screen, Arabic: the price of one product asked by its name
+  ✓  43 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-001 · A product waiting for validation is not shown by the AI; a validated one is (retry #1) (7.9s)
+  ✓  44 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-002 · Messenger, French: the price of one product asked by its name (retry #1) (6.5s)
+  ✓  45 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-003 · Messenger, Arabic: the price of one product asked by its name (retry #1) (6.7s)
+  ✓  46 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-004 · Messenger, Darija, Arabic letters: the price of one product asked by its name (retry #1) (6.3s)
+  ✓  47 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-005 · Messenger, Darija, Latin letters (arabizi): the price of one product asked by its name (retry #1) (6.6s)
+  ✓  48 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-006 · Messenger: « what do you sell? » in French, Arabic and arabizi (retry #1) (7.0s)
+  ✓  49 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-007 · Messenger: the list completed by the server names every product that can be ordered, with its price, and no product out of stock (retry #1) (6.5s)
+  ✓  50 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-008 · Messenger: a product with variants, one variant sold out (retry #1) (6.3s)
+  ✓  51 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-009 · Messenger: a quantity above the stock (20 asked, 7 in stock) (retry #1) (13.1s)
+  ✘  52 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-010 · Messenger: no product card / photo for a product that cannot be ordered (stock 0, not sold beyond stock) (retry #1) (7.6s)
+  ✓  53 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-011 · Messenger: a product at stock 0 sold beyond its stock is proposed like any other (retry #1) (13.1s)
+  ✘  54 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-012 · Messenger: the text arrives first, the product card (photo) after — 32 first answers (retry #1) (29.9s)
+  ✓  55 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-013 · Messenger: the welcome message arrives before the first reply — 12 first messages (retry #1) (15.7s)
+  ✓  56 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-014 · Messenger: product out of stock — is another product offered instead? (retry #1) (7.1s)
+  ✓  57 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-015 · Messenger: a customer asks for a product out of stock → row « Rupture de stock » in « Commandes non finalisées » (retry #1) (6.3s)
+  ✓  58 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-016 · « Où est ma commande » with no order — French and Arabic (retry #1) (7.5s)
+  ✓  59 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-017 · « Où est ma commande » with exactly one open order: what the AI is given and what is answered (retry #1) (13.2s)
+  ✓  60 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-018 · « Où est ma commande » with two open orders: each order listed with its date INCLUDING the year (retry #1) (13.5s)
+  ✓  61 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-019 · Cancel asked by a customer who has no order → handed to the team (retry #1) (14.5s)
+  ✓  62 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-020 · Cancel asked with one open order: nothing is cancelled before the customer confirms (retry #1) (16.6s)
+  ✓  63 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-021 · Cancel asked for an order already handed to the courier → handed to the team, order untouched (retry #1) (13.7s)
+  ✓  64 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-022 · Messenger: a phone number alone → row « Numéro laissé » in « Commandes non finalisées » (retry #1) (6.8s)
+  ✓  65 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-023 · Messenger: a photo the AI is not sure about → it asks which product, no price, no card (retry #1) (6.9s)
+  ✘  66 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-024 · « Commandes non finalisées »: a new request 8 days later must not keep the old out-of-stock product and its reason (retry #1) (11.9s)
+  ✓  67 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-025 · What makes a NEW « Commandes non finalisées » row — one customer, one conversation (retry #1) (32.0s)
+  ✓  68 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-026 · What makes a NEW « Commandes non finalisées » row — the same phone number on another page, from another customer, and after an order (retry #1) (37.5s)
+  ✓  69 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-027 · Time between the customer's message and the AI reply — answer delay set to 3 s, 20 messages one by one (retry #1) (1.4m)
+  ✓  70 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-028 · Time between the customer's message and the AI reply — answer delay set to 1 s, 20 messages one by one (retry #1) (48.6s)
+  ✓  71 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-029 · Every product line and every card sent to the customer is a real product of the shop with its real price (retry #1) (7.8s)
+  ✓  72 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-030 · The AI lists a product that does not exist, or a product without its price (« Recette Satin : لا ») (retry #1) (218ms)
+  ✓  73 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-031 · D2 (a): a product at stock 0 sold beyond its stock is in the AI's list and found by its name (retry #1) (8.6s)
+  ✓  74 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-032 · D2 (b): a product whose whole stock is reserved by another open order, sold beyond its stock, is in the AI's list and found by its name (retry #1) (9.4s)
+  ✓  75 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-033 · D2 (c): a digital product (stock not tracked) is in the AI's list and found by its name (retry #1) (8.8s)
+  ✓  76 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-034 · D2 (d): a product at 0 that has just been restocked by a manual « Entrée » is proposed at once (retry #1) (14.6s)
+  ✘  77 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-035 · D2 (e), opposite control: a product at stock 0 NOT sold beyond its stock is not proposed as orderable (retry #1) (8.4s)
+  ✓  78 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-036 · A product fully reserved (10 of 10): another customer asks for it and gives a name and a phone number → the contact is kept (retry #1) (12.7s)
+  ✓  79 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-037 · Test chat screen: a product asked by its name — real catalogue, nothing written, no credit used (retry #1) (1.9s)
+  ✘  80 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-038 · Test chat screen: no product card for a product that cannot be ordered (stock 0, not sold beyond stock) (retry #1) (1.8s)
+  ✓  81 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-039 · Test chat screen: « où est ma commande ? » (retry #1) (3.3s)
+  ✓  82 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-040 · Test chat screen: a phone number alone writes no « Commandes non finalisées » row (retry #1) (7.5s)
+  ✓  83 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-041 · Test chat screen: a photo sent by the customer (the photo of a product of the shop, then an unknown photo) (retry #1) (2.6s)
+  ✓  84 e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-042 · Test chat screen, Arabic: the price of one product asked by its name (retry #1) (1.6s)
+  ✓  85 e2e-workflow\support\kit.ts:75:7 › AI chat — long catalogue › AIC-043 · Reply time with a LONG catalogue: 300 products in 10 categories — by name, general list question, category question (1.4m)
+  ✓  86 e2e-workflow\support\kit.ts:75:7 › AI chat — long catalogue › AIC-044 · Reply time with the SHORT catalogue (19 products), same three questions — to read next to AIC-043 (48.9s)
+  1) e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-010 · Messenger: no product card / photo for a product that cannot be ordered (stock 0, not sold beyond stock) 
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: no product card (with photo) of a product that cannot be ordered
+    expect(received).toBeUndefined()
+    Received: {"imageUrl": "http://localhost:4010/api/v1/files/ws/01a29402-1a6b-76e1-951f-b0b1b6b73a2f/product/03f13fe1-1243-4793-b96f-b3f682db3edf/image.webp", "name": "Sac cuir", "photos": 2, "price": 5200, "productId": "01a29402-3125-7ab
+          |                                                                                           ^
+    Error Context: test-results\ai-chat-AI-chat-AIC-010-·--b5e5d-ck-0-not-sold-beyond-stock--retry1\error-context.md
+  2) e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-012 · Messenger: the text arrives first, the product card (photo) after — 32 first answers 
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: answers where the card left before the text
+    expect(received).toBe(expected) // Object.is equality
+    Expected: 0
+    Received: 6
+          |                                                                         ^
+    Error Context: test-results\ai-chat-AI-chat-AIC-012-·--d3508-to-after-—-32-first-answers-retry1\error-context.md
+  3) e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-024 · « Commandes non finalisées »: a new request 8 days later must not keep the old out-of-stock product and its reason 
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the row of today does not list the product asked 8 days ago
+    expect(received).not.toContain(expected) // indexOf
+    Expected value: not "Sac cuir"
+    Received array:     ["Sac cuir"]
+          |                                                                                                                 ^
+    Error Context: test-results\ai-chat-AI-chat-AIC-024-·--460e9-tock-product-and-its-reason-retry1\error-context.md
+  4) e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-035 · D2 (e), opposite control: a product at stock 0 NOT sold beyond its stock is not proposed as orderable 
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: no product card of a product that cannot be ordered (Messenger)
+    expect(received).toBe(expected) // Object.is equality
+    Expected: false
+    Received: true
+          |                                                                                                                               ^
+    Error Context: test-results\ai-chat-AI-chat-AIC-035-·--4d928-s-not-proposed-as-orderable-retry1\error-context.md
+  5) e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-038 · Test chat screen: no product card for a product that cannot be ordered (stock 0, not sold beyond stock) 
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: card of the out-of-stock product in the test chat
+    expect(received).toBe(expected) // Object.is equality
+    Expected: false
+    Received: true
+           |                                                                                                                          ^
+    Error Context: test-results\ai-chat-AI-chat-AIC-038-·--bf492-ck-0-not-sold-beyond-stock--retry1\error-context.md
+  6) e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-001 · A product waiting for validation is not shown by the AI; a validated one is 
+    Error: register e2e.wfaic.mxvzhkxl8385b9@example.com: {"error":{"code":"INTERNAL","message":"Erreur interne (réf. b29c5a01-319e-404a-92e6-6c7cc1895fd6). Réessayez.","params":{},"fields":{},"details":null,"ref":"b29c5a01-319e-404a-92e6
+    expect(received).toBeLessThan(expected)
+    Expected: < 300
+    Received:   500
+         |                                                                  ^
+    Error Context: test-results\ai-chat-AI-chat-AIC-001-·--abca2-y-the-AI-a-validated-one-is\error-context.md
+  5 failed
+    e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-010 · Messenger: no product card / photo for a product that cannot be ordered (stock 0, not sold beyond stock) 
+    e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-012 · Messenger: the text arrives first, the product card (photo) after — 32 first answers 
+    e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-024 · « Commandes non finalisées »: a new request 8 days later must not keep the old out-of-stock product and its reason 
+    e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-035 · D2 (e), opposite control: a product at stock 0 NOT sold beyond its stock is not proposed as orderable 
+    e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-038 · Test chat screen: no product card for a product that cannot be ordered (stock 0, not sold beyond stock) 
+  1 flaky
+    e2e-workflow\support\kit.ts:75:7 › AI chat › AIC-001 · A product waiting for validation is not shown by the AI; a validated one is 
+  38 passed (12.0m)
+Browser lane 1/11 · ai-chat.spec.ts (Playwright, Chrome): finished in 12 min (exit 1)
+━━ Browser lane 2/11 · billing.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/billing.spec.ts --pass-with-no-tests 
+Running 39 tests using 1 worker
+  ✓   1 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-001 · New shop: 14-day Pro trial with 300 credits, nothing to pay (3.7s)
+  ✓   2 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-002 · Trial → Starter monthly, paid on the gateway: plan active, invoice, credits (3.2s)
+  ✓   3 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-003 · Trial → Pro yearly, paid: one year of plan, credits still given month by month (3.3s)
+  ✓   4 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-004 · Trial → Starter monthly, payment failed: nothing changes (4.4s)
+  ✓   5 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-005 · Trial → Starter monthly, payment expired: nothing changes (1.8s)
+  ✓   6 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-006 · Trial → Starter monthly, bank answer pending, then paid later: activated when the confirmation arrives (2.7s
+  ✓   7 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-007 · Trial → Pro monthly, the gateway confirms the same payment twice: activated once (6.0s)
+  ✓   8 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-008 · Trial ended with 2 pages and 2 agents: Free plan at once, the newest page and its agent paused, nothing read-o
+  ✓   9 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-009 · Free (trial ended) → Starter monthly, paid: a new period starts today, banner gone (8.9s)
+  ✓  10 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-010 · Starter → Pro, same monthly cycle, 10 days into the period: prorata paid now, same end date, credits differe
+  ✓  11 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-011 · Pro → Starter (downgrade): booked for the period end, nothing to pay, can be taken back (2.5s)
+  ✓  12 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-012 · Pro → Starter booked, followed to the period end: the renewal is the Starter one (1 900 DA), paid ⇒ Starte
+  ✓  13 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-013 · Cancel at period end: access kept until the end, no reminder invoice, then Free (3.1s)
+  ✓  14 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-014 · Renewal of the same plan: refused before J−7, reminder + invoice « À VENIR » at J−7, paid ⇒ one more 
+  ✓  15 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-015 · Unpaid renewal: reminders J0 and J+3 (plan limits kept), a failed payment changes nothing, paying reactivates 
+  ✓  16 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-016 · Unpaid renewal, 7 days after the due day: Free plan, invoice still unpaid, shop neither read-only nor suspende
+  ✓  17 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-017 · Buy a pack of 500 credits on the web, paid: +500 in the packs, invoice, plan allowance untouched (6.2s)
+  ✓  18 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-018 · Buy a pack, payment failed: no credit, no invoice (3.8s)
+  ✓  19 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-019 · Buy a pack, payment session expired: no credit, no invoice (3.6s)
+  ✓  20 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-020 · Buy a pack, the gateway confirms the same payment twice: credited once (3.8s)
+  ✓  21 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-021 · Credits used per AI reply: the plan allowance first, the pack only when the allowance is at 0 (10.2s)
+  ✓  22 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-022 · Credits at 0: the AI does not reply, the customer gets the fixed text once, the conversation goes to the team,
+  ✓  23 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-023 · Credits come back (a pack is bought): new customers are answered again; the conversation handed over stays wit
+  ✓  24 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-024 · Products at the plan limit (Free: 50): the 51st is refused PLAN_LIMIT, the form offers the plans (7.6s)
+  ✓  25 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-025 · Members at the plan limit — Free (1 member): the invitation is refused PLAN_LIMIT, the button is greyed with
+  ✓  26 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-026 · Members at the plan limit — Starter (3 members): the invitation is refused PLAN_LIMIT, the button is greyed 
+  ✓  27 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-027 · AI agents at the plan limit (Free: 1): a draft is accepted, activating it or resuming the paused agent is refu
+  ✓  28 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-028 · Pages at the plan limit (Free: 1): connecting two Facebook pages keeps one, the other is skipped PLAN_LIMIT (1
+  ✓  29 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-029 · Free with a page and an agent paused by the plan → Starter paid: both come back on their own, banner gone (3
+  ✓  30 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-030 · Order payment link, paid: the order is paid, with its history line, its payment and its cash entry (13.1s)
+  ✓  31 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-031 · Order payment link, payment failed: nothing changes on the order and a new link can be made (13.1s)
+  ✓  32 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-032 · Order payment link, payment expired: nothing changes on the order and a new link can be made (14.1s)
+  ✓  33 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-033 · Order payment link refused: order already paid in full (1.2s)
+  ✓  34 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-034 · Order payment link refused: order cancelled (1.1s)
+  ✓  35 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-035 · Order payment link refused: order without amount (1.1s)
+  ✓  36 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-036 · Order payment link « sent »: posted in the customer's Messenger conversation, then « Paiement reçu »; wit
+  ✓  37 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-037 · What the screens say about the payment provider (the client is waiting for the Chargily merchant account) (3.1
+  ✘  38 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-038 · A new link replaces the first one, then the customer pays the FIRST link: the payment must not be lost (7.2s)
+  ✘  39 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-038 · A new link replaces the first one, then the customer pays the FIRST link: the payment must not be lost (retry 
+  ✘  40 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-039 · Unpaid-invoice reminder: the amount is written like every amount of the application (« 1 900 DA ») (3.9s)
+  ✘  41 e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-039 · Unpaid-invoice reminder: the amount is written like every amount of the application (« 1 900 DA ») (retry #1
+  1) e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-038 · A new link replaces the first one, then the customer pays the FIRST link: the payment must not be lost 
+    Error: the replaced link took a payment while the order stays unpaid, with no cash entry and no notification
+    expect(received).toBe(expected) // Object.is equality
+    Expected: false
+    Received: true
+           |                                                                                                                             ^
+    Error Context: test-results\billing-Billing-plan-pack--0b809-he-payment-must-not-be-lost\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the replaced link took a payment while the order stays unpaid, with no cash entry and no notification
+    expect(received).toBe(expected) // Object.is equality
+    Expected: false
+    Received: true
+           |                                                                                                                             ^
+    Error Context: test-results\billing-Billing-plan-pack--0b809-he-payment-must-not-be-lost-retry1\error-context.md
+  2) e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-039 · Unpaid-invoice reminder: the amount is written like every amount of the application (« 1 900 DA ») 
+    Error: title of the reminder in the app
+    expect(received).toBe(expected) // Object.is equality
+    Expected: "Facture F-2026-00109 impayée — 1 900 DA"
+    Received: "Facture F-2026-00109 impayée — 1900 DA"
+           |                                                                      ^
+    Error Context: test-results\billing-Billing-plan-pack--edb5e-e-application-«-1-900-DA-»-\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: title of the reminder in the app
+    expect(received).toBe(expected) // Object.is equality
+    Expected: "Facture F-2026-00110 impayée — 1 900 DA"
+    Received: "Facture F-2026-00110 impayée — 1900 DA"
+           |                                                                      ^
+    Error Context: test-results\billing-Billing-plan-pack--edb5e-e-application-«-1-900-DA-»--retry1\error-context.md
+  2 failed
+    e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-038 · A new link replaces the first one, then the customer pays the FIRST link: the payment must not be lost 
+    e2e-workflow\support\kit.ts:75:7 › Billing: plan, pack, credits, limits — and the order payment link › BIL-039 · Unpaid-invoice reminder: the amount is written like every amount of the application (« 1 900 DA ») 
+  37 passed (4.0m)
+Browser lane 2/11 · billing.spec.ts (Playwright, Chrome): finished in 4 min (exit 1)
+━━ Browser lane 3/11 · delivery.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/delivery.spec.ts --pass-with-no-tests 
+Running 45 tests using 1 worker
+  ✓   1 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-001 · Confirming an order, automatic send OFF, home delivery (8.6s)
+  ✓   2 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-002 · Confirming an order, automatic send OFF, office delivery (6.6s)
+  ✓   3 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-003 · Confirming an order, automatic send ON, home delivery (1.7s)
+  ✓   4 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-004 · Confirming an order, automatic send ON, office delivery (1.7s)
+  ✓   5 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-005 · Order status and delivery status at each moment, from confirmed to delivered (11.2s)
+  ✓   6 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-006 · Automatic send ON: an order created directly as « Confirmée » (9.6s)
+  ✓   7 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-007 · Two EcoTrack accounts side by side: each is tested, can be the default and sends; the lists show the name typed by the merchant (3.6s)
+  ✓   8 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-012 · Send one order: ZR Express, home delivery (3.1s)
+  ✓   9 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-013 · Send one order: ZR Express, office delivery (2.1s)
+  ✓  10 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-014 · Send one order: EcoTrack « Noest Express », home delivery (2.1s)
+  ✓  11 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-015 · Send one order: EcoTrack « Noest Express », office delivery (2.2s)
+  ✓  12 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-016 · Send one order: Yalidine, home delivery (2.9s)
+  ✓  13 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-017 · Send one order: Yalidine, office delivery (2.1s)
+  ✓  14 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-018 · Send refused by the state of the order: « Nouvelle », « Livrée », « Annulée », « Retournée » (5.4s)
+  ✓  15 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-019 · Send refused by the courier: unknown commune — then corrected and sent again (2.5s)
+  ✓  16 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-020 · Send refused: the courier is unavailable (HTTP 503) (204ms)
+  ✓  17 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-021 · Send refused: the courier refuses the keys of the account (161ms)
+  ✓  18 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-022 · Connection test of a courier account: keys refused, courier unreachable (2.6s)
+  ✓  19 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-023 · Send in bulk: two good orders, one « Nouvelle », one unknown commune, one already sent (4.2s)
+  ✓  20 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-024 · Picked up, in transit, out for delivery: the order stays « Expédiée »; the parcel can no longer be cancelled (3.5s)
+  ✓  21 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-025 · Delivered: ZR Express, home — the cash on delivery is collected (1.8s)
+  ✓  22 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-026 · Delivered: Yalidine, office — the cash on delivery is collected (1.8s)
+  ✓  23 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-027 · Failed delivery, then « Relancer la livraison » with a courier that supports it (EcoTrack) (3.7s)
+  ✓  24 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-028 · Failed delivery with a courier that has no retry by API (ZR Express, Yalidine) (3.3s)
+  ✓  25 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-029 · Three failed attempts: the screen proposes the return (2.5s)
+  ✓  26 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-030 · Returned parcel of a courier: stock given back, return fee as an expense, order « Retournée » (2.0s)
+  ✓  27 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-031 · Manual shipping without any courier (« livraison propre »), then returned: no return fee (4.2s)
+  ✓  28 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-032 · A shop without courier: the automatic send cannot be switched on and nothing can be sent to a courier (1.4s)
+  ✓  29 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-033 · Change the courier of a created parcel: refused, cancel first — cancel « back to confirmed », then send with the other courier (5.7s)
+  ✓  30 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-034 · Cancel the parcel and the order together: order « Annulée », stock given back (2.5s)
+  ✓  31 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-035 · A courier that cannot cancel by API (ZR Express, old platform): cancel and change of courier are refused and said on the page (2.5s)
+  ✓  32 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-036 · Change courier where it is allowed: a self-delivered parcel and a refused send — the customer fee never changes (3.3s)
+  ✓  33 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-037 · Label of one parcel: formats, and the courier's label against Djaber's own (3.3s)
+  ✓  34 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-038 · Merged labels of several couriers; an order without parcel is skipped and named (4.0s)
+  ✓  35 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-039 · Order slip (« Imprimer ») of an order sent to a courier (2.0s)
+  ✓  36 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-040 · Public tracking page: created → failed → returned, courier name shown, no customer data, unknown link (2.1s)
+  ✓  37 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-041 · Fee grid: home price against office price, on the quote, on the order and on the grid screen (2.1s)
+  ✓  38 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-042 · Free delivery from 5 000 DA: home only, never at the office (1.5s)
+  ✓  39 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-043 · A wilaya switched off in the grid is not served: no fee, no order (962ms)
+  ✓  40 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-044 · Fee quoted against fee on the order; a fee changed by an admin; a later change of the grid (1.3s)
+  ✓  41 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-045 · Courier cost against customer fee: the customer always pays the grid, the courier price is only a cost (2.1s)
+  ✘  42 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-046 · The customer is told in his conversation: shipped, delivery failed, out for delivery, delivered (3.4s)
+  ✘  43 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-046 · The customer is told in his conversation: shipped, delivery failed, out for delivery, delivered (retry #1) (4.8s)
+  ✓  44 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-047 · Office delivery with a courier that has offices, no office chosen: send refused until one is chosen (4.8s)
+  ✘  45 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-048 · Returned parcel, goods damaged and NOT put back in stock: the return fee is still charged (1.8s)
+  ✘  46 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-048 · Returned parcel, goods damaged and NOT put back in stock: the return fee is still charged (retry #1) (3.1s)
+  ✓  47 e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-049 · Delivered with an advance already paid: only the rest is collected at delivery (3.0s)
+  1) e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-046 · The customer is told in his conversation: shipped, delivery failed, out for delivery, delivered 
+    Error: expect(received).toContain(expected) // indexOf
+    Expected substring: "a été livrée"
+    Received string:    "[system] Votre commande #CMD-1051 est bien livrée. Comment s’est passée votre expérience ? Donnez une note de 1 à 5 (5 = très satisfait). [system] Votre colis #CMD-1051 est en cours de livraison aujourd'hui. 
+           |                   ^
+    Error Context: test-results\delivery-Delivery-DLV-046--137ca--out-for-delivery-delivered\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: expect(received).toContain(expected) // indexOf
+    Expected substring: "a été livrée"
+    Received string:    "[system] Votre commande #CMD-1052 est bien livrée. Comment s’est passée votre expérience ? Donnez une note de 1 à 5 (5 = très satisfait). [system] Votre colis #CMD-1052 est en cours de livraison aujourd'hui. 
+           |                   ^
+    Error Context: test-results\delivery-Delivery-DLV-046--137ca--out-for-delivery-delivered-retry1\error-context.md
+  2) e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-048 · Returned parcel, goods damaged and NOT put back in stock: the return fee is still charged 
+    Error: expect(received).not.toContain(expected) // indexOf
+    Expected substring: not "stock réintégré"
+    Received string:        "LIVRAISON RETOURNÉE Actions TRANSPORTEUR Noest Express · ECO-000044 FRAIS CLIENT 0 DA (GRILLE ALGER · DOMICILE 400 → OFFERTE) COÛT TRANSPORTEUR 700 DA · marge 5 300 DA FRAIS DE RETOUR 200 DA COD 6 000 DA 
+           |                                 ^
+    Error Context: test-results\delivery-Delivery-DLV-048--0e70a-return-fee-is-still-charged\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: expect(received).not.toContain(expected) // indexOf
+    Expected substring: not "stock réintégré"
+    Received string:        "LIVRAISON RETOURNÉE Actions TRANSPORTEUR Noest Express · ECO-000045 FRAIS CLIENT 0 DA (GRILLE ALGER · DOMICILE 400 → OFFERTE) COÛT TRANSPORTEUR 700 DA · marge 5 300 DA FRAIS DE RETOUR 200 DA COD 6 000 DA 
+           |                                 ^
+    Error Context: test-results\delivery-Delivery-DLV-048--0e70a-return-fee-is-still-charged-retry1\error-context.md
+  2 failed
+    e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-046 · The customer is told in his conversation: shipped, delivery failed, out for delivery, delivered 
+    e2e-workflow\support\kit.ts:75:7 › Delivery › DLV-048 · Returned parcel, goods damaged and NOT put back in stock: the return fee is still charged 
+  43 passed (3.5m)
+Browser lane 3/11 · delivery.spec.ts (Playwright, Chrome): finished in 4 min (exit 1)
+━━ Browser lane 4/11 · import-export.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/import-export.spec.ts --pass-with-no-tests 
+Running 24 tests using 1 worker
+  ✘   1 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-001 · Row 80 (a) — our own Excel export of 4 orders (home, office with an office chosen, office without one, service) dropped back on « Importer des commandes »: wh
+  ✘   2 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-001 · Row 80 (a) — our own Excel export of 4 orders (home, office with an office chosen, office without one, service) dropped back on « Importer des commandes »: wh
+  ✘   3 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-002 · Row 80 (a) — round trip of the Excel export: what each re-imported order really contains (delivery type, fee, address, items, totals) (6.0s)
+  ✘   4 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-002 · Row 80 (a) — round trip of the Excel export: what each re-imported order really contains (delivery type, fee, address, items, totals) (retry #1) (5.2s)
+  ✓   5 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-003 · Row 80 (b) — what the export writes in « Adresse / bureau » for an office order whose office is chosen (XLSX and CSV) (3.7s)
+  ✓   6 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-004 · Row 80 (b) — an office order saved WITHOUT an office chosen: what the export writes and what the order page shows (2.5s)
+  ✘   7 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-005 · Row 80 (c) — hand-made file: the office written as a word in the address column (« bureau », « stop desk », « office », « مكتب ») (2.1s)
+  ✘   8 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-005 · Row 80 (c) — hand-made file: the office written as a word in the address column (« bureau », « stop desk », « office », « مكتب ») (retry #1) (3.4s)
+  ✘   9 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-006 · Row 80 (c) — hand-made file: the office NAME written in the address column (« Bureau Yalidine Alger Centre », the exact name of the courier office…) (4.6s)
+  ✘  10 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-006 · Row 80 (c) — hand-made file: the office NAME written in the address column (« Bureau Yalidine Alger Centre », the exact name of the courier office…) (retry 
+  ✘  11 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-007 · Row 80 (c) — hand-made file with its own delivery-type column (« Type de livraison » = Bureau / Domicile, « Stop desk » = 1 / 0) (4.5s)
+  ✘  12 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-007 · Row 80 (c) — hand-made file with its own delivery-type column (« Type de livraison » = Bureau / Domicile, « Stop desk » = 1 / 0) (retry #1) (6.1s)
+  ✘  13 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-008 · Export in the « ZR Express » layout (it has a « Stop desk » column) imported back: home, office and service orders (6.1s)
+  ✘  14 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-008 · Export in the « ZR Express » layout (it has a « Stop desk » column) imported back: home, office and service orders (retry #1) (5.9s)
+  ✓  15 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-009 · Row 80 (d) — fee applied to imported HOME rows against the fee grid (4 wilayas, the free-delivery threshold, wilaya written 4 ways) (4.2s)
+  ✓  16 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-010 · Hand-made Excel file of valid orders through the screens: several items, a variant, a known client, a service, a note and a date — what the created orders conta
+  ✓  17 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-011 · Hand-made CSV with bad rows through the screens: unknown SKU, bad phone, unknown wilaya, short address, variant missing, wilaya not served, quantity 0, name too s
+  ✓  18 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-012 · Import and stock: rows beyond the stock of a normal product are refused, a product « sold out of stock » is imported with a warning, units are reserved (3.4s)
+  ✓  19 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-013 · Service orders: a file with no wilaya / address columns, a service with and without an address, a row mixing a service and a product (5.0s)
+  ✓  20 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-014 · Duplicates: the same order twice in one file, the same import confirmed twice, the same file imported a second time (6.4s)
+  ✘  21 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-024 · Items cell « SKU×qty » when the SKU itself ends with a size such as « 40X60 » (2.2s)
+  ✘  22 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-024 · Items cell « SKU×qty » when the SKU itself ends with a size such as « 40X60 » (retry #1) (5.1s)
+  ✓  23 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-015 · Orders export: CSV and XLSX carry the same 23 columns and the figures of the screen; « one line per item » and « all columns (29) » (6.4s)
+  ✓  24 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-016 · CSV round trip of home orders: a confirmed order with a deposit, and an order with a discount — what comes back (3.3s)
+  ✓  25 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-017 · Products: our own Excel export dropped back on « Importer des produits » in the same shop — refused rows with the hint, then « Mettre à jour les produits ex
+  ✓  26 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-018 · Products: the CSV export of a shop imported into an empty shop gives the same catalogue (simple, variants, service, stock, prices, category) (4.7s)
+  ✓  27 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-019 · Products: hand-made CSV through the screens — simple product, product with 2 variants, service, new categories, and 5 bad rows (duplicate SKU, « 12x », « 199
+  ✓  28 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-020 · Products: a file that repeats an existing SKU with a new price and a new stock — refused without the option, updated with « Mettre à jour les produits existan
+  ✓  29 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-021 · Clients export (XLSX and CSV): the columns and the figures of the clients list; there is no clients import (3.0s)
+  ✓  30 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-022 · Import limits and unreadable files: wrong file type, columns not recognised, 2 001 product rows, 1 001 order rows, a file with headers only (4.9s)
+  ✓  31 e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-023 · Roles: an Operator can neither import nor export orders, products or clients; the Owner can (6.2s)
+  1) e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-001 · Row 80 (a) — our own Excel export of 4 orders (home, office with an office chosen, office without one, service) dropped back on « Importer des commandes »: which r
+    Error: rows of our own export refused by the import
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "officeFree: refused « Adresse invalide »",
+    + ]
+          |                                                                                                             ^
+    Error Context: test-results\import-export-Import-expor-14ae7-s-»-which-rows-are-accepted\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: rows of our own export refused by the import
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "officeFree: refused « Adresse invalide »",
+    + ]
+          |                                                                                                             ^
+    Error Context: test-results\import-export-Import-expor-14ae7-s-»-which-rows-are-accepted-retry1\error-context.md
+  2) e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-002 · Row 80 (a) — round trip of the Excel export: what each re-imported order really contains (delivery type, fee, address, items, totals) 
+    Error: differences between the exported orders and the re-imported ones
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 6
+    - Array []
+    + Array [
+    +   "office: created as HOME (expected OFFICE)",
+    +   "office: fee 600 DA (expected 350)",
+    +   "office: total: « 2850 » → « 3100 »",
+    +   "officeFree: no order created (Adresse invalide — address:VALIDATION_ERROR(validation.address))",
+    + ]
+          |                                                                                            ^
+    Error Context: test-results\import-export-Import-expor-2232e-e-fee-address-items-totals-\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: differences between the exported orders and the re-imported ones
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 6
+    - Array []
+    + Array [
+    +   "office: created as HOME (expected OFFICE)",
+    +   "office: fee 600 DA (expected 350)",
+    +   "office: total: « 2850 » → « 3100 »",
+    +   "officeFree: no order created (Adresse invalide — address:VALIDATION_ERROR(validation.address))",
+    + ]
+          |                                                                                            ^
+    Error Context: test-results\import-export-Import-expor-2232e-e-fee-address-items-totals--retry1\error-context.md
+  3) e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-005 · Row 80 (c) — hand-made file: the office written as a word in the address column (« bureau », « stop desk », « office », « مكتب ») 
+    Error: rows not created as the client expects
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 8
+    - Array []
+    + Array [
+    +   "« bureau »: no order (Adresse invalide)",
+    +   "« Bureau »: no order (Adresse invalide)",
+    +   "« stop desk »: no order (Adresse invalide)",
+    +   "« Stopdesk »: no order (Adresse invalide)",
+    +   "« office »: no order (Adresse invalide)",
+    +   "« مكتب »: no order (Adresse invalide)",
+    + ]
+          |                                                                ^
+    Error Context: test-results\import-export-Import-expor-f3f26-desk-»-«-office-»-«-مكتب-»-\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: rows not created as the client expects
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 8
+    - Array []
+    + Array [
+    +   "« bureau »: no order (Adresse invalide)",
+    +   "« Bureau »: no order (Adresse invalide)",
+    +   "« stop desk »: no order (Adresse invalide)",
+    +   "« Stopdesk »: no order (Adresse invalide)",
+    +   "« office »: no order (Adresse invalide)",
+    +   "« مكتب »: no order (Adresse invalide)",
+    + ]
+          |                                                                ^
+    Error Context: test-results\import-export-Import-expor-f3f26-desk-»-«-office-»-«-مكتب-»--retry1\error-context.md
+  4) e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-006 · Row 80 (c) — hand-made file: the office NAME written in the address column (« Bureau Yalidine Alger Centre », the exact name of the courier office…) 
+    Error: rows not created as the client expects
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 6
+    - Array []
+    + Array [
+    +   "« Bureau Yalidine Alger Centre »: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    +   "« Stop desk Bab Ezzouar »: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    +   "« Bureau 16-1 »: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    +   "« Bureau Bureau 16-1 »: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    + ]
+          |                                                                ^
+    Error Context: test-results\import-export-Import-expor-0af46-ame-of-the-courier-office…-\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: rows not created as the client expects
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 6
+    - Array []
+    + Array [
+    +   "« Bureau Yalidine Alger Centre »: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    +   "« Stop desk Bab Ezzouar »: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    +   "« Bureau 16-1 »: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    +   "« Bureau Bureau 16-1 »: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    + ]
+          |                                                                ^
+    Error Context: test-results\import-export-Import-expor-0af46-ame-of-the-courier-office…--retry1\error-context.md
+  5) e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-007 · Row 80 (c) — hand-made file with its own delivery-type column (« Type de livraison » = Bureau / Domicile, « Stop desk » = 1 / 0) 
+    Error: rows not created as the client expects
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 6
+    - Array []
+    + Array [
+    +   "Type « Bureau », no address: no order (Adresse invalide)",
+    +   "Type « Stop desk », no address: no order (Adresse invalide)",
+    +   "Stop desk = 1, no address: no order (Adresse invalide)",
+    +   "Type « Bureau » + Stop desk = 1, street address: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    + ]
+          |                                                                ^
+    Error Context: test-results\import-export-Import-expor-05afd-Domicile-«-Stop-desk-»-1-0-\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: rows not created as the client expects
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 6
+    - Array []
+    + Array [
+    +   "Type « Bureau », no address: no order (Adresse invalide)",
+    +   "Type « Stop desk », no address: no order (Adresse invalide)",
+    +   "Stop desk = 1, no address: no order (Adresse invalide)",
+    +   "Type « Bureau » + Stop desk = 1, street address: created HOME with fee 600 DA (expected OFFICE, 350 DA)",
+    + ]
+          |                                                                ^
+    Error Context: test-results\import-export-Import-expor-05afd-Domicile-«-Stop-desk-»-1-0--retry1\error-context.md
+  6) e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-008 · Export in the « ZR Express » layout (it has a « Stop desk » column) imported back: home, office and service orders 
+    Error: rows of the ZR Express export not imported back as they went out
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "office: no order (Adresse invalide)",
+    + ]
+          |                                                                                            ^
+    Error Context: test-results\import-export-Import-expor-74212-e-office-and-service-orders\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: rows of the ZR Express export not imported back as they went out
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "office: no order (Adresse invalide)",
+    + ]
+          |                                                                                            ^
+    Error Context: test-results\import-export-Import-expor-74212-e-office-and-service-orders-retry1\error-context.md
+  7) e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-024 · Items cell « SKU×qty » when the SKU itself ends with a size such as « 40X60 » 
+    Error: items cells not read as SKU × quantity
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 4
+    - Array []
+    + Array [
+    +   "SKU×2: refused « SKU inconnu : CADRE-06S3W2656-40 » (expected 2)",
+    +   "SKU x2: refused « SKU inconnu : CADRE-06S3W2656-40 » (expected 2)",
+    + ]
+          |                                                                  ^
+    Error Context: test-results\import-export-Import-expor-f8c7e-th-a-size-such-as-«-40X60-»\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: items cells not read as SKU × quantity
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 4
+    - Array []
+    + Array [
+    +   "SKU×2: refused « SKU inconnu : CADRE-06S3W5DD3-40 » (expected 2)",
+    +   "SKU x2: refused « SKU inconnu : CADRE-06S3W5DD3-40 » (expected 2)",
+    + ]
+          |                                                                  ^
+    Error Context: test-results\import-export-Import-expor-f8c7e-th-a-size-such-as-«-40X60-»-retry1\error-context.md
+  7 failed
+    e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-001 · Row 80 (a) — our own Excel export of 4 orders (home, office with an office chosen, office without one, service) dropped back on « Importer des commandes »: which ro
+    e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-002 · Row 80 (a) — round trip of the Excel export: what each re-imported order really contains (delivery type, fee, address, items, totals) 
+    e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-005 · Row 80 (c) — hand-made file: the office written as a word in the address column (« bureau », « stop desk », « office », « مكتب ») 
+    e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-006 · Row 80 (c) — hand-made file: the office NAME written in the address column (« Bureau Yalidine Alger Centre », the exact name of the courier office…) 
+    e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-007 · Row 80 (c) — hand-made file with its own delivery-type column (« Type de livraison » = Bureau / Domicile, « Stop desk » = 1 / 0) 
+    e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-008 · Export in the « ZR Express » layout (it has a « Stop desk » column) imported back: home, office and service orders 
+    e2e-workflow\support\kit.ts:75:7 › Import / export › IMX-024 · Items cell « SKU×qty » when the SKU itself ends with a size such as « 40X60 » 
+  17 passed (2.7m)
+Browser lane 4/11 · import-export.spec.ts (Playwright, Chrome): finished in 3 min (exit 1)
+━━ Browser lane 5/11 · moderation.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/moderation.spec.ts --pass-with-no-tests 
+Running 35 tests using 1 worker
+  ✓   1 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-001 · New clean product, shop trust « NOUVEAU »: it waits for a moderator (5.3s)
+  ✓   2 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-002 · New clean product, shop trust « STANDARD »: it waits for a moderator (2.8s)
+  ✓   3 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-003 · New clean product, shop trust « DE CONFIANCE »: it waits for a moderator (2.6s)
+  ✓   4 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-004 · New clean product, shop trust « SURVEILLANCE »: it waits for a moderator (2.4s)
+  ✓   5 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-005 · New product with a word of the blocked list in its name: refused at once (6.1s)
+  ✓   6 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-006 · New product with a word of the blocked list in its description: refused at once (3.2s)
+  ✓   7 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-007 · New product with a word of the blocked list in the name of one variant: refused at once (3.4s)
+  ✓   8 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-008 · New product with a word of the blocked list in a search keyword: refused at once (2.6s)
+  ✓   9 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-009 · Blocked word glued inside a longer word: not refused, a moderator decides (1.9s)
+  ✓  10 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-010 · Protected brand in the name: a moderator decides, the alert names the brand (1.9s)
+  ✘  11 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-011 · Product placed in a category of the forbidden list: refused at once (1.6s)
+  ✓  12 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-011 · Product placed in a category of the forbidden list: refused at once (retry #1) (2.8s)
+  ✓  13 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-012 · Sensitive category (electronics), trusted shop: a moderator still decides (3.0s)
+  ✓  14 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-013 · Price far under the platform’s reference price: a moderator decides, the alert shows the gap (1.7s)
+  ✓  15 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-014 · A moderator approves a waiting product: it becomes sellable (10.6s)
+  ✓  16 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-015 · A moderator refuses a product, reason « Contrefaçon / marque protégée » (3.9s)
+  ✓  17 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-016 · A moderator refuses a product, reason « Produit interdit » (4.3s)
+  ✓  18 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-017 · A moderator refuses a product, reason « Image inappropriée » (4.2s)
+  ✓  19 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-018 · A moderator refuses a product, reason « Prix / description trompeuse » (3.8s)
+  ✓  20 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-019 · A moderator refuses a product, reason « Infos manquantes » (4.2s)
+  ✓  21 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-020 · A moderator refuses a product, reason « Autre » (3.8s)
+  ✓  22 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-021 · A moderator asks for a change: the merchant corrects, the product waits again, then is approved (5.8s)
+  ✓  23 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-022 · Refusal contested by the merchant, cancelled by a second moderator: the product becomes sellable (5.6s)
+  ✘  24 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-023 · Refusal contested, maintained by the second moderator: the product stays refused, no second appeal (4.4s)
+  ✘  25 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-023 · Refusal contested, maintained by the second moderator: the product stays refused, no second appeal (retry #1) (5.8s)
+  ✓  26 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-024 · Appeal more than 7 days after the refusal: too late (2.3s)
+  ✓  27 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-025 · Automatic refusal (blocked word) contested: a moderator reads it and can cancel it (17.2s)
+  ✘  28 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-026 · A validated product is not sent back to review when its name, price, description, photo or stock changes (2.6s)
+  ✓  29 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-026 · A validated product is not sent back to review when its name, price, description, photo or stock changes (retry #1) (24.5s)
+  ✓  30 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-027 · A product never validated, or refused, still waits for a decision after a change (2.5s)
+  ✓  31 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-028 · A validated product renamed with a word of the blocked list: refused at once (1.4s)
+  ✘  32 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-029 · « Rejetés » tab: the reason of the refusal is readable in the row of the list (988ms)
+  ✘  33 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-029 · « Rejetés » tab: the reason of the refusal is readable in the row of the list (retry #1) (23.7s)
+  ✘  34 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-030 · « Rejetés » tab: the number on the tab counts every refused product, not only the last 7 days (30.0s)
+  ✘  35 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-030 · « Rejetés » tab: the number on the tab counts every refused product, not only the last 7 days (retry #1) (29.5s)
+  ✘  36 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-031 · « Rejetés » tab: a refusal for a forbidden category says so, not « mot interdit » (29.6s)
+  ✘  37 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-031 · « Rejetés » tab: a refusal for a forbidden category says so, not « mot interdit » (retry #1) (28.4s)
+  ✘  38 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-032 · « Rejetés » tab: the automatic reason is not labelled « IA : » (27.2s)
+  ✘  39 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-032 · « Rejetés » tab: the automatic reason is not labelled « IA : » (retry #1) (28.2s)
+  ✓  40 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-033 · What is refused today, and by what: one product per kind of platform rule (28.9s)
+  ✓  41 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-034 · Manual order with a product that waits for validation or was refused: what happens today (5.0s)
+  ✓  42 e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-035 · Third refusal for counterfeit in 90 days: the shop goes under watch by itself (1.9s)
+  1) e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-023 · Refusal contested, maintained by the second moderator: the product stays refused, no second appeal 
+    Error: expect(received).toContain(expected) // indexOf
+    Expected substring: "REFUSÉ"
+    Received string:    "Produits / Bougie parfumée wm0d747c Bougie parfumée wm0d747c ACTIF CONTESTATION EN COURS EXCLU DE L'IA Refusé par Djaber : l’IA ne le propose pas (modifiez-le et resoumettez, ou contestez)"
+          |                         ^
+    Error Context: test-results\moderation-Moderation-MOD--02435-ys-refused-no-second-appeal\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: expect(received).toContain(expected) // indexOf
+    Expected substring: "REFUSÉ"
+    Received string:    "Produits / Bougie parfumée wm0dbqj0 Bougie parfumée wm0dbqj0 ACTIF CONTESTATION EN COURS EXCLU DE L'IA Refusé par Djaber : l’IA ne le propose pas (modifiez-le et resoumettez, ou contestez)"
+          |                         ^
+    Error Context: test-results\moderation-Moderation-MOD--02435-ys-refused-no-second-appeal-retry1\error-context.md
+  2) e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-029 · « Rejetés » tab: the reason of the refusal is readable in the row of the list 
+    Error: the row carries the reason or the message of the refusal
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+          |                                                                                                                                                 ^
+    Error Context: test-results\moderation-Moderation-MOD--24c9a-able-in-the-row-of-the-list\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the row carries the reason or the message of the refusal
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+          |                                                                                                                                                 ^
+    Error Context: test-results\moderation-Moderation-MOD--24c9a-able-in-the-row-of-the-list-retry1\error-context.md
+  3) e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-030 · « Rejetés » tab: the number on the tab counts every refused product, not only the last 7 days 
+    Error: the number on the tab does not drop when a refusal gets older than 7 days
+    expect(received).toBe(expected) // Object.is equality
+    Expected: 104
+    Received: 103
+           |                                                                                                      ^
+    Error Context: test-results\moderation-Moderation-MOD--95a79-ct-not-only-the-last-7-days\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the number on the tab does not drop when a refusal gets older than 7 days
+    expect(received).toBe(expected) // Object.is equality
+    Expected: 104
+    Received: 103
+           |                                                                                                      ^
+    Error Context: test-results\moderation-Moderation-MOD--95a79-ct-not-only-the-last-7-days-retry1\error-context.md
+  4) e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-031 · « Rejetés » tab: a refusal for a forbidden category says so, not « mot interdit » 
+    Error: the sentence must not call the category a forbidden word
+    expect(received).not.toMatch(expected)
+    Expected pattern: not /mot interdit/i
+    Received string:      "DÉCISION REFUSÉ · Produit interdit · 20 déc. 2026 16:38 « Refusé automatiquement : « zqxmodjcuwfj » est un mot interdit sur Djaber (catégorie). Retirez-le puis cliquez « Resoumettre ». » Champs refus�
+           |                                                                                         ^
+    Error Context: test-results\moderation-Moderation-MOD--d9eed-ays-so-not-«-mot-interdit-»\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the sentence must not call the category a forbidden word
+    expect(received).not.toMatch(expected)
+    Expected pattern: not /mot interdit/i
+    Received string:      "DÉCISION REFUSÉ · Produit interdit · 20 déc. 2026 16:39 « Refusé automatiquement : « zqxmodwiegwl » est un mot interdit sur Djaber (catégorie). Retirez-le puis cliquez « Resoumettre ». » Champs refus�
+           |                                                                                         ^
+    Error Context: test-results\moderation-Moderation-MOD--d9eed-ays-so-not-«-mot-interdit-»-retry1\error-context.md
+  5) e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-032 · « Rejetés » tab: the automatic reason is not labelled « IA : » 
+    Error: no « IA : » label in front of the automatic reason
+    expect(received).not.toMatch(expected)
+    Expected pattern: not /\bIA\s*:/
+    Received string:      "Tasse zqxmodiqnaum wm0hsxy0 PRODUIT · BOUTIQUE DE AMEL · CONFIANCE : STANDARD IA : Mot interdit (zqxmodiqnaum) · Aucune image 0,45 SCORE IA · 0 H 00"
+           |                                                                               ^
+    Error Context: test-results\moderation-Moderation-MOD--77a99-ason-is-not-labelled-«-IA-»\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: no « IA : » label in front of the automatic reason
+    expect(received).not.toMatch(expected)
+    Expected pattern: not /\bIA\s*:/
+    Received string:      "Tasse zqxmodzqtmpr wm0if1d0 PRODUIT · BOUTIQUE DE AMEL · CONFIANCE : STANDARD IA : Mot interdit (zqxmodzqtmpr) · Aucune image 0,45 SCORE IA · 0 H 00"
+           |                                                                               ^
+    Error Context: test-results\moderation-Moderation-MOD--77a99-ason-is-not-labelled-«-IA-»-retry1\error-context.md
+  6) e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-011 · Product placed in a category of the forbidden list: refused at once 
+    Error: expect(received).toContain(expected) // indexOf
+    Expected substring: "REFUSÉ"
+    Received string:    "Coffret cadeau wm0bz8wa PRD-TRVDLNYG RAYON ZQXMODULBWLY 2 500 DA 8 — Actions"
+          |                     ^
+    Error Context: test-results\moderation-Moderation-MOD--12caf-bidden-list-refused-at-once\error-context.md
+  7) e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-026 · A validated product is not sent back to review when its name, price, description, photo or stock changes 
+    Error: expect(received).toContain(expected) // indexOf
+    Expected substring: "VALIDÉ"
+    Received string:    "Théière émaillée bleue wm0dw812 PRD-CNA7HTJ2 — 1 900 DA 13 — Actions"
+          |                   ^
+    Error Context: test-results\moderation-Moderation-MOD--53c34-tion-photo-or-stock-changes\error-context.md
+  5 failed
+    e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-023 · Refusal contested, maintained by the second moderator: the product stays refused, no second appeal 
+    e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-029 · « Rejetés » tab: the reason of the refusal is readable in the row of the list 
+    e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-030 · « Rejetés » tab: the number on the tab counts every refused product, not only the last 7 days 
+    e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-031 · « Rejetés » tab: a refusal for a forbidden category says so, not « mot interdit » 
+    e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-032 · « Rejetés » tab: the automatic reason is not labelled « IA : » 
+  2 flaky
+    e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-011 · Product placed in a category of the forbidden list: refused at once 
+    e2e-workflow\support\kit.ts:75:7 › Moderation › MOD-026 · A validated product is not sent back to review when its name, price, description, photo or stock changes 
+  28 passed (7.4m)
+Browser lane 5/11 · moderation.spec.ts (Playwright, Chrome): finished in 7 min (exit 1)
+━━ Browser lane 6/11 · numbers.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/numbers.spec.ts --pass-with-no-tests 
+Running 32 tests using 1 worker
+  ✓   1 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-001 · The book of 16 orders: every total and delivery fee equals the hand calculation (2.7s)
+  ✓   2 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-002 · Home dashboard: revenue (30 d), delivered orders, orders, to confirm, pipeline, cash collected (1.2s)
+  ✓   3 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-003 · Stock after the orders: units, value at cost and at retail, low stock and out of stock — Home, Stock, Products, « Valo
+  ✓   4 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-004 · Statistics › overview: revenue, net revenue, pipeline, cash collected, orders — same as Home and « Ventes par pério
+  ✘   5 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-005 · Statistics › « Taux de livraison »: a rate of the orders shipped, never above 100 % (1.6s)
+  ✘   6 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-005 · Statistics › « Taux de livraison »: a rate of the orders shipped, never above 100 % (retry #1) (2.6s)
+  ✓   7 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-006 · Statistics › Commandes: orders by status and by source, cancelled %, returned % (2.1s)
+  ✓   8 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-007 · Statistics › Livraison, per courier: parcels, delivered, returned, cash collected by the courier, courier fees (1.1s)
+  ✓   9 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-008 · Parcel figures and the shop’s own deliveries: which orders count as parcels in Statistics › Livraison and in Livraiso
+  ✓  10 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-009 · Products sold: quantities, gross sales and margin — Statistics › Produits, « Produits les plus vendus », « Ventes 
+  ✓  11 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-010 · Report « Ventes par période »: revenue per day, delivered orders, delivery fees, net revenue, discount, average basket
+  ✓  12 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-011 · Report « Marges & rentabilité » (profit & loss): revenue, cost of the units sold, gross margin, return fee, net result
+  ✓  13 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-012 · Money collected: report « Paiements », « Encaissés » of Statistics and Home, and the cash register entries are one a
+  ✓  14 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-013 · Returns: report « Retours & motifs », « Retournées » of Statistics › Commandes and the return fee — one return r
+  ✓  15 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-014 · Report « Meilleurs clients »: revenue per client, the loyal client first, total = revenue (823ms)
+  ✓  16 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-015 · Reports « Journal de caisse » and « Encaissements vs décaissements »: entries, exits, closing balance (1.4s)
+  ✓  17 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-016 · Cash screen: one entry per order delivered with cash on delivery, the deposit, one exit for the return fee, the balance (
+  ✓  18 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-017 · Orders list: the stats line and the status tabs count the book (910ms)
+  ✓  19 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-018 · Client page: number of orders and amount spent of a client with 2 delivered orders and 1 cancelled (1.4s)
+  ✓  20 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-019 · Period filter in Algiers time: today, 7 days, one past day, yesterday — an order delivered at 00:20 belongs to today (2
+  ✓  21 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-020 · Export CSV of « Ventes par période » (7 days): the file equals the screen (1.1s)
+  ✓  22 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-021 · Export Excel of « Produits les plus vendus » (30 days): the file equals the screen (2.1s)
+  ✓  23 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-022 · After a change: an order delivered by the shop, then returned — revenue, cash, stock and client totals come back (3.8s)
+  ✓  24 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-023 · After a change: a confirmed order with a deposit, then cancelled — pipeline, cash and stock come back (3.0s)
+  ✘  25 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-024 · Report filter « Client »: the chosen client is named in the filter, also after a reload (3.3s)
+  ✘  26 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-024 · Report filter « Client »: the chosen client is named in the filter, also after a reload (retry #1) (4.8s)
+  ✓  27 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-025 · Report filter « Produit »: the chosen product is named in the filter, also after a reload (3.6s)
+  ✘  28 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-026 · Report filter « Fournisseur » with 105 suppliers: every supplier can be reached, or a hint says that more exist (2.3s)
+  ✘  29 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-026 · Report filter « Fournisseur » with 105 suppliers: every supplier can be reached, or a hint says that more exist (retry 
+  ✓  30 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-027 · Report filter « Produit » with more than 100 products: the list says how many are shown and to type a name or a SKU (16
+  ✘  31 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-032 · Report filter « Produit », following its hint: typing the full name of a product that is not listed brings it into the 
+  ✘  32 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-032 · Report filter « Produit », following its hint: typing the full name of a product that is not listed brings it into the 
+  ✓  33 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-028 · Report « Remises »: the one discounted order, its discount and its total — same discount as « Ventes par période »
+  ✓  34 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-029 · Report « Dépenses »: the return fee is the only expense — same amount as the cash exits and the expenses of « Marge
+  ✓  35 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-030 · Report « Alertes de stock »: the product sold out and the product under its threshold — same count as Home and the st
+  ✓  36 e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-031 · After a change: a parcel delivered by the courier, then returned — the revenue comes back and the return fee becomes an
+  1) e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-005 · Statistics › « Taux de livraison »: a rate of the orders shipped, never above 100 % 
+    Error: delivery rate in %
+    expect(received).toBeLessThanOrEqual(expected)
+    Expected: <= 100
+    Received:    233.3
+          |                                                                 ^
+    Error Context: test-results\numbers-Numbers-—-reports--24951-rs-shipped-never-above-100-\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: delivery rate in %
+    expect(received).toBeLessThanOrEqual(expected)
+    Expected: <= 100
+    Received:    233.3
+          |                                                                 ^
+    Error Context: test-results\numbers-Numbers-—-reports--24951-rs-shipped-never-above-100--retry1\error-context.md
+  2) e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-024 · Report filter « Client »: the chosen client is named in the filter, also after a reload 
+    Error: after reload the filter names the client
+    expect(received).toContain(expected) // indexOf
+    Expected substring: "Rania Filtre deqr"
+    Received string:    "Client : 1 sélectionné 1"
+          |                                                                    ^
+    Error Context: test-results\numbers-Numbers-—-reports--9164e--filter-also-after-a-reload\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: after reload the filter names the client
+    expect(received).toContain(expected) // indexOf
+    Expected substring: "Rania Filtre gfaa"
+    Received string:    "Client : 1 sélectionné 1"
+          |                                                                    ^
+    Error Context: test-results\numbers-Numbers-—-reports--9164e--filter-also-after-a-reload-retry1\error-context.md
+  3) e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-026 · Report filter « Fournisseur » with 105 suppliers: every supplier can be reached, or a hint says that more exist 
+    Error: every supplier is listed (100 of 105), or a hint / a search field says how to reach the others
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+          |                                                                                                                                                                                  ^
+    Error Context: test-results\numbers-Numbers-—-reports--d7e38-a-hint-says-that-more-exist\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: every supplier is listed (100 of 105), or a hint / a search field says how to reach the others
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+          |                                                                                                                                                                                  ^
+    Error Context: test-results\numbers-Numbers-—-reports--d7e38-a-hint-says-that-more-exist-retry1\error-context.md
+  4) e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-032 · Report filter « Produit », following its hint: typing the full name of a product that is not listed brings it into the list 
+    Error: typing the full name brings the product into the list
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+           |                                                                                     ^
+    Error Context: test-results\numbers-Numbers-—-reports--e6608-ted-brings-it-into-the-list\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: typing the full name brings the product into the list
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+           |                                                                                     ^
+    Error Context: test-results\numbers-Numbers-—-reports--e6608-ted-brings-it-into-the-list-retry1\error-context.md
+  4 failed
+    e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-005 · Statistics › « Taux de livraison »: a rate of the orders shipped, never above 100 % 
+    e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-024 · Report filter « Client »: the chosen client is named in the filter, also after a reload 
+    e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-026 · Report filter « Fournisseur » with 105 suppliers: every supplier can be reached, or a hint says that more exist 
+    e2e-workflow\support\kit.ts:75:7 › Numbers — reports, cash and dashboard match the orders › NUM-032 · Report filter « Produit », following its hint: typing the full name of a product that is not listed brings it into the list 
+  28 passed (2.4m)
+Browser lane 6/11 · numbers.spec.ts (Playwright, Chrome): finished in 2 min (exit 1)
+━━ Browser lane 7/11 · orders-life.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/orders-life.spec.ts --pass-with-no-tests 
+Running 60 tests using 1 worker
+  ✓   1 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-001 · Order typed in the real form, home delivery, product in stock: saved « Nouvelle » (3.4s)
+  ✓   2 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-002 · Order typed in the real form, office (stop-desk), product with variants: saved directly « Confirmée » (1.9s)
+  ✓   3 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-003 · Order form, product at stock 0 with « vendre en rupture » OFF: the order is refused (3.9s)
+  ✘   4 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-004 · Product at stock 0 with « vendre en rupture » ON: the order is taken and confirmed, the stock goes below zero (1.4s)
+  ✘   5 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-004 · Product at stock 0 with « vendre en rupture » ON: the order is taken and confirmed, the stock goes below zero (retry #1) (2.5s)
+  ✓   6 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-005 · Stock fully reserved by another open order: the second order is refused, then accepted once the first is cancelled (2.6s)
+  ✓   7 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-006 · Imported order (CSV), home delivery, product in stock: created « Nouvelle », then confirmed (3.8s)
+  ✓   8 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-007 · Imported order of a service only, no address: an order without delivery, confirmed then « terminée » (4.0s)
+  ✓   9 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-008 · Order taken by the AI in a Messenger chat (fake page): created « Nouvelle », stock reserved, then confirmed by the shop (1.2m)
+  ✓  10 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-009 · A service typed by hand with NO delivery: what the shop can do with it today (2.3s)
+  ✓  11 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-010 · Two products linked as a pack, ordered together by hand: is the pack amount taken off? (1.3s)
+  ✓  12 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-011 · Whole life, home delivery, product simple, in stock: new → confirmed → preparing → shipped → delivered (1.8s)
+  ✓  13 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-012 · Whole life, office delivery, product variants, in stock: new → confirmed → preparing → shipped → delivered (2.2s)
+  ✓  14 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-013 · Whole life, home delivery, product service, in stock: new → confirmed → preparing → shipped → delivered (1.8s)
+  ✓  15 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-014 · Whole life, home delivery, product pack, in stock: new → confirmed → preparing → shipped → delivered (2.2s)
+  ✘  16 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-015 · Whole life, office delivery, product simple, stock 0 sold « en rupture »: new → confirmed → preparing → shipped → delivered (2.0s)
+  ✘  17 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-015 · Whole life, office delivery, product simple, stock 0 sold « en rupture »: new → confirmed → preparing → shipped → delivered (retry #1) (3.6s)
+  ✓  18 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-016 · A never-called new order marked « Livrée » directly (no parcel): stock taken, confirmation written, cash collected (2.5s)
+  ✓  19 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-017 · Order with a 1 000 DA deposit, shipped directly by the shop, then delivered: only the rest is collected (1.6s)
+  ✓  20 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-018 · Money: free home delivery from 5 000 DA, read after the discount; an office order always pays the office price (1.4s)
+  ✓  21 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-019 · Automatic send ON, home delivery: confirming creates the courier parcel, the order is « Expédiée »; the courier delivers (3.2s)
+  ✓  22 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-020 · Automatic send ON, office delivery: once the parcel exists the order cannot be cancelled; the parcel comes back and the stock returns (3.2s)
+  ✓  23 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-021 · Automatic send ON and the order goes new → « En préparation » directly (never « Confirmée »): is a parcel created? (21.9s)
+  ✓  24 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-060 · Automatic send ON, office order saved WITHOUT choosing an office of the courier: what happens at the confirmation? (27.1s)
+  ✓  25 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-022 · Cancel an order that is new: stock and money given back (1.4s)
+  ✓  26 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-023 · Cancel an order that is confirmed: stock and money given back (1.4s)
+  ✓  27 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-024 · Cancel an order that is preparing with a deposit: stock and money given back (1.4s)
+  ✓  28 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-025 · Cancel an order that is shipped by the shop itself (own delivery, no courier): refused (2.9s)
+  ✓  29 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-026 · Cancel an order that is shipped with a courier parcel: refused (3.4s)
+  ✓  30 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-027 · Cancel an order that is delivered: refused (1.6s)
+  ✓  31 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-028 · Return of an order shipped by the shop itself, units put back in stock (1.6s)
+  ✓  32 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-029 · Return of an order already delivered and paid, units put back in stock (1.8s)
+  ✓  33 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-030 · Return of an order shipped by the shop itself, units NOT put back in stock (1.4s)
+  ✓  34 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-031 · New order: quantity changed ON THE ORDER PAGE (1 → 3): reservation, fee and total follow; more than the stock is refused (1.6s)
+  ✓  35 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-032 · Confirmed order: quantity raised then lowered: the stock follows each edit (1.3s)
+  ✓  36 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-033 · Order in preparation: the product is replaced by another one: the first comes back to stock, the second leaves (1.4s)
+  ✓  37 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-034 · Confirmed order: the address is changed from home to office: fee and total are recomputed (1.2s)
+  ✓  38 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-035 · Confirmed order with 4 000 DA already paid: lowering the quantity so the total falls under what was paid is refused (1.2s)
+  ✓  39 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-036 · Order shipped by the shop itself put back to « Confirmée (retour arrière) »: the parcel is withdrawn, the items can be edited again (1.6s)
+  ✓  40 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-037 · Forbidden moves from an order that is new: returned, new (1.4s)
+  ✓  41 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-038 · Forbidden moves from an order that is confirmed: new, returned, confirmed (1.4s)
+  ✓  42 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-039 · Forbidden moves from an order that is preparing: new, confirmed, returned (1.6s)
+  ✓  43 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-040 · Forbidden moves from an order that is shipped by the shop itself (own delivery, no courier): new, preparing, cancelled (1.6s)
+  ✓  44 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-041 · Forbidden moves from an order that is delivered: new, confirmed, preparing, shipped, cancelled (1.8s)
+  ✓  45 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-042 · Forbidden moves from an order that is cancelled: new, confirmed, preparing, shipped, delivered, returned (1.4s)
+  ✓  46 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-043 · Forbidden moves from an order that is returned: new, confirmed, preparing, shipped, delivered, cancelled (1.8s)
+  ✓  47 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-044 · Confirmation guard « no answer »: a new order cannot jump to preparing / shipped / delivered before it is confirmed (1.9s)
+  ✓  48 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-045 · Confirmation guard « callback »: a new order cannot jump to preparing / shipped / delivered before it is confirmed (1.9s)
+  ✓  49 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-046 · What can be changed on an order that is new: items, client contact, address, note (3.5s)
+  ✓  50 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-047 · What can be changed on an order that is confirmed: items, client contact, address, note (3.5s)
+  ✓  51 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-048 · What can be changed on an order that is preparing: items, client contact, address, note (3.7s)
+  ✓  52 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-049 · What can be changed on an order that is shipped by the shop itself (own delivery, no courier): items, client contact, address, note (8.9s)
+  ✓  53 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-050 · What can be changed on an order that is shipped with a courier parcel: items, client contact, address, note (14.7s)
+  ✓  54 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-051 · What can be changed on an order that is delivered: items, client contact, address, note (7.6s)
+  ✓  55 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-052 · What can be changed on an order that is cancelled: items, client contact, address, note (7.3s)
+  ✓  56 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-053 · What can be changed on an order that is returned: items, client contact, address, note (7.5s)
+  ✓  57 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-054 · Row 37, the odd message: the items editor is open on the page while the order gets shipped — what does « Enregistrer » say? (4.2s)
+  ✓  58 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-055 · Open order holding 5 of the 8 units in stock: raising ITS quantity from 5 to 8 is accepted (API, and « Modifier » on the order page) (1.8s)
+  ✓  59 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-056 · Open order holding 5 of the 8 units in stock: raising its quantity to 9 is refused (only 8 exist) (1.5s)
+  ✓  60 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-057 · Open order holding 5 of the 8 units while ANOTHER open order holds 2: raising the first to 8 is refused (6 available to it) (2.5s)
+  ✓  61 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-058 · An imported order lives like a hand-made one: reserved while new, confirmed, sent to the courier, delivered and paid (5.8s)
+  ✓  62 e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-059 · An imported order cancelled while new, and another after confirmation: the stock is released like for a hand-made order (7.8s)
+  1) e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-004 · Product at stock 0 with « vendre en rupture » ON: the order is taken and confirmed, the stock goes below zero 
+    Error: facts that differ from the expected result
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "while new: reserved: seen 2, expected 0",
+    + ]
+          |                                                                      ^
+    Error Context: test-results\orders-life-Orders-—-order-0880c-d-the-stock-goes-below-zero\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: facts that differ from the expected result
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "while new: reserved: seen 2, expected 0",
+    + ]
+          |                                                                      ^
+    Error Context: test-results\orders-life-Orders-—-order-0880c-d-the-stock-goes-below-zero-retry1\error-context.md
+  2) e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-015 · Whole life, office delivery, product simple, stock 0 sold « en rupture »: new → confirmed → preparing → shipped → delivered 
+    Error: facts that differ from the expected result
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "new: reserved: seen [1], expected [0]",
+    + ]
+          |                                                                      ^
+    Error Context: test-results\orders-life-Orders-—-order-3fd76-aring-→-shipped-→-delivered\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: facts that differ from the expected result
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "new: reserved: seen [1], expected [0]",
+    + ]
+          |                                                                      ^
+    Error Context: test-results\orders-life-Orders-—-order-3fd76-aring-→-shipped-→-delivered-retry1\error-context.md
+  2 failed
+    e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-004 · Product at stock 0 with « vendre en rupture » ON: the order is taken and confirmed, the stock goes below zero 
+    e2e-workflow\support\kit.ts:75:7 › Orders — order life › ORD-015 · Whole life, office delivery, product simple, stock 0 sold « en rupture »: new → confirmed → preparing → shipped → delivered 
+  58 passed (5.2m)
+Browser lane 7/11 · orders-life.spec.ts (Playwright, Chrome): finished in 5 min (exit 1)
+━━ Browser lane 8/11 · pages-reco.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/pages-reco.spec.ts --pass-with-no-tests 
+Running 26 tests using 1 worker
+  ✓   1 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-001 · Orders list on a wide desktop screen (1920 px): the page of each order, 2 Facebook pages + Instagram c
+  ✓   2 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-002 · Orders list on a laptop screen (1440 px): the page of each order, 2 Facebook pages + Instagram connect
+  ✓   3 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-003 · Orders list on a small laptop / tablet (1024 px): the page of each order, 2 Facebook pages + Instagram
+  ✓   4 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-004 · Orders list on a phone (390 px): the page of each order, 2 Facebook pages + Instagram connected (1.9s)
+  ✓   5 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-005 · Orders list: the « Page » filter lists the 3 pages and keeps only the orders of the page chosen (2.5
+  ✘   6 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-006 · Orders export (Excel and CSV): the column « Canal » names the page of each order (2.6s)
+  ✘   7 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-006 · Orders export (Excel and CSV): the column « Canal » names the page of each order (retry #1) (4.2s)
+  ✓   8 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-007 · Order page: what it says about the page the order came from, for each origin (4.1s)
+  ✓   9 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-008 · Only 1 page connected: no page label in the orders list and no « Page » filter (6.5s)
+  ✓  10 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-009 · The page label stays when the list is filtered, compacted, on a status tab or in Arabic (6.2s)
+  ✓  11 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-010 · Wide screen with the SOURCE column switched off in « Affichage »: is the page of the order still wri
+  ✓  12 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-011 · An order taken by the AI agent on page A: how its row names the page (order put in the AI state direct
+  ✓  13 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-012 · One page still connected, two disconnected afterwards: label and « Page » filter (6.7s)
+  ✓  14 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-013 · Recommandations › Ventes croisées › « Générer » on 10 products in 2 categories with orders th
+  ✓  15 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-014 · « Générer » on 2 unrelated products says why nothing was found; a second click within 10 minutes i
+  ✓  16 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-015 · Manual rule « related product » (vente croisée), then switched off (2.3s)
+  ✓  17 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-016 · Manual rule « higher version » (montée en gamme), then edited (3.3s)
+  ✓  18 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-017 · Manual rule « pack with discount »: the discount rules, the same pack the other way round, then dele
+  ✓  19 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-018 · Stock advice: « Régénérer maintenant » builds the cards (restock, price) with their rule; the but
+  ✓  20 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-019 · Stock advice ignored: the card leaves the list and the history says « Ignorée » (1.4s)
+  ✓  21 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-020 · Stock advice postponed: « Rappeler dans 7 j » moves the card to « Rappel programmé » with its dat
+  ✓  22 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-021 · Stock advice applied: « Modifier le prix » opens the product form; the card is « Appliquée » once
+  ✓  23 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-022 · A new shop (simple stock mode, no product): what « Recommandations » offers, and where the related-p
+  ✓  24 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-023 · Product page and products list: what the screen says about availability « pour l'IA » in 6 situation
+  ✓  25 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-024 · Arabic interface, order page: amounts and the phone read left to right (1.4s)
+  ✓  26 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-025 · Arabic interface, orders list: amounts and phones read left to right (1.5s)
+  ✓  27 e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-026 · Arabic interface, conversation with a price: the amounts in the messages read left to right (5.1s)
+  1) e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-006 · Orders export (Excel and CSV): the column « Canal » names the page of each order 
+    Error: xlsx · ig
+    expect(received).toBe(expected) // Object.is equality
+    Expected: "@boutique.demo.2372"
+    Received: "'@boutique.demo.2372"
+          |                                                                        ^
+    Error Context: test-results\pages-reco-Screens-page-of-5a6f5-ames-the-page-of-each-order\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: xlsx · ig
+    expect(received).toBe(expected) // Object.is equality
+    Expected: "@boutique.demo.2372"
+    Received: "'@boutique.demo.2372"
+          |                                                                        ^
+    Error Context: test-results\pages-reco-Screens-page-of-5a6f5-ames-the-page-of-each-order-retry1\error-context.md
+  1 failed
+    e2e-workflow\support\kit.ts:75:7 › Screens: page of an order, recommendations, AI availability, Arabic numbers › PGR-006 · Orders export (Excel and CSV): the column « Canal » names the page of each order 
+  25 passed (2.0m)
+Browser lane 8/11 · pages-reco.spec.ts (Playwright, Chrome): finished in 2 min (exit 1)
+━━ Browser lane 9/11 · roles.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/roles.spec.ts --pass-with-no-tests 
+Running 27 tests using 1 worker
+  ✓   1 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-001 · The rights table of the code equals the table of the spec; the « Rôles » panel says the same (2.3s)
+  ✓   2 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-002 · Left menu and Paramètres menu of each role (4.9s)
+  ✓   3 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-003 · Orders, daily work: create, edit, confirm, deliver, cancel — the three roles (2.5s)
+  ✓   4 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-004 · Orders, money actions: delivery fee, discount, export, delete — owner and admin only (3.2s)
+  ✓   5 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-005 · Orders: « delivered → returned » is for owner and admin; a shipped order can be returned by the three roles (2.6s)
+  ✓   6 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-006 · Orders: import a file — owner and admin only (3.4s)
+  ✓   7 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-007 · Orders, grouped actions: confirm, print and send for the three roles; export of the selection for owner and admin (4.1s)
+  ✓   8 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-008 · Catalogue: create, edit and archive a product — owner and admin; the operator only reads (3.5s)
+  ✓   9 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-009 · Stock: manual movement and its cancellation — owner and admin; the three roles see and export the movements (1.4s)
+  ✓  10 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-010 · Delivery set-up: courier accounts and fee grid — owner and admin only (2.1s)
+  ✓  11 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-011 · Delivery, daily work: send a parcel, print its label, mark it delivered or failed — the three roles (4.7s)
+  ✓  12 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-012 · Inbox: answer a customer by hand and pause the AI — the three roles; delete a conversation — owner and admin (3.8s)
+  ✓  13 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-013 · AI agents: create, modify, delete — owner and admin; the operator reads and tests (3.3s)
+  ✓  14 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-014 · Pages: connect a page and give it to an AI agent — owner and admin; the operator only sees the pages (1.6s)
+  ✓  15 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-015 · Team: invite, change a role, remove a member — the owner only; nobody touches the owner (2.4s)
+  ✓  16 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-016 · Team: a role changed by the owner applies at once (operator → admin → operator) (2.1s)
+  ✓  17 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-017 · Team: a removed member loses access at once (35.6s)
+  ✓  18 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-018 · Shop settings: owner and admin change them; deleting the shop and transferring it stay with the owner (2.4s)
+  ✓  19 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-019 · Reports: owner and admin only (1.6s)
+  ✓  20 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-020 · Statistics and home figures: the three roles read the same numbers (1.4s)
+  ✓  21 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-021 · Cash register (advanced stock mode): owner and admin only (1.5s)
+  ✓  22 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-022 · Billing: the OWNER buys a plan and a credit pack (fake payment gateway) (3.0s)
+  ✓  23 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-023 · Billing: an ADMIN reads the plan and the invoices but cannot buy a plan, buy a pack or pay an invoice (4.5s)
+  ✓  24 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-024 · Billing: the OWNER pays the unpaid invoice from the screen (2.4s)
+  ✓  25 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-025 · Billing: an OPERATOR has no billing at all (4.7s)
+  ✓  26 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-026 · A member of shop A never reads or changes an order or a product of shop B (1.8s)
+  ✘  27 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-027 · AI agent screen: « one page = one agent » AND « the agent’s categories are what it sells on its pages » (14.4s)
+  ✘  28 e2e-workflow\support\kit.ts:75:7 › Roles › ROL-027 · AI agent screen: « one page = one agent » AND « the agent’s categories are what it sells on its pages » (retry #1) (15.3s)
+  1) e2e-workflow\support\kit.ts:75:7 › Roles › ROL-027 · AI agent screen: « one page = one agent » AND « the agent’s categories are what it sells on its pages » 
+    Error: a sentence of the agent screens explains that the agent’s categories / products are what it sells on its pages
+    expect(received).toBeGreaterThan(expected)
+    Expected: > 0
+    Received:   0
+           |                                                                                                                                             ^
+    Error Context: test-results\roles-Roles-ROL-027-·-AI-a-6338c-hat-it-sells-on-its-pages-»\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: a sentence of the agent screens explains that the agent’s categories / products are what it sells on its pages
+    expect(received).toBeGreaterThan(expected)
+    Expected: > 0
+    Received:   0
+           |                                                                                                                                             ^
+    Error Context: test-results\roles-Roles-ROL-027-·-AI-a-6338c-hat-it-sells-on-its-pages-»-retry1\error-context.md
+  1 failed
+    e2e-workflow\support\kit.ts:75:7 › Roles › ROL-027 · AI agent screen: « one page = one agent » AND « the agent’s categories are what it sells on its pages » 
+  26 passed (2.4m)
+Browser lane 9/11 · roles.spec.ts (Playwright, Chrome): finished in 2 min (exit 1)
+━━ Browser lane 10/11 · smoke.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/smoke.spec.ts --pass-with-no-tests 
+Running 1 test using 1 worker
+  ✓  1 e2e-workflow\support\kit.ts:75:7 › Smoke › SMK-001 · Manual order, home delivery, in stock: new then confirmed (2.6s)
+  1 passed (4.1s)
+Browser lane 10/11 · smoke.spec.ts (Playwright, Chrome): finished in 0 min (exit 0)
+━━ Browser lane 11/11 · stock.spec.ts (Playwright, Chrome) ━━
+npx playwright test -c playwright.workflow.config.ts e2e-workflow/stock.spec.ts --pass-with-no-tests 
+Running 28 tests using 1 worker
+  ✓   1 e2e-workflow\support\kit.ts:75:7 › Stock › STK-001 · Simple product, plenty of stock: a new order only reserves (2.7s)
+  ✓   2 e2e-workflow\support\kit.ts:75:7 › Stock › STK-002 · Simple product, stock = the ordered quantity: confirming empties the stock (out of stock alert) (2.4s)
+  ✓   3 e2e-workflow\support\kit.ts:75:7 › Stock › STK-003 · Simple product: confirming takes the stock under the alert threshold (low-stock alert) (2.6s)
+  ✓   4 e2e-workflow\support\kit.ts:75:7 › Stock › STK-004 · Simple product: cancelling a new order releases the reservation, no movement (2.0s)
+  ✓   5 e2e-workflow\support\kit.ts:75:7 › Stock › STK-005 · Simple product: cancelling a confirmed order gives the units back (out of stock → in stock) (1.4s)
+  ✓   6 e2e-workflow\support\kit.ts:75:7 › Stock › STK-006 · Simple product: order returned WITH « remettre en stock » puts the units back (1.2s)
+  ✓   7 e2e-workflow\support\kit.ts:75:7 › Stock › STK-007 · Simple product: order returned WITHOUT « remettre en stock » leaves the stock and writes a loss line (1.7s)
+  ✓   8 e2e-workflow\support\kit.ts:75:7 › Stock › STK-008 · Product with variants: reservation and exit are per variant, the product total is the sum, the alert is per variant (2.8s)
+  ✓   9 e2e-workflow\support\kit.ts:75:7 › Stock › STK-009 · Product with variants: a cancellation after confirmation and a return with restock give the units back to the right variant (2.8s)
+  ✓  10 e2e-workflow\support\kit.ts:75:7 › Stock › STK-010 · Service (stock not tracked): orders never touch any stock, no adjustment possible (2.8s)
+  ✓  11 e2e-workflow\support\kit.ts:75:7 › Stock › STK-011 · « Vendre en rupture » on: an order beyond the stock is taken, the stock goes negative, a cancellation gives it back (2.1s)
+  ✓  12 e2e-workflow\support\kit.ts:75:7 › Stock › STK-012 · « Vendre en rupture » on: a manual « Sortie » beyond the stock is accepted at once in the dialog (no « Forcer ») (2.1s)
+  ✓  13 e2e-workflow\support\kit.ts:75:7 › Stock › STK-013 · Simple product without « vendre en rupture »: an order beyond the available stock is refused with the figures (1.8s)
+  ✓  14 e2e-workflow\support\kit.ts:75:7 › Stock › STK-014 · Manual « Entrée » with each of its reasons; a reason of the other direction is refused (1.2s)
+  ✓  15 e2e-workflow\support\kit.ts:75:7 › Stock › STK-015 · Manual « Sortie » with each of its reasons, down to the alert threshold; a reason of the other direction is refused (1.7s)
+  ✓  16 e2e-workflow\support\kit.ts:75:7 › Stock › STK-016 · « Définir » (exact value): up, down, same value, zero (1.9s)
+  ✓  17 e2e-workflow\support\kit.ts:75:7 › Stock › STK-017 · Manual « Sortie » beyond the stock: refused, « Forcer (stock négatif) » lets it through, a negative stock can be refilled (3.4s)
+  ✓  18 e2e-workflow\support\kit.ts:75:7 › Stock › STK-018 · Reversal (« Contre-passer ») of a manual movement from the movements page; documents and reversals cannot be reversed (1.5s)
+  ✓  19 e2e-workflow\support\kit.ts:75:7 › Stock › STK-019 · Alert states by manual movements: in stock → low → back → low again → out; one notification per day per kind; dashboard counters (5.8s)
+  ✓  20 e2e-workflow\support\kit.ts:75:7 › Stock › STK-020 · Advanced mode: receiving a purchase adds the units, recomputes the average cost and ends the low-stock alert (1.9s)
+  ✓  21 e2e-workflow\support\kit.ts:75:7 › Stock › STK-021 · Advanced mode: inventory count — the variance takes the movements made during the count into account (2.2s)
+  ✘  22 e2e-workflow\support\kit.ts:75:7 › Stock › STK-022 · Manual removal on reserved units (API): stock 1 / reserved 1 / out 1 (1.7s)
+  ✘  23 e2e-workflow\support\kit.ts:75:7 › Stock › STK-022 · Manual removal on reserved units (API): stock 1 / reserved 1 / out 1 (retry #1) (3.1s)
+  ✘  24 e2e-workflow\support\kit.ts:75:7 › Stock › STK-023 · Manual removal on reserved units (API): stock 5 / reserved 3 / out 3 (2.7s)
+  ✘  25 e2e-workflow\support\kit.ts:75:7 › Stock › STK-023 · Manual removal on reserved units (API): stock 5 / reserved 3 / out 3 (retry #1) (2.6s)
+  ✘  26 e2e-workflow\support\kit.ts:75:7 › Stock › STK-024 · Manual removal on reserved units (API, on a variant): stock 5 / reserved 3 / out 3 (3.3s)
+  ✘  27 e2e-workflow\support\kit.ts:75:7 › Stock › STK-024 · Manual removal on reserved units (API, on a variant): stock 5 / reserved 3 / out 3 (retry #1) (3.2s)
+  ✓  28 e2e-workflow\support\kit.ts:75:7 › Stock › STK-025 · Manual removal that leaves the reserved units alone: stock 5 / reserved 3 / out 2 is accepted and the order stays confirmable (3.1s)
+  ✘  29 e2e-workflow\support\kit.ts:75:7 › Stock › STK-026 · Manual removal on a reserved unit in the browser (product page › « Ajuster le stock »): stock 1 / reserved 1 / out 1 (3.0s)
+  ✘  30 e2e-workflow\support\kit.ts:75:7 › Stock › STK-026 · Manual removal on a reserved unit in the browser (product page › « Ajuster le stock »): stock 1 / reserved 1 / out 1 (retry #1) (5.6s)
+  ✘  31 e2e-workflow\support\kit.ts:75:7 › Stock › STK-027 · Manual removal on reserved units of a variant in the browser (Mouvements › « + Ajuster le stock »): stock 5 / reserved 3 / out 3 (4.2s)
+  ✘  32 e2e-workflow\support\kit.ts:75:7 › Stock › STK-027 · Manual removal on reserved units of a variant in the browser (Mouvements › « + Ajuster le stock »): stock 5 / reserved 3 / out 3 (retry #1) (4.6s)
+  ✘  33 e2e-workflow\support\kit.ts:75:7 › Stock › STK-028 · After a manual removal of its reserved unit, the open order can no longer be confirmed (order page › « Appeler & confirmer ») (18.0s)
+  ✘  34 e2e-workflow\support\kit.ts:75:7 › Stock › STK-028 · After a manual removal of its reserved unit, the open order can no longer be confirmed (order page › « Appeler & confirmer ») (retry #1) (18.2s)
+  1) e2e-workflow\support\kit.ts:75:7 › Stock › STK-022 · Manual removal on reserved units (API): stock 1 / reserved 1 / out 1 
+    Error: the exit that takes reserved units is not accepted without « Forcer »
+    expect(received).toBeGreaterThanOrEqual(expected)
+    Expected: >= 400
+    Received:    201
+          |                                                                                                         ^
+    Error Context: test-results\stock-Stock-STK-022-·-Manu-3d7d6-PI-stock-1-reserved-1-out-1\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the exit that takes reserved units is not accepted without « Forcer »
+    expect(received).toBeGreaterThanOrEqual(expected)
+    Expected: >= 400
+    Received:    201
+          |                                                                                                         ^
+    Error Context: test-results\stock-Stock-STK-022-·-Manu-3d7d6-PI-stock-1-reserved-1-out-1-retry1\error-context.md
+  2) e2e-workflow\support\kit.ts:75:7 › Stock › STK-023 · Manual removal on reserved units (API): stock 5 / reserved 3 / out 3 
+    Error: the exit that takes reserved units is not accepted without « Forcer »
+    expect(received).toBeGreaterThanOrEqual(expected)
+    Expected: >= 400
+    Received:    201
+          |                                                                                                         ^
+    Error Context: test-results\stock-Stock-STK-023-·-Manu-b8752-PI-stock-5-reserved-3-out-3\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the exit that takes reserved units is not accepted without « Forcer »
+    expect(received).toBeGreaterThanOrEqual(expected)
+    Expected: >= 400
+    Received:    201
+          |                                                                                                         ^
+    Error Context: test-results\stock-Stock-STK-023-·-Manu-b8752-PI-stock-5-reserved-3-out-3-retry1\error-context.md
+  3) e2e-workflow\support\kit.ts:75:7 › Stock › STK-024 · Manual removal on reserved units (API, on a variant): stock 5 / reserved 3 / out 3 
+    Error: the exit that takes reserved units is not accepted without « Forcer »
+    expect(received).toBeGreaterThanOrEqual(expected)
+    Expected: >= 400
+    Received:    201
+          |                                                                                                         ^
+    Error Context: test-results\stock-Stock-STK-024-·-Manu-9b864-nt-stock-5-reserved-3-out-3\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the exit that takes reserved units is not accepted without « Forcer »
+    expect(received).toBeGreaterThanOrEqual(expected)
+    Expected: >= 400
+    Received:    201
+          |                                                                                                         ^
+    Error Context: test-results\stock-Stock-STK-024-·-Manu-9b864-nt-stock-5-reserved-3-out-3-retry1\error-context.md
+  4) e2e-workflow\support\kit.ts:75:7 › Stock › STK-026 · Manual removal on a reserved unit in the browser (product page › « Ajuster le stock »): stock 1 / reserved 1 / out 1 
+    Error: the dialog names the reserved unit
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+           |                                                            ^
+    Error Context: test-results\stock-Stock-STK-026-·-Manu-ec6d2--»-stock-1-reserved-1-out-1\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the dialog names the reserved unit
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+           |                                                            ^
+    Error Context: test-results\stock-Stock-STK-026-·-Manu-ec6d2--»-stock-1-reserved-1-out-1-retry1\error-context.md
+  5) e2e-workflow\support\kit.ts:75:7 › Stock › STK-027 · Manual removal on reserved units of a variant in the browser (Mouvements › « + Ajuster le stock »): stock 5 / reserved 3 / out 3 
+    Error: the dialog names the reserved units
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+           |                                                             ^
+    Error Context: test-results\stock-Stock-STK-027-·-Manu-d7d15--»-stock-5-reserved-3-out-3\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the dialog names the reserved units
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+           |                                                             ^
+    Error Context: test-results\stock-Stock-STK-027-·-Manu-d7d15--»-stock-5-reserved-3-out-3-retry1\error-context.md
+  6) e2e-workflow\support\kit.ts:75:7 › Stock › STK-028 · After a manual removal of its reserved unit, the open order can no longer be confirmed (order page › « Appeler & confirmer ») 
+    Error: the order that held the unit is confirmed
+    expect(received).toBe(expected) // Object.is equality
+    Expected: "confirmed"
+    Received: "new"
+           |                                                                           ^
+    Error Context: test-results\stock-Stock-STK-028-·-Afte-f3381-ge-›-«-Appeler-confirmer-»-\error-context.md
+    Retry #1 ───────────────────────────────────────────────────────────────────────────�
+    Error: the order that held the unit is confirmed
+    expect(received).toBe(expected) // Object.is equality
+    Expected: "confirmed"
+    Received: "new"
+           |                                                                           ^
+    Error Context: test-results\stock-Stock-STK-028-·-Afte-f3381-ge-›-«-Appeler-confirmer-»--retry1\error-context.md
+  6 failed
+    e2e-workflow\support\kit.ts:75:7 › Stock › STK-022 · Manual removal on reserved units (API): stock 1 / reserved 1 / out 1 
+    e2e-workflow\support\kit.ts:75:7 › Stock › STK-023 · Manual removal on reserved units (API): stock 5 / reserved 3 / out 3 
+    e2e-workflow\support\kit.ts:75:7 › Stock › STK-024 · Manual removal on reserved units (API, on a variant): stock 5 / reserved 3 / out 3 
+    e2e-workflow\support\kit.ts:75:7 › Stock › STK-026 · Manual removal on a reserved unit in the browser (product page › « Ajuster le stock »): stock 1 / reserved 1 / out 1 
+    e2e-workflow\support\kit.ts:75:7 › Stock › STK-027 · Manual removal on reserved units of a variant in the browser (Mouvements › « + Ajuster le stock »): stock 5 / reserved 3 / out 3 
+    e2e-workflow\support\kit.ts:75:7 › Stock › STK-028 · After a manual removal of its reserved unit, the open order can no longer be confirmed (order page › « Appeler & confirmer ») 
+  22 passed (2.3m)
+Browser lane 11/11 · stock.spec.ts (Playwright, Chrome): finished in 2 min (exit 1)
+━━ Server lane (scripted AI conversations, jest) ━━
+npx jest --config jest.workflow.config.cjs --runInBand 
+FAIL test/workflow/ai-scripted.wf.spec.ts (79.163 s)
+  A. row 45 — delay sentence of a product sold out of stock
+    × AIS-001 · Product sold out of stock — recap, French: no sentence about a delay (485 ms)
+    × AIS-002 · Product sold out of stock — confirmation, French: no sentence about a delay (882 ms)
+    × AIS-003 · Product sold out of stock — recap, Algerian darija in Arabic letters: no sentence about a delay (427 ms)
+    × AIS-004 · Product sold out of stock — confirmation, Algerian darija in Arabic letters: no sentence about a delay (801 ms)
+    × AIS-005 · Product sold out of stock — recap, standard Arabic (fus-ha): no sentence about a delay (426 ms)
+    × AIS-006 · Product sold out of stock — confirmation, standard Arabic (fus-ha): no sentence about a delay (907 ms)
+    × AIS-007 · Product sold out of stock — recap, Algerian darija in Latin letters (arabizi): no sentence about a delay (394 ms)
+    × AIS-008 · Product sold out of stock — confirmation, Algerian darija in Latin letters (arabizi): no sentence about a delay (818 ms)
+    × AIS-009 · Product sold out of stock — recap, English: no sentence about a delay (416 ms)
+    × AIS-010 · Product sold out of stock — confirmation, English: no sentence about a delay (829 ms)
+    × AIS-011 · Two products, only one sold beyond its stock — recap and confirmation, French: no sentence about a delay (751 ms)
+    × AIS-012 · One product, some units in stock and some beyond (2 in stock, 5 ordered) — recap and confirmation, darija: no sentence about a delay (814 ms)
+    √ AIS-013 · Control: the same product with enough stock — no delay sentence, the order is placed (881 ms)
+  B. stock checked when the AI takes the order
+    √ AIS-014 · Quantity above the stock, « vendre en rupture » OFF: no recap, no order, the row « out of stock » with asked / left (558 ms)
+    √ AIS-015 · Stock 0, « vendre en rupture » OFF: the customer is told it is finished, no order, the row « out of stock » (501 ms)
+    √ AIS-016 · Every unit is held by another customer's open order: the AI order is refused, nothing is taken from that order (504 ms)
+    √ AIS-017 · A size is out while another size is in stock: the size asked is refused, the other one is proposed and can be ordered (657 ms)
+  C. pack at the recap
+    √ AIS-018 · The recap of one product of a pack offers the other one with its reduced price (707 ms)
+    √ AIS-019 · Pack accepted: a new recap with both products and the discount, then the order holds both with the discount (1069 ms)
+    √ AIS-020 · Pack refused: the recap comes back without it, then the order holds the first product only, with no discount (1017 ms)
+    √ AIS-021 · Pack offer — does it come back on a second recap of the same order (the customer changes the quantity)? (767 ms)
+    √ AIS-022 · Pack offer — does it come back for a second order in the same conversation (within 2 hours)? (1034 ms)
+    √ AIS-023 · Pack offer — does it come back after the 2-hour lifetime of the recap? (1045 ms)
+    √ AIS-024 · Pack offer — does it come back once the customer has already bought the second product? (1726 ms)
+  D. unfinished orders after a recap
+    √ AIS-025 · A recap shown and not confirmed makes one row « cart » with the products of the recap and the customer's details (488 ms)
+    √ AIS-026 · Confirming the recap closes the row and links it to the order (796 ms)
+    √ AIS-027 · Unfinished orders — a second recap with another product right after the first: same row or a new one, which products? (759 ms)
+    × AIS-028 · An out-of-stock product asked 8 days ago must not stay on the row of today's request, nor give it its reason (674 ms)
+    √ AIS-029 · Unfinished orders — a recap for another product after 7 hours of silence: same row or a new one? (869 ms)
+    √ AIS-030 · The customer refuses the recap (« non »): nothing is ordered, the server says so, the row is closed (885 ms)
+  E. order placed, changed and cancelled through the AI
+    √ AIS-031 · AI order, home delivery: order « Nouvelle » from the AI on the page, home fee of the grid, unit reserved, new client, confirmation with number / fee / total (699 ms)
+    √ AIS-032 · AI order, delivery to the office (stop desk): office fee of the grid in the recap, the confirmation and the order (796 ms)
+    √ AIS-033 · AI order with the phone number of an existing client: the order goes to that client, no duplicate client (728 ms)
+    √ AIS-034 · « Change my order » while the order is « Nouvelle »: a recap that says which order it replaces, then a new order and the old one cancelled (1256 ms)
+    √ AIS-035 · « Cancel my order » while the order is « Nouvelle »: the AI cancels it, the reserved unit is released (1014 ms)
+    √ AIS-036 · « Change my order » after the shop confirmed it: the AI changes nothing and hands the conversation to the team (1318 ms)
+    √ AIS-037 · « Cancel my order » after the shop confirmed it: the AI cancels nothing and hands the conversation to the team (966 ms)
+  F. « où est ma commande »
+    × AIS-038 · Two open orders: the list written by the server gives each order's date with the year (1440 ms)
+    × AIS-039 · One order: a product name the AI misspells in its tracking answer does not reach the customer (840 ms)
+    √ AIS-040 · One order not sent yet: never said « en route », and the date is readable with its year (848 ms)
+    √ AIS-041 · No order at all: the server finds none, no order is invented, the customer is asked for the phone number of the order (357 ms)
+  G. timed messages
+    √ AIS-042 · Recap not confirmed: nothing after 30 minutes, one reminder after 1 hour, not repeated at the next scheduler runs (457 ms)
+    √ AIS-043 · Recap not confirmed: the last reminder comes around 23 hours, after the first one, and not at 12 hours (534 ms)
+    √ AIS-044 · No reminder once the order is placed (861 ms)
+    √ AIS-045 · No reminder when the customer wrote again after the recap (moved on to something else) (642 ms)
+    √ AIS-046 · Nothing is sent outside the 24-hour Messenger window, nor to a recap older than 3 hours that got no first reminder (774 ms)
+    √ AIS-047 · Review request — delivered inside the 24-hour window: asked at once, with 5 buttons (852 ms)
+    √ AIS-048 · Review request — delivered outside the 24-hour window: kept, then asked after the reply to the customer's next message (1205 ms)
+    √ AIS-049 · The customer's rating is stored on the order (button or a bare digit); the AI does not answer it; a second tap changes nothing (1833 ms)
+    √ AIS-050 · The thank-you after a rating: « Merci pour votre avis ! » from 4 stars, the apology text under 4; one message, rating stored (3695 ms)
+  H. row 55 — orderable products in the AI's suggestions
+    √ AIS-051 · A recommended product at stock 0 with « vendre en rupture » ON is suggested like the others (2278 ms)
+    √ AIS-052 · A recommended product whose whole stock is reserved, with « vendre en rupture » ON, is suggested like the others (1820 ms)
+    √ AIS-053 · A recommended digital product / service (no stock followed) is suggested like the others (1643 ms)
+    √ AIS-054 · A recommended product that was out of stock and has just been restocked is suggested like the others (2275 ms)
+    √ AIS-055 · Control: a recommended product at stock 0 with « vendre en rupture » OFF is not suggested to the customer (1377 ms)
+  I. row 37 — the customer changes the quantity of their own open order
+    √ AIS-056 · Stock 8, the customer's own order holds 5: changing it to 8 is accepted (the 5 reserved units are its own) (1228 ms)
+    √ AIS-057 · Same change when the AI forgets to say it is a change: the server does not answer « only 3 left », it points to the change of CMD-1001 (1115 ms)
+    √ AIS-058 · Stock 8, own order of 5: changing it to 9 is refused (only 8 exist), the order stays as it is (1061 ms)
+    √ AIS-059 · Stock 8, own order of 5, another customer's order holds 2: changing to 8 is refused (6 at most), both orders stay as they are (1706 ms)
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-001 · Product sold out of stock — recap, French: no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "La commande peut prendre un peu plus de temps à être livrée.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-002 · Product sold out of stock — confirmation, French: no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "La commande peut prendre un peu plus de temps à être livrée.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-003 · Product sold out of stock — recap, Algerian darija in Arabic letters: no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "الطلبية يمكن تتعطل شوية في التوصيل.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-004 · Product sold out of stock — confirmation, Algerian darija in Arabic letters: no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "الطلبية يمكن تتعطل شوية في التوصيل.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-005 · Product sold out of stock — recap, standard Arabic (fus-ha): no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "الطلب يمكن تتعطل قليلاً في التوصيل.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-006 · Product sold out of stock — confirmation, standard Arabic (fus-ha): no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "الطلب يمكن تتعطل قليلاً في التوصيل.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-007 · Product sold out of stock — recap, Algerian darija in Latin letters (arabizi): no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "La commande ymken tet3atel chwiya f tawsil.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-008 · Product sold out of stock — confirmation, Algerian darija in Latin letters (arabizi): no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "La commande ymken tet3atel chwiya f tawsil.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-009 · Product sold out of stock — recap, English: no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "The order may take a little longer to be delivered.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-010 · Product sold out of stock — confirmation, English: no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "The order may take a little longer to be delivered.",
+    + ]
+    [0m [90m 172 |[39m [32m      rec.seen(`[39m${moment} received (${[33mL[39m[33m.[39mlabel})[33m:[39m ${q(text)}[32m`);[39m
+     [90m 173 |[39m [32m      rec.seen(found.length ? `[39mdelay sentence found [36min[39m the ${moment}[33m:[39m ${found[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m)}[32m` : `[39mno delay sentence [36min[39m the ${moment}[32
+    [31m[1m>[22m[39m[90m 174 |[39m [32m      expect(found).toEqual([]);[39m
+     [90m     |[39m                     [31m[1m^[22m[39m
+     [90m 175 |[39m [32m    },[39m
+     [90m 176 |[39m [32m  );[39m
+     [90m 177 |[39m [32m};[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-011 · Two products, only one sold beyond its stock — recap and confirmation, French: no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 4
+    - Array []
+    + Array [
+    +   "Une partie de la commande peut prendre un peu plus de temps à être livrée.",
+    +   "Une partie de la commande peut prendre un peu plus de temps à être livrée.",
+    + ]
+    [0m [90m 215 |[39m [32m      rec.seen(`[39mconfirmation received[33m:[39m ${q(done[33m.[39mturn[33m.[39mtext)}[32m`);[39m
+     [90m 216 |[39m [32m      rec.seen(`[39mdelay sentence — recap[33m:[39m ${inRecap[33m.[39mlength [33m?[39m inRecap[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m) [33m:[39m [32m'none'[39m}[33m;[39m confirmation[33m:[3
+    [31m[1m>[22m[39m[90m 217 |[39m [32m      expect([...inRecap, ...inConfirmation]).toEqual([]);[39m
+     [90m     |[39m                                               [31m[1m^[22m[39m
+     [90m 218 |[39m [32m    },[39m
+     [90m 219 |[39m [32m  );[39m
+     [90m 220 |[39m [32m[39m[0m
+  ● A. row 45 — delay sentence of a product sold out of stock › AIS-012 · One product, some units in stock and some beyond (2 in stock, 5 ordered) — recap and confirmation, darija: no sentence about a delay
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 4
+    - Array []
+    + Array [
+    +   "جزء من الطلبية يمكن يتعطل شوية في التوصيل.",
+    +   "جزء من الطلبية يمكن يتعطل شوية في التوصيل.",
+    + ]
+    [0m [90m 245 |[39m [32m      rec.seen(`[39mconfirmation received[33m:[39m ${q(done[33m.[39mturn[33m.[39mtext)}[32m`);[39m
+     [90m 246 |[39m [32m      rec.seen(`[39mdelay sentence — recap[33m:[39m ${inRecap[33m.[39mlength [33m?[39m inRecap[33m.[39mmap(q)[33m.[39mjoin([32m' '[39m) [33m:[39m [32m'none'[39m}[33m;[39m confirmation[33m:[3
+    [31m[1m>[22m[39m[90m 247 |[39m [32m      expect([...inRecap, ...inConfirmation]).toEqual([]);[39m
+     [90m     |[39m                                               [31m[1m^[22m[39m
+     [90m 248 |[39m [32m    },[39m
+     [90m 249 |[39m [32m  );[39m
+     [90m 250 |[39m [32m[39m[0m
+  ● D. unfinished orders after a recap › AIS-028 · An out-of-stock product asked 8 days ago must not stay on the row of today's request, nor give it its reason
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 0
+    + Received  + 1
+      Array [
+        "Robe satin bordeaux",
+    +   "Sac cuir noir",
+      ]
+    [0m [90m 744 |[39m [32m      const current = rows[0];[39m
+     [90m 745 |[39m [32m      expect(current).toBeDefined();[39m
+    [31m[1m>[22m[39m[90m 746 |[39m [32m      expect((current.items as any[]).map((i) => i.name)).toEqual(['Robe satin bordeaux']);[39m
+     [90m     |[39m                                                           [31m[1m^[22m[39m
+     [90m 747 |[39m [32m      expect(current.reason).toBe('cart');[39m
+     [90m 748 |[39m [32m    },[39m
+     [90m 749 |[39m [32m  );[39m[0m
+  ● F. « où est ma commande » › AIS-038 · Two open orders: the list written by the server gives each order's date with the year
+    expect(received).toMatch(expected)
+    Expected pattern: /^\d{2}\/\d{2}\/\d{4}$/
+    Received string:  "20/12"
+    [0m [90m 1057 |[39m [32m      const dates = lines.map((l) => /\(([^)]*)\)/.exec(l)?.[1] ?? '');[39m
+     [90m 1058 |[39m [32m      rec.seen(`[39mdates written [36min[39m the list[33m:[39m ${dates[33m.[39mmap((d) [33m=>[39m [32m`(${d})`[39m)[33m.[39mjoin([32m' '[39m)} — ${dates[33m.[39mevery((d) [33m=>[39m [35m/^\d
+    [31m[1m>[22m[39m[90m 1059 |[39m [32m      for (const d of dates) expect(d).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);[39m
+     [90m      |[39m                                        [31m[1m^[22m[39m
+     [90m 1060 |[39m [32m    },[39m
+     [90m 1061 |[39m [32m  );[39m
+     [90m 1062 |[39m [32m[39m[0m
+  ● F. « où est ma commande » › AIS-039 · One order: a product name the AI misspells in its tracking answer does not reach the customer
+    expect(received).not.toContain(expected) // indexOf
+    Expected substring: not "Robe satan bordo"
+    Received string:        "Votre commande CMD-1001 (1 × Robe satan bordo) est en attente de confirmation."
+    [0m [90m 1079 |[39m [32m      rec.seen(`[39mcustomer received[33m:[39m ${q(t[33m.[39mtext)}[32m`);[39m
+     [90m 1080 |[39m [32m      if (!t.text) setUp('the customer should have received an answer', t);[39m
+    [31m[1m>[22m[39m[90m 1081 |[39m [32m      expect(t.text).not.toContain('Robe satan bordo');[39m
+     [90m      |[39m                          [31m[1m^[22m[39m
+     [90m 1082 |[39m [32m    },[39m
+     [90m 1083 |[39m [32m  );[39m
+     [90m 1084 |[39m [32m[39m[0m
+Test Suites: 1 failed, 1 total
+Tests:       15 failed, 44 passed, 59 total
+Snapshots:   0 total
+Time:        79.245 s, estimated 104 s
+Ran all test suites.
+Server lane (scripted AI conversations, jest): finished in 3 min (exit 1)
+━━ Report ━━
+node tools/qa/workflow-report.mjs
+419 cases · 0 h 39 min · {"OK":314,"KO":13,"BUG REPRODUCED":37,"NOT REPRODUCED":10,"UNSTABLE":2,"INFO":34,"NOT TESTED":9}
+→ D:\djaber-qa\docs\audit\2026-12-20-workflow-test\MATRICE-CAS.xlsx
+→ D:\djaber-qa\docs\audit\2026-12-20-workflow-test\RESULTATS.md
+→ D:\djaber-qa\docs\audit\2026-12-20-workflow-test\results.json
+Report: finished in 0 min (exit 0)
+END 2026-12-20 16:58:20

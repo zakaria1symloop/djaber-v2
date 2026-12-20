@@ -33,7 +33,7 @@ Version tested: the online version (main = 59be2da), on a local copy, with Playw
 
 - **The core workflows are safe.** Order life, stock, delivery, roles, billing and the money figures behave as the specifications say, in every combination tested (section 5).
 - **Ten of the eleven known bugs are reproduced, with the exact steps and texts.** The eleventh (the AI invents a product, rows 55 / 93) depends on the real AI model, which a local copy does not have.
-- **Every « already works » point is confirmed**, with two reserves: row 86 (the pack offered by the AI) is confirmed on the server but Houssem saw nothing offered on the real Messenger on 20/12, and row 104 works but is easy to miss on a laptop screen (section 4).
+- **Every « already works » point is confirmed**, with two reserves. Row 86: the AI does offer the pack and the related products, but never more than 3 different products in the whole life of a conversation — which is why Houssem's long-used Messenger test customer was offered nothing on 20/12. Row 104 works but is easy to miss on a laptop screen (section 4).
 - **Nine new defects were found** that nobody had reported. Three are major: a customer payment that can be lost, a delivery rate of 233 %, and a product stuck after an appeal. Six are minor (section 2).
 - **Against PV-03 D2** (orderable products missing from the AI's list): not reproduced on the server side. The server hands these products to the AI as orderable. What the real model then chooses to say could not be tested.
 
@@ -113,7 +113,9 @@ Each bug failed twice before it was counted. « Cases » are the rows of `MATRIC
 
 ### To decide (not a bug until decided)
 
-- **DEC-01 · Message at delivery.** The customer receives « shipped », « failed » and « out for delivery », but at delivery only the review question; « Votre commande … a été livrée. Merci ! » is never sent. The specification describes both. Case DLV-046.
+- **DEC-01 · Message at delivery.** The customer receives « shipped », « failed » and « out for delivery », but at delivery only the review question (« Votre commande #… est bien livrée. Comment s'est passée votre expérience ? … »); « Votre commande … a été livrée. Merci ! » is never sent. This looks like the result of the fix of 10/12 (Houssem's scenario 39: « delivered » was said twice and the rating buttons were hidden). If so, only the specification has to follow. Case DLV-046.
+- **DEC-02 · Three suggestions for the whole life of a conversation.** The AI offers at most 3 different products per conversation and never the same one twice. On Messenger a conversation lasts for ever, so a regular customer stops receiving any suggestion. Houssem's scenario 45 (20/12) is this rule, not a fault of the model. To decide: count per order or per period instead.
+- **DEC-03 · « en route » when the parcel is only created.** When the parcel is created the customer receives « Votre commande #… est en route · suivi … », before the courier has picked it up (Houssem's scenario 26). The specification asks for this text at that moment. To decide: another wording at creation, or send it at pickup. Case DLV-046.
 
 ## 3. Verdict on the known points — bugs to reproduce (A1)
 
@@ -145,7 +147,7 @@ Each bug failed twice before it was counted. « Cases » are the rows of `MATRIC
 | Row 37, what can be edited | PV-01 R2 | **Works** at every status; the quantity change 5 → 8 with 8 in stock is accepted | ORD-046 to 057, AIS-056 to 059 |
 | Two EcoTrack accounts | — | **Works** | DLV-007 |
 | Payment link | — | **Works** in test mode: paid, failed, expired, refused, sent in the conversation. One risk found (BUG-06) | BIL-030 to 037 |
-| Row 86, pack offered | PV-01 R8 (« à l'étude ») | **Works on the server**: the recap offers the pack, « pack » and « non » behave. **Reserve:** Houssem saw nothing offered on the real Messenger on 20/12; to settle with the real model | AIS-018 to 020, PGR-013 to 021 |
+| Row 86, pack offered | PV-01 R8 (« à l'étude ») | **Works**: the recap offers the pack, « pack » and « non » behave. **Why Houssem saw nothing on Messenger on 20/12:** the code offers at most 3 different products per conversation, counted over its whole life, and never the same product twice (`tool-registry.ts`, `RECOMMENDATIONS_PER_CONVERSATION_MAX = 3`). A Messenger conversation never ends, so a customer who has seen 3 suggestions is never offered anything again. To decide (DEC-02) | AIS-018 to 020, PGR-013 to 021 |
 
 PV-01 points that are not in the points file and were also covered: D4 reminders (AIS-042 to 046, first at 1 h, last at 23 h); D9 order tracking on Messenger (AIS-040, 041, AIC-016, 017); R3 imported orders live like hand-made ones (ORD-058, 059); R6 reversed price: correct on our screens in Arabic (PGR-024 to 026), Messenger itself cannot be seen from here.
 
@@ -161,6 +163,22 @@ PV-01 points that are not in the points file and were also covered: D4 reminders
 | What moderation refuses | No AI takes part: a keyword scorer. A blocked word or a forbidden category refuses at once; a protected brand, a sensitive category or a price reference makes the product wait for a moderator. Seeded: 8 brands (Louis Vuitton, Gucci, Chanel, Rolex, Dior, Hermès, Prada, Versace) and 5 blocked words. By default every new product waits for a moderator (setting « Valider manuellement tous les produits ») (MOD-033) |
 
 **Part A4 of the brief (the client's 8 new requests, as a baseline) was not run.** The owner decided on 20/12, during the test, that it covers only what exists in the platform, not the future requests. The cases written for it before that decision are kept in the suite, switched off (`WF_BASELINE=1` runs them).
+
+## 5 bis. Houssem's list of wrong AI answers (20/12) against this test
+
+Houssem's file « 2026-12-20-DJABER-AI-WRONG-ANSWERS » lists 45 scenarios tested on the live platform from 23/11 to 20/12: 38 fixed, 7 still wrong. The 7 against this test:
+
+| N° | Still wrong on live | This test |
+|---|---|---|
+| 10 | Delay sentence in the recap (row 45) | Reproduced: BUG-02 |
+| 26 | « en route » sent before the courier picks up the parcel | Seen: the text leaves at parcel creation (DLV-046). To decide: DEC-03 |
+| 41 | Product name misspelt « T-shirm » | Reproduced: the server does not check the name the model writes (AIS-039, BUG-09) |
+| 42 | Dates without the year, or in the form « 2026-12-09 » | Reproduced for the missing year (AIS-038, BUG-09). The « 2026-12-09 » form comes from the model and was not seen here |
+| 43 | Invented product « Recette Satin » (rows 55 / 93) | Not testable here (real model). Houssem's result of 17/12 stands: still wrong |
+| 44 | Photos of an out-of-stock product sent before « unavailable » | Reproduced: BUG-05 |
+| 45 | No recommendation on Messenger (row 86) | Explained: limit of 3 suggestions per conversation (DEC-02). Not a fault of the model |
+
+Of the 38 fixed scenarios, this test covers the same ground for six groups, and found them still right: the products the server gives the AI as orderable (9, 30, 31), the quantity change (23), amounts in Arabic on our screens (24), « où est ma commande » with no order and with an order not sent (27), the review question and the saved rating (39, 40). The other fixed scenarios were not run again here: most need the real model, or a real voice or photo message.
 
 ## 6. Workflows that are safe
 
@@ -179,7 +197,7 @@ PV-01 points that are not in the points file and were also covered: D4 reminders
 | Not tested | Why | How to test it |
 |---|---|---|
 | The AI inventing a product (rows 55 / 93); the alternative offered; the list on a general question; a confirmed cancellation | They depend on the real AI model; the local copy has no AI key | Live test chat of a test shop |
-| Row 86 on the real Messenger | Same reason; Houssem's result of 20/12 contradicts the scripted one | Live, with an active pack rule between two validated products |
+| Row 86 with the real model | The cause of Houssem's result of 20/12 is found in the code (limit of 3 per conversation, DEC-02); what the real model says with a NEW customer is still to see | Live, with a customer who has never written to the page |
 | Real reply time, and with a long catalogue (PV-01 D2) | The model's own time is missing locally | Live, 10 timed messages |
 | What Messenger and Instagram really draw: order of text and cards, reversed prices in Arabic (PV-01 R6) | The local copy uses a fake Meta | A phone |
 | The « Bitilla » page that does not connect (PV-01 R1) | Needs the real page and the real Meta | With the client |
@@ -248,10 +266,12 @@ One setting to check on the live platform: « Valider manuellement tous les prod
 
 ## 10. How the test was run
 
-- **Every case was executed at least twice, in two complete passes: about 2 h 20 of execution in all.**
-  - First pass, area by area, while the cases were being written (browser hidden, several areas at once on the same PC): about 1 h 30 — orders 13 min, stock 5, delivery 10, import / export 4, AI test chat 16, scripted AI conversations 8, moderation 16, roles 7, billing 4, numbers 6, pages and recommendations 2.
-  - Second pass, the one this report counts: the complete suite alone on the PC, Chrome visible, one case at a time, from 15:15 to 16:05 on 20/12/2026 — **50 minutes** (41 minutes inside the cases). The verdicts of the two passes agree, apart from the 2 unstable cases.
-  - The suite alone is therefore shorter than the 2 hours planned, for 419 cases instead of 150: a case takes 6 seconds on average because the shops and their data are prepared through the API and only the checked screens are opened in the browser.
+- **The complete suite was run twice from start to end, with Chrome visible, one case at a time** (logs with start and end times in `run-logs/`):
+  - Run 1: 20/12/2026, 15:15:09 to 16:05:27 — **50 minutes**. This is the run the totals, the matrix and the screenshots of this report come from.
+  - Run 2: 20/12/2026, 16:11:22 to 16:58:20 — **47 minutes**, on new test shops. Its rows are in `results-run2.json`.
+  - **415 of the 419 cases gave the same verdict in both runs, and the 50 failed cases (13 KO, 37 known bugs reproduced) are the same 50.** The 4 that differ are all unstable cases: DLV-029 and MOD-001 failed once in run 1 and passed in run 2; MOD-011 and MOD-026 passed in run 1 and failed once in run 2. Each time the test read a status label before the list had refreshed, and passed when run again. They are weaknesses of the test, not defects of the platform.
+- Before these two runs, each area was run on its own while its cases were written (browser hidden, several areas at once): about 1 h 30 according to the writers' own reports. In all, about 3 hours of execution, of which 1 h 37 in the two complete runs.
+- One complete run is shorter than the 2 hours planned, for 419 cases instead of 150: a case takes 6 seconds on average, because the shops and their data are prepared through the API and only the checked screens are opened in the browser.
 - Two lanes: 360 cases in the browser (Playwright, Chrome) and 59 scripted AI conversations on the server, where the model's decisions are written in advance and the server writes the recap, the confirmation and the reminders itself.
 
 - Expected results were written from `docs/specs` and from the signed PVs before each case ran.
