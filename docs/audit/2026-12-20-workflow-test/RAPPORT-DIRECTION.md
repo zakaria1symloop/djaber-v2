@@ -160,7 +160,7 @@ PV-01 points that are not in the points file and were also covered: D4 reminders
 | Long catalogue (PV-01 D2) | No pagination by category exists. With 300 products a general « what do you have? » gives the model no product and no category name, only the search; a category question returns 5 products of 30 |
 | What moderation refuses | No AI takes part: a keyword scorer. A blocked word or a forbidden category refuses at once; a protected brand, a sensitive category or a price reference makes the product wait for a moderator. Seeded: 8 brands (Louis Vuitton, Gucci, Chanel, Rolex, Dior, Hermès, Prada, Versace) and 5 blocked words. By default every new product waits for a moderator (setting « Valider manuellement tous les produits ») (MOD-033) |
 
-The client's new requests were left out of this test, by the owner's decision of 20/12: only what exists in the platform was tested.
+**Part A4 of the brief (the client's 8 new requests, as a baseline) was not run.** The owner decided on 20/12, during the test, that it covers only what exists in the platform, not the future requests. The cases written for it before that decision are kept in the suite, switched off (`WF_BASELINE=1` runs them).
 
 ## 6. Workflows that are safe
 
@@ -248,7 +248,10 @@ One setting to check on the live platform: « Valider manuellement tous les prod
 
 ## 10. How the test was run
 
-- The complete run started at 15:15 and ended at 16:05 on 20/12/2026: **50 minutes**, Chrome visible, one case at a time (41 minutes inside the cases). This is shorter than the 2 hours planned, for 419 cases instead of 150. Before it, each area had already been run at least once on its own.
+- **Every case was executed at least twice, in two complete passes: about 2 h 20 of execution in all.**
+  - First pass, area by area, while the cases were being written (browser hidden, several areas at once on the same PC): about 1 h 30 — orders 13 min, stock 5, delivery 10, import / export 4, AI test chat 16, scripted AI conversations 8, moderation 16, roles 7, billing 4, numbers 6, pages and recommendations 2.
+  - Second pass, the one this report counts: the complete suite alone on the PC, Chrome visible, one case at a time, from 15:15 to 16:05 on 20/12/2026 — **50 minutes** (41 minutes inside the cases). The verdicts of the two passes agree, apart from the 2 unstable cases.
+  - The suite alone is therefore shorter than the 2 hours planned, for 419 cases instead of 150: a case takes 6 seconds on average because the shops and their data are prepared through the API and only the checked screens are opened in the browser.
 - Two lanes: 360 cases in the browser (Playwright, Chrome) and 59 scripted AI conversations on the server, where the model's decisions are written in advance and the server writes the recap, the confirmation and the reminders itself.
 
 - Expected results were written from `docs/specs` and from the signed PVs before each case ran.
