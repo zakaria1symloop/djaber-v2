@@ -8,7 +8,7 @@ import { ChevronDown } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AdminPage, AdminQueryError } from '@/features/admin/admin-page';
 import { useAdminGet } from '@/features/admin/api';
-import { useFormats } from '@/features/admin/ui';
+import { courierLabel, useFormats } from '@/features/admin/ui';
 import { Link } from '@/i18n/navigation';
 import { compactAmount } from '@/lib/money';
 import { useT } from '@/lib/i18n';
@@ -68,7 +68,14 @@ export default function AdminOverviewPage() {
               value={k ? f.num(k.mrr.amount) : '—'}
               unit={t('admin.overview.kpi.mrr')}
             />
-            <OpsKpiTile data-kpi="credits" context={k ? t('admin.overview.kpi.creditsCtx', { cost: f.num(Math.round(k.credits.aiCostUsd)), margin: k.credits.marginPct ?? '—' }) : undefined} value={k ? compactAmount(k.credits.consumed, f.locale) : '—'} unit={t('admin.overview.kpi.credits', { days })} />
+            {/* journey J13v-2: cost and margin of the charged runs; the runs nobody pays for (tests, analyses) apart */}
+            <OpsKpiTile
+              data-kpi="credits"
+              context={
+                k
+                  ? [t('admin.overview.kpi.creditsCtx', { cost: f.num(Math.round(k.credits.aiCostUsd)), margin: k.credits.marginPct ?? '—' }), k.credits.unchargedCostUsd >= 0.5 ? t('admin.overview.kpi.creditsUncharged', { cost: f.num(Math.round(k.credits.unchargedCostUsd)) }) : null].filter(Boolean).join(' · ')
+                  : undefined
+              } value={k ? compactAmount(k.credits.consumed, f.locale) : '—'} unit={t('admin.overview.kpi.credits', { days })} />
             <OpsKpiTile data-kpi="conversations" context={k?.conversations.peak ? t('admin.overview.kpi.peak', { count: f.num(k.conversations.peak.count), date: f.short(k.conversations.peak.day) }) : undefined} value={k ? f.num(k.conversations.perDayAvg) : '—'} unit={t('admin.overview.kpi.conversations')} />
             <OpsKpiTile data-kpi="webhooks" context={k ? t('admin.overview.kpi.webhooksCtx', { minutes: k.webhooks.incidentMinutes, delays: k.webhooks.queueDelays }) : undefined} value={typeof k?.webhooks.availabilityPct === 'number' ? `${String(k.webhooks.availabilityPct).replace('.', f.locale === 'en' ? '.' : ',')} %` : '—'} unit={t('admin.overview.kpi.webhooks')} />
           </OpsKpiStrip>
@@ -86,17 +93,35 @@ export default function AdminOverviewPage() {
               data-testid="overview-chart"
             >
               {d ? (
-                <BarChart
-                  label={t('admin.overview.chart.title')}
-                  buckets={d.series.map((s) => ({ key: s.day, label: f.short(s.day), values: [s.signups, s.activations, s.churned] }))}
-                  series={[
-                    { key: 'signups', label: t('admin.overview.chart.signups'), tone: 'inbound' },
-                    { key: 'activations', label: t('admin.overview.chart.activations'), tone: 'money' },
-                    { key: 'churned', label: t('admin.overview.chart.churned'), tone: 'alert' },
-                  ]}
-                  format={f.num}
-                  empty={t('admin.overview.chart.empty')}
-                />
+                <>
+                  {/* tester report 22/10 UX-007: the period totals and the activation rate, dates and a scale, the three series
+                      side by side (an activation is often a shop that signed up earlier: stacked, it read as more new shops) */}
+                  <p className="mb-2 ts-label-meta text-text-secondary" data-testid="overview-chart-totals">
+                    {/* journey J13v-4: the counts choose the plural form (Arabic two / few / many), the formatted values are shown */}
+                    {t('admin.overview.chart.totals', {
+                      signupsN: d.series.reduce((n, s) => n + s.signups, 0),
+                      activationsN: d.series.reduce((n, s) => n + s.activations, 0),
+                      churnedN: d.series.reduce((n, s) => n + s.churned, 0),
+                      signups: f.num(d.series.reduce((n, s) => n + s.signups, 0)),
+                      activations: f.num(d.series.reduce((n, s) => n + s.activations, 0)),
+                      churned: f.num(d.series.reduce((n, s) => n + s.churned, 0)),
+                      rate: d.cohort?.created ? `${Math.round((d.cohort.activated / d.cohort.created) * 100)} %` : '—',
+                    })}
+                  </p>
+                  <BarChart
+                    layout="grouped"
+                    axis
+                    label={t('admin.overview.chart.title')}
+                    buckets={d.series.map((s) => ({ key: s.day, label: f.short(s.day), values: [s.signups, s.activations, s.churned] }))}
+                    series={[
+                      { key: 'signups', label: t('admin.overview.chart.signups'), tone: 'inbound' },
+                      { key: 'activations', label: t('admin.overview.chart.activations'), tone: 'money' },
+                      { key: 'churned', label: t('admin.overview.chart.churned'), tone: 'alert' },
+                    ]}
+                    format={f.num}
+                    empty={t('admin.overview.chart.empty')}
+                  />
+                </>
               ) : (
                 // same height as the chart (BarChart default 180 px) instead of four text lines
                 <div role="status" aria-label={t('common.loading')}>
@@ -121,9 +146,9 @@ export default function AdminOverviewPage() {
                       key={`${a.code}-${i}`}
                       data-alert={a.code}
                       tone={a.severity === 'critical' ? 'danger' : 'warning'}
-                      title={t.has(`admin.alert.${a.code}`) ? t(`admin.alert.${a.code}`, a.params) : a.code}
+                      title={t.has(`admin.alert.${a.code}`) ? t(`admin.alert.${a.code}`, a.code === 'courier_key_expired' && typeof a.params?.provider === 'string' ? { ...a.params, provider: courierLabel(t, a.params.provider) } : a.params) : a.code}
                       meta={[a.since ? t('admin.overview.alerts.since', { ago: f.ago(a.since) }) : null, t.has(`admin.alert.${a.code}.hint`) ? t(`admin.alert.${a.code}.hint`, a.params) : null].filter(Boolean).join(' · ')}
-                      action={<Link href={a.link} className="hover:underline">{t(`admin.overview.alerts.link.${a.code}`)}</Link>}
+                      action={<Link href={a.link} className="hover:underline">{t.has(`admin.overview.alerts.link.${a.code}`) ? t(`admin.overview.alerts.link.${a.code}`) : t('action.open')}</Link>}
                     />
                   ))}
                 </ul>
@@ -141,7 +166,7 @@ export default function AdminOverviewPage() {
             <RankPanel
               title={t('admin.overview.ai.title')}
               link={<Link href="/admin/ai" className={linkCls}>{t('admin.overview.ai.link')}</Link>}
-              rows={(d?.aiCostByModel ?? []).map((m) => ({ key: `${m.provider}:${m.model}:${m.capability}`, label: `${m.provider} · ${m.model}`, value: `${f.num(Math.round(m.costUsd))} $`, delta: <span className="whitespace-nowrap ts-label-micro text-text-muted">{t(`admin.overview.ai.unit.${m.unit}`, { count: compactAmount(m.units, f.locale) })}</span> }))}
+              rows={(d?.aiCostByModel ?? []).map((m) => ({ key: `${m.provider}:${m.model}:${m.capability}`, label: `${m.provider} · ${m.model}`, value: `${f.num(Math.round(m.costUsd))} $`, delta: <span className="whitespace-nowrap ts-label-micro text-text-muted">{t(`admin.overview.ai.unit.${m.unit}`, { count: m.units, n: compactAmount(m.units, f.locale) })}</span> }))}
               empty={d ? t('admin.overview.ai.empty') : t('common.loading')}
             />
             <Card className="flex min-w-0 flex-col p-0" data-testid="trials-expiring">

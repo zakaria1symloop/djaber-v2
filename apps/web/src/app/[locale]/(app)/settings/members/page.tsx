@@ -29,6 +29,7 @@ import { ListEmpty, ListLoading, QueryError } from '@/components/global-states';
 import { SettingsPage } from '@/features/settings/common';
 import { Link } from '@/i18n/navigation';
 import { invitationsKey, membersKey, useInvitations, useMembers, workspaceApi } from '@/features/workspace/api';
+import { SectionAccess } from '@/features/workspace/section-access';
 import { ApiError } from '@/lib/api';
 import type { InvitationDto, MemberDto } from '@/lib/contracts';
 import { formatClock, retryAfterSeconds, secondsUntilIso, useCountdown } from '@/lib/countdown';
@@ -42,7 +43,7 @@ const fullName = (m: MemberDto) => `${m.user.firstName} ${m.user.lastName}`.trim
 
 export default function MembersPage() {
   const t = useT();
-  const { workspace, can, me } = useSession();
+  const { workspace, can, me, viewer } = useSession();
   const ws = useWorkspaceId();
   const qc = useQueryClient();
   const canWrite = can('members.write');
@@ -69,7 +70,8 @@ export default function MembersPage() {
   const plan = workspace?.plan;
   const max = plan?.limits.maxMembers ?? -1;
   const count = members.data?.length ?? plan?.usage.members ?? 0;
-  const pending = invitations.data?.length ?? 0;
+  // an expired invitation holds no seat (the server does not count it)
+  const pending = (invitations.data ?? []).filter((i) => new Date(i.expiresAt).getTime() > Date.now()).length;
   // inviting at the plan limit is refused (403 PLAN_LIMIT, 02 §plan limits): the buttons say so and lead to the plans
   const atLimit = max !== -1 && count + pending >= max;
   const limitReason = atLimit ? t('settings.members.invite.limitReason', { count: count + pending, max }) : undefined;
@@ -102,7 +104,7 @@ export default function MembersPage() {
       title={t('settings.members.title')}
       description={
         members.data
-          ? t('settings.members.summary', { count, max: max === -1 ? '∞' : max, plan: plan?.name ?? '—', pending })
+          ? t('settings.members.summary', { used: count + pending, count, max: max === -1 ? '∞' : max, plan: plan?.name ?? '—', pending })
           : undefined
       }
       permission="members.read"
@@ -140,12 +142,22 @@ export default function MembersPage() {
               <li key={m.id} className="flex flex-wrap items-center gap-3 px-4 py-3" data-member={m.user.email}>
                 <Avatar name={fullName(m)} src={m.user.avatarUrl} size={32} />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[14px] font-medium">
-                    {fullName(m)}
-                    {m.user.id === me?.id ? ` ${t('settings.members.you')}` : ''}
+                  {/* journey J12-9: the name in its own direction, cut at its end; « (vous) » always visible (in Arabic a Latin
+                      name lost « QA » and « (أنت) » at its start) */}
+                  <div className="flex min-w-0 gap-1 text-[14px] font-medium">
+                    <span dir="auto" className="min-w-0 truncate">
+                      {fullName(m)}
+                    </span>
+                    {/* journey J13v-1: « (vous) » marks the person shown as « me » — the owner during a read-only impersonation */}
+                    {m.user.id === viewer?.id ? <span className="shrink-0">{t('settings.members.you')}</span> : null}
                   </div>
-                  <div className="ts-label-meta truncate text-text-muted">
-                    <bdi dir="ltr">{m.user.email}</bdi> · {m.readOnly ? t('settings.members.readOnlyHint') : t(`settings.members.roleHint.${m.role}`)}
+                  {/* full-test 15/11 SETTINGS-16: the e-mail is its own LTR box (in Arabic the start was cut); journeys 18/11 J10r-7:
+                      it wraps instead of being cut at its end — at 390 px two addresses with the same start read the same */}
+                  <div className="ts-label-meta flex min-w-0 flex-wrap gap-x-1 text-text-muted">
+                    <span dir="ltr" className="min-w-0 [overflow-wrap:anywhere]" title={m.user.email}>
+                      {m.user.email}
+                    </span>
+                    <span className="min-w-0 shrink-[2] truncate">· {m.readOnly ? t('settings.members.readOnlyHint') : t(`settings.members.roleHint.${m.role}`)}</span>
                   </div>
                 </div>
                 {m.readOnly ? <Pill tone="warning">{t('settings.members.readOnlyPill')}</Pill> : null}
@@ -156,6 +168,8 @@ export default function MembersPage() {
           </ul>
         </Card>
       )}
+
+      {members.data?.length ? <SectionAccess members={members.data} canWrite={canWrite} onSaved={() => Promise.all([refresh(), qc.invalidateQueries({ queryKey: meKey })])} /> : null}
 
       <SectionLabel className="mt-3">{t('settings.members.pending')}</SectionLabel>
       {invitations.isPending ? (
@@ -267,8 +281,9 @@ function InvitationRow({ invitation: i, canWrite, onChanged }: { invitation: Inv
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-3" data-invitation={i.email}>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[14px] font-medium">
-          <bdi dir="ltr">{i.email}</bdi>
+        {/* journeys 18/11 J10r-7: the address is the only name of a pending invitation — wrapped, never cut */}
+        <div dir="ltr" className="text-[14px] font-medium [overflow-wrap:anywhere] rtl:text-right" title={i.email}>
+          {i.email}
         </div>
         <div className="ts-label-meta uppercase text-text-muted">
           {t(`enum.Membership.role.${i.role}`)} · {t('settings.members.sent', { ago: relativeTime(i.sentAt, locale) })} · {t('settings.members.expiresIn', { days: daysUntil(i.expiresAt) })}

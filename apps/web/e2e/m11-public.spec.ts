@@ -11,7 +11,7 @@ import { inviteMember } from './support/m9';
 
 test.describe.configure({ timeout: 180_000 });
 
-const digits = (s: string) => s.replace(/[\s  ]/g, '');
+const digits = (s: string) => s.replace(/\s/g, '');
 const ip = () => `10.${1 + Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
 async function visitor(browser: Browser) {
   return browser.newContext({ locale: 'fr-DZ', timezoneId: 'Africa/Algiers', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
@@ -79,7 +79,8 @@ test('AT-PUB-01 — pricing lists the visible plans only, yearly toggle −17 %,
   expect(digits(await page.getByTestId('pricing-note').innerText())).toContain(`${Math.min(...packs.map((p) => p.priceWebDzd))}DA`);
 
   // monthly → yearly: −17 % label computed from the plans, monthly equivalent + "facturé … DA / an", URL keeps the cycle
-  const yearly = page.getByRole('radio', { name: `Annuel −${pct} %` });
+  // « jusqu'à » when the plans do not all save the same (QA 13/12)
+  const yearly = page.getByRole('radio', { name: new RegExp(`^Annuel(, jusqu’à)? −${pct} %$`) });
   await expect(page.getByRole('radio', { name: 'Mensuel' })).toHaveAttribute('aria-checked', 'true');
   await yearly.click();
   await expect(yearly).toHaveAttribute('aria-checked', 'true');
@@ -250,10 +251,10 @@ test.describe('AT-PUB-04 — public account deletion', () => {
       await expect(page.getByTestId('deletion-sent')).toContainText(`Si un compte existe pour ${email}, un e-mail a été envoyé avec un lien de confirmation valable 24 h.`);
       await page.getByRole('button', { name: 'Utiliser une autre adresse' }).click();
     }
-    // expired / unknown link ⇒ LIEN EXPIRÉ + "Refaire une demande"
+    // unknown link ⇒ LIEN INVALIDE (full-test 15/11 PUBLIC-11; « expiré » is for a 410 only) + "Refaire une demande"
     await page.goto(`/fr/account/deletion?token=${'x'.repeat(43)}`);
-    await expect(page.getByTestId('deletion-state')).toHaveAttribute('data-state', 'expired');
-    await expect(page.getByTestId('deletion-state')).toContainText('Ce lien a expiré (24 h).');
+    await expect(page.getByTestId('deletion-state')).toHaveAttribute('data-state', 'invalid');
+    await expect(page.getByTestId('deletion-state')).toContainText('Ce lien n’est pas valide.');
     await page.getByTestId('del-restart').click();
     await expect(page.getByTestId('deletion-form')).toBeVisible();
     await ctx.close();

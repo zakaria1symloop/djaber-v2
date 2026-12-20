@@ -7,9 +7,11 @@
 import { formatMoney } from '@djaber/shared';
 import { Checkbox, Dialog, Field, FormAlert, Input, MoneyInput, RadioCards, toast } from '@djaber/ui';
 import { useState } from 'react';
+import { ClosedDayHint } from '@/components/closed-day-hint';
 import { DialogFooter, RadioList, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
 import { effectiveDateError, isoToLocalInput, localInputToIso } from '@/features/orders/logic';
 import { ORDER_BACKDATE_MAX_DAYS } from '@/features/orders/contracts';
+import { docRef } from '@/lib/format-message';
 import { useT } from '@/lib/i18n';
 import { digitsToInt, moneyDigits } from '@/lib/money';
 import { deliveryApi, useCouriers } from './api';
@@ -31,7 +33,8 @@ export type ParcelRef = {
 };
 type Props = { parcel: ParcelRef; open: boolean; onClose: () => void; onDone: (s?: Shipment | null) => void | Promise<void> };
 
-const context = (p: ParcelRef) => [`#${p.orderNumber}`, p.courierName, p.trackingNumber, p.clientName].filter(Boolean).join(' · ');
+// journey J14v-1: the order number isolated in Arabic (`docRef`)
+const context = (p: ParcelRef, t: { locale?: string }) => [docRef(t, p.orderNumber), p.courierName, p.trackingNumber, p.clientName].filter(Boolean).join(' · ');
 
 /* ---------- Annuler le colis ---------- */
 export function CancelParcelDialog({ parcel, open, onClose, onDone }: Props) {
@@ -51,7 +54,7 @@ export function CancelParcelDialog({ parcel, open, onClose, onDone }: Props) {
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
       title={t('parcel.cancel.title')}
-      description={context(parcel)}
+      description={context(parcel, t)}
       closeLabel={t('action.close')}
       size="md"
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('parcel.cancel.submit')} closeLabel={t('action.keep')} danger />}
@@ -67,7 +70,12 @@ export function CancelParcelDialog({ parcel, open, onClose, onDone }: Props) {
             { value: 'cancelled', label: t('parcel.cancel.cancelOrder') },
           ]}
         />
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -94,7 +102,7 @@ export function ChangeCourierDialog({ parcel, open, onClose, onDone }: Props) {
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
       title={t('parcel.changeCourier.title')}
-      description={context(parcel)}
+      description={context(parcel, t)}
       closeLabel={t('action.close')}
       size="md"
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('parcel.changeCourier.submit')} disabled={!to} note={t('parcel.changeCourier.note')} />}
@@ -102,7 +110,12 @@ export function ChangeCourierDialog({ parcel, open, onClose, onDone }: Props) {
       <div className="flex flex-col gap-3" data-testid="change-courier-dialog">
         {couriers.data && !others.length ? <FormAlert tone="info">{t('parcel.changeCourier.none')}</FormAlert> : null}
         {others.length ? <RadioCards label={t('common.courier')} columns={2} value={to} onChange={setTo} options={others.map((c) => ({ value: c.id, label: c.displayName, description: t(`couriers.provider.${c.provider}`) }))} /> : null}
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -134,7 +147,7 @@ export function MarkFailedDialog({ parcel, open, onClose, onDone }: Props) {
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
       title={t('parcel.failed.title')}
-      description={context(parcel)}
+      description={context(parcel, t)}
       closeLabel={t('action.close')}
       size="md"
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('parcel.failed.submit')} note={t('parcel.failed.note')} />}
@@ -146,7 +159,12 @@ export function MarkFailedDialog({ parcel, open, onClose, onDone }: Props) {
         <Field label={t('common.noteOptional')} htmlFor="mf-note">
           <Input id="mf-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -170,7 +188,7 @@ export function RetryDeliveryDialog({ parcel, open, onClose, onDone }: Props) {
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
       title={t('parcel.retryDelivery.title')}
-      description={context(parcel)}
+      description={context(parcel, t)}
       closeLabel={t('action.close')}
       size="md"
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('parcel.retryDelivery.submit')} />}
@@ -180,7 +198,12 @@ export function RetryDeliveryDialog({ parcel, open, onClose, onDone }: Props) {
         <Field label={t('parcel.retryDelivery.message')} htmlFor="rd-note" hint={t('parcel.retryDelivery.hint')}>
           <Input id="rd-note" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -218,7 +241,7 @@ export function ParcelDeliveredDialog({ parcel, open, onClose, onDone }: Props) 
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
       title={t('dialog.markDelivered.title')}
-      description={context(parcel)}
+      description={context(parcel, t)}
       closeLabel={t('action.close')}
       size="md"
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('orders.deliver.submit')} />}
@@ -233,8 +256,14 @@ export function ParcelDeliveredDialog({ parcel, open, onClose, onDone }: Props) 
         <Field label={t('orders.deliver.date')} htmlFor="pd-day" error={touched && dateErr ? t('orders.status.effectiveError', { days: ORDER_BACKDATE_MAX_DAYS }) : undefined}>
           <Input id="pd-day" type="datetime-local" value={day} max={isoToLocalInput(new Date())} onChange={(e) => setDay(e.target.value)} className="[color-scheme:dark]" />
         </Field>
-        <p className="rounded-card border border-line-edge px-3 py-2 ts-label-micro !normal-case text-text-muted">{t('orders.deliver.effects', { amount: formatMoney(collected ?? parcel.codAmount) })}</p>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {/* journey J08-12 #1: « (payé : …) » had no value — what was already paid (total − COD) + what is cashed now */}
+        <p className="rounded-card border border-line-edge px-3 py-2 ts-label-micro !normal-case text-text-muted">{t('orders.deliver.effects', { amount: formatMoney(collected ?? parcel.codAmount), paid: formatMoney(Math.max(0, parcel.total - parcel.codAmount) + (collected ?? parcel.codAmount)) })}</p>
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -245,15 +274,17 @@ export function ParcelReturnedDialog({ parcel, open, onClose, onDone }: Props) {
   const t = useT();
   const [reason, setReason] = useState<FailureReason | null>(null);
   const [restock, setRestock] = useState(true);
-  const [fee, setFee] = useState(true);
+  // journey J08r-3: only a courier bills a return (04 §5 D27) — a self-delivered parcel has no fee box and books nothing
+  const byCourier = parcel.provider !== 'manual';
+  const [fee, setFee] = useState(byCourier);
   const [note, setNote] = useState('');
   useOnOpen(open, () => {
     setReason(null);
     setRestock(true);
-    setFee(true);
+    setFee(byCourier);
     setNote('');
   });
-  const s = useDialogSubmit(() => deliveryApi.markReturned(parcel.id, { ...(reason ? { reason } : {}), restoreStock: restock, ...(fee ? {} : { returnFee: 0 }), note: note.trim() || null }));
+  const s = useDialogSubmit(() => deliveryApi.markReturned(parcel.id, { ...(reason ? { reason } : {}), restoreStock: restock, ...(fee && byCourier ? {} : { returnFee: 0 }), note: note.trim() || null }));
   const submit = async () => {
     const r = await s.submit();
     if (r === undefined) return;
@@ -266,7 +297,7 @@ export function ParcelReturnedDialog({ parcel, open, onClose, onDone }: Props) {
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
       title={t('dialog.markReturned.title')}
-      description={context(parcel)}
+      description={context(parcel, t)}
       closeLabel={t('action.close')}
       size="md"
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('action.markReturned')} note={t('orders.return.note')} />}
@@ -280,17 +311,28 @@ export function ParcelReturnedDialog({ parcel, open, onClose, onDone }: Props) {
             <span className="block ts-label-micro !normal-case text-text-muted">{t('orders.return.restockHint')}</span>
           </span>
         </label>
-        <label className="flex items-start gap-2 text-[13px]">
-          <Checkbox checked={fee} onChange={(e) => setFee(e.target.checked)} className="mt-0.5" />
-          <span>
-            {t('orders.return.feeGrid')}
-            <span className="block ts-label-micro !normal-case text-text-muted">{t('orders.return.feeHint')}</span>
-          </span>
-        </label>
+        {byCourier ? (
+          <label className="flex items-start gap-2 text-[13px]">
+            <Checkbox checked={fee} onChange={(e) => setFee(e.target.checked)} className="mt-0.5" />
+            <span>
+              {t('orders.return.feeGrid')}
+              <span className="block ts-label-micro !normal-case text-text-muted">{t('orders.return.feeHint')}</span>
+            </span>
+          </label>
+        ) : (
+          <p className="text-[12px] text-text-secondary" data-testid="return-self-no-fee">
+            {t('orders.return.selfNoFee')}
+          </p>
+        )}
         <Field label={t('common.noteOptional')} htmlFor="ret-note">
           <Input id="ret-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );

@@ -4,10 +4,11 @@
 // reçues restent en stock"; Supprimer: brouillon seulement; Marquer payé: montant ≤ solde · mode · date · ligne caisse;
 // Paiement verrouillé; Sur-réception accepted with a warning; Produit non suivi refused). The menu items come from the
 // server descriptors (`actions`), greyed with their code.
-import { formatMoney, formatNumber } from '@djaber/shared';
-import { Button, CodeInput, ConfirmDialog, Dialog, Field, FormAlert, Input, Ltr, MoneyInput, NumberInput, Pill, Select, toast, type MenuAction } from '@djaber/ui';
+import { formatMoney, formatNumber, purchaseTotalAfterReceipt } from '@djaber/shared';
+import { Button, CodeInput, ConfirmDialog, Dialog, Field, focusSoon, FormAlert, Input, Ltr, MoneyInput, NumberInput, Pill, Select, toast, type MenuAction } from '@djaber/ui';
 import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
+import { ClosedDayHint } from '@/components/closed-day-hint';
 import { useCloseGuard, useTypedFlag } from '@/components/close-guard';
 import { algiersDay } from '@/features/catalog/stock/logic';
 import { DialogFooter, refusal, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
@@ -15,11 +16,12 @@ import { useRouter } from '@/i18n/navigation';
 import { offlineMenu, toMenuActions } from '@/lib/actions';
 import { useOffline } from '@/features/orders/offline';
 import { useLocaleCode, useT } from '@/lib/i18n';
+import { iso } from '@/lib/format-message';
 import { downloadUrl } from '@/lib/jobs';
 import { digitsToInt, moneyDigits } from '@/lib/money';
 import { gdsApi, useGdsRefresh } from './api';
 import { PAYMENT_METHODS, type CashMethod, type Purchase, type PurchaseRow } from './contracts';
-import { defaultReceiveQty, int, receiveSummary } from './logic';
+import { defaultReceiveQty, int, partialCancelOwed, receiveSummary } from './logic';
 import { ProductPicker, type PickedProduct } from './product-picker';
 
 type Dlg = { kind: 'receive' | 'cancel' | 'pay' | 'delete'; id: string; number: string } | null;
@@ -178,9 +180,21 @@ export function ReceiveDialog({ purchaseId, onClose }: { purchaseId: string | nu
   const sum = receiveSummary(ls.map((l) => ({ ordered: l.ordered, alreadyReceived: l.already, now: int(l.now), added: l.added })));
   const missingVariant = ls.some((l) => l.added && l.hasVariants && !l.variantId);
   const pay = digitsToInt(payNow) ?? 0;
-  const remainingAfter = p ? Math.max(0, p.remaining - pay) : 0;
+  // journey J07r-1: what is owed once THIS receipt is written — the costs typed here, the over-received units and the lines
+  // added count (the server caps `paymentNow` on the same total, `purchaseTotalAfterReceipt`); a draft is owed in full
+  // once received (STOCK-08: never « solde dû après : 0 DA » on a draft)
+  const owed = p
+    ? Math.max(
+        0,
+        purchaseTotalAfterReceipt(p, {
+          items: ls.filter((l) => !l.added && l.id).map((l) => ({ id: l.id!, receivedQty: int(l.now), unitCost: int(l.cost) })),
+          newItems: ls.filter((l) => l.added).map((l) => ({ receivedQty: int(l.now), unitCost: int(l.cost) })),
+        }) - p.amountPaid,
+      )
+    : 0;
+  const remainingAfter = Math.max(0, owed - pay);
   // the field already says "au-delà du reste dû": the submit is blocked the same way
-  const overPay = !!p && pay > p.remaining;
+  const overPay = !!p && pay > owed;
   const typed = useTypedFlag(!!purchaseId);
   const s = useDialogSubmit((key) =>
     gdsApi.receivePurchase(
@@ -188,7 +202,8 @@ export function ReceiveDialog({ purchaseId, onClose }: { purchaseId: string | nu
       {
         items: ls.filter((l) => !l.added).map((l) => ({ id: l.id!, receivedQty: int(l.now), unitCost: int(l.cost) })),
         newItems: ls.filter((l) => l.added && int(l.now) > 0).map((l) => ({ productId: l.productId, variantId: l.variantId, receivedQty: int(l.now), unitCost: int(l.cost) })),
-        receivedAt: new Date(`${date}T12:00:00Z`).toISOString(),
+        // today = now (the payment taken at the receipt keeps its real time, STOCK-15); a past day = its noon
+        receivedAt: (date === algiersDay() ? new Date() : new Date(`${date}T12:00:00Z`)).toISOString(),
         supplierInvoiceRef: invoice.trim() || null,
         paymentNow: pay > 0 ? { amount: pay, method } : null,
       },
@@ -202,8 +217,8 @@ export function ReceiveDialog({ purchaseId, onClose }: { purchaseId: string | nu
     const over = r.warnings.filter((w) => w.code === 'PURCHASE_OVER_RECEIVE');
     toast(
       over.length
-        ? { tone: 'warning', message: `${t('purchases.receive.done', { number: r.purchase.number, count: sum.units })} · ${t('error.PURCHASE_OVER_RECEIVE', { ordered: String(over[0]!.params?.ordered ?? ''), received: String(over[0]!.params?.received ?? '') })} (PURCHASE_OVER_RECEIVE)` }
-        : t('purchases.receive.done', { number: r.purchase.number, count: sum.units }),
+        ? { tone: 'warning', message: `${t('purchases.receive.done', { number: r.purchase.number, count: sum.units, n: formatNumber(sum.units) })} · ${t('error.PURCHASE_OVER_RECEIVE', { ordered: String(over[0]!.params?.ordered ?? ''), received: String(over[0]!.params?.received ?? '') })}` }
+        : t('purchases.receive.done', { number: r.purchase.number, count: sum.units, n: formatNumber(sum.units) }),
     );
     await refresh();
     onClose();
@@ -242,7 +257,7 @@ export function ReceiveDialog({ purchaseId, onClose }: { purchaseId: string | nu
           onClose={guard.requestClose}
           busy={s.busy}
           onSubmit={() => void submit()}
-          label={t('purchases.receive.submit', { count: sum.units })}
+          label={t('purchases.receive.submit', { count: sum.units, n: formatNumber(sum.units) })}
           disabled={!p || sum.units <= 0 || missingVariant || overPay}
           note={p ? t('purchases.receive.note', { count: sum.movements, number: p.number }) : undefined}
         />
@@ -300,7 +315,7 @@ export function ReceiveDialog({ purchaseId, onClose }: { purchaseId: string | nu
                         </td>
                         <td className="px-1">
                           {l.added ? (
-                            <button type="button" aria-label={t('orderForm.items.remove', { name: l.name })} onClick={() => setLines((x) => (x ?? []).filter((_, j) => j !== i))} className="p-1 text-text-muted hover:text-text-primary">
+                            <button type="button" aria-label={t('orderForm.items.remove', { name: l.name })} onClick={() => (setLines((x) => (x ?? []).filter((_, j) => j !== i)), focusSoon('#receive-product'))} className="p-1 text-text-muted hover:text-text-primary">
                               <X className="size-3.5" aria-hidden />
                             </button>
                           ) : null}
@@ -322,7 +337,7 @@ export function ReceiveDialog({ purchaseId, onClose }: { purchaseId: string | nu
             </details>
             {sum.over.length ? (
               <p className="ts-label-meta !normal-case text-accent-starred" data-testid="over-receive-warning">
-                ⚠ {t('purchases.receive.overWarning', { names: ls.filter((l) => !l.added && l.already + int(l.now) > l.ordered).map((l) => l.name).join(', ') })} (PURCHASE_OVER_RECEIVE)
+                {t('purchases.receive.overWarning', { names: ls.filter((l) => !l.added && l.already + int(l.now) > l.ordered).map((l) => l.name).join(', ') })}
               </p>
             ) : null}
             <div className="grid gap-3 sm:grid-cols-3">
@@ -332,14 +347,14 @@ export function ReceiveDialog({ purchaseId, onClose }: { purchaseId: string | nu
               <Field label={t('purchases.receive.invoice')} htmlFor="rcv-invoice" error={s.fieldError('supplierInvoiceRef')}>
                 <CodeInput id="rcv-invoice" value={invoice} maxLength={120} onChange={(e) => setInvoice(e.target.value)} placeholder="F-2026-118" />
               </Field>
-              <Field label={t('purchases.receive.payNow')} htmlFor="rcv-pay" hint={t('purchases.receive.dueAfter', { amount: formatMoney(remainingAfter) })} error={pay > p.remaining ? t('suppliers.payment.overDue', { amount: formatMoney(p.remaining) }) : s.fieldError('paymentNow.amount')}>
+              <Field label={t('purchases.receive.payNow')} htmlFor="rcv-pay" hint={t('purchases.receive.dueAfter', { amount: formatMoney(remainingAfter) })} error={overPay ? t('suppliers.payment.overDue', { amount: formatMoney(owed) }) : s.fieldError('paymentNow.amount')}>
                 <div className="flex gap-2">
                   <MoneyInput id="rcv-pay" value={payNow} onValueChange={setPayNow} />
                   {pay > 0 ? (
                     <Select aria-label={t('gds.method')} value={method} onChange={(e) => setMethod(e.target.value as CashMethod)} className="w-28">
                       {PAYMENT_METHODS.map((m) => (
                         <option key={m} value={m}>
-                          {t(`orders.payment.method.${m}`)}
+                          {t(`sales.method.${m}`)}
                         </option>
                       ))}
                     </Select>
@@ -347,10 +362,15 @@ export function ReceiveDialog({ purchaseId, onClose }: { purchaseId: string | nu
                 </div>
               </Field>
             </div>
-            {missingVariant ? <FormAlert tone="warning">{t('error.VARIANT_REQUIRED')} (VARIANT_REQUIRED)</FormAlert> : null}
+            {missingVariant ? <FormAlert tone="warning">{t('error.VARIANT_REQUIRED')}</FormAlert> : null}
           </>
         ) : null}
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
     {guard.element}
@@ -389,11 +409,20 @@ export function CancelPurchaseDialog({ purchaseId, onClose }: { purchaseId: stri
           {t('common.destructive')}
         </Pill>
         {loadError ? <FormAlert>{loadError}</FormAlert> : null}
-        {p ? <p className="text-[13px] text-text-secondary">{received > 0 ? t('purchases.cancel.partial', { count: received }) : t('purchases.cancel.none')}</p> : null}
+        {p ? (
+          <p className="text-[13px] text-text-secondary">
+            {received > 0 ? t('purchases.cancel.partialOwed', { count: received, n: formatNumber(received), value: iso(formatNumber(partialCancelOwed(p).value)), remaining: iso(formatNumber(partialCancelOwed(p).remaining)) }) : t('purchases.cancel.none')}
+          </p>
+        ) : null}
         <Field label={t('common.noteOptional')} htmlFor="pc-reason" error={s.fieldError('reason')}>
           <Input id="pc-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder={t('purchases.cancel.reasonPlaceholder')} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -410,6 +439,8 @@ export function PurchasePaymentDialog({ purchaseId, onClose }: { purchaseId: str
   const [date, setDate] = useState(algiersDay());
   const [touched, setTouched] = useState(false);
   const [filled, setFilled] = useState<string | null>(null);
+  // the prefill never lands on what was typed / picked before the purchase arrived (journeys 16/11 J06-3, same class)
+  const [edited, setEdited] = useState({ amount: false, method: false });
   useOnOpen(!!purchaseId, () => {
     setAmount('');
     setMethod('cash');
@@ -417,14 +448,15 @@ export function PurchasePaymentDialog({ purchaseId, onClose }: { purchaseId: str
     setDate(algiersDay());
     setTouched(false);
     setFilled(null);
+    setEdited({ amount: false, method: false });
   });
   if (p && filled !== p.id) {
     setFilled(p.id);
-    setAmount(moneyDigits(p.remaining));
-    setMethod(p.paymentMethod ?? 'cash');
+    if (!edited.amount) setAmount(moneyDigits(p.remaining));
+    if (!edited.method) setMethod(p.paymentMethod ?? 'cash');
   }
   const value = digitsToInt(amount);
-  const err = !value ? 'validation.required' : p && value > p.remaining ? 'suppliers.payment.overDue' : null;
+  const err = value === null ? 'validation.required' : value === 0 ? 'validation.amount_positive' : p && value > p.remaining ? 'suppliers.payment.overDue' : null;
   const s = useDialogSubmit((key) => gdsApi.purchasePayment(purchaseId!, { amount: value!, method, reference: reference.trim() || null, paidAt: date === algiersDay() ? undefined : new Date(`${date}T12:00:00Z`).toISOString() }, key));
   const submit = async () => {
     setTouched(true);
@@ -448,14 +480,28 @@ export function PurchasePaymentDialog({ purchaseId, onClose }: { purchaseId: str
       <div className="flex flex-col gap-4" data-testid="purchase-payment-dialog">
         {loadError ? <FormAlert>{loadError}</FormAlert> : null}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t('gds.amount')} htmlFor="pp-amount" required error={touched && err ? t(err, { amount: formatMoney(p?.remaining ?? 0) }) : s.fieldError('amount')}>
-            <MoneyInput id="pp-amount" value={amount} onValueChange={setAmount} aria-invalid={(touched && !!err) || undefined} />
+          <Field label={t('gds.amount')} htmlFor="pp-amount" required error={(touched || err === 'suppliers.payment.overDue') && err ? t(err, { amount: formatMoney(p?.remaining ?? 0) }) : s.fieldError('amount')}>
+            <MoneyInput
+              id="pp-amount"
+              value={amount}
+              onValueChange={(v) => {
+                setAmount(v);
+                setEdited((x) => (x.amount ? x : { ...x, amount: true }));
+              }}
+              aria-invalid={(touched && !!err) || undefined} />
           </Field>
           <Field label={t('gds.method')} htmlFor="pp-method">
-            <Select id="pp-method" value={method} onChange={(e) => setMethod(e.target.value as CashMethod)}>
+            <Select
+              id="pp-method"
+              value={method}
+              onChange={(e) => {
+                setMethod(e.target.value as CashMethod);
+                setEdited((x) => (x.method ? x : { ...x, method: true }));
+              }}
+            >
               {PAYMENT_METHODS.map((m) => (
                 <option key={m} value={m}>
-                  {t(`orders.payment.method.${m}`)}
+                  {t(`sales.method.${m}`)}
                 </option>
               ))}
             </Select>
@@ -469,7 +515,12 @@ export function PurchasePaymentDialog({ purchaseId, onClose }: { purchaseId: str
             <CodeInput id="pp-ref" value={reference} maxLength={120} onChange={(e) => setReference(e.target.value)} />
           </Field>
         </div>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );

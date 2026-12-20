@@ -2,13 +2,16 @@
 // /orders/[id]/print — "Bon de commande A5 (ORD-09)" of Figma "DLV-06 / ORD-09 — Labels viewer (…) + order print
 // preview A5": HTML slip printed with `@page { size: A5 }` (two copies on one A4 with "2 par page"), options with /
 // without prices and the slip language; the server PDF (`GET /orders/:id/print` → signed URL) is the secondary action.
-import { formatDate, formatMoney, formatPhoneDz, getMessages, isRtl, type AppLocale } from '@djaber/shared';
+import { formatDateTime, formatMoney, formatPhoneDz, isRtl, isWilayaSeat, type AppLocale } from '@djaber/shared';
+// the slip language may differ from the screen's: the whole catalogue of the three languages, only on this route (PUBLIC-04)
+import { getMessages } from '@djaber/shared/messages';
 import { A5OrderSlip, Button, Card, Checkbox, Field, FormAlert, Select, Skeleton, toast, type A5SlipProps } from '@djaber/ui';
 import { Printer } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { AppPage } from '@/components/app-page';
 import { QueryError } from '@/components/global-states';
 import { formatMessage, useLocaleCode, useT } from '@/lib/i18n';
+import { qtyLabel } from '@/lib/format-message';
 import { downloadUrl } from '@/lib/jobs';
 import { useSession } from '@/lib/session';
 import { ordersApi, useOrder } from '../api';
@@ -17,20 +20,38 @@ import { refusal } from '../dialogs/common';
 
 type Lang = AppLocale;
 
+type Shop = { name: string; logoUrl?: string | null; phone?: string | null; address?: string | null };
+
+/**
+ * UX-049 (10/11): wilaya, commune (left out when it only repeats the wilaya's name), then « Point relais : <name> » or
+ * « Domicile : <address> » — each written once.
+ */
+export function slipAddress(a: Order['address'], tr: (key: string, params?: Record<string, string | number>) => string): string {
+  if (!a) return '—';
+  // journey J05v-3: the shared seat rule (accents, hyphens and spaces ignored — « Tizi Ouzou » / « Tizi-Ouzou »)
+  const commune = a.communeText && !isWilayaSeat(a.communeText, a.wilayaName) ? a.communeText : null;
+  const where = a.isStopdesk ? tr('orders.print.relay', { name: a.stopdeskName ?? '—' }) : a.address ? tr('orders.print.homeAt', { address: a.address }) : tr('orders.print.home');
+  return [a.wilayaName, commune, where].filter(Boolean).join(' · ');
+}
+
 /** Slip content in the chosen language (labels from the catalogue of that language, numbers always Latin). */
-export function slipProps(o: Order, shop: string, lang: Lang, withPrices: boolean): A5SlipProps {
+export function slipProps(o: Order, shop: string | Shop, lang: Lang, withPrices: boolean): A5SlipProps {
   const m = getMessages(lang);
   const tr = (key: string, params?: Record<string, string | number>) => formatMessage(lang, m, key, params);
-  const a = o.address;
-  const address = a ? [`${a.wilayaName}`, a.communeText, a.isStopdesk ? (a.stopdeskName ?? tr('common.stopdesk')) : a.address, a.isStopdesk ? tr('common.stopdesk').toLowerCase() : tr('orders.print.home')].filter(Boolean).join(' · ') : '—';
+  const s: Shop = typeof shop === 'string' ? { name: shop } : shop;
+  const address = slipAddress(o.address, tr);
   const phone = [formatPhoneDz(o.clientPhone), o.clientPhone2 ? formatPhoneDz(o.clientPhone2) : null].filter(Boolean).join(' / ');
-  const tracking = o.shipments[0]?.publicTrackingUrl;
+  // the parcel in progress only — never the link of a cancelled parcel (same rule as the PDF; full-test ORDERS-24)
+  const tracking = o.shipments.find((x) => x.status !== 'cancelled')?.publicTrackingUrl;
   return {
-    shop,
-    heading: tr('orders.print.heading', { number: o.number, date: formatDate(o.orderedAt, lang) }),
+    shop: s.name,
+    shopLogoUrl: s.logoUrl ?? null,
+    shopPhone: s.phone ? formatPhoneDz(s.phone) : null,
+    shopAddress: s.address ?? null,
+    heading: tr('orders.print.heading', { number: o.number, date: formatDateTime(o.orderedAt, lang) }),
     client: tr('orders.print.client', { name: o.clientName, phone }),
     address,
-    lines: o.items.map((i) => ({ key: i.id, label: `${i.productName}${i.variantName ? ` · ${i.variantName}` : ''} ×${i.quantity}`, amount: withPrices ? formatMoney(i.total) : undefined })),
+    lines: o.items.map((i) => ({ key: i.id, label: qtyLabel(`${i.productName}${i.variantName ? ` · ${i.variantName}` : ''}`, i.quantity), amount: withPrices ? formatMoney(i.total) : undefined })),
     extra: withPrices
       ? [
           ...(o.discount ? [{ key: 'discount', label: tr('common.discount'), amount: `− ${formatMoney(o.discount)}` }] : []),
@@ -39,7 +60,8 @@ export function slipProps(o: Order, shop: string, lang: Lang, withPrices: boolea
         ]
       : [],
     total: withPrices ? { label: tr('orders.print.total'), amount: formatMoney(o.remaining) } : undefined,
-    footer: [tr(o.paymentMethod === 'cash' ? 'orders.print.cod' : 'orders.print.paidBy', { method: tr(`orders.payment.methodLong.${o.paymentMethod}`) }), tracking ? tr('orders.print.thanksTracking', { url: tracking.replace(/^https?:\/\//, '') }) : tr('orders.print.thanks'), ...(o.notes ? [o.notes] : [])],
+    // journey 16/11 J05-13: a paid order says so — never « Paiement à la livraison » under « TOTAL À PAYER 0 DA »
+    footer: [tr(o.amountPaid > 0 && o.remaining === 0 ? 'orders.print.paidInFull' : o.paymentMethod === 'cash' ? 'orders.print.cod' : 'orders.print.paidBy', { method: tr(`orders.payment.methodLong.${o.paymentMethod}`) }), tracking ? tr('orders.print.thanksTracking', { url: tracking.replace(/^https?:\/\//, '') }) : tr('orders.print.thanks'), ...(o.notes ? [o.notes] : [])],
     dir: isRtl(lang) ? 'rtl' : 'ltr',
     lang,
   };
@@ -55,7 +77,8 @@ export function OrderPrintPage({ id }: { id: string }) {
   const [lang, setLang] = useState<Lang>(locale);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
-  const props = useMemo(() => (q.data ? slipProps(q.data, workspace?.name ?? '', lang, withPrices) : null), [q.data, workspace?.name, lang, withPrices]);
+  const shop = useMemo<Shop>(() => ({ name: workspace?.name ?? '', logoUrl: workspace?.logoUrl, phone: workspace?.phone, address: workspace?.address }), [workspace?.name, workspace?.logoUrl, workspace?.phone, workspace?.address]);
+  const props = useMemo(() => (q.data ? slipProps(q.data, shop, lang, withPrices) : null), [q.data, shop, lang, withPrices]);
 
   const pdf = async () => {
     setPdfBusy(true);

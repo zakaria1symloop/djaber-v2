@@ -1,4 +1,4 @@
-import { REPORT_DEFINITIONS, SIMPLE_MODE_REPORTS } from '@djaber/shared';
+import { formatNumber, REPORT_DEFINITIONS, SIMPLE_MODE_REPORTS } from '@djaber/shared';
 import { describe, expect, it } from 'vitest';
 import type { JobDto } from '@/lib/jobs';
 import { cellText, chartForm, columnHeader, daysLeft, jobView, rowHref, visibleColumns } from './logic';
@@ -30,6 +30,15 @@ describe('Exports récents rows (12 §24, AT-RPT-01)', () => {
     // snapshot report: no period
     expect(jobView(job({ result: { ...result, from: null, to: null } }), t, 'fr', NOW).title).toContain('reports.jobs.snapshot');
   });
+  it('journeys 16/11 J11-7 (d): a Caisse / Ventes export is named by its kind with its rows; same-minute files say the same days', () => {
+    const tk = Object.assign((key: string, p?: Record<string, string | number>) => t(key, p), { has: (k: string) => k.startsWith('notification.value.exportKind.') || k.startsWith('report.') });
+    const v = jobView(job({ status: 'done', total: null, result: { kind: 'cash', rows: 22, format: 'xlsx' }, expiresAt: '2026-10-12T09:59:58Z', resultUrl: 'u' }), tk, 'fr', NOW);
+    expect(v.title).toMatch(/^notification\.value\.exportKind\.cash · .+ · XLSX$/);
+    expect(v.meta).toBe('reports.jobs.rows(count=22)');
+    // 7 days minus a few seconds of clock difference: 7, never 8
+    expect(daysLeft('2026-10-12T10:00:03Z', NOW)).toBe(7);
+    expect(daysLeft('2026-10-12T09:59:57Z', NOW)).toBe(7);
+  });
 });
 
 describe('report template cells', () => {
@@ -40,12 +49,15 @@ describe('report template cells', () => {
   });
   it('formats each column type and links rows', () => {
     const col = (key: string) => def.columns.find((c) => c.key === key)!;
-    expect(cellText(col('revenue'), 96000, t, 'fr')).toBe('96 000');
+    expect(cellText(col('grossSales'), 96000, t, 'fr')).toBe('96 000');
+    expect(cellText(col('grossSales'), -1638, t, 'fr')).toBe(`−${formatNumber(1638)}`); // J07-11: the true minus sign
     expect(cellText(col('marginPct'), 46.7, t, 'fr')).toBe('46,7 %');
     expect(cellText(col('product'), null, t, 'fr')).toBe('—');
     const pay = REPORT_DEFINITIONS.payments.columns.find((c) => c.key === 'method')!;
-    expect(cellText(pay, 'cash', t, 'fr')).toBe('enum.Order.paymentMethod.cash');
-    expect(columnHeader(col('revenue'), t)).toBe('report.col.revenue (DA)');
+    // UX-052: « Espèces » for cash at the counter, « COD » for cash collected on an order
+    expect(cellText(pay, 'cash', t, 'fr')).toBe('report.paymentMethod.cash');
+    expect(cellText(pay, 'cod', t, 'fr')).toBe('report.paymentMethod.cod');
+    expect(columnHeader(col('grossSales'), t)).toBe('report.col.grossSales (DA)');
     expect(rowHref({ _ref: { type: 'product', id: 'p1' } })).toBe('/products/p1');
     expect(rowHref({ _ref: { type: 'supplier', id: 's1' } })).toBe('/suppliers?sheet=s1');
     expect(rowHref({})).toBeNull();
@@ -55,6 +67,6 @@ describe('report template cells', () => {
     expect(chartForm(REPORT_DEFINITIONS.sales_by_category)).toBe('donut');
     expect(chartForm(REPORT_DEFINITIONS.sales_by_product)).toBe('ranking');
     expect(chartForm(REPORT_DEFINITIONS.cash_register)).toBeNull();
-    expect(SIMPLE_MODE_REPORTS).toHaveLength(9);
+    expect(SIMPLE_MODE_REPORTS).toHaveLength(10);
   });
 });

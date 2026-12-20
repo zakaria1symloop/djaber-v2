@@ -32,7 +32,15 @@ export class MailService {
   private smtp: Transporter | null = null;
   private transporter(): Transporter {
     const port = this.config.get('SMTP_PORT');
+    // UX-115 (08/12): every e-mail opened its own SMTP connection and logged in again; a burst (~100 sends 13:41–13:51) got
+    // « 454-4.7.0 Too many login attempts » from Gmail and the e-mail-change link never left. One pooled, logged-in connection
+    // (two at most) carries the sends, at most 5 per second.
     this.smtp ??= createTransport({
+      pool: true,
+      maxConnections: 2,
+      maxMessages: 100,
+      rateDelta: 1000,
+      rateLimit: 5,
       host: this.config.get('SMTP_HOST'),
       port,
       secure: port === 465,

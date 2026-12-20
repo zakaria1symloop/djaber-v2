@@ -2,7 +2,8 @@
 // (feature blocks, FAQ), the vN-1 → vN diff of a legal page, the pricing cards (cycle prices, feature lines), the help
 // centre query, the account-deletion page view. No React here.
 import { HELP_CATEGORIES, type HelpCategory } from '@djaber/shared';
-import { monthlyEquivalent, yearlyDiscountPct, type Cycle } from '@/features/billing/logic';
+import { bestYearlyDiscount as yearlyDiscountOf, monthlyEquivalent, type Cycle } from '@/features/billing/logic';
+export { yearlyDiscountVaries } from '@/features/billing/logic';
 import type { Params } from '@/lib/format-message';
 
 /* ---------- CMS Markdown ---------- */
@@ -60,6 +61,13 @@ export const diffHasChanges = (d: readonly DiffLine[]) => d.some((l) => l.kind !
 
 /* ---------- legal / CMS page keys (route map §3.1 `/legal/[key]`) ---------- */
 /** The legal documents (`LegalDocKey`) + the CMS legal pages linked from the footer, in footer order. */
+/** Header links of the public site (PUB-01): Fonctionnalités · Tarifs · Aide · Statut. */
+export const PUBLIC_NAV = [
+  { key: 'public.nav.features', href: '/features' },
+  { key: 'public.nav.pricing', href: '/pricing' },
+  { key: 'public.nav.help', href: '/help-center' },
+  { key: 'public.nav.status', href: '/status' },
+] as const;
 export const LEGAL_FOOTER_KEYS = ['terms', 'privacy', 'cookies', 'content_rules', 'data-deletion'] as const;
 /** CMS keys are slugs (same rule as the API's `CMS_SLUG_INVALID`) — anything else is a 404 without an API call. */
 export const isCmsKey = (k: string) => k.length <= 80 && /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/.test(k);
@@ -82,7 +90,7 @@ export type PublicPlan = {
 export type PublicPack = { id: string; priceWebDzd: number; credits: number };
 
 /** "−17 %" of the yearly toggle: the best yearly saving among the paid plans (0 ⇒ no label). */
-export const bestYearlyDiscount = (plans: readonly PublicPlan[]): number => plans.reduce((best, p) => Math.max(best, p.priceMonthly > 0 ? yearlyDiscountPct(p) : 0), 0);
+export const bestYearlyDiscount = (plans: readonly PublicPlan[]): number => yearlyDiscountOf(plans);
 
 export const isFree = (p: Pick<PublicPlan, 'priceMonthly' | 'priceYearly'>) => p.priceMonthly <= 0 && p.priceYearly <= 0;
 /** Big numeral of a card: monthly price, or the monthly equivalent of the yearly price. */
@@ -178,3 +186,6 @@ export const isBlockingCode = (c: string): c is (typeof BLOCKING_CODES)[number] 
 export const isDeletionToken = (t: string | null | undefined): t is string => !!t && /^[A-Za-z0-9_-]{20,100}$/.test(t);
 /** Export polling: every 3 s while the job runs, stopped once it is done / failed. */
 export const exportPollMs = (s: string | null | undefined): number | false => (s === 'queued' || s === 'running' ? 3000 : false);
+/** UX-047: « Exporter mes données » is offered while no export is running or ready (none yet, failed, or its link expired). */
+export const canStartExport = (x: { status: string; url: string | null } | null | undefined): boolean =>
+  !x || !(x.status === 'queued' || x.status === 'running' || (x.status === 'done' && !!x.url));

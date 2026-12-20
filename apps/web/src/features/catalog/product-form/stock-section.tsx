@@ -9,13 +9,13 @@ import { ActionsMenu, Button, cn, CodeInput, ConfirmDialog, Field, FormAlert, In
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Controller, type UseFieldArrayReturn, type UseFormReturn } from 'react-hook-form';
-import { ApiError } from '@/lib/api';
 import { errorMessage, fieldError } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { catalogApi, useCatalogRefresh } from '../api';
 import type { Product } from '../contracts';
 import { totalVariantStock } from '../variants';
 import { emptyVariantRow, VARIANT_NAME_MAX, type ProductFormValues, type VariantField, type VariantRow } from './model';
+import { forbiddenReason } from '@/lib/actions';
 
 const GRID = 'grid grid-cols-[minmax(0,1fr)_4.25rem_3rem_2.5rem_2rem] items-center gap-2';
 const num = (s: string) => (s === '' ? 0 : Number(s));
@@ -50,9 +50,10 @@ export function StockSection({ form, rows, values, mode, product, advanced, lock
 
   const total = totalVariantStock(variants.map((r) => ({ stock: num(r.stock), isActive: r.isActive })));
   const atLimit = variants.length >= VARIANTS_MAX;
-  const limitReason = atLimit ? `${t('error.VARIANT_LIMIT')} (VARIANT_LIMIT)` : undefined;
+  const limitReason = atLimit ? t('error.VARIANT_LIMIT') : undefined;
   const addRow = () => {
-    const row = emptyVariantRow({ price: values.price, costPrice: advanced ? values.costPrice : '' });
+    // journey J02r-1: once sold by variant, the base price is no longer shown — a new row starts from the last variant's price
+    const row = emptyVariantRow({ price: variants.at(-1)?.price ?? values.price, costPrice: advanced ? values.costPrice : '' });
     rows.append(row, { shouldFocus: false });
     onToggle(row.key, true);
   };
@@ -64,7 +65,7 @@ export function StockSection({ form, rows, values, mode, product, advanced, lock
       setToDelete(null);
       await refresh({ productId: product.id });
     } catch (e) {
-      setDeleteError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      setDeleteError(errorMessage(e, t));
     }
   };
 
@@ -82,6 +83,18 @@ export function StockSection({ form, rows, values, mode, product, advanced, lock
         </div>
       </div>
       {errors.trackStock ? <FormAlert className="mt-3">{fieldError(t, errors.trackStock.message)}</FormAlert> : null}
+      {/* PV 22/10: orders accepted at zero stock, product by product */}
+      {tracked ? (
+        <div className="mt-4 flex items-start gap-3" data-testid="sell-out-of-stock">
+          <span className="mt-0.5 shrink-0">
+            <Controller control={form.control} name="sellOutOfStock" render={({ field }) => <Switch checked={field.value} onCheckedChange={field.onChange} label={t('products.form.stock.sellOutOfStock')} disabled={locked} />} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[14px] font-medium">{t('products.form.stock.sellOutOfStock')}</div>
+            <p className="ts-label-meta mt-0.5 text-text-muted">{t('products.form.stock.sellOutOfStockHint')}</p>
+          </div>
+        </div>
+      ) : null}
 
       {tracked && !hasVariants ? (
         <div className="mt-4 grid grid-cols-2 gap-3">
@@ -150,7 +163,7 @@ export function StockSection({ form, rows, values, mode, product, advanced, lock
               const saved = !!row.id;
               const actions: MenuAction[] = [
                 { key: 'edit', label: open ? t('products.form.variants.collapse') : t('action.edit'), onSelect: () => onToggle(row.key), primary: true },
-                ...(mode === 'edit' && saved ? [{ key: 'adjust_stock', label: t('action.adjustStock'), onSelect: () => onAdjust(row.id), disabledReason: canAdjust ? undefined : t('toast.forbidden') } satisfies MenuAction] : []),
+                ...(mode === 'edit' && saved ? [{ key: 'adjust_stock', label: t('action.adjustStock'), onSelect: () => onAdjust(row.id), disabledReason: canAdjust ? undefined : forbiddenReason(t) } satisfies MenuAction] : []),
                 { key: row.isActive ? 'deactivate' : 'activate', label: row.isActive ? t('action.disable') : t('action.enable'), onSelect: () => form.setValue(`variants.${i}.isActive`, !row.isActive, { shouldDirty: true }) },
                 {
                   key: 'delete',

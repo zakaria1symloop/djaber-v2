@@ -134,6 +134,18 @@ export const AdminGrantCreditsSchema = z
   })
   .strict();
 export type AdminGrantCreditsInput = z.infer<typeof AdminGrantCreditsSchema>;
+/**
+ * `POST /admin/workspaces/:id/credits/remove { credits, reason }` (`admin.billing.write`: finance + super_admin; tester report
+ * 22/10 UX-019): takes back plan credits granted by mistake — `CreditLedger(bucket=plan, action=adjustment, kind=debit)`, at most
+ * the plan credits left (`fields.credits = validation.range`, `details.max`), audited `credits.remove`. Packs are never touched.
+ */
+export const AdminRemoveCreditsSchema = z
+  .object({
+    credits: z.number({ required_error: 'validation.required', invalid_type_error: 'validation.quantity' }).int('validation.quantity').min(1, 'validation.range').max(1_000_000, 'validation.range'),
+    reason: z.string({ required_error: 'validation.required' }).trim().max(500, 'validation.length'),
+  })
+  .strict();
+export type AdminRemoveCreditsInput = z.infer<typeof AdminRemoveCreditsSchema>;
 
 // --- dev / test simulation (fake drivers only, never in production) -------------------------------------------------------------
 /** `POST /dev-payments/:ref { outcome }` — the fake Chargily checkout page. */
@@ -186,8 +198,10 @@ export type SubscriptionDto = {
   trialEndsAt: string | null;
   usage: PlanUsageView;
   pausedResources: PausedResourceView[];
-  /** downgrade booked for the renewal (lower paid plan / cycle), null otherwise */
+  /** change booked for the renewal, by the Owner or by the platform (another plan, or the same one in the other cycle), null otherwise */
   nextPlan: { id: string; slug: string; name: string; cycle: 'monthly' | 'yearly'; at: string } | null;
+  /** what the renewal will cost and when (booked change, price set by the platform, running discount); null when nothing is due */
+  nextPayment: { amount: number; cycle: 'monthly' | 'yearly'; at: string } | null;
   /** unpaid invoice of the workspace (dunning banner, "Payer maintenant"), null otherwise */
   unpaidInvoice: { id: string; number: string; amount: number; remaining: number; dueAt: string | null } | null;
   /** previous paid subscription expired (02 §5 banner "Plan expiré") */

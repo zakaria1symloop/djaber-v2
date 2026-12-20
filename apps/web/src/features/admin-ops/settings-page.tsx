@@ -9,11 +9,13 @@ import {
   formatDate,
   formatNumber,
   PLATFORM_LIMITS_DEFAULTS,
+  PLATFORM_LIMITS_RANGES,
   type AdminSettingsDto,
   type AppVersionDto,
   type FeatureFlagDto,
   type LegalDocumentDto,
   type MetaPermissionDto,
+  type ModerationPolicy,
   type PlatformLimits,
   type PlatformProviderDto,
   type ProviderTestResultDto,
@@ -26,6 +28,7 @@ import { AdminPage, AdminQueryError } from '@/features/admin/admin-page';
 import { ADMIN_KEY } from '@/features/admin/platform';
 import { billingApi } from '@/features/billing/api';
 import { useRouter } from '@/i18n/navigation';
+import { ApiError } from '@/lib/api';
 import { errorMessage, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { opsApi, opsKeys, useAdminSettings, useMetaApp } from './api';
@@ -48,6 +51,7 @@ export function SettingsPage() {
   const [history, setHistory] = useState(false);
   const [limits, setLimits] = useState<LimitsForm | null>(null);
   const [contacts, setContacts] = useState<ContactsForm | null>(null);
+  const [manualReview, setManualReview] = useState<boolean | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [reasonOpen, setReasonOpen] = useState(false);
@@ -62,13 +66,17 @@ export function SettingsPage() {
       limitsValue: l,
       limits: Object.fromEntries(LIMIT_FIELDS.map((f) => [f, String(l[f])])) as LimitsForm,
       contacts: { accountDeletionUrl: c.accountDeletionUrl ?? '', dpoEmail: c.dpoEmail ?? '' },
+      // PV 09/11: no setting ⇒ manual review (as the API)
+      manualReview: settingValue<Partial<ModerationPolicy>>(settings.data, 'moderation_policy')?.manualReviewAll !== false,
     };
   }, [settings.data]);
   const formLimits = limits ?? base?.limits ?? null;
   const formContacts = contacts ?? base?.contacts ?? null;
   const limitsDirty = !!limits && !!base && LIMIT_FIELDS.some((f) => limits[f] !== base.limits[f]);
   const contactsDirty = !!contacts && !!base && (contacts.accountDeletionUrl !== base.contacts.accountDeletionUrl || contacts.dpoEmail !== base.contacts.dpoEmail);
-  const dirty = limitsDirty || contactsDirty;
+  const formManualReview = manualReview ?? base?.manualReview ?? false;
+  const policyDirty = manualReview !== null && !!base && manualReview !== base.manualReview;
+  const dirty = limitsDirty || contactsDirty || policyDirty;
   const { guard } = useLeaveGuard(dirty, t('nav.admin.settings'));
 
   const save = async (why: string) => {
@@ -77,16 +85,23 @@ export function SettingsPage() {
     setErrors({});
     const next: Record<string, string> = {};
     // each section is its own setting: a saved one leaves the dirty state even when the other one is refused
-    const ok = { limits: false, contacts: false };
+    const ok = { limits: false, contacts: false, policy: false };
     try {
       if (limitsDirty) {
         const value = { ...base.limitsValue, ...Object.fromEntries(LIMIT_FIELDS.map((f) => [f, Number(formLimits[f] || 0)])) };
-        try {
-          await opsApi.putSetting('limits', value, why);
-          ok.limits = true;
-        } catch (e) {
-          next.limits = errorMessage(e, t);
-        }
+        // tester report 22/10 UX-022: a value out of its range is named under its own field, not only « Vérifiez les champs »
+        const outside = LIMIT_FIELDS.filter((f) => !inRange(f, value[f]));
+        if (outside.length) for (const f of outside) next[`limit.${f}`] = rangeText(t, f, 'adminSettings.limits.outOfRange');
+        else
+          try {
+            await opsApi.putSetting('limits', value, why);
+            ok.limits = true;
+          } catch (e) {
+            const fields = e instanceof ApiError ? e.body.fields : {};
+            const named = LIMIT_FIELDS.filter((f) => fields[`value.${f}`]);
+            for (const f of named) next[`limit.${f}`] = rangeText(t, f, 'adminSettings.limits.outOfRange');
+            if (!named.length) next.limits = errorMessage(e, t);
+          }
       }
       if (contactsDirty) {
         try {
@@ -96,11 +111,20 @@ export function SettingsPage() {
           next.contacts = errorMessage(e, t);
         }
       }
+      if (policyDirty) {
+        try {
+          await opsApi.putSetting('moderation_policy', { manualReviewAll: formManualReview }, why);
+          ok.policy = true;
+        } catch (e) {
+          next.policy = errorMessage(e, t);
+        }
+      }
       setErrors(next);
-      if (ok.limits || ok.contacts) await qc.invalidateQueries({ queryKey: opsKeys.settings });
+      if (ok.limits || ok.contacts || ok.policy) await qc.invalidateQueries({ queryKey: opsKeys.settings });
       if (ok.limits) setLimits(null);
       if (ok.contacts) setContacts(null);
-      if (!next.limits && !next.contacts) toast({ tone: 'success', message: t('adminSettings.saved') });
+      if (ok.policy) setManualReview(null);
+      if (!Object.keys(next).length) toast({ tone: 'success', message: t('adminSettings.saved') });
     } finally {
       setSaving(false);
     }
@@ -143,10 +167,11 @@ export function SettingsPage() {
             <MaintenancePanel data={settings.data} />
           </div>
           <div className="flex min-w-0 flex-col gap-5">
+            <ModerationPolicyPanel value={formManualReview} onChange={setManualReview} error={errors.policy} />
             <LegalPanel docs={settings.data.legal} contacts={formContacts} onContacts={(c) => setContacts(c)} error={errors.contacts} />
             <MetaPanel permissions={settings.data.metaPermissions} />
             <ProvidersPanel providers={settings.data.providers} />
-            <LimitsPanel value={formLimits} onChange={(l) => setLimits(l)} error={errors.limits} />
+            <LimitsPanel value={formLimits} onChange={(l) => setLimits(l)} error={errors.limits} fieldErrors={errors} />
           </div>
         </div>
       ) : null}
@@ -649,17 +674,42 @@ function ProvidersPanel({ providers }: { providers: PlatformProviderDto[] }) {
 }
 
 /* ---------- Limits & defaults ---------- */
-function LimitsPanel({ value, onChange, error }: { value: LimitsForm; onChange: (v: LimitsForm) => void; error?: string }) {
+const inRange = (f: (typeof LIMIT_FIELDS)[number], v: number) => Number.isInteger(v) && v >= PLATFORM_LIMITS_RANGES[f][0] && v <= PLATFORM_LIMITS_RANGES[f][1];
+const rangeText = (t: ReturnType<typeof useT>, f: (typeof LIMIT_FIELDS)[number], key: string) => t(key, { min: formatNumber(PLATFORM_LIMITS_RANGES[f][0]), max: formatNumber(PLATFORM_LIMITS_RANGES[f][1]) });
+
+function LimitsPanel({ value, onChange, error, fieldErrors }: { value: LimitsForm; onChange: (v: LimitsForm) => void; error?: string; fieldErrors: Record<string, string> }) {
   const t = useT();
   const write = useWrite('admin.settings.write');
   return (
     <OpsPanel title={t('adminSettings.limits.title')} data-testid="limits">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-6">
         {LIMIT_FIELDS.map((f) => (
-          <Field key={f} label={t(`adminSettings.limits.${f}`)} htmlFor={`limit-${f}`}>
-            <NumberInput id={`limit-${f}`} value={value[f]} onValueChange={(v) => onChange({ ...value, [f]: v })} readOnly={!write.allowed} />
+          <Field key={f} label={t(`adminSettings.limits.${f}`)} htmlFor={`limit-${f}`} hint={rangeText(t, f, 'adminSettings.limits.range')} error={fieldErrors[`limit.${f}`]}>
+            <NumberInput id={`limit-${f}`} value={value[f]} onValueChange={(v) => onChange({ ...value, [f]: v })} readOnly={!write.allowed} aria-invalid={!!fieldErrors[`limit.${f}`]} />
           </Field>
         ))}
+      </div>
+      {error ? (
+        <p role="alert" className="mt-2 text-[12px] text-accent-alert">
+          {error}
+        </p>
+      ) : null}
+    </OpsPanel>
+  );
+}
+
+/* ---------- Product moderation policy (PV 22/10 PV2) ---------- */
+function ModerationPolicyPanel({ value, onChange, error }: { value: boolean; onChange: (v: boolean) => void; error?: string }) {
+  const t = useT();
+  const write = useWrite('admin.settings.write');
+  return (
+    <OpsPanel title={t('adminSettings.moderation.title')} sub={t('adminSettings.moderation.sub')} data-testid="moderation-policy">
+      <div className="flex items-start justify-between gap-4">
+        <span className="flex min-w-0 flex-col gap-1">
+          <span className="text-[14px]">{t('adminSettings.moderation.manualReviewAll')}</span>
+          <span className="text-[12px] text-text-muted">{t('adminSettings.moderation.manualReviewAllHint')}</span>
+        </span>
+        <Switch checked={value} onCheckedChange={onChange} disabled={!write.allowed} label={t('adminSettings.moderation.manualReviewAll')} />
       </div>
       {error ? (
         <p role="alert" className="mt-2 text-[12px] text-accent-alert">

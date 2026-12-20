@@ -5,6 +5,8 @@
 //  2. a small rule-based "brain" (dev UI, evals): keywords of the last customer message decide the tool call or the
 //     answer, tool results are turned into the final structured output. It validates the plumbing, not model quality.
 import { createHash } from 'node:crypto';
+import { GUARD_MARK, NEW_VISIT_NOTE, RESUMED_NOTE } from '../ai.constants';
+import { HANDOFF_REFUSED_MARK } from '../handoff-judge';
 import { detectLanguage, type AiLanguage } from '../language';
 import {
   AiProviderError,
@@ -22,10 +24,10 @@ import {
 } from './ai.gateway';
 
 export type FakeStep =
-  | { reply: string; status?: 'OK' | 'UNCLEAR' | 'UNKNOWN' | 'HANDOFF'; statusDetail?: string; intent?: string; productCards?: string[]; recommendations?: { sourceId: string; recommendedId: string }[]; confidence?: number; language?: string }
+  | { reply: string; status?: 'OK' | 'UNCLEAR' | 'UNKNOWN' | 'HANDOFF'; statusDetail?: string; evidence?: string; intent?: string; productCards?: string[]; recommendations?: { sourceId: string; recommendedId: string }[]; confidence?: number; language?: string; customer?: Record<string, string> }
   | { object: unknown }
   | { text: string }
-  | { toolCalls: { name: string; args: Record<string, unknown>; id?: string }[] }
+  | { toolCalls: { name: string; args: Record<string, unknown>; id?: string }[]; /** what the model wrote with its calls (often its whole JSON answer) */ text?: string }
   | { error: AiErrorKind }
   | { delayMs: number; then: FakeStep };
 export type FakeScript = FakeStep | ((req: AiGenerateRequest) => FakeStep | undefined);
@@ -50,6 +52,7 @@ const T: Record<AiLanguage, Record<string, string>> = {
     noOrders: "Je ne trouve aucune commande en cours à votre nom.",
     askOrder: 'Très bien ! Quel est votre nom complet et votre numéro de téléphone ?',
     ordered: 'Votre commande {number} est enregistrée. Total : {total} DA.',
+    recap: 'Récapitulatif : total {total} DA livraison comprise. Vous confirmez la commande ?',
     whichCancel: 'Quelle commande souhaitez-vous annuler ? {list}',
     cancelled: 'Votre commande {number} est annulée.',
     photoMatch: 'Il me semble que vous cherchez « {name} ». Je vous envoie sa fiche.',
@@ -71,6 +74,7 @@ const T: Record<AiLanguage, Record<string, string>> = {
     noOrders: 'I cannot find any open order in your name.',
     askOrder: 'Great! What is your full name and phone number?',
     ordered: 'Your order {number} is registered. Total: {total} DA.',
+    recap: 'Summary: total {total} DA including delivery. Do you confirm the order?',
     whichCancel: 'Which order would you like to cancel? {list}',
     cancelled: 'Your order {number} is cancelled.',
     photoMatch: 'It looks like you are looking for "{name}". Here is its card.',
@@ -92,6 +96,7 @@ const T: Record<AiLanguage, Record<string, string>> = {
     noOrders: 'ما لقيت حتى طلبية مفتوحة باسمك.',
     askOrder: 'مليح! واش هو الاسم الكامل ورقم الهاتف؟',
     ordered: 'الطلبية {number} تسجلت. المجموع: {total} دج.',
+    recap: 'الملخص: المجموع {total} دج مع التوصيل. تأكد الطلبية؟',
     whichCancel: 'أي طلبية تحب تلغي؟ {list}',
     cancelled: 'الطلبية {number} تلغات.',
     photoMatch: 'يبان لي راك تحوس على «{name}». هاهي البطاقة تاعو.',
@@ -113,6 +118,7 @@ const T: Record<AiLanguage, Record<string, string>> = {
     noOrders: 'Ma l9it 7ta commande b ismek.',
     askOrder: 'Mli7! Wach howa ismek w numéro ta3 téléphone?',
     ordered: 'La commande {number} tsejlet. Total: {total} DA.',
+    recap: 'Récap: total {total} DA m3a livraison. Tconfirmi?',
     whichCancel: 'Ama commande t7eb tannuler? {list}',
     cancelled: 'La commande {number} tannulat.',
     photoMatch: 'Yban li rak t7awes 3la "{name}". Hahi la fiche ta3o.',
@@ -212,7 +218,7 @@ export class FakeAiGateway implements AiGateway {
     const input = approxTokens(req.system) + req.messages.reduce((n, m) => n + approxTokens(typeof (m as { content?: unknown }).content === 'string' ? ((m as { content: string }).content) : JSON.stringify((m as { result?: unknown }).result ?? '')), 0);
     if ('toolCalls' in step) {
       const toolCalls: AiToolCallRequest[] = step.toolCalls.map((c, i) => ({ id: c.id ?? `call_${this.calls.length}_${i}`, name: c.name, args: c.args }));
-      return { text: '', toolCalls, usage: { inputTokens: input, outputTokens: 12 * toolCalls.length }, finishReason: 'tool-calls' };
+      return { text: step.text ?? '', toolCalls, usage: { inputTokens: input, outputTokens: 12 * toolCalls.length }, finishReason: 'tool-calls' };
     }
     const text =
       'text' in step
@@ -223,16 +229,26 @@ export class FakeAiGateway implements AiGateway {
               reply: step.reply,
               status: step.status ?? 'OK',
               ...(step.statusDetail ? { statusDetail: step.statusDetail } : {}),
+              ...(step.evidence ? { evidence: step.evidence } : {}),
               intent: step.intent ?? 'INFO',
               productCards: step.productCards ?? [],
               recommendations: step.recommendations ?? [],
               confidence: step.confidence ?? 0.9,
               ...(step.language ? { language: step.language } : {}),
+              ...(step.customer ? { customer: step.customer } : {}),
             });
     return { text, toolCalls: [], usage: { inputTokens: input, outputTokens: approxTokens(text) }, finishReason: 'stop' };
   }
 
+  private lastTranscript: AiTranscribeResult | null = null;
   async transcribe(req: AiTranscribeRequest): Promise<AiTranscribeResult> {
+    // a hinted call (language / prompt) is another reading of the same voice note: the same answer, no script consumed
+    if ((req.language || req.prompt) && this.lastTranscript) return this.lastTranscript;
+    const r = await this.firstReading(req);
+    this.lastTranscript = r;
+    return r;
+  }
+  private async firstReading(req: AiTranscribeRequest): Promise<AiTranscribeResult> {
     this.transcriptions.push(req);
     this.failing(req.model.modelId, req.model.provider);
     const next = this.transcripts.shift();
@@ -260,15 +276,22 @@ export class FakeAiGateway implements AiGateway {
         return { object: { category: '', colors: [], text: '', description: m ? d.replace(/\|(blurry|multiple)/g, '').trim() : `photo ${img ? hash6(img) : 'vide'}`, multipleProducts: /\|multiple/.test(d), quality: /\|blurry/.test(d) ? 'blurry' : 'ok' } };
       }
       case 'vision_match': {
-        const input = readInput<{ description?: string; candidates: { id: string; name: string }[] }>(req);
+        const input = readInput<{ description?: string; candidates: { id: string; name: string; photos?: number }[] }>(req);
         const imgs = imagesOf(req);
         const [photo, ...rest] = imgs;
         const candidates = input?.candidates ?? [];
-        // same bytes as a candidate's primary image ⇒ sure match; a candidate named in the description ⇒ likely match
+        // the candidates' pictures follow the customer photo, `photos` each (1 when not said): picture index → candidate
+        const owner = candidates.flatMap((c) => Array.from({ length: c.photos ?? 1 }, () => c));
+        // the one-pass call (no description): a `FAKE-IMAGE:` customer photo describes itself, as for vision_describe
+        const raw = photo ? photo.toString('utf8', 0, Math.min(photo.length, 400)) : '';
+        const self = (/^FAKE-IMAGE:(.*)$/s.exec(raw)?.[1] ?? '').trim();
+        const description = input?.description ?? self.replace(/\|(blurry|multiple)/g, '').trim();
+        // same bytes as one of a candidate's pictures ⇒ sure match; a candidate named in the description ⇒ likely match
         const same = photo ? rest.findIndex((b) => b.equals(photo)) : -1;
-        const named = candidates.find((c) => input?.description && input.description.toLowerCase().includes(c.name.toLowerCase()));
-        const hit = same >= 0 ? candidates[same] : named;
-        return { object: hit ? { productId: hit.id, confidence: same >= 0 ? 0.96 : 0.85, alternatives: candidates.filter((c) => c.id !== hit.id).slice(0, 2).map((c) => c.id) } : { productId: null, confidence: 0.2, alternatives: candidates.slice(0, 2).map((c) => c.id) } };
+        const named = candidates.find((c) => description && description.toLowerCase().includes(c.name.toLowerCase()));
+        const hit = same >= 0 ? owner[same] : named;
+        const extra = input?.description === undefined ? { seen: description || `photo ${photo ? hash6(photo) : 'vide'}`, multipleProducts: /\|multiple/.test(self), quality: /\|blurry/.test(self) ? 'blurry' : 'ok' } : {};
+        return { object: hit ? { productId: hit.id, confidence: same >= 0 ? 0.96 : 0.85, alternatives: candidates.filter((c) => c.id !== hit.id).slice(0, 2).map((c) => c.id), ...extra } : { productId: null, confidence: 0.2, alternatives: candidates.slice(0, 2).map((c) => c.id), ...extra } };
       }
       case 'caption': {
         const input = readInput<{ productName: string }>(req);
@@ -334,6 +357,17 @@ export class FakeAiGateway implements AiGateway {
           },
         };
       }
+      case 'faq_learn': {
+        // owner 26/11 (the agent learns from the team's replies): the last question of the customer and the team's first answer,
+        // unless that answer is a call-back or about an order — plumbing for the dev UI, not model quality
+        const input = readInput<{ messages: { from: 'customer' | 'team'; text: string }[] }>(req);
+        const lines = input?.messages ?? [];
+        const question = [...lines].reverse().find((m) => m.from === 'customer' && /[?؟]/.test(m.text))?.text.trim();
+        const answer = lines.find((m) => m.from === 'team')?.text.trim();
+        if (!question || !answer) return { object: { learn: false, reason: 'no question or no answer' } };
+        if (/rappel|contacte|commande|colis|rembours|order|parcel|refund|طلب/i.test(`${question} ${answer}`)) return { object: { learn: false, reason: 'about this customer' } };
+        return { object: { learn: true, question: question.slice(0, 300), answer: answer.slice(0, 600) } };
+      }
       default:
         return { text: '' };
     }
@@ -349,19 +383,35 @@ export class FakeAiGateway implements AiGateway {
 
   private replyBrain(req: AiGenerateRequest): FakeStep {
     const user = this.lastUser(req.messages);
-    // the customer's own words (pipeline notes such as `IMAGE RESULT: …` are bracketed lines)
+    // the customer's own words — not the pipeline notes (`IMAGE RESULT: …`, the NEW VISIT / BACK TO YOU notes): a model
+    // quotes the customer in `evidence`, never the platform's note, and the handoff judge compares the two
     const said = user
       .split('\n')
-      .map((l) => l.replace(/^\[voice note transcript\]:\s*/i, ''))
-      .filter((l) => !/^\[image\]|^IMAGE RESULT:/.test(l))
+      .map((l) => l.replace(/^\[voice note transcript[^\]]*\]:\s*/i, ''))
+      .filter((l) => !/^\[image\]|^IMAGE RESULT:/.test(l) && l !== RESUMED_NOTE && l !== NEW_VISIT_NOTE)
       .join(' ')
       .trim();
     // a turn without words (a photo alone): the language the pipeline detected for the conversation
-    const told = /DETECTED_LANGUAGE of the last customer message: (Arabic|Latin-script|French|English|mixed)/.exec(req.system)?.[1];
+    const told = /DETECTED_LANGUAGE of the last customer message(?: \([^)]*\))?: (Arabic|Latin-script|French|English|mixed)/.exec(req.system)?.[1];
     const fromPrompt: AiLanguage = told === 'Arabic' ? 'ar' : told === 'Latin-script' ? 'arabizi' : told === 'English' ? 'en' : 'fr';
     const lang: AiLanguage = (said ? detectLanguage(said) : undefined) ?? fromPrompt;
     const t = T[lang];
     const out = (reply: string, o: Partial<Extract<FakeStep, { reply: string }>> = {}): FakeStep => ({ reply, language: lang, ...o });
+    // retest 12/11: the platform refused the handoff of the previous answer (handoff-judge) — answer the customer instead
+    if (user.startsWith(HANDOFF_REFUSED_MARK)) return { reply: T[fromPrompt].greeting!, language: fromPrompt, intent: 'OTHER' };
+    // §4.3: the reply guard asks for a rewrite — the previous answer again, without its opening greeting sentence
+    if (user.startsWith(GUARD_MARK)) {
+      const prev = [...req.messages].reverse().find((m) => m.role === 'assistant');
+      const content = prev && 'content' in prev && typeof prev.content === 'string' ? prev.content : '';
+      let reply = '';
+      try {
+        reply = String((JSON.parse(content || '{}') as { reply?: unknown }).reply ?? '');
+      } catch {
+        reply = content;
+      }
+      const first = /^[^.!?؟]*[.!?؟]+\s*/u.exec(reply)?.[0] ?? '';
+      return { reply: RX.greeting.test(first.trim().replace(/[!.?؟]+$/u, '')) ? reply.slice(first.length) : reply, language: fromPrompt, intent: 'OTHER' };
+    }
     const tools = new Set((req.tools ?? []).map((x) => x.name));
     const last = req.messages[req.messages.length - 1]!;
 
@@ -387,12 +437,15 @@ export class FakeAiGateway implements AiGateway {
           if (r.ok && r.cancelled) return out(fill(t.cancelled!, { number: r.cancelled.number }), { intent: 'OTHER' });
           const c = (r.candidates ?? []) as { number: string }[];
           if (r.ok && c.length) return out(fill(t.whichCancel!, { list: c.map((x) => x.number).join(', ') }), { intent: 'OTHER' });
-          return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'customer_request', intent: 'COMPLAINT' });
+          return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'customer_request', evidence: said, intent: 'COMPLAINT' });
         }
         case 'create_order':
+          // full-test 15/11 AI-CHAT-01: the server's recap is shown and the customer's yes awaited
+          if (r.error?.code === 'CONFIRMATION_REQUIRED' || r.error?.code === 'CONFIRMATION_REFUSED' || r.error?.code === 'PHONE_CONFIRMATION_REQUIRED') return out(fill(t.recap!, { total: r.recap?.total ?? '' }), { intent: 'SALE' });
           return r.ok ? out(fill(t.ordered!, { number: r.number, total: r.total }), { intent: 'SALE' }) : out(t.handoff!, { status: 'HANDOFF', statusDetail: String(r.hint ?? r.error?.code ?? 'other'), intent: 'SALE' });
         case 'handoff_to_human':
-          return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'customer_request', intent: 'COMPLAINT' });
+          // retest 12/11: a handoff the platform refused (HANDOFF_NOT_NEEDED) ⇒ the model answers instead
+          return r.ok === false ? out(t.greeting!, { intent: 'OTHER' }) : out(t.handoff!, { status: 'HANDOFF', statusDetail: 'customer_request', evidence: said, intent: 'COMPLAINT' });
         default:
           return out(t.greeting!, { intent: 'OTHER' });
       }
@@ -411,11 +464,11 @@ export class FakeAiGateway implements AiGateway {
       }
       return out(t.photoUnsure!, { intent: 'INFO', confidence: 0.5 });
     }
-    if (RX.refund.test(said)) return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'refund', intent: 'COMPLAINT' });
-    if (RX.anger.test(said)) return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'angry', intent: 'COMPLAINT' });
-    if (RX.human.test(said)) return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'customer_request', intent: 'OTHER' });
+    if (RX.refund.test(said)) return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'refund', evidence: said, intent: 'COMPLAINT' });
+    if (RX.anger.test(said)) return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'angry', evidence: said, intent: 'COMPLAINT' });
+    if (RX.human.test(said)) return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'customer_request', evidence: said, intent: 'OTHER' });
     const keyword = /HANDOFF_KEYWORDS: (.+)/.exec(req.system)?.[1]?.split(',').map((k) => k.trim().toLowerCase()).filter(Boolean) ?? [];
-    if (keyword.some((k) => said.toLowerCase().includes(k))) return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'keyword', intent: 'OTHER' });
+    if (keyword.some((k) => said.toLowerCase().includes(k))) return out(t.handoff!, { status: 'HANDOFF', statusDetail: 'keyword', evidence: said, intent: 'OTHER' });
     if (RX.cancel.test(said) && tools.has('cancel_order')) return { toolCalls: [{ name: 'cancel_order', args: { customerConfirmed: false } }] };
     if (RX.tracking.test(said) && tools.has('lookup_order')) return { toolCalls: [{ name: 'lookup_order', args: {} }] };
     if (RX.confirm.test(said) && tools.has('create_order')) {

@@ -1,9 +1,10 @@
 // D51 / 04 §16 — POST /workspaces/:id/transfer-ownership { newOwnerUserId, password, totpCode? }
 import { Injectable } from '@nestjs/common';
-import { prisma, TenantContext } from '@djaber/db';
+import { prisma, TenantContext, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
@@ -36,6 +37,10 @@ export class OwnershipTransferService {
     this.reauth.assertTotpIfEnabled(owner, input.totpCode);
 
     const workspace = await prisma.$transaction(async (tx) => {
+      // 04 §11: two transfers, or a transfer and the removal of the target, sent in the same instant
+      await lockRowById(tx as Tx, 'Workspace', t.workspaceId);
+      const still = await tx.membership.findFirst({ where: { id: target.id }, include: { user: { select: { ownedWorkspaceId: true } } } });
+      if (!still || still.role !== 'admin' || still.user.ownedWorkspaceId) throw new AppException('OWNERSHIP_TRANSFER_TARGET_INVALID', {}, { newOwnerUserId: 'validation.invalid' });
       const ownerMembership = await tx.membership.findFirst({ where: { userId: owner.id, role: 'owner' } });
       if (!ownerMembership) throw new AppException('FORBIDDEN');
       // order matters: the partial unique index allows exactly one owner per workspace at any time

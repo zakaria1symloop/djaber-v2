@@ -1,19 +1,22 @@
 'use client';
 // Blocks of the order page (Figma "ORD-06 — Order page — new"): CLIENTE (inline contact edit), ARTICLES (+ totals,
 // quantity edit while editable), PAIEMENT, HISTORIQUE, APPELS, NOTES INTERNES (LIVRAISON: features/delivery/order-block).
-import { formatDate, formatMoney, formatPhoneDz, type AppLocale } from '@djaber/shared';
-import { Button, DetailRows, Field, FormAlert, IconButton, Input, Ltr, MonoChip, OrderBlock, OrderTimeline, PhoneInput, QtyStepper, StatusPill, Textarea, TotalsRows, Tooltip, type TimelineItem } from '@djaber/ui';
+import { formatDate, formatDateTime, formatMoney, formatNumber, formatPhoneDz, isWilayaSeat, orderRemaining, parcelProviderAt, type AppLocale } from '@djaber/shared';
+import { Button, DetailRows, Field, FormAlert, IconButton, Input, Ltr, MoneyInput, MonoChip, OrderBlock, OrderTimeline, PhoneInput, QtyStepper, Select, StatusPill, Textarea, TotalsRows, Tooltip, type TimelineItem } from '@djaber/ui';
 import { ExternalLink, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { useProduct } from '@/features/catalog/api';
 import { ProductThumb } from '@/features/catalog/ui';
 import { Link } from '@/i18n/navigation';
 import { actionState } from '@/lib/actions';
+import { iso } from '@/lib/format-message';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { formatPhoneOnBlur, phonePreview, phonePreviewLine } from '@/lib/phone';
 import { relativeTime } from '@/lib/time';
 import { ORDER_ACTION } from '../action-keys';
 import type { Order, OrderItem } from '../contracts';
-import { actorKind, algiersTime, historyValue, newestFirst, shortName } from '../logic';
+import { useFeeQuote } from '@/features/delivery/api';
+import { actorKind, algiersTime, historyParams, historyReason, historyValue, isIsoInstant, isReadOnly, itemsEditorFee, linesWithoutVariant, newestFirst, shortName, withVariant } from '../logic';
 import { CallResultPill, PaymentPill, RiskPill } from '../ui';
 
 const linkClass = 'text-[13px] text-text-secondary hover:text-text-primary disabled:opacity-45';
@@ -132,13 +135,13 @@ export function ClientBlock({
             {a ? (
               <>
                 <div className="mt-1 text-[13px]">
-                  {a.wilayaName} (<Ltr>{String(a.wilayaId).padStart(2, '0')}</Ltr>){a.communeText ? ` · ${a.communeText}` : ''}
+                  {a.wilayaName} (<Ltr>{String(a.wilayaId).padStart(2, '0')}</Ltr>){a.communeText && !isWilayaSeat(a.communeText, a.wilayaName) ? ` · ${a.communeText}` : ''}
                 </div>
                 <div className="text-[13px] text-text-secondary">{a.isStopdesk ? (a.stopdeskName ?? '—') : (a.address ?? '—')}</div>
                 <MonoChip className="mt-1.5">{a.isStopdesk ? t('common.stopdesk') : t('orders.page.home')}</MonoChip>
               </>
             ) : (
-              <p className="mt-1 text-[13px] text-accent-starred">{t('orders.confirm.noAddress')}</p>
+              <p className={order.noDelivery ? 'mt-1 text-[13px] text-text-secondary' : 'mt-1 text-[13px] text-accent-starred'}>{t(order.noDelivery ? 'orders.page.noDelivery' : 'orders.confirm.noAddress')}</p>
             )}
           </div>
           <div className="min-w-0">
@@ -163,12 +166,51 @@ export function ClientBlock({
 }
 
 /* ---------- ARTICLES ---------- */
-export type ItemsDraft = { id: string; productId: string; variantId: string | null; quantity: number; unitPrice: number }[];
-export const itemsOf = (o: Order): ItemsDraft => o.items.map((i) => ({ id: i.id, productId: i.product.id, variantId: i.variantId, quantity: i.quantity, unitPrice: i.unitPrice }));
+// journey 16/11 J05-4: an Admin+ (`orders.money`) also edits the unit prices, the order discount and the delivery fee
+// journey J08r-5: `feeTouched` = the Admin typed the fee in the editor (an override, sent even when equal to the saved one);
+// otherwise the server re-quotes the grid for the new subtotal and the editor shows that quote
+export type ItemsDraft = { lines: { id: string; productId: string; variantId: string | null; quantity: number; unitPrice: number }[]; discount: number; deliveryFee: number; feeTouched?: boolean };
+export const itemsOf = (o: Order): ItemsDraft => ({ lines: o.items.map((i) => ({ id: i.id, productId: i.product.id, variantId: i.variantId, quantity: i.quantity, unitPrice: i.unitPrice })), discount: o.discount, deliveryFee: o.deliveryFee, feeTouched: false });
+/** `PATCH /orders/:id` body of the items edit: the discount / fee only when an Admin changed them (a fee sent is an override). */
+export const itemsPatch = (d: ItemsDraft, o: Pick<Order, 'discount' | 'deliveryFee'>) => ({
+  items: d.lines.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity, unitPrice: i.unitPrice })),
+  ...(d.discount !== o.discount ? { discount: d.discount } : {}),
+  ...(d.feeTouched ? { deliveryFee: d.deliveryFee } : {}),
+});
+const amountOf = (digits: string) => (/^\d+$/.test(digits) ? Number(digits) : 0);
+
+/** Variant of a line in the items editor (row 106: a line taken before its product had variants could never get one). */
+function LineVariantSelect({ productId, name, value, disabled, onPick }: { productId: string; name: string; value: string | null; disabled: boolean; onPick: (v: { id: string; price: number }) => void }) {
+  const t = useT();
+  const q = useProduct(productId);
+  const variants = (q.data?.variants ?? []).filter((v) => v.isActive || v.id === value);
+  return (
+    <Select
+      aria-label={t('orderForm.items.variant', { name })}
+      aria-invalid={!value || undefined}
+      disabled={disabled || q.isPending}
+      value={value ?? ''}
+      onChange={(e) => {
+        const v = variants.find((x) => x.id === e.target.value);
+        if (v) onPick(v);
+      }}
+      className="mt-1 !h-8 w-auto min-w-36 max-w-full text-[12.5px]"
+      data-testid="edit-variant"
+    >
+      {value ? null : <option value="">{t('orderForm.items.pickVariant')}</option>}
+      {variants.map((v) => (
+        <option key={v.id} value={v.id}>
+          {`${v.name} (${t('orderForm.items.stock', { count: formatNumber(v.stock) })})`}
+        </option>
+      ))}
+    </Select>
+  );
+}
 
 export function ItemsBlock({
   order,
   canEdit,
+  canMoney,
   editReason,
   editing,
   draft,
@@ -181,6 +223,8 @@ export function ItemsBlock({
 }: {
   order: Order;
   canEdit: boolean;
+  /** `orders.money`: unit price, discount and delivery fee editable (J05-4) */
+  canMoney: boolean;
   editReason?: string;
   editing: boolean;
   draft: ItemsDraft;
@@ -193,11 +237,19 @@ export function ItemsBlock({
 }) {
   const t = useT();
   const byId = new Map(order.items.map((i) => [i.id, i]));
-  const lines: (OrderItem & { qty: number })[] = editing ? draft.map((d) => ({ ...byId.get(d.id)!, qty: d.quantity })).filter((l) => l.id) : order.items.map((i) => ({ ...i, qty: i.quantity }));
+  const lines: (OrderItem & { qty: number })[] = editing ? draft.lines.map((d) => ({ ...byId.get(d.id)!, qty: d.quantity, unitPrice: d.unitPrice, variantId: d.variantId })).filter((l) => l.id) : order.items.map((i) => ({ ...i, qty: i.quantity }));
   const subtotal = editing ? lines.reduce((s, l) => s + l.unitPrice * l.qty - l.discount, 0) : order.subtotal;
-  const fee = order.deliveryFee;
-  const total = editing ? subtotal - order.discount + order.tax + fee : order.total;
+  const discount = editing ? draft.discount : order.discount;
+  // journey J08r-5: the grid fee follows the edited subtotal (after the discount), as the server does when it saves
   const a = order.address;
+  const quoteOf = (sub: number) => ({ wilayaId: editing && a ? a.wilayaId : null, stopdesk: !!a?.isStopdesk, subtotal: sub });
+  const quoteBefore = useFeeQuote(quoteOf(order.subtotal - order.discount));
+  const quoteAfter = useFeeQuote(quoteOf(subtotal - discount));
+  const shownFee = editing ? itemsEditorFee(order.deliveryFee, draft, quoteBefore.data, quoteAfter.data) : { fee: order.deliveryFee, requoted: false };
+  const fee = shownFee.fee;
+  const total = editing ? subtotal - discount + order.tax + fee : order.total;
+  const moneyEdit = editing && canMoney;
+  const setLine = (id: string, patch: Partial<ItemsDraft['lines'][number]>) => onDraft({ ...draft, lines: draft.lines.map((d) => (d.id === id ? { ...d, ...patch } : d)) });
   const feeLabel = [t('common.deliveryFee').toUpperCase(), a ? a.wilayaName.toUpperCase() : null, a ? (a.isStopdesk ? t('common.stopdesk').toUpperCase() : t('common.home').toUpperCase()) : null].filter(Boolean).join(' · ');
   return (
     <OrderBlock
@@ -219,7 +271,7 @@ export function ItemsBlock({
         <table className="w-full text-[13px]" aria-label={t('common.items')}>
           <thead>
             <tr className="border-b border-line-hairline">
-              <th className="ts-label-micro px-4 py-2.5 text-start text-text-muted">{t('orders.page.product')}</th>
+              <th className="ts-label-micro px-4 py-2.5 text-start text-text-muted max-md:hidden">{t('orders.page.product')}</th>
               <th className="ts-label-micro px-3 py-2.5 text-end text-text-muted">{t('common.price')}</th>
               <th className="ts-label-micro px-3 py-2.5 text-center text-text-muted">{t('orders.page.qty')}</th>
               <th className="ts-label-micro px-4 py-2.5 text-end text-text-muted">{t('common.total')}</th>
@@ -227,44 +279,78 @@ export function ItemsBlock({
             </tr>
           </thead>
           <tbody>
-            {lines.map((l) => (
-              <tr key={l.id} className="border-b border-line-hairline" data-item={l.id}>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-3">
-                    <ProductThumb src={l.product.primaryImageUrl} name={l.productName} size={36} />
-                    <div className="min-w-0">
-                      <Link href={`/products/${l.product.id}`} className="block truncate font-medium hover:underline">
-                        {l.productName}
-                      </Link>
-                      <div className="ts-label-micro truncate text-text-muted">
-                        {[l.variantName, l.sku ? t('orders.page.sku', { sku: l.sku }) : null].filter(Boolean).join(' · ')}
+            {lines.map((l) => {
+              const product = (
+                <div className="flex items-center gap-3">
+                  <ProductThumb src={l.product.primaryImageUrl} name={l.productName} size={36} />
+                  <div className="min-w-0">
+                    {/* `dir="auto"`: a Latin name keeps its start in Arabic (journey J14-7) */}
+                    <Link href={`/products/${l.product.id}`} dir="auto" className="block font-medium [text-align:match-parent] hover:underline max-md:break-words md:truncate">
+                      {l.productName}
+                    </Link>
+                    {/* client list L44 (Boutique de Lalla 22/11): the ordered variant was an 8 px grey line nobody saw — its own line now */}
+                    {editing && l.product.hasVariants ? (
+                      <LineVariantSelect productId={l.product.id} name={l.productName} value={l.variantId} disabled={saving} onPick={(v) => onDraft({ ...draft, lines: draft.lines.map((d) => (d.id === l.id ? withVariant(d, v) : d)) })} />
+                    ) : l.variantName ? (
+                      <div dir="auto" className="text-[12.5px] text-text-secondary [text-align:match-parent] max-md:break-words md:truncate" data-testid="order-line-variant">
+                        {l.variantName}
                       </div>
-                      {l.stockWarning ? <div className="ts-label-micro text-accent-starred">⚠ {t(`orders.page.stock.${l.stockWarning}`)}</div> : null}
-                    </div>
+                    ) : null}
+                    {!editing && linesWithoutVariant([l]).length && order.status === 'new' ? (
+                      <div className="text-[12.5px] text-accent-alert" data-testid="order-line-no-variant">
+                        {t('orders.variant.missing')}
+                        {canEdit ? (
+                          <button type="button" className="ms-2 text-accent-inbound hover:underline" onClick={onEdit}>
+                            {t('orders.variant.choose')}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {l.sku ? <div className="ts-label-micro text-text-muted max-md:break-all md:truncate">{t('orders.page.sku', { sku: iso(l.sku) })}</div> : null}
+                    {/* journey J02-6: « variante » only for a variant line; a product sold beyond its stock is « to restock » */}
+                    {l.stockWarning ? <div className="ts-label-micro text-accent-starred">⚠ {t(`orders.page.stock.${l.stockWarning === 'last_unit' && !l.variantId ? 'last_unit_product' : l.stockWarning}`)}{l.stockWarning === 'insufficient' && l.stock ? ` · ${t('orders.stock.figures', l.stock)}` : ''}</div> : null}
                   </div>
+                </div>
+              );
+              return (
+              <Fragment key={l.id}>
+              {/* journey J14-9 (ORDERS-17 kept): on a phone the product has its own row over PRICE / QTY / TOTAL — the
+                  column gave it 78 px and the name was unreadable */}
+              <tr className="md:hidden" data-item-name={l.id}>
+                <td colSpan={editing ? 5 : 4} className="px-3 pt-3">
+                  {product}
                 </td>
-                <td className="px-3 py-3 text-end">
-                  <Ltr className="tabular-nums">{formatMoney(l.unitPrice)}</Ltr>
+              </tr>
+              <tr className="border-b border-line-hairline" data-item={l.id}>
+                <td className="px-4 py-3 max-md:hidden">{product}</td>
+                <td className="whitespace-nowrap px-3 py-3 text-end max-md:px-2">
+                  {moneyEdit ? (
+                    <MoneyInput className="ms-auto w-32 text-end" value={String(l.unitPrice)} onValueChange={(v) => setLine(l.id, { unitPrice: amountOf(v) })} aria-label={t('orders.page.unitPriceOf', { name: l.productName })} disabled={saving} data-testid="edit-unit-price" />
+                  ) : (
+                    <Ltr className="tabular-nums">{formatMoney(l.unitPrice)}</Ltr>
+                  )}
                 </td>
                 <td className="px-3 py-3 text-center">
                   {editing ? (
-                    <QtyStepper value={l.qty} min={1} onChange={(q) => onDraft(draft.map((d) => (d.id === l.id ? { ...d, quantity: q } : d)))} labels={{ decrease: t('orders.page.qtyMinus'), increase: t('orders.page.qtyPlus'), value: t('orders.page.qty') }} disabled={saving} />
+                    <QtyStepper value={l.qty} min={1} onChange={(q) => setLine(l.id, { quantity: q })} labels={{ decrease: t('orders.page.qtyMinus'), increase: t('orders.page.qtyPlus'), value: t('orders.page.qty') }} disabled={saving} />
                   ) : (
                     <Ltr className="tabular-nums">{l.qty}</Ltr>
                   )}
                 </td>
-                <td className="px-4 py-3 text-end font-medium">
+                <td className="whitespace-nowrap px-4 py-3 text-end font-medium max-md:px-3">
                   <Ltr className="tabular-nums">{formatMoney(l.unitPrice * l.qty - l.discount)}</Ltr>
                 </td>
                 {editing ? (
                   <td className="pe-3">
-                    <IconButton size="sm" variant="ghost" label={t('orders.page.removeLine', { name: l.productName })} disabled={saving || draft.length <= 1} onClick={() => onDraft(draft.filter((d) => d.id !== l.id))}>
+                    <IconButton size="sm" variant="ghost" label={t('orders.page.removeLine', { name: l.productName })} disabled={saving || draft.lines.length <= 1} onClick={() => onDraft({ ...draft, lines: draft.lines.filter((d) => d.id !== l.id) })}>
                       <Trash2 className="size-4" aria-hidden />
                     </IconButton>
                   </td>
                 ) : null}
               </tr>
-            ))}
+              </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -272,18 +358,29 @@ export function ItemsBlock({
         <TotalsRows
           rows={[
             { key: 'subtotal', label: t('common.subtotal').toUpperCase(), value: <Ltr>{formatMoney(subtotal)}</Ltr> },
-            { key: 'delivery', label: feeLabel, value: <Ltr>{formatMoney(fee)}</Ltr> },
-            ...(order.feeExplanation ? [{ key: 'feeNote', label: '', value: <span className="ts-label-micro !normal-case text-text-muted">{order.feeExplanation}</span> }] : []),
-            { key: 'discount', label: t('common.discount').toUpperCase(), value: <Ltr>{`− ${formatMoney(order.discount)}`}</Ltr> },
+            {
+              key: 'delivery',
+              label: feeLabel,
+              value: moneyEdit ? <MoneyInput className="ms-auto w-32 text-end" value={String(fee)} onValueChange={(v) => onDraft({ ...draft, deliveryFee: amountOf(v), feeTouched: true })} aria-label={t('common.deliveryFee')} disabled={saving} data-testid="edit-delivery-fee" /> : <Ltr>{formatMoney(fee)}</Ltr>,
+            },
+            ...(shownFee.requoted ? [{ key: 'feeRequoted', label: '', value: <span className="ts-label-micro !normal-case text-text-muted" data-testid="fee-requoted">{t('orders.page.feeRequoted', { old: formatMoney(order.deliveryFee) })}</span> }] : []),
+            ...(order.feeExplanation && !moneyEdit ? [{ key: 'feeNote', label: '', value: <span className="ts-label-micro !normal-case text-text-muted">{order.feeExplanation}</span> }] : []),
+            {
+              key: 'discount',
+              label: t('common.discount').toUpperCase(),
+              value: moneyEdit ? <MoneyInput className="ms-auto w-32 text-end" value={String(draft.discount)} onValueChange={(v) => onDraft({ ...draft, discount: amountOf(v) })} aria-label={t('common.discount')} disabled={saving} data-testid="edit-discount" /> : <Ltr>{`− ${formatMoney(discount)}`}</Ltr>,
+            },
             ...(order.tax ? [{ key: 'tax', label: t('orders.page.tax'), value: <Ltr>{formatMoney(order.tax)}</Ltr> }] : []),
             { key: 'total', label: t('common.total'), value: <Ltr>{formatMoney(total)}</Ltr>, strong: true },
-            { key: 'paid', label: t('orders.page.paidRemaining'), value: <Ltr>{`${formatMoney(order.amountPaid)} · ${formatMoney(Math.max(0, total - order.amountPaid))}`}</Ltr> },
+            // journey 16/11 J05-10: the remainder of the server (0 for a cancelled / returned order, 04 §21), as the PAIEMENT block
+            { key: 'paid', label: t('orders.page.paidRemaining'), value: <Ltr>{`${formatMoney(order.amountPaid)} · ${formatMoney(editing ? orderRemaining({ status: order.status, total, amountPaid: order.amountPaid }) : order.remaining)}`}</Ltr> },
           ]}
         />
         {editing ? (
           <>
             {error ? <FormAlert>{error}</FormAlert> : null}
             <p className="ts-label-micro !normal-case text-text-muted">{t('orders.page.itemsNote')}</p>
+            <p className="ts-label-micro !normal-case text-text-muted">{t(canMoney ? 'orders.page.itemsMoneyNote' : 'orders.page.itemsMoneyLocked')}</p>
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={onCancel} disabled={saving}>
                 {t('action.cancel')}
@@ -349,13 +446,14 @@ export function PaymentBlock({ order, onRecord, onLink, onRefund }: { order: Ord
         </Button>
       ) : null}
       {record.present && !record.enabled && record.reason ? <p className="ts-label-micro !normal-case text-text-muted">{record.reason}</p> : null}
-      <p className="ts-label-micro !normal-case text-text-muted">{t('orders.page.codNote')}</p>
+      {/* journey J05r-10: the COD rule is said while there is something left to collect at the door */}
+      {!isReadOnly(order.status) && order.remaining > 0 ? <p className="ts-label-micro !normal-case text-text-muted">{t('orders.page.codNote')}</p> : null}
       {order.payments.length ? (
         <ul className="divide-y divide-line-hairline border-t border-line-hairline" aria-label={t('orders.page.payments')}>
           {newestFirst(order.payments, (p) => p.paidAt).map((p) => (
             <li key={p.id} className="flex items-center justify-between gap-3 py-2 text-[13px]">
               <span>
-                {t(`orders.payment.method.${p.method}`)}
+                {t(p.collectedAtDelivery ? 'orders.payment.method.cod' : `orders.payment.method.${p.method}`)}
                 {p.reference ? <span className="text-text-muted"> · {p.reference}</span> : null}
                 <span className="block ts-label-micro text-text-muted">
                   {formatDate(p.paidAt, locale)} · {shortName(p.createdBy)}
@@ -371,23 +469,37 @@ export function PaymentBlock({ order, onRecord, onLink, onRefund }: { order: Ord
 }
 
 /* ---------- HISTORIQUE ---------- */
+const MONEY_FIELDS = new Set(['amountPaid', 'deliveryFee', 'total', 'discount', 'subtotal']);
+const DATE_FIELDS = new Set(['callbackAt']);
 export function HistoryBlock({ order }: { order: Order }) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
-  const value = (field: string, v: string | null) => {
-    const r = historyValue(field, v, t.has);
-    return r.key ? t(r.key, { attempts: order.callAttempts, time: order.callbackAt ? algiersTime(order.callbackAt) : '' }) : (r.raw ?? '—');
+  // journey 16/11 J05-2: the count / callback time of the line's own moment (historyParams), not today's order
+  const value = (h: Order['history'][number], side: 'from' | 'to') => {
+    const r = historyValue(h.field, h[side], t.has, h.field === 'deliveryStatus' ? parcelProviderAt(order.shipments ?? [], h.at) : null);
+    return r.key ? t(r.key, historyParams(order, h, side)).trim() : (r.raw ?? '—');
   };
   const items: TimelineItem[] = newestFirst(order.history, (h) => h.at).map((h, i) => {
     const kind = actorKind(h);
-    const name = kind === 'ai' ? t('orders.history.ai', { name: h.actor.name }) : kind === 'system' ? t('orders.history.system') : h.actor.name;
+    // an AI line without a named agent reads « IA » once (not « IA (IA) »); the server names it in the viewer's language
+    const name = kind === 'ai' ? (h.actor.name && h.actor.name !== t('actor.label.ai') ? t('orders.history.ai', { name: h.actor.name }) : t('actor.label.ai')) : kind === 'system' ? t('orders.history.system') : h.actor.name;
     const fieldKey = `orders.history.field.${h.field}`;
-    const text = h.field === 'created' ? t('orders.history.created') : `${t.has(fieldKey) ? t(fieldKey) : h.field} : ${h.from ? `${value(h.field, h.from)} → ` : ''}${value(h.field, h.to)}`;
+    // full-test 15/11 MOBILE-A11Y-08: the arrow follows the reading direction (« جديد ← مُسلَّم » read right to left), amounts
+    // are money (« 1 400 DA », never « 0 → 1400 »)
+    const arrow = locale === 'ar' ? ' ← ' : ' → ';
+    const shown = (side: 'from' | 'to') => {
+      const v = h[side];
+      if (MONEY_FIELDS.has(h.field) && v !== null && /^-?\d+$/.test(v)) return formatMoney(Number(v));
+      // journey J05r-5: a date value comes as an ISO instant and is written here in the viewer's language
+      if (DATE_FIELDS.has(h.field) && isIsoInstant(v)) return formatDateTime(v, locale);
+      return value(h, side);
+    };
+    const text = h.field === 'created' ? t('orders.history.created') : `${t.has(fieldKey) ? t(fieldKey) : h.field} : ${h.from ? `${shown('from')}${arrow}` : ''}${shown('to')}`;
     return {
       key: `${h.at}-${i}`,
       time: algiersTime(h.at),
       title: name,
-      text: h.reason ? `${text} · ${h.reason}` : text,
+      text: [text, historyReason(h.reason, t)].filter(Boolean).join(' · '),
       meta: h.effectiveAt && h.effectiveAt !== h.at ? t('orders.history.effective', { date: formatDate(h.effectiveAt, locale) }) : formatDate(h.at, locale),
       tone: kind === 'ai' ? 'success' : kind === 'system' ? 'neutral' : 'info',
     };
@@ -395,6 +507,29 @@ export function HistoryBlock({ order }: { order: Order }) {
   return (
     <OrderBlock label={t('orders.page.history')} data-testid="history-block">
       <OrderTimeline items={items} label={t('orders.page.history')} empty={t('orders.history.empty')} />
+    </OrderBlock>
+  );
+}
+
+/* ---------- AVIS DU CLIENT (PV-DJABER-02 D5) ---------- */
+/** The customer's review after delivery: the 1–5 rating, or that it was asked / will be asked at the customer's next message. */
+export function ReviewBlock({ order }: { order: Order }) {
+  const t = useT();
+  const locale = useLocaleCode() as AppLocale;
+  const r = order.review;
+  if (!r) return null;
+  const stars = r.rating ? `${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}` : null;
+  return (
+    // QA 09/12 E4: the text touched the box border — the body padding of the other blocks
+    <OrderBlock label={t('orders.review.title')} bodyClassName="flex flex-col gap-1 p-4" data-testid="review-block">
+      {r.rating && stars ? (
+        <p className="ts-body">
+          <span aria-hidden className="text-accent-money">{stars}</span> <Ltr>{t('orders.review.rating', { rating: r.rating })}</Ltr>
+          {r.answeredAt ? <span className="ts-label-meta text-text-muted"> · {t('orders.review.answeredAt', { date: formatDate(r.answeredAt, locale) })}</span> : null}
+        </p>
+      ) : (
+        <p className="ts-label-meta text-text-muted">{r.askedAt ? t('orders.review.waiting', { date: formatDate(r.askedAt, locale) }) : t('orders.review.pending')}</p>
+      )}
     </OrderBlock>
   );
 }
@@ -483,7 +618,14 @@ export function NotesBlock({ order, onAdd, canWrite }: { order: Order; onAdd: (b
           </div>
         </div>
       ) : null}
-      {notes.length === 0 && !open ? <p className="px-4 py-4 ts-label-meta text-text-muted">{t('orders.page.noNotes')}</p> : null}
+      {/* full-test 15/11 ORDERS-02: the note typed in the order form (« Notes internes ») is shown first */}
+      {order.notes?.trim() ? (
+        <div className="px-4 py-3" data-testid="order-form-note">
+          <p dir="auto" className="whitespace-pre-wrap text-[13px]">{order.notes}</p>
+          <div className="mt-1 ts-label-micro text-text-muted">{t('orders.page.formNote')}</div>
+        </div>
+      ) : null}
+      {notes.length === 0 && !open && !order.notes?.trim() ? <p className="px-4 py-4 ts-label-meta text-text-muted">{t('orders.page.noNotes')}</p> : null}
       {notes.map((n) => (
         <div key={n.id} className="px-4 py-3">
           <p className="text-[13px]">{n.body}</p>

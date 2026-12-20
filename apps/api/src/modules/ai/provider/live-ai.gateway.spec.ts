@@ -212,6 +212,7 @@ describe('LiveAiGateway.generate — Anthropic, Google, Groq', () => {
       text: 'Je vérifie le catalogue.',
       toolCalls: [{ id: 'toolu_01A', name: 'search_products', args: { query: 'robe rouge' } }],
       usage: { inputTokens: 77, outputTokens: 21 },
+      cache: { read: 0, write: 0 },
       finishReason: 'tool-calls',
     });
     const call = net.calls[0]!;
@@ -227,6 +228,61 @@ describe('LiveAiGateway.generate — Anthropic, Google, Groq', () => {
       messages: [{ role: 'user', content: [{ type: 'text', text: QUESTION }] }],
       tools: [{ name: 'search_products', description: 'Search the shop catalogue', input_schema: SEARCH_TOOL.parameters }],
     });
+  });
+
+  it('full-test 15/11 proposal 13: Anthropic caches the stable start of the system prompt (cache_control on the first block)', async () => {
+    expectHost('api.anthropic.com').reply({ json: { id: 'msg_fixture_c', type: 'message', role: 'assistant', model: 'claude-3-5-haiku-20241022', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 9, output_tokens: 1 } } });
+    const prefix = `IDENTITY ${'catalogue line. '.repeat(300)}`;
+    await gateway.generate(request('anthropic', 'claude-3-5-haiku-20241022', { system: `${prefix}\n\nLANGUAGE: French`, systemCachePrefix: prefix }));
+    expect(net.calls[0]!.json.system).toEqual([{ type: 'text', text: prefix, cache_control: { type: 'ephemeral' } }, { type: 'text', text: 'LANGUAGE: French' }]);
+    // a short prompt (under the provider's minimum), or a prefix that is not the start: one plain block
+    expectHost('api.anthropic.com').reply({ json: { id: 'msg_fixture_d', type: 'message', role: 'assistant', model: 'claude-3-5-haiku-20241022', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 9, output_tokens: 1 } } });
+    await gateway.generate(request('anthropic', 'claude-3-5-haiku-20241022', { systemCachePrefix: 'something else' }));
+    expect(net.calls.at(-1)!.json.system).toEqual([{ type: 'text', text: SYSTEM }]);
+  });
+
+  it('24/11 prompt cache (re-read on 10 of 60 first steps): AI_STABLE_TOOLS=on sends the whole tool list of the turn on an Anthropic step; a call to a tool the step does not offer comes back rejected, never as a call; off keeps the offered tools only', async () => {
+    const ORDER_TOOL: AiToolDef = { name: 'create_order', description: 'Places an order', parameters: { type: 'object', properties: {} } };
+    const stable = new LiveAiGateway({ stableTools: true });
+    expectHost('api.anthropic.com').reply({
+      json: {
+        id: 'msg_stable_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: { input_tokens: 9, output_tokens: 5 },
+        content: [{ type: 'tool_use', id: 'toolu_1', name: 'create_order', input: {} }, { type: 'tool_use', id: 'toolu_2', name: 'search_products', input: { query: 'robe' } }],
+      },
+    });
+    const r = await stable.generate(request('anthropic', 'claude-haiku-5-5', { tools: [SEARCH_TOOL], allTools: [SEARCH_TOOL, ORDER_TOOL] }));
+    expect(net.calls.at(-1)!.json.tools.map((t: { name: string }) => t.name)).toEqual(['search_products', 'create_order']);
+    expect(r.toolCalls.map((c) => c.name)).toEqual(['search_products']);
+    expect(r.rejectedToolCalls?.map((c) => c.name)).toEqual(['create_order']);
+    // a step that offers no tool sends none, whatever the turn's list
+    expectHost('api.anthropic.com').reply({ json: { id: 'msg_stable_2', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 9, output_tokens: 1 } } });
+    await stable.generate(request('anthropic', 'claude-haiku-5-5', { allTools: [SEARCH_TOOL, ORDER_TOOL] }));
+    expect(net.calls.at(-1)!.json.tools).toBeUndefined();
+    // off (the default): only the tools the step offers
+    expectHost('api.anthropic.com').reply({ json: { id: 'msg_stable_3', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 9, output_tokens: 1 } } });
+    await gateway.generate(request('anthropic', 'claude-haiku-5-5', { tools: [SEARCH_TOOL], allTools: [SEARCH_TOOL, ORDER_TOOL] }));
+    expect(net.calls.at(-1)!.json.tools.map((t: { name: string }) => t.name)).toEqual(['search_products']);
+  });
+  it('22/11 slow replies: a Claude 5 chat step asks for effort low; Claude 4.x and the other purposes keep the model default', async () => {
+    const ok = (id: string) => ({ json: { id, type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 9, output_tokens: 1 } } });
+    expectHost('api.anthropic.com').reply(ok('msg_e1'));
+    await gateway.generate(request('anthropic', 'claude-haiku-5-5'));
+    expect(net.calls[0]!.json.output_config).toEqual({ effort: 'low' });
+    expectHost('api.anthropic.com').reply(ok('msg_e2'));
+    await gateway.generate(request('anthropic', 'claude-haiku-5-5', { purpose: 'agent_generation' }));
+    expect(net.calls.at(-1)!.json.output_config).toBeUndefined();
+    expectHost('api.anthropic.com').reply(ok('msg_e3'));
+    await gateway.generate(request('anthropic', 'claude-haiku-4-5'));
+    expect(net.calls.at(-1)!.json.output_config).toBeUndefined();
+    expect(net.calls[0]!.json.thinking).toBeUndefined();
+    // UX-066: AI_REPLY_THINKING=off — chat steps go without thinking; the other purposes keep it
+    const fast = new LiveAiGateway({ replyThinking: 'off' });
+    expectHost('api.anthropic.com').reply(ok('msg_e4'));
+    await fast.generate(request('anthropic', 'claude-haiku-5-5'));
+    expect(net.calls.at(-1)!.json).toMatchObject({ output_config: { effort: 'low' }, thinking: { type: 'disabled' } });
+    expectHost('api.anthropic.com').reply(ok('msg_e5'));
+    await fast.generate(request('anthropic', 'claude-haiku-5-5', { purpose: 'vision_describe' }));
+    expect(net.calls.at(-1)!.json.thinking).toBeUndefined();
   });
 
   it('Anthropic: assistant tool call + tool result are serialised as tool_use / tool_result blocks', async () => {
@@ -249,6 +305,25 @@ describe('LiveAiGateway.generate — Anthropic, Google, Groq', () => {
       { type: 'tool_use', id: 'toolu_01A', name: 'search_products', input: { query: 'robe rouge' } },
     ]);
     expect(messages[2].content[0]).toMatchObject({ type: 'tool_result', tool_use_id: 'toolu_01A', content: JSON.stringify({ items: [] }) });
+  });
+
+  it('a step without tools (after handoff_to_human, last step) sends the earlier tool calls as text: no tool_use block without tool definitions (tester report 26/10)', async () => {
+    expectHost('api.anthropic.com').reply({ json: { id: 'msg_fixture_3', type: 'message', role: 'assistant', model: 'claude-haiku-4-5', content: [{ type: 'text', text: '{"reply":"ok"}' }], stop_reason: 'end_turn', usage: { input_tokens: 90, output_tokens: 4 } } });
+    await gateway.generate(
+      request('anthropic', 'claude-haiku-4-5', {
+        messages: [
+          { role: 'user', content: QUESTION },
+          { role: 'assistant', content: '', toolCalls: [{ id: 'toolu_01B', name: 'handoff_to_human', args: { reason: 'customer_request' } }] },
+          { role: 'tool', toolCallId: 'toolu_01B', name: 'handoff_to_human', result: { ok: true } },
+        ],
+      }),
+    );
+    const body = net.calls[0]!.json;
+    expect(body.tools).toBeUndefined();
+    expect(JSON.stringify(body.messages)).not.toMatch(/tool_use|tool_result/);
+    expect((body.messages as any[]).map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(body.messages[1].content).toEqual([{ type: 'text', text: '[tool call handoff_to_human {"reason":"customer_request"}]' }]);
+    expect(body.messages[2].content).toEqual([{ type: 'text', text: '[tool result handoff_to_human] {"ok":true}' }]);
   });
 
   it('Google generative language API: key in x-goog-api-key, generateContent, text answer', async () => {
@@ -348,12 +423,35 @@ describe('failure classes (04 §6)', () => {
     const error = await failure(gateway.generate(request('openai', 'gpt-4o-mini')));
     expect(error).toMatchObject({ kind: 'provider_error', provider: 'openai', message: 'openai provider_error' });
     expect(error.status).toBeUndefined();
+    // journey retest R1-1: the label says what it was (never a bare « provider_error »); it is the provider's side
+    expect(error.detail).toBe('network');
+    expect(error.local).toBe(false);
   });
+
+  it('journey retest R1-1: a tool_use for a tool the step did not declare is handed back as rejectedToolCalls — not an error', async () => {
+    expectHost('api.anthropic.com').reply({
+      json: { id: 'msg_r1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'tool_use', id: 'toolu_r1', name: 'handoff_to_human', input: { reason: 'other', evidence: 'Boufarik' } }], stop_reason: 'tool_use', stop_sequence: null, usage: { input_tokens: 900, output_tokens: 30 } },
+    });
+    const res = await gateway.generate(request('anthropic', 'claude-haiku-5-5', { tools: [SEARCH_TOOL] }));
+    expect(res).toEqual({ text: '', toolCalls: [], rejectedToolCalls: [{ id: 'toolu_r1', name: 'handoff_to_human', args: { reason: 'other', evidence: 'Boufarik' } }], usage: { inputTokens: 900, outputTokens: 30 }, cache: { read: 0, write: 0 }, finishReason: 'tool-calls' });
+  });
+
+  it('R23: the reply written next to a call to a tool that does not exist (« noop ») is kept, with the offered calls and the tokens', async () => {
+    expectHost('api.anthropic.com').reply({
+      json: { id: 'msg_r2', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: '{"reply":"Bonsoir"}' }, { type: 'tool_use', id: 'toolu_s', name: 'search_products', input: { query: 'robe' } }, { type: 'tool_use', id: 'toolu_n', name: 'noop', input: {} }], stop_reason: 'tool_use', stop_sequence: null, usage: { input_tokens: 120, output_tokens: 44, cache_read_input_tokens: 5750, cache_creation_input_tokens: 0 } },
+    });
+    const res = await gateway.generate(request('anthropic', 'claude-haiku-5-5', { tools: [SEARCH_TOOL] }));
+    expect(res).toEqual({ text: '{"reply":"Bonsoir"}', toolCalls: [{ id: 'toolu_s', name: 'search_products', args: { query: 'robe' } }], rejectedToolCalls: [{ id: 'toolu_n', name: 'noop', args: {} }], usage: { inputTokens: 120, outputTokens: 44 }, cache: { read: 5750, write: 0 }, finishReason: 'tool-calls' });
+    expect(net.calls).toHaveLength(1);
+  });
+
 
   it('an unparsable 200 body ⇒ provider_error', async () => {
     expectHost('api.openai.com').reply({ json: { unexpected: true } });
     const error = await failure(gateway.generate(request('openai', 'gpt-4o-mini')));
     expect(error.kind).toBe('provider_error');
+    // journey retest R1-1: never a bare class — the HTTP status or what the SDK refused
+    expect(error.status !== undefined || /^sdk:/.test(error.detail ?? '')).toBe(true);
   });
 
   it('no answer before `timeoutMs` ⇒ timeout', async () => {
@@ -489,5 +587,37 @@ describe('the network guard of this spec', () => {
     const res = await new LiveAiGateway({ fetch: injected.impl as unknown as typeof fetch }).generate(request('openai', 'gpt-4o-mini'));
     expect(res.text).toBe('via injected fetch');
     expect(net.impl).not.toHaveBeenCalled();
+  });
+});
+
+describe('admin key test — model list (tester report 2026-10-21 UX-013)', () => {
+  it('Groq: GET api.groq.com/openai/v1/models with the Bearer key ⇒ model ids', async () => {
+    const n = expectHost('api.groq.com');
+    n.reply({ json: { data: [{ id: 'llama-3.3-70b-versatile' }, { id: 'whisper-large-v3-turbo' }] } });
+    expect(await gateway.checkKey('groq', KEY, 10_000)).toEqual({ models: ['llama-3.3-70b-versatile', 'whisper-large-v3-turbo'] });
+    expect(n.calls[0]).toMatchObject({ method: 'GET', path: '/openai/v1/models', headers: { authorization: `Bearer ${KEY}` } });
+  });
+  it('Anthropic and Google: their own headers, the key never in the URL; Google ids without the `models/` prefix', async () => {
+    let n = expectHost('api.anthropic.com');
+    n.reply({ json: { data: [{ id: 'claude-x' }] } });
+    expect((await gateway.checkKey('anthropic', KEY, 10_000)).models).toEqual(['claude-x']);
+    expect(n.calls[0]!.headers).toMatchObject({ 'x-api-key': KEY, 'anthropic-version': '2023-06-01' });
+    n = expectHost('generativelanguage.googleapis.com');
+    n.reply({ json: { models: [{ name: 'models/gemini-2.0-flash' }] } });
+    expect((await gateway.checkKey('google', KEY, 10_000)).models).toEqual(['gemini-2.0-flash']);
+    expect(n.calls[0]!.headers['x-goog-api-key']).toBe(KEY);
+    expect(n.calls[0]!.url).not.toContain(KEY);
+  });
+  it('401 / Google 400 API_KEY_INVALID ⇒ provider_rejected; 404 / 429 / 503 keep their status; a network failure is said so', async () => {
+    let n = expectHost('api.groq.com');
+    n.reply({ status: 401, json: { error: { message: 'Invalid API Key' } } }, { status: 404 }, { status: 429 }, { status: 503 }, { throws: new TypeError('fetch failed') });
+    await expect(gateway.checkKey('groq', KEY, 10_000)).rejects.toMatchObject({ kind: 'provider_rejected', status: 401 });
+    await expect(gateway.checkKey('groq', KEY, 10_000)).rejects.toMatchObject({ kind: 'provider_error', status: 404 });
+    await expect(gateway.checkKey('groq', KEY, 10_000)).rejects.toMatchObject({ kind: 'provider_error', status: 429 });
+    await expect(gateway.checkKey('groq', KEY, 10_000)).rejects.toMatchObject({ kind: 'provider_error', status: 503 });
+    await expect(gateway.checkKey('groq', KEY, 10_000)).rejects.toMatchObject({ kind: 'provider_error', status: undefined, detail: 'network' });
+    n = expectHost('generativelanguage.googleapis.com');
+    n.reply({ status: 400, json: { error: { status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } } });
+    await expect(gateway.checkKey('google', KEY, 10_000)).rejects.toMatchObject({ kind: 'provider_rejected', status: 400 });
   });
 });

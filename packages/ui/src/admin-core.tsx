@@ -5,6 +5,7 @@
 import { Check, Minus } from 'lucide-react';
 import * as React from 'react';
 import { MonoChip } from './agents';
+import { isolateNumbers } from './bidi';
 import { Card, cn } from './primitives';
 
 /* ---------- ADM-01 alerts: dot · title · mono meta · action on the end side ---------- */
@@ -158,7 +159,7 @@ export function ViewerMessage({ author, at, children, flagged, className }: { au
         {author} · <bdi dir="ltr">{at}</bdi>
       </div>
       <div dir="auto" className="mt-1 font-mono text-[12px] leading-5">
-        {children}
+        {typeof children === 'string' ? isolateNumbers(children) : children}
       </div>
     </div>
   );

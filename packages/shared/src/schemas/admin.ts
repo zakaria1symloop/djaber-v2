@@ -11,6 +11,7 @@ import {
   CmsLocaleStatusValues,
   CmsStatusValues,
   CmsTypeValues,
+  DataDeletionStatusValues,
   DeletionStatusValues,
   InvoiceKindValues,
   InvoiceStatusValues,
@@ -26,7 +27,7 @@ import {
   WorkspaceStatusValues,
 } from '../enums';
 import type { ActionDescriptor } from './common';
-import type { CreditPackDto, InvoiceDto, PlanPublicDto } from './billing';
+import { REFERRAL_PREFIX, type CreditPackDto, type InvoiceDto, type PlanPublicDto } from './billing';
 
 // --- constants ---------------------------------------------------------------------------------------------------------------
 /** D21-bis: a read-only impersonation session lasts 30 min. */
@@ -41,6 +42,9 @@ export const ADMIN_PERIODS = ['7d', '30d', '90d'] as const;
 export type AdminPeriod = (typeof ADMIN_PERIODS)[number];
 /** Preset prompt variables (ADM-07 "variables : {{shop_name}} {{catalog}} {{delivery_grid}} {{policies}} {{language}}"). */
 export const PRESET_PROMPT_VARIABLES = ['shop_name', 'catalog', 'delivery_grid', 'policies', 'language'] as const;
+/** The `{{…}}` of a preset prompt that Djaber does not know, as typed (UX-159: « {{prix}} », « {{Prénom}} »). */
+export const unknownPresetVariables = (prompt: string): string[] =>
+  [...new Set([...prompt.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)].map((m) => m[1]!))].filter((v) => !(PRESET_PROMPT_VARIABLES as readonly string[]).includes(v));
 /** Plan feature flags drawn on ADM-04 (`Plan.features`). */
 export const PLAN_FEATURES = ['voice_notes', 'image_recognition', 'google_sheets', 'couriers', 'api_keys', 'webhooks', 'advanced_stock', 'scheduled_reports', 'instagram', 'priority_support'] as const;
 
@@ -79,18 +83,25 @@ export type AdminOverviewDto = {
   kpis: {
     workspaces: { active: number; newInPeriod: number; suspended: number };
     mrr: { amount: number; deltaPct: number | null; byPlan: { slug: string; name: string; count: number }[]; free: number };
-    credits: { consumed: number; aiCostUsd: number; marginPct: number | null };
+    /**
+     * journey J13v-2 — one margin basis: `aiCostUsd` = AI cost of the CHARGED runs (`AiRun.creditsCharged > 0`), revenue =
+     * the consumed (charged) credits × credit price, `marginPct` compares the two. Runs nobody pays for (playground tests,
+     * page analysis, agent generation…) are shown apart in `unchargedCostUsd`. Admin removals are never consumption.
+     */
+    credits: { consumed: number; aiCostUsd: number; unchargedCostUsd: number; marginPct: number | null };
     conversations: { perDayAvg: number; peak: { day: string; count: number } | null };
     webhooks: { availabilityPct: number | null; incidentMinutes: number; queueDelays: number };
   };
   /** one row per day of the period (Africa/Algiers) */
   series: { day: string; signups: number; activations: number; churned: number }[];
+  /** tester report 22/10 UX-007: the shops created in the period and how many of them connected a page (activation rate) */
+  cohort: { created: number; activated: number };
   topWorkspaces: { id: string; name: string; planSlug: string; planName: string; credits: number }[];
   aiCostByModel: { provider: string; model: string; capability: string; costUsd: number; units: number; unit: 'credits' | 'notes' | 'photos' }[];
   trialsExpiring: { id: string; name: string; trialEndsAt: string; orders: number; pagesConnected: number; conversations: number }[];
 };
 /** `GET /admin/alerts` — the ADM-01 "Alertes plateforme" list. `code` = i18n key suffix `admin.alert.<code>` (params interpolated). */
-export type AdminAlertCode = 'ai_error_rate' | 'ig_review_backlog' | 'credits_exhausted' | 'queue_delay' | 'courier_key_expired' | 'moderation_sla' | 'ticket_sla' | 'dunning_overdue';
+export type AdminAlertCode = 'ai_error_rate' | 'ai_route_degraded' | 'ig_review_backlog' | 'credits_exhausted' | 'queue_delay' | 'courier_key_expired' | 'moderation_sla' | 'ticket_sla' | 'dunning_overdue';
 export type AdminAlertDto = { code: AdminAlertCode; severity: 'critical' | 'warning'; params: Record<string, string | number>; link: string; since: string | null };
 
 // =============================================================================================================================
@@ -124,23 +135,25 @@ export type AdminWorkspacesQuery = z.infer<typeof AdminWorkspacesQuerySchema>;
 export type AdminWorkspaceRowDto = {
   id: string;
   name: string;
-  owner: AdminUserRef & { emailVerified: boolean; totpEnabled: boolean };
+  /** unique and stable: tells two workspaces of the same name apart (super admin bug hunt 01/12) */
+  slug: string;
+  owner: AdminUserRef & { emailVerified: boolean; totpEnabled: boolean; /** UX-130: the account is blocked by the platform */ blocked?: boolean };
   plan: { slug: string; name: string };
   subscriptionStatus: 'trial' | 'active' | 'dunning' | 'expired' | 'cancelled';
   status: 'active' | 'suspended' | 'deletion_scheduled';
   trustLevel: 'new' | 'standard' | 'trusted' | 'watch';
-  credits: { used: number; limit: number; exhausted: boolean };
+  /** used / limit = credits of the plan this month (grants included); pack = bought pack credits left (recette 11/11 M-31) */
+  credits: { used: number; limit: number; exhausted: boolean; pack: number; packTotal?: number };
   pages: { count: number; platforms: string[] };
   orders30d: number;
   conversations30d: number;
   createdAt: string;
   lastActivityAt: string | null;
-  /** keys: open, impersonate, change_plan, add_credits, extend_trial, suspend, reactivate, schedule_deletion, cancel_deletion */
+  /** keys: open, impersonate, change_plan, add_credits, remove_credits, extend_trial, suspend, reactivate, schedule_deletion, cancel_deletion */
   actions: ActionDescriptor[];
 };
 /** `GET /admin/workspaces/:id` — the detail sheet "Résumé". */
 export type AdminWorkspaceDetailDto = AdminWorkspaceRowDto & {
-  slug: string;
   wilaya: string | null;
   stockMode: 'simple' | 'advanced';
   suspendedAt: string | null;
@@ -190,13 +203,26 @@ export type AdminReasonInput = z.infer<typeof AdminReasonSchema>;
 /** `POST /admin/workspaces/:id/plan` — `now` = immediate switch (prorata not charged: admin gesture), `next_period` = booked for the renewal. */
 export const AdminChangePlanSchema = z.object({ planId: id, cycle: z.enum(['monthly', 'yearly']), when: z.enum(['now', 'next_period']), reason }).strict();
 export type AdminChangePlanInput = z.infer<typeof AdminChangePlanSchema>;
+/** `GET /admin/workspaces/:id/plan-preview` — UX-133. `credits` −1 = unlimited; `lostPaidUntil` = a paid period that the change ends now. */
+export const AdminPlanPreviewQuerySchema = z.object({ planId: id, cycle: z.enum(['monthly', 'yearly']), when: z.enum(['now', 'next_period']) }).strict();
+export type AdminPlanPreviewQuery = z.infer<typeof AdminPlanPreviewQuerySchema>;
+export type AdminPlanPreviewDto = {
+  mode: 'now' | 'trial' | 'next_period';
+  before: { plan: string; cycle: 'monthly' | 'yearly' | 'none'; price: number; endsAt: string; credits: number } | null;
+  after: { plan: string; cycle: 'monthly' | 'yearly' | 'none'; price: number; startsAt: string; endsAt: string | null; credits: number };
+  packs: number;
+  lostPaidUntil: string | null;
+};
 /** `POST /admin/workspaces/:id/extend` — trial (or current period) extension: `days` 3 | 7 | 30, or `until` (date). */
 export const AdminExtendSchema = z
-  .object({ days: z.union([z.literal(3), z.literal(7), z.literal(30)]).optional(), until: day.optional(), reason })
+  .object({ days: z.union([z.literal(3), z.literal(7), z.literal(30)]).optional(), until: day.optional(), /** super admin: bring a wrong end date back (UX-122) */ correction: z.boolean().optional(), reason })
   .strict()
   .superRefine((v, ctx) => {
     if (!v.days === !v.until) ctx.addIssue({ code: 'custom', path: ['days'], message: 'validation.required' });
+    if (v.correction && !v.until) ctx.addIssue({ code: 'custom', path: ['until'], message: 'validation.required' });
   });
+/** UX-122 (owner decision 02/12): the longest extension, in days from the current end */
+export const ADMIN_EXTEND_MAX_DAYS = 366;
 export type AdminExtendInput = z.infer<typeof AdminExtendSchema>;
 /** `POST /admin/workspaces/:id/schedule-deletion` — typed workspace name + reason (DEL-05). */
 export const AdminScheduleDeletionSchema = z.object({ confirmName: required(120), reason }).strict();
@@ -341,11 +367,18 @@ export type AdminSubscriptionRowDto = {
   cycle: 'monthly' | 'yearly' | 'none';
   provider: 'none' | 'chargily' | 'manual';
   appliedPrice: number;
+  /** what the renewal will cost */
+  nextAmount?: number;
+  /** change booked for the renewal (QA 13/12: the row read « Starter · Mensuel » while Pro or the yearly cycle was booked) */
+  nextPlan: { id: string; slug: string; name: string } | null;
+  nextCycle: 'monthly' | 'yearly' | null;
   discountPct: number | null;
   currentPeriodStart: string;
   currentPeriodEnd: string;
   trialEndsAt: string | null;
   cancelAtPeriodEnd: boolean;
+  /** UX-153: the day an ended (expired / cancelled) subscription really stopped — « Cancel now » keeps the paid period's end */
+  endedAt?: string | null;
   /** last payment method + masked card suffix when known (`CIB ••42`) */
   lastPayment: { method: string | null; label: string | null; at: string | null } | null;
   unpaidInvoice: { id: string; number: string; amount: number; remaining: number; dueAt: string | null } | null;
@@ -406,7 +439,8 @@ export type AdminCreatePackInput = z.infer<typeof AdminCreatePackSchema>;
 /** `PATCH /admin/credit-packs/:id`. */
 export const AdminUpdatePackSchema = AdminCreatePackSchema.omit({ slug: true }).partial().strict();
 export type AdminUpdatePackInput = z.infer<typeof AdminUpdatePackSchema>;
-export type CreditPackAdminDto = CreditPackDto & { nameI18n: LocalizedText; storeTier: string | null; isActive: boolean; visibleWeb: boolean; visibleMobile: boolean; sales30d: number; sortOrder: number };
+/** `purchases` = every purchase row ever (any status: they keep the pack); `actions` = `edit`, `delete` (greyed `CREDIT_PACK_HAS_PURCHASES` once bought — deactivate instead, UX-010). */
+export type CreditPackAdminDto = CreditPackDto & { nameI18n: LocalizedText; storeTier: string | null; isActive: boolean; visibleWeb: boolean; visibleMobile: boolean; sales30d: number; sortOrder: number; purchases: number; actions: ActionDescriptor[] };
 /** `GET /admin/credit-packs` meta.kpis */
 export type AdminPacksKpis = { packsSold30d: { total: number; web: number; mobile: number }; netDzd30d: number; activeCodes: number; codesExpiringThisWeek: number; creditsGranted30d: number; buyingWorkspacesPct: number };
 export const AdminPackPurchasesQuerySchema = z.object({ ...paging, channel: csv(z.enum(['web', 'google_play', 'app_store'])).optional(), status: csv(z.enum(['pending', 'validated', 'credited', 'refunded', 'failed', 'invalid'])).optional(), from: day.optional(), to: day.optional(), q }).strict();
@@ -431,6 +465,8 @@ export const AdminCreatePromoSchema = z
   .strict()
   .superRefine((v, ctx) => {
     if (v.kind === 'percent_discount' && v.value > 100) ctx.addIssue({ code: 'custom', path: ['value'], message: 'validation.range' });
+    // F15 (10/12): a « −10 % » code named PARRAIN-… discounted the price and promised referral credits too — the prefix is the referral's
+    if (v.code.startsWith(REFERRAL_PREFIX) && v.kind !== 'credits') ctx.addIssue({ code: 'custom', path: ['code'], message: 'validation.referralPrefix' });
     if (v.target === 'workspace' && !v.targetWorkspaceId) ctx.addIssue({ code: 'custom', path: ['targetWorkspaceId'], message: 'validation.required' });
   });
 export type AdminCreatePromoInput = z.infer<typeof AdminCreatePromoSchema>;
@@ -449,7 +485,7 @@ export type PromoCodeDto = {
   planSlugs: string[];
   target: 'new_workspaces' | 'existing' | 'all' | 'workspace';
   targetWorkspaceId: string | null;
-  targetWorkspace: { id: string; name: string } | null;
+  targetWorkspace: { id: string; name: string; slug: string } | null;
   maxUses: number | null;
   perWorkspaceLimit: number;
   validFrom: string | null;
@@ -461,7 +497,7 @@ export type PromoCodeDto = {
   state: 'active' | 'used' | 'expired' | 'inactive';
   createdAt: string;
 };
-export type PromoRedemptionRowDto = { id: string; workspace: { id: string; name: string }; user: AdminUserRef; redeemedAt: string };
+export type PromoRedemptionRowDto = { id: string; workspace: { id: string; name: string; slug: string }; user: AdminUserRef; redeemedAt: string };
 export type CreditPricingDto = { id: string; version: number; usdToDzd: number; creditPriceDzd: number; costs: { text: number; image: number; voice: number; order: number }; avgTokensPerMessage: number | null; targetMarginPct: number | null; effectiveAt: string; createdBy: AdminUserRef | null; announcementCmsEntryId: string | null; createdAt: string; current: boolean };
 
 // =============================================================================================================================
@@ -485,11 +521,19 @@ export type AiProviderAdminDto = {
   keyAddedAt: string | null;
   lastTestedAt: string | null;
   lastTestOk: boolean | null;
-  models: { id: string; modelId: string; displayName: string; capabilities: string[] }[];
+  /** every model of the provider, the ones switched off last (`isActive: false`, PV3-2) */
+  models: { id: string; modelId: string; displayName: string; capabilities: string[]; isActive: boolean }[];
   health: { runs24h: number; errors24h: number; errorRatePct: number | null; thresholdPct: number; failoverActive: boolean };
 };
 /** `POST /admin/ai-providers/:key/test` → 200 `{ ok: true, latencyMs }`; failures are errors: 401 AI_PROVIDER_KEY_REJECTED {provider} · 503 AI_PROVIDER_UNREACHABLE {provider} · 422 AI_PROVIDER_NO_KEY. */
-export type AiProviderTestDto = { ok: true; latencyMs: number; model: string | null };
+/**
+ * `POST /admin/ai-providers/:key/test` — the key lists the provider's models (UX-013). `missingModels` = active models of
+ * this provider the provider does not list (retired / misspelled id: calls to them would fail). A failure is
+ * `AI_PROVIDER_KEY_REJECTED` or `AI_PROVIDER_UNREACHABLE` with `details.reason` ∈ `AI_PROVIDER_TEST_REASONS` (+ `status`).
+ */
+export type AiProviderTestDto = { ok: true; latencyMs: number; model: string | null; missingModels: string[] };
+export const AI_PROVIDER_TEST_REASONS = ['timeout', 'network', 'endpoint', 'rate_limited', 'provider_down', 'http_error'] as const;
+export type AiProviderTestReason = (typeof AI_PROVIDER_TEST_REASONS)[number];
 const modelFields = {
   providerKey: z.enum(AiProviderKeyValues),
   modelId: required(120),
@@ -509,12 +553,17 @@ export type AdminCreateAiModelInput = z.infer<typeof AdminCreateAiModelSchema>;
 export const AdminUpdateAiModelSchema = AdminCreateAiModelSchema.omit({ providerKey: true, modelId: true }).partial().strict();
 export type AdminUpdateAiModelInput = z.infer<typeof AdminUpdateAiModelSchema>;
 export type AiModelAdminDto = { id: string; provider: string; providerKey: string; modelId: string; displayName: string; capabilities: string[]; supportsTools: boolean; inputPricePerM: number; outputPricePerM: number; contextTokens: number | null; timeoutSec: number; failoverThresholdPct: number; isActive: boolean; usedBy: string[] };
-/** `PUT /admin/ai-routes/:capability` — `failoverActive: true` forces the fallback ("bascule"), `false` clears it. */
+/** `DELETE /admin/ai-models/:id` (UX-032): `deactivated` = the model already served (AI runs / agents keep it), switched off instead. */
+export type AiModelDeleteDto = { outcome: 'deleted' | 'deactivated' };
+/**
+ * `PUT /admin/ai-routes/:capability` — `failoverActive: true` forces the fallback ("bascule"), `false` clears it. `creditCost` is the price in
+ * force (`CreditPricing`, 04 §14): another value ⇒ 422 `fields.creditCost: validation.pricingVersion` (UX-160); editable for embeddings only.
+ */
 export const AdminPutAiRouteSchema = z
-  .object({ primaryModelId: id, fallbackModelId: id.nullable().optional(), creditCost: int(0, 1000), timeoutSec: int(1, 120).optional(), errorThresholdPct: int(1, 100).optional(), failoverActive: z.boolean().optional(), reason: reason.optional() })
+  .object({ primaryModelId: id, fallbackModelId: id.nullable().optional(), creditCost: int(0, 1000).optional(), timeoutSec: int(1, 120).optional(), errorThresholdPct: int(1, 100).optional(), failoverActive: z.boolean().optional(), reason: reason.optional() })
   .strict();
 export type AdminPutAiRouteInput = z.infer<typeof AdminPutAiRouteSchema>;
-export type AiRouteDto = { capability: 'text' | 'vision' | 'transcription' | 'embeddings'; primary: { modelId: string; label: string; provider: string }; fallback: { modelId: string; label: string; provider: string } | null; realCostUsdPer1k: number; credits: number; marginPct: number | null; state: 'ok' | 'failover' | 'degraded'; failoverSince: string | null; timeoutSec: number; errorThresholdPct: number };
+export type AiRouteDto = { capability: 'text' | 'vision' | 'transcription' | 'embeddings'; primary: { modelId: string; label: string; provider: string }; fallback: { modelId: string; label: string; provider: string } | null; realCostUsdPer1k: number; credits: number; /** false: the primary model has no price, so no cost and no margin */ priced: boolean; marginPct: number | null; state: 'ok' | 'failover' | 'degraded'; /** why the route is not « OK » */ issue: 'no_model' | 'primary_off' | 'no_fallback' | null; failoverSince: string | null; timeoutSec: number; errorThresholdPct: number };
 /** `GET /admin/ai-pricing` — the current grid, the routes and the computed figures of the calculator. */
 export type AiPricingDto = { current: CreditPricingDto | null; routes: AiRouteDto[]; simulation: AiPricingSimulationDto };
 /** `POST /admin/ai-pricing/simulate` — calculator (nothing saved). */
@@ -532,7 +581,7 @@ export type AiPricingSimulationDto = {
   input: AiPricingSimulateInput & { costs: { text: number; image: number; voice: number; order: number } };
   /** implied price of a credit from the Pro plan (price / monthly credits), for the hint under the price field */
   impliedCreditPriceDzd: number | null;
-  rows: { capability: 'text' | 'vision' | 'transcription'; credits: number; revenueDzd: number; realCostDzd: number; marginPct: number; belowTarget: boolean; recommendedCredits: number; unit: 'message' | 'image' | 'note' }[];
+  rows: { capability: 'text' | 'vision' | 'transcription'; credits: number; revenueDzd: number; realCostDzd: number; marginPct: number; priced: boolean; belowTarget: boolean; recommendedCredits: number; unit: 'message' | 'image' | 'note' }[];
   /** price of a credit that keeps the target margin on the text route */
   creditPriceForTargetDzd: number;
 };
@@ -625,6 +674,28 @@ export const AdminCmsQuerySchema = z
   .object({ ...paging, type: csv(z.enum(CmsTypeValues)).optional(), status: csv(z.enum(CmsStatusValues)).optional(), missingLocale: z.enum(LocaleValues).optional(), target: str(40).optional(), updatedById: id.optional(), q })
   .strict();
 export type AdminCmsQuery = z.infer<typeof AdminCmsQuerySchema>;
+/**
+ * Tester report 22/10 UX-026: the « En savoir plus » link of an announcement — an http(s) address, or a page that exists:
+ * a merchant app page (`/orders`, `/settings/billing` — a logged-out visitor of the public site gets the sign-in first) or a
+ * public page (`/pricing`, `/legal/cgu`…). `/billing` (no such page) is refused instead of leading clients to a 404.
+ */
+export const ANNOUNCEMENT_APP_PAGES = ['home', 'inbox', 'queue', 'orders', 'products', 'categories', 'services', 'stock', 'inventory', 'movements', 'purchases', 'suppliers', 'sales', 'cash', 'clients', 'delivery', 'agents', 'channels', 'recommendations', 'reports', 'analytics', 'notifications', 'help', 'settings'] as const;
+export const ANNOUNCEMENT_SETTINGS_PAGES = ['profile', 'workspace', 'members', 'stock-mode', 'quick-replies', 'system-messages', 'notifications', 'security', 'integrations', 'billing', 'credits', 'danger'] as const;
+export const ANNOUNCEMENT_PUBLIC_PAGES = ['pricing', 'features', 'help-center', 'legal', 'status'] as const;
+export const isAnnouncementLink = (link: string): boolean => {
+  const l = link.trim();
+  if (/^https?:\/\/[^\s/]+\.[^\s]+$/i.test(l)) return true;
+  if (!l.startsWith('/') || l.startsWith('//') || /[\s\\]/.test(l)) return false;
+  const [path] = l.split(/[?#]/);
+  const seg = path!.split('/').filter(Boolean);
+  if (!seg.length) return true; // the home page of the site
+  if (seg[0] === 'settings') return seg.length === 1 || (ANNOUNCEMENT_SETTINGS_PAGES as readonly string[]).includes(seg[1]!);
+  return (ANNOUNCEMENT_APP_PAGES as readonly string[]).includes(seg[0]!) || (ANNOUNCEMENT_PUBLIC_PAGES as readonly string[]).includes(seg[0]!);
+};
+const announcementLink = str(500)
+  .nullable()
+  .optional()
+  .refine((v) => !v || isAnnouncementLink(v), 'validation.announcementLink');
 const cmsLocaleInput = z.object({ title: str(300), body: str(100_000), fallbackToFr: z.boolean().optional() }).strict();
 /** `POST /admin/cms` [DLG "Nouvelle entrée"] — key = slug (`CMS_SLUG_INVALID` / `CMS_SLUG_TAKEN`). */
 export const AdminCreateCmsSchema = z
@@ -636,7 +707,7 @@ export const AdminCreateCmsSchema = z
     channels: z.array(z.enum(['banner', 'in_app', 'email', 'push', 'web'])).max(5).optional(),
     startsAt: instant.nullable().optional(),
     endsAt: instant.nullable().optional(),
-    link: str(500).nullable().optional(),
+    link: announcementLink,
     sortOrder: int(0, 10_000).optional(),
     locales: z.object({ fr: cmsLocaleInput.optional(), ar: cmsLocaleInput.optional(), en: cmsLocaleInput.optional() }).strict().optional(),
   })
@@ -649,7 +720,8 @@ export type AdminPatchCmsInput = z.infer<typeof AdminPatchCmsSchema>;
 export const AdminPutCmsLocaleSchema = cmsLocaleInput;
 export type AdminPutCmsLocaleInput = z.infer<typeof AdminPutCmsLocaleSchema>;
 /** `POST /admin/cms/:id/publish { fallbackToFr? }` — `422 CMS_LOCALE_MISSING {locales}` unless every locale has content or `fallbackToFr`. */
-export const AdminPublishCmsSchema = z.object({ fallbackToFr: z.boolean().optional() }).strict();
+/** journey J13r (J13-4): `reason` ≥ 10 chars, required by the service (422 ADMIN_REASON_REQUIRED after the locale check). */
+export const AdminPublishCmsSchema = z.object({ fallbackToFr: z.boolean().optional(), reason: reason.optional() }).strict();
 /** `POST /admin/cms/:id/schedule { startsAt, endsAt?, fallbackToFr? }` — status `scheduled`, published by `sched-cms-publish` at `startsAt`. */
 export const AdminScheduleCmsSchema = z.object({ startsAt: instant, endsAt: instant.nullable().optional(), fallbackToFr: z.boolean().optional() }).strict();
 /** `POST /admin/cms/:id/translate { to? }` → 202 `{ jobId }` (AI translation from FR, worker job `cms-translate`; locales written as drafts). */
@@ -714,7 +786,8 @@ export type AuditLogDto = {
 };
 /** `POST /admin/audit-logs/export` (`admin.audit.export`) → 202 `{ jobId }`; the CSV starts with `# sha256=<hex of the rest>`; the export is itself audited (`audit.export`). */
 export const AdminAuditExportSchema = z
-  .object({ format: z.enum(['csv_signed', 'json']).default('csv_signed'), from: day, to: day, workspaceId: id.optional(), actorId: id.optional(), action: z.array(z.string().max(80)).max(20).optional(), impersonation: z.enum(['only', 'exclude']).optional() })
+  // journeys 16/11 J13-1: every filter of the list (action, target type, search, impersonation session) — the export holds what the dialog counts
+  .object({ format: z.enum(['csv_signed', 'json']).default('csv_signed'), from: day, to: day, workspaceId: id.optional(), actorId: id.optional(), action: z.array(z.string().max(80)).max(20).optional(), entity: z.array(z.string().max(60)).max(20).optional(), impersonation: z.enum(['only', 'exclude']).optional(), impersonationSessionId: id.optional(), q })
   .strict();
 export type AdminAuditExportInput = z.infer<typeof AdminAuditExportSchema>;
 /** `GET /admin/jobs/:id` — admin export jobs (audit, invoices, CMS translation) of the caller. */
@@ -726,7 +799,7 @@ export type AdminJobDto = { id: string; kind: string; status: 'queued' | 'runnin
 /** `POST /admin/platform-members/invitations` — `@djaber.ai` only (`ADMIN_EMAIL_DOMAIN_INVALID`); role ≠ none. */
 export const AdminInviteMemberSchema = z.object({ email: z.string({ required_error: 'validation.required' }).trim().toLowerCase().email('validation.email'), platformRole: z.enum(PlatformRoleValues) }).strict();
 export type AdminInviteMemberInput = z.infer<typeof AdminInviteMemberSchema>;
-export type PlatformMemberDto = { userId: string; firstName: string; lastName: string; email: string; platformRole: string; totpEnabled: boolean; accessBlocked: boolean; lastAction: { action: string; at: string } | null; lastLoginAt: string | null; actions: ActionDescriptor[] };
+export type PlatformMemberDto = { userId: string; firstName: string; lastName: string; email: string; platformRole: string; totpEnabled: boolean; accessBlocked: boolean; /** day (YYYY-MM-DD) the 2FA rule applies again while the owner's dated pause runs (ADMIN-12) */ twoFaRequiredFrom?: string | null; lastAction: { action: string; at: string } | null; lastLoginAt: string | null; actions: ActionDescriptor[] };
 export type PlatformInvitationDto = { id: string; email: string; platformRole: string; invitedBy: AdminUserRef | null; expiresAt: string; createdAt: string; acceptedAt: string | null };
 export type PlatformTeamDto = { members: PlatformMemberDto[]; invitations: PlatformInvitationDto[] };
 export const AdminDeletionRequestsQuerySchema = z.object({ ...paging, status: csv(z.enum(DeletionStatusValues)).optional(), q }).strict();
@@ -752,6 +825,40 @@ export type DeletionRequestAdminDto = {
 /** `GET /admin/deletion-requests` meta.counts */
 export type AdminDeletionCounts = { toProcess: number; blocked: number };
 
+/**
+ * MSG-08 — end-customer data deletion asked by e-mail (the Meta callback carries an app-scoped id that may match nothing):
+ * `POST /admin/data-deletion-requests { phone? | externalSenderId?, workspaceId?, reason }` (`admin.deletion.write`) runs the
+ * same `meta-data-deletion` job as the callback and answers the confirmation code + status URL to send to the requester.
+ */
+export const AdminDataDeletionCreateSchema = z
+  .object({
+    phone: str(32).optional(),
+    externalSenderId: z.string().trim().regex(/^\d{5,32}$/, 'validation.invalid').optional(),
+    workspaceId: id.optional(),
+    reason,
+    ticketId: id.optional(),
+  })
+  .strict()
+  .refine((v) => !!v.phone || !!v.externalSenderId, { message: 'validation.required', path: ['phone'] });
+export type AdminDataDeletionCreateInput = z.infer<typeof AdminDataDeletionCreateSchema>;
+export const AdminDataDeletionQuerySchema = z.object({ ...paging, status: csv(z.enum(DataDeletionStatusValues)).optional(), source: z.enum(['callback', 'admin']).optional() }).strict();
+export type AdminDataDeletionRequestDto = {
+  id: string;
+  code: string;
+  statusUrl: string;
+  source: 'callback' | 'admin';
+  status: 'pending' | 'done' | 'not_found' | 'no_data';
+  /** masked phone or sender id while pending; null once processed (the target is not kept) */
+  target: string | null;
+  workspaceId: string | null;
+  requestedAt: string;
+  completedAt: string | null;
+  affectedWorkspaces: number;
+  summary: { conversations: number; clientsAnonymised: number; clientsDeleted: number; orders: number; workspaces: number } | null;
+  /** how the app-scoped id of a callback was resolved: `ids_for_pages` (page-scoped ids found), `none`, `failed` */
+  resolution: string | null;
+};
+
 // =============================================================================================================================
 // ADM-17 viewers + impersonation
 // =============================================================================================================================
@@ -762,7 +869,8 @@ export type AdminViewerConversationRowDto = { id: string; workspace: { id: strin
 export type AdminViewerMessageDto = { id: string; at: string; direction: 'in' | 'out'; author: 'customer' | 'ai' | 'human' | 'system'; authorLabel: string; type: string; text: string | null; attachments: { type: string; url: string | null }[] };
 export type AdminViewerConversationDto = AdminViewerConversationRowDto & { agent: { id: string; name: string } | null; masked: boolean; messages: AdminViewerMessageDto[] };
 export const AdminViewerProductsQuerySchema = z.object({ ...paging, workspaceId: id, moderationStatus: csv(z.string().max(30)).optional(), q }).strict();
-export type AdminViewerProductRowDto = { id: string; name: string; sku: string | null; price: number; stock: number; status: string; moderationStatus: string; aiStatus: 'proposed' | 'excluded' | 'stale' | null; imageUrl: string | null; workspace: { id: string; name: string } };
+/** journey J13r-8: `priceRange` = the active variants' prices (shown instead of the hidden base price), null without variants */
+export type AdminViewerProductRowDto = { id: string; name: string; sku: string | null; price: number; priceRange: { min: number; max: number } | null; stock: number; status: string; moderationStatus: string; aiStatus: 'proposed' | 'excluded' | 'stale' | null; imageUrl: string | null; workspace: { id: string; name: string } };
 export type AdminViewerProductDto = AdminViewerProductRowDto & { description: string | null; category: string | null; images: { url: string; flag: string | null }[]; variants: { id: string; name: string; sku: string | null; price: number | null; stock: number }[]; moderationHistory: { at: string; status: string; decision: string | null; note: string | null }[] };
 
 /** `POST /admin/impersonation/sessions` (`admin.workspaces.impersonate`: super_admin, support). No `mode` field exists (read-only only). */
@@ -771,3 +879,37 @@ export type AdminImpersonateInput = z.infer<typeof AdminImpersonateSchema>;
 export type ImpersonationStartDto = { sessionId: string; token: string; expiresAt: string; workspace: { id: string; name: string } };
 export const AdminImpersonationQuerySchema = z.object({ ...paging, adminUserId: id.optional(), workspaceId: id.optional(), from: day.optional(), to: day.optional(), active: bool.optional() }).strict();
 export type ImpersonationSessionDto = { id: string; admin: AdminUserRef; workspace: { id: string; name: string }; reason: string; ticketId: string | null; startedAt: string; expiresAt: string; endedAt: string | null; actionsCount: number; active: boolean };
+
+// --- super admin notifications (owner request 09/11: « des notifications pour l'admin, pour tout, en temps réel ») -------
+/** The platform events a member of the Djaber team is told about (`Notification(type = platform_admin)`, `data.kind`). */
+export const AdminNotificationKindValues = [
+  'workspace_created',
+  'workspace_deletion',
+  'account_deletion',
+  'payment_received',
+  'payment_failed',
+  'payment_mismatch',
+  'subscription_dunning',
+  'moderation_pending',
+  'moderation_pending_many',
+  'moderation_appeal',
+  'report_opened',
+  'ticket_opened',
+  'ticket_reply',
+  'alert_ai_errors',
+  'alert_ai_key',
+  'alert_sla',
+  'alert_trust_watch',
+  'alert_ai_reports',
+  'alert_incident',
+] as const;
+export type AdminNotificationKind = (typeof AdminNotificationKindValues)[number];
+/** The families of the admin bell (filter chips). */
+export const adminNotificationFamily = (k: string): 'shops' | 'billing' | 'moderation' | 'safety' | 'support' | 'alerts' =>
+  k.startsWith('workspace') || k.startsWith('account') ? 'shops' : k.startsWith('payment') || k.startsWith('subscription') ? 'billing' : k.startsWith('moderation') ? 'moderation' : k.startsWith('report') ? 'safety' : k.startsWith('ticket') ? 'support' : 'alerts';
+export type AdminNotificationView = { id: string; kind: AdminNotificationKind; title: string; body: string; link: string; readAt: string | null; createdAt: string };
+/** WS `admin.notification` on `user:<id>` (and the unread count after it). */
+export type AdminNotificationEvent = { notification: AdminNotificationView; unreadCount: number };
+/** `GET /admin/notifications?cursor&limit&unread` — newest first; `cursor` = the last row's id. */
+export const AdminNotificationsQuerySchema = z.object({ cursor: id.optional(), limit: z.coerce.number().int().min(1).max(50).default(20), unread: bool.optional() }).strict();
+export type AdminNotificationsQuery = z.infer<typeof AdminNotificationsQuerySchema>;

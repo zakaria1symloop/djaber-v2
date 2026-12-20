@@ -7,6 +7,7 @@ import { PaymentLinkDialog, RefundDialog } from './dialogs/payment-dialogs';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useRouter } from '@/i18n/navigation';
 import { toMenuActions, type ActionHandler } from '@/lib/actions';
+import { ApiError } from '@/lib/api';
 import { useT, type TFunction } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { uuid } from '@/lib/uuid';
@@ -18,16 +19,17 @@ import { AddressDialog } from './dialogs/address-dialog';
 import { refusal } from './dialogs/common';
 import { ConfirmOrderDialog } from './dialogs/confirm-dialog';
 import { AssignDialog, CallbackDialog, CancelOrderDialog, ChangeStatusDialog, DeleteOrderDialog, DeliverDialog, PaymentDialog, ReturnDialog, ShipManualDialog } from './dialogs/order-dialogs';
+import { withCourierSetup } from '@/features/delivery/logic';
 import { SendToCourierDialog } from '@/features/delivery/send-dialog';
 import type { ShipmentErrorView } from '@djaber/shared';
 
 export type OrderDialogKind = 'confirm' | 'log_call' | 'callback' | 'cancel' | 'status' | 'deliver' | 'return' | 'delete' | 'payment' | 'assign' | 'address' | 'ship' | 'send' | 'payment_link' | 'refund';
-type OrderLike = Pick<OrderListItem, 'id' | 'number' | 'status' | 'version' | 'actions' | 'conversationId' | 'client' | 'assignee'>;
+type OrderLike = Pick<OrderListItem, 'id' | 'number' | 'status' | 'version' | 'actions' | 'conversationId' | 'client' | 'assignee'> & { noDelivery?: boolean };
 
 /** Status targets of "Changer le statut" (04 §1.2), cancellation having its own dialog. */
 export const statusTargets = (status: OrderStatus): OrderStatus[] => ORDER_STATUSES.filter((to) => to !== 'cancelled' && canTransition(status, to));
 
-export type OrderMenuOptions = { onPage?: boolean };
+export type OrderMenuOptions = { onPage?: boolean; canManageCouriers?: boolean };
 /** Menu items of one order: handlers in the Figma menu order (first = primary after sorting). */
 export function orderMenuActions(o: OrderLike, run: (kind: OrderDialogKind | 'confirmDirect' | 'prepare', order: OrderLike) => void, nav: (href: string) => void, t: TFunction, opt: OrderMenuOptions & { canWrite: boolean }): MenuAction[] {
   const handlers: Record<string, ActionHandler> = {
@@ -38,7 +40,8 @@ export function orderMenuActions(o: OrderLike, run: (kind: OrderDialogKind | 'co
     [ORDER_ACTION.prepare]: { label: t('action.prepare'), onSelect: () => run('prepare', o), hint: t('orders.menu.hint.prepare') },
     [ORDER_ACTION.sendToCourier]: { label: t('action.sendToCourier'), onSelect: () => run('send', o), hint: t('orders.menu.hint.dialog') },
     [ORDER_ACTION.shipManual]: { label: t('orders.menu.shipManual'), onSelect: () => run('ship', o), hint: t('orders.menu.hint.tracking') },
-    [ORDER_ACTION.deliver]: { label: t('orders.menu.deliver'), onSelect: () => run('deliver', o), hint: t('orders.menu.hint.cod') },
+    // UX-084 (Houssem 24/11): a service order is not « delivered (self-delivery) / COD » — it is done, and the rest is collected
+    [ORDER_ACTION.deliver]: { label: t(o.noDelivery ? 'orders.menu.deliverService' : 'orders.menu.deliver'), onSelect: () => run('deliver', o), hint: t(o.noDelivery ? 'orders.menu.hint.collect' : 'orders.menu.hint.cod') },
     [ORDER_ACTION.changeStatus]: { label: t('dialog.changeStatus.title'), onSelect: () => run('status', o) },
     [ORDER_ACTION.return]: { label: t('action.markReturned'), onSelect: () => run('return', o) },
     [ORDER_ACTION.openConversation]: { label: t('action.openConversation').replace(/^💬\s*/, ''), onSelect: () => nav(`/inbox/${o.conversationId}`), hint: t('orders.menu.hint.inbox'), hidden: !o.conversationId },
@@ -55,14 +58,14 @@ export function orderMenuActions(o: OrderLike, run: (kind: OrderDialogKind | 'co
     [ORDER_ACTION.cancel]: { label: t('action.cancelOrder').replace(/^✕\s*/, ''), onSelect: () => run('cancel', o), destructive: true, separated: true },
     [ORDER_ACTION.delete]: { label: t('action.delete'), onSelect: () => run('delete', o), destructive: true },
   };
-  return toMenuActions(o.actions, handlers, t);
+  return toMenuActions(withCourierSetup(o.actions, !!opt.canManageCouriers), handlers, t);
 }
 
 /**
  * Dialog host + quick actions of the order screens. `open(kind, order)` loads the full order (cache first) and shows
  * the dialog; `confirmDirect` / `prepare` post the status at once (Idempotency-Key, version of the row).
  */
-export function useOrderActions(o: { onDeleted?: () => void } = {}) {
+export function useOrderActions(o: { onDeleted?: () => void; onChanged?: (orderId?: string) => unknown; /** the order page opens its items editor in place (row 106) */ onEditItems?: () => void } = {}) {
   const t = useT();
   const router = useRouter();
   const { can } = useSession();
@@ -72,6 +75,16 @@ export function useOrderActions(o: { onDeleted?: () => void } = {}) {
   const q = useOrder(state?.id);
   const order = q.data && state && q.data.id === state.id ? q.data : null;
 
+  const { onEditItems } = o;
+  /** « Choisir la variante » (row 106): the items of the order, in edition. */
+  const chooseVariant = useCallback(
+    (orderId: string) => {
+      setState(null);
+      if (onEditItems) onEditItems();
+      else router.push(`/orders/${orderId}#items`);
+    },
+    [onEditItems, router],
+  );
   const quickStatus = useCallback(
     async (row: OrderLike, to: OrderStatus) => {
       try {
@@ -79,11 +92,11 @@ export function useOrderActions(o: { onDeleted?: () => void } = {}) {
         await refresh({ order: r });
         toast(to === 'confirmed' ? t('toast.order.confirmed', { number: row.number }) : t('orders.status.done', { number: row.number, status: t(`enum.Order.status.${to}`) }));
       } catch (e) {
-        toast({ tone: 'danger', message: refusal(e, t) });
+        toast({ tone: 'danger', message: refusal(e, t), ...(e instanceof ApiError && e.code === 'ORDER_LINE_VARIANT_MISSING' ? { action: { label: t('orders.variant.choose'), onClick: () => chooseVariant(row.id) } } : {}) });
         void refresh({ orderId: row.id });
       }
     },
-    [refresh, t],
+    [refresh, t, chooseVariant],
   );
 
   const run = useCallback(
@@ -97,7 +110,7 @@ export function useOrderActions(o: { onDeleted?: () => void } = {}) {
   );
   /** Dialogs opened from another screen (delivery overview, tracking panel) on an order id only. */
   const openOn = useCallback((kind: OrderDialogKind, orderId: string, extra?: { error?: ShipmentErrorView | null }) => setState({ kind, id: orderId, error: extra?.error ?? null }), []);
-  const menu = useCallback((row: OrderLike, opt: OrderMenuOptions = {}) => orderMenuActions(row, run, (href) => router.push(href), t, { ...opt, canWrite: can('orders.write') }), [run, router, t, can]);
+  const menu = useCallback((row: OrderLike, opt: OrderMenuOptions = {}) => orderMenuActions(row, run, (href) => router.push(href), t, { ...opt, canWrite: can('orders.write'), canManageCouriers: can('delivery.manage') }), [run, router, t, can]);
 
   const close = () => setState((s) => (s?.after ? { kind: s.after, id: s.id } : null));
   const done = async (next?: Order | null) => {
@@ -107,6 +120,8 @@ export function useOrderActions(o: { onDeleted?: () => void } = {}) {
       return;
     }
     await refresh(next ? { order: next } : { orderId: state?.id });
+    // journey J08-5: a dialog opened from another screen (delivery list) refreshes that screen too
+    await o.onChanged?.(next?.id ?? state?.id);
   };
   const is = (k: OrderDialogKind) => state?.kind === k && !!order;
   const base = order ? { order, onClose: close, onDone: done } : null;
@@ -119,6 +134,7 @@ export function useOrderActions(o: { onDeleted?: () => void } = {}) {
             {...base}
             open={is('confirm') || is('log_call')}
             mode={state?.kind === 'log_call' ? 'log' : 'confirm'}
+            onChooseVariant={() => chooseVariant(base.order.id)}
             onAddress={() => setState({ kind: 'address', id: base.order.id, after: 'confirm' })}
             onPrepare={(fresh) => {
               setState(null);
@@ -128,7 +144,7 @@ export function useOrderActions(o: { onDeleted?: () => void } = {}) {
           />
           <CallbackDialog {...base} open={is('callback')} />
           <CancelOrderDialog {...base} open={is('cancel')} />
-          <ChangeStatusDialog {...base} open={is('status')} targets={statusTargets(base.order.status)} onReload={() => void q.refetch()} />
+          <ChangeStatusDialog {...base} open={is('status')} targets={statusTargets(base.order.status)} onReload={() => void q.refetch()} onChooseVariant={() => chooseVariant(base.order.id)} />
           <DeliverDialog {...base} open={is('deliver')} />
           <ReturnDialog {...base} open={is('return')} />
           <DeleteOrderDialog {...base} open={is('delete')} />

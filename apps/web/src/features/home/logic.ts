@@ -1,6 +1,6 @@
 // Home dashboard rules (Figma "ANA-01 — Home — default", "ANA-01 — Home — new workspace + banners", "ANA-01b — Home &
 // Notifications — states catalogue"; 12 §3, §18; `HomeView` of `GET /dashboard/home`). Pure functions, unit tested.
-import { HOME_QUEUE_MAX, type HomePageCard, type HomeQueueItem, type HomeQueueKind, type HomeView } from '@djaber/shared';
+import { algiersDayOf, compareHomeQueueItems, HOME_QUEUE_KINDS, HOME_QUEUE_MAX, type HomePageCard, type HomeQueueItem, type HomeQueueKind, type HomeView } from '@djaber/shared';
 
 /* ---------- "À TRAITER" cards ---------- */
 /** Tone key of the `Home.queue` pill map (the API kind `task` is the TÂCHE card = `job` colour). */
@@ -8,11 +8,11 @@ export const queueToneKey = (kind: HomeQueueKind): string => (kind === 'task' ? 
 /** COLIS · STOCK · PAGE · INSIGHT · CONVERSATION · RAPPEL · TÂCHE */
 export const queueLabelKey = (kind: HomeQueueKind): string => `home.queue.kind.${kind}`;
 
-/** 12 §18: sort urgency first (0 = most urgent), then age (oldest waiting first); at most 8 cards. */
+/** 12 §18: sort urgency first (0 = most urgent), then age (oldest waiting first), then key (same order as the API); at most 8 cards. */
 export function sortQueue(items: readonly HomeQueueItem[], max = HOME_QUEUE_MAX): HomeQueueItem[] {
   const open = items
     .filter((i) => !i.handled)
-    .sort((a, b) => a.urgency - b.urgency || Date.parse(a.since) - Date.parse(b.since) || a.key.localeCompare(b.key))
+    .sort(compareHomeQueueItems)
     .slice(0, max);
   return [...open, ...handledQueue(items)];
 }
@@ -27,17 +27,27 @@ export function handledQueue(items: readonly HomeQueueItem[], max = HANDLED_MAX)
 }
 
 /**
- * "+ 2 autres · colis échoué, rupture de stock": items counted by the server but not drawn, and the kinds they belong
- * to (in the order of the kinds). `null` when every item is on screen.
+ * UX-065 — "Tout voir" of 12 §18: one link per kind that has cards counted by the server but not drawn, to the page
+ * where ALL the cards of that kind are ("+ 2 alertes stock" → Produits › Stock bas, "+ 1 colis en échec" → Livraison ›
+ * Échecs, conversations / insights → File d'attente …), in the order of the kinds. Empty when every card is on screen.
  */
-export function queueOverflow(queue: HomeView['queue'], shown: readonly HomeQueueItem[]): { count: number; kinds: HomeQueueKind[] } | null {
-  const open = shown.filter((i) => !i.handled);
-  const count = Math.max(0, queue.total - open.length);
-  if (count === 0) return null;
+export const QUEUE_MORE_HREF: Record<HomeQueueKind, string> = {
+  parcel: '/delivery?tab=failed',
+  stock: '/products?lowStock=1',
+  page: '/channels',
+  insight: '/queue',
+  conversation: '/queue',
+  callback: '/orders?confirmationStatus=callback',
+  task: '/notifications?group=jobs&types=job_failed',
+};
+export type QueueMore = { kind: HomeQueueKind; count: number; key: string; href: string };
+export function queueOverflow(queue: HomeView['queue'], shown: readonly HomeQueueItem[]): QueueMore[] {
   const drawn = new Map<HomeQueueKind, number>();
-  for (const i of open) drawn.set(i.kind, (drawn.get(i.kind) ?? 0) + 1);
-  const kinds = (Object.keys(queue.counts) as HomeQueueKind[]).filter((k) => (queue.counts[k] ?? 0) > (drawn.get(k) ?? 0));
-  return { count, kinds };
+  for (const i of shown) if (!i.handled) drawn.set(i.kind, (drawn.get(i.kind) ?? 0) + 1);
+  return HOME_QUEUE_KINDS.flatMap((kind) => {
+    const count = Math.max(0, (queue.counts?.[kind] ?? 0) - (drawn.get(kind) ?? 0));
+    return count > 0 ? [{ kind, count, key: `home.queue.moreKind.${kind}`, href: QUEUE_MORE_HREF[kind] }] : [];
+  });
 }
 
 /** Internal path of a card (`path` comes from the server: only same-origin absolute paths are followed). */
@@ -52,17 +62,21 @@ export const queueHref = (item: Pick<HomeQueueItem, 'path' | 'kind'>): string =>
  * failure reason, platform): they become the ANA-01b lines ("4 restants (seuil 5)", "Rappeler à 16:00"…).
  */
 export type QueueText = { title: { key: string; params: Record<string, string | number> } | string; subtitle: { key: string; params: Record<string, string | number> } | string | null };
-export function queueText(item: Pick<HomeQueueItem, 'kind' | 'title' | 'subtitle'>, clock: (iso: string) => string): QueueText {
+export function queueText(item: Pick<HomeQueueItem, 'kind' | 'title' | 'subtitle'>, clock: (iso: string) => string, o: { day?: (iso: string) => string; today?: string } = {}): QueueText {
   const raw = item.subtitle ?? null;
   switch (item.kind) {
     case 'insight':
       return { title: item.title, subtitle: raw ? { key: `enum.AgentInsight.type.${raw}`, params: {} } : null };
     case 'stock': {
       const m = /^(-?\d+)\s*\/\s*(\d+)$/.exec(raw ?? '');
-      return { title: item.title, subtitle: m ? { key: 'home.queue.sub.stock', params: { stock: Number(m[1]), min: Number(m[2]) } } : raw };
+      // full-test 15/11 HOME-12: a negative stock with the true minus (« −6 »), the sentence without « restants »
+      return { title: item.title, subtitle: m ? { key: 'home.queue.sub.stock', params: { stock: Number(m[1]) < 0 ? `−${-Number(m[1])}` : Number(m[1]), min: Number(m[2]) } } : raw };
     }
     case 'callback':
-      return { title: item.title, subtitle: raw && !Number.isNaN(Date.parse(raw)) ? { key: 'home.queue.sub.callback', params: { time: clock(raw) } } : raw };
+      if (!raw || Number.isNaN(Date.parse(raw))) return { title: item.title, subtitle: raw };
+      // full-test 15/11 HOME-08: a callback of another day says its day (« Rappeler le 22 oct. à 15:29 »), not the time alone
+      if (o.day && algiersDayOf(raw) !== (o.today ?? algiersDayOf(new Date()))) return { title: item.title, subtitle: { key: 'home.queue.sub.callbackOn', params: { date: o.day(raw), time: clock(raw) } } };
+      return { title: item.title, subtitle: { key: 'home.queue.sub.callback', params: { time: clock(raw) } } };
     case 'parcel':
       return { title: item.title, subtitle: raw ? { key: `enum.Shipment.failureReason.${raw}`, params: {} } : null };
     case 'page':
@@ -89,20 +103,35 @@ export function shortAge(iso: string, now = Date.now()): { key: string; count: n
 }
 
 /* ---------- "APERÇU" KPI tiles ---------- */
-export type HomeTile = { key: 'pages' | 'products' | 'revenue' | 'stock'; value: number; money: boolean; sub: { key: string; count: number } | null };
+export type HomeTile = { key: 'pages' | 'products' | 'revenue' | 'stock'; value: number; money: boolean; sub: { key: string; count: number }[] };
 /**
  * The four tiles of the frame, from the named figures of 04 §4 (AT-ANA-01): PAGES CONNECTÉES = active channels,
- * PRODUITS = catalogue size (+ low stock), CHIFFRE D'AFFAIRES (30 J) = Revenue 30 d, VALEUR DU STOCK = stock value
+ * PRODUITS = catalogue size (+ low stock), REVENUS (30 J) = Revenue 30 d (J11-2: the named figure keeps its name), VALEUR DU STOCK = stock value
  * (at cost when the server gives it — advanced mode —, otherwise at retail).
  */
-export function homeTiles(k: HomeView['kpis']): HomeTile[] {
-  const low = k.products.lowStock + k.products.outOfStock;
+/** `advanced` = the stock mode: the simple mode has no cost price, its stock value is the sale value like /stock (J07-9). */
+export function homeTiles(k: HomeView['kpis'], advanced = true): HomeTile[] {
+  const { channels, products, revenue30d, stockValue } = k;
+  const low = products ? products.lowStock + products.outOfStock : 0;
+  // a null figure belongs to a section the Owner hid from the member: no tile
   return [
-    { key: 'pages', value: k.channels.active, money: false, sub: k.channels.needsReconnect > 0 ? { key: 'home.kpi.pages.reconnect', count: k.channels.needsReconnect } : null },
-    { key: 'products', value: k.products.total, money: false, sub: low > 0 ? { key: 'home.kpi.products.low', count: low } : null },
-    { key: 'revenue', value: k.revenue30d.value, money: true, sub: { key: 'home.kpi.revenue.orders', count: k.orders30d.value } },
-    { key: 'stock', value: k.stockValue.cost ?? k.stockValue.retail, money: true, sub: null },
+    ...(channels ? [{ key: 'pages' as const, value: channels.active, money: false, sub: channels.needsReconnect > 0 ? [{ key: 'home.kpi.pages.reconnect', count: channels.needsReconnect }] : [] }] : []),
+    ...(products ? [{ key: 'products' as const, value: products.total, money: false, sub: low > 0 ? [{ key: 'home.kpi.products.low', count: low }] : [] }] : []),
+    ...(revenue30d ? [{ key: 'revenue' as const, value: revenue30d.value, money: true, sub: revenueSources(k.revenueSources30d) }] : []),
+    // journeys 16/11 J11-3: the value at cost names the units it leaves out (no cost price — never counted at 0 DA)
+    ...(stockValue ? [{ key: 'stock' as const, value: advanced ? (stockValue.cost ?? stockValue.retail) : stockValue.retail, money: true, sub: advanced && stockValue.cost !== null && (stockValue.unknownCostUnits ?? 0) > 0 ? [{ key: 'home.kpi.stock.unknownCost', count: stockValue.unknownCostUnits! }] : [] }] : []),
   ];
+}
+
+/**
+ * UX-063 — line under REVENUS (30 J): what the amount is made of, from the server counts (same rows as the
+ * amount, 04 §4 Revenue): "1 commande livrée · 1 vente"; only the non-zero parts; nothing when both are 0.
+ */
+export function revenueSources(s: HomeView['kpis']['revenueSources30d'] | undefined): { key: string; count: number }[] {
+  const parts: { key: string; count: number }[] = [];
+  if (s && s.deliveredOrders > 0) parts.push({ key: 'home.kpi.revenue.deliveredOrders', count: s.deliveredOrders });
+  if (s && s.sales > 0) parts.push({ key: 'home.kpi.revenue.sales', count: s.sales });
+  return parts;
 }
 
 /* ---------- "ACTIONS RAPIDES" ---------- */

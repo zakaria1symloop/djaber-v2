@@ -5,8 +5,9 @@
 import { formatNumber } from '@djaber/shared';
 import { BulkBar, Button, Checkbox, Dialog, Field, FormAlert, Pill, Select, toast, type BulkAction } from '@djaber/ui';
 import { useMemo, useRef, useState } from 'react';
+import { rowErrorText } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
-import { downloadUrl, trackJob } from '@/lib/jobs';
+import { downloadUrl, jobFileName, trackJob } from '@/lib/jobs';
 import type { ApiQuery } from '@/lib/list-state';
 import { useSession } from '@/lib/session';
 import { uuid } from '@/lib/uuid';
@@ -16,9 +17,10 @@ import { refusal, RadioList, useOnOpen } from '../dialogs/common';
 import { AssignDialog } from '../dialogs/order-dialogs';
 import { BulkSendDialog } from '@/features/delivery/bulk-send';
 import { PrintLabelsDialog } from '@/features/delivery/labels';
-import { actionState } from '@/lib/actions';
+import { actionState, forbiddenReason } from '@/lib/actions';
 import { ORDER_ACTION } from '../action-keys';
 import { mergeRetry } from '../logic';
+import { docRef } from '@/lib/format-message';
 
 type Outcome = { title: string; response: BulkResponse; retry?: (ids: string[]) => Promise<BulkResponse> };
 
@@ -31,13 +33,15 @@ export function useOrdersJob() {
       const entity = t('orders.export.entity');
       trackJob({
         jobId,
+        download: kind === 'export',
         started: t('toast.jobStarted'),
         progress: (job) => (kind === 'export' ? t('toast.export.progress', { entity, pct: job.progress, rows: formatNumber(job.total ?? 0) }) : t('orders.print.progress', { pct: job.progress })),
         done: (job) => ({
-          message: kind === 'export' ? t('toast.export.done', { file: t('orders.export.file') }) : t('orders.print.done'),
-          action: job.resultUrl ? { label: kind === 'export' ? t('action.download') : t('action.open'), onClick: () => downloadUrl(job.resultUrl!) } : undefined,
+          // UX-141 (03/12): the name of the file really saved (« orders.xlsx » was announced for a CSV)
+          message: kind === 'export' ? t('toast.export.done', { file: jobFileName(job) ?? t('orders.export.file') }) : t('orders.print.done'),
+          action: job.resultUrl ? { label: kind === 'export' ? t('action.download') : t('action.open'), onClick: () => downloadUrl(job.resultUrl!, jobFileName(job)) } : undefined,
         }),
-        failed: (job, error) => (job?.error ? `${job.error.message} (${job.error.code})` : refusal(error, t)),
+        failed: (job, error) => (job?.error ? job.error.message : refusal(error, t)),
       });
     } catch (e) {
       toast({ tone: 'danger', message: refusal(e, t) });
@@ -260,8 +264,8 @@ export function OrdersBulkBar({
   const ids = useMemo(() => [...selected], [selected]);
   // labels of every row seen on screen: a cancelled order may leave the tab before the result dialog opens
   const seen = useRef<Record<string, string>>({});
-  for (const r of rows) seen.current[r.id] = `#${r.number} · ${r.client.name}`;
-  const forbidden = !can('orders.write') ? t('toast.forbidden') : offline ? t('banner.offline') : undefined;
+  for (const r of rows) seen.current[r.id] = `${docRef(t, r.number)} · ${r.client.name}`;
+  const forbidden = !can('orders.write') ? forbiddenReason(t) : offline ? t('banner.offline') : undefined;
 
   const finish = async (title: string, response: BulkResponse, retry?: Outcome['retry']) => {
     await refresh();
@@ -287,19 +291,21 @@ export function OrdersBulkBar({
   const chosen = rows.filter((r) => selected.has(r.id));
   const sendTargets = chosen.map((r) => {
     const a = actionState(r.actions, ORDER_ACTION.sendToCourier, t);
-    return { id: r.id, number: r.number, label: `#${r.number} · ${r.client.name}`, blocked: a.present && a.enabled ? null : (a.reason ?? `${t('error.DELIVERY_ORDER_NOT_CONFIRMED')} (DELIVERY_ORDER_NOT_CONFIRMED)`) };
+    return { id: r.id, number: r.number, label: `${docRef(t, r.number)} · ${r.client.name}`, blocked: a.present && a.enabled ? null : (a.reason ?? t('error.DELIVERY_ORDER_NOT_CONFIRMED')) };
   });
-  const sendForbidden = !can('delivery.send') ? t('toast.forbidden') : offline ? t('banner.offline') : undefined;
+  // an action no selected order allows is greyed with its reason (12 §5 « only valid actions »; full-test ORDERS-15)
+  const noneAllows = (key: string) => (chosen.length && chosen.every((r) => !actionState(r.actions, key, t).enabled) ? t('orders.bulk.noneAllowed') : undefined);
+  const sendForbidden = !can('delivery.send') ? forbiddenReason(t) : offline ? t('banner.offline') : undefined;
   const actions: BulkAction[] = [
-    { key: 'confirm', label: busy === 'confirmed' ? t('common.saving') : t('action.confirm'), onSelect: () => void status('confirmed', t('orders.bulk.title', { action: t('action.confirm'), count: ids.length })), disabledReason: forbidden ?? (busy ? t('common.saving') : undefined) },
-    { key: 'prepare', label: t('action.prepare'), onSelect: () => void status('preparing', t('orders.bulk.title', { action: t('action.prepare'), count: ids.length })), disabledReason: forbidden ?? (busy ? t('common.saving') : undefined) },
-    { key: 'ship', label: t('orders.bulk.ship'), onSelect: () => void status('shipped', t('orders.bulk.title', { action: t('orders.bulk.ship'), count: ids.length })), disabledReason: forbidden ?? (busy ? t('common.saving') : undefined) },
+    { key: 'confirm', label: busy === 'confirmed' ? t('common.saving') : t('action.confirm'), onSelect: () => void status('confirmed', t('orders.bulk.title', { action: t('action.confirm'), count: ids.length })), disabledReason: forbidden ?? noneAllows(ORDER_ACTION.confirm) ?? (busy ? t('common.saving') : undefined) },
+    { key: 'prepare', label: t('action.prepare'), onSelect: () => void status('preparing', t('orders.bulk.title', { action: t('action.prepare'), count: ids.length })), disabledReason: forbidden ?? noneAllows(ORDER_ACTION.prepare) ?? (busy ? t('common.saving') : undefined) },
+    { key: 'ship', label: t('orders.bulk.ship'), onSelect: () => void status('shipped', t('orders.bulk.title', { action: t('orders.bulk.ship'), count: ids.length })), disabledReason: forbidden ?? noneAllows(ORDER_ACTION.shipManual) ?? (busy ? t('common.saving') : undefined) },
     { key: 'assign', label: t('action.assign'), onSelect: () => setDialog('assign'), disabledReason: forbidden },
     { key: 'send', label: t('action.sendToCourier'), onSelect: () => setDialog('send'), disabledReason: sendForbidden ?? (sendTargets.length && sendTargets.every((x) => x.blocked) ? t('delivery.bulk.noneSendable') : undefined) },
     { key: 'labels', label: t('action.labels'), onSelect: () => setDialog('labels'), disabledReason: sendForbidden },
     { key: 'print', label: t('action.print'), onSelect: () => setDialog('print'), disabledReason: forbidden },
     ...(can('orders.money') ? [{ key: 'export', label: t('action.export'), onSelect: onExport, disabledReason: offline ? t('banner.offline') : undefined }] : []),
-    { key: 'cancel', label: t('action.cancel'), onSelect: () => setDialog('cancel'), destructive: true, disabledReason: forbidden },
+    { key: 'cancel', label: t('action.cancel'), onSelect: () => setDialog('cancel'), destructive: true, disabledReason: forbidden ?? noneAllows(ORDER_ACTION.cancel) },
   ];
   const allOnPage = rows.length > 0 && rows.every((r) => selected.has(r.id));
   return (
@@ -326,7 +332,7 @@ export function OrdersBulkBar({
       <BulkSendDialog open={dialog === 'send'} orders={sendTargets} onClose={() => setDialog(null)} onFinished={() => (onClear(), void refresh())} />
       <PrintLabelsDialog
         open={dialog === 'labels'}
-        orders={chosen.map((r) => ({ id: r.id, label: `#${r.number} · ${r.client.name}`, sent: !!r.shipment?.trackingNumber && r.shipment.status !== 'cancelled' }))}
+        orders={chosen.map((r) => ({ id: r.id, label: `${docRef(t, r.number)} · ${r.client.name}`, sent: !!r.shipment?.trackingNumber && r.shipment.status !== 'cancelled' }))}
         onClose={() => setDialog(null)}
       />
       <BulkCancelDialog
@@ -390,7 +396,7 @@ export function BulkResultDialog({ outcome, names, onClose, onRetried }: { outco
             </Pill>
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{names[r.id] ?? r.id}</span>
-              {r.error ? <span className="block ts-label-micro !normal-case text-accent-alert">{`${r.error.code} — ${r.error.message}`}</span> : null}
+              {r.error ? <span className="block ts-label-micro !normal-case text-accent-alert" data-code={r.error.code}>{rowErrorText(t, r.error)}</span> : null}
             </span>
           </li>
         ))}

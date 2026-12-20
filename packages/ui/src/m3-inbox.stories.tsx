@@ -24,6 +24,7 @@ import {
   Pill,
   PostbackBubble,
   ProductCards,
+  ProductGallery,
   StickerAttachment,
   StoryContext,
   SystemEvent,
@@ -114,6 +115,9 @@ export const MessageTypes: Story = {
             { id: '2', name: 'Tunique brodée', price: '2 200 DA' },
           ]}
         />
+      </MessageBubble>
+      <MessageBubble author="ai" bare grouped meta="10:41 · VENDEUR PRO · IA">
+        <ProductGallery name="La Robe satin" price="4 900 DA" photos={[PIXEL, PIXEL, PIXEL, PIXEL]} label="4 photos · La Robe satin" photoLabel={(n) => `Photo ${n}/4`} onOpen={() => undefined} />
       </MessageBubble>
       <MessageBubble author="customer" bare meta="10:42 · CLIENT">
         <ImageAttachment src={PIXEL} alt="Image" openLabel="Afficher l’image en plein écran" />

@@ -96,12 +96,25 @@ describe('form schema (shared primitives, validation.* keys)', () => {
   it('edit: SKU required, stock never required', () => {
     expect(issues('edit', filled({ sku: ' ', stock: '' }))).toEqual({ sku: 'validation.required' });
   });
+  // UX-089 (Houssem live 24/11, client list L75): a product at −15 (orders taken at zero stock) could not be saved — « Validation : 1 erreur —
+  // stock initial » on a field that is read-only on edit
+  it('edit: a stock below zero is never an error (read-only: it only moves through adjustments); create still refuses it', () => {
+    expect(issues('edit', filled({ sku: 'A-1', stock: '-15', sellOutOfStock: false }))).toEqual({});
+    expect(issues('edit', filled({ sku: 'A-1', stock: '', variants: [emptyVariantRow({ id: 'v1', name: 'S', price: '100', stock: '-3' })] }))).toEqual({});
+    expect(Object.keys(issues('edit', filled({ sku: 'A-1', stock: '', variants: [emptyVariantRow({ name: 'S', price: '100', stock: '-3' })] })))).toEqual(['variants.0.stock']);
+    expect(Object.keys(issues('create', filled({ stock: '-15' })))).toEqual(['stock']);
+  });
   it('limits: name 255, description 5000, keywords 30 × 50, weight range', () => {
     expect(issues('create', filled({ name: 'x'.repeat(256) }))).toEqual({ name: 'validation.length' });
     expect(issues('create', filled({ description: 'x'.repeat(5001) }))).toEqual({ description: 'validation.length' });
     expect(issues('create', filled({ keywords: 'k'.repeat(51) }))).toEqual({ keywords: 'validation.length' });
-    expect(issues('create', filled({ keywords: Array.from({ length: 31 }, (_, i) => `k${i}`).join(',') }))).toEqual({ keywords: 'validation.length' });
+    expect(issues('create', filled({ keywords: Array.from({ length: 31 }, (_, i) => `k${i}`).join(',') }))).toEqual({ keywords: 'validation.keywords_count' });
     expect(issues('create', filled({ weightGrams: '1000001' }))).toEqual({ weightGrams: 'validation.range' });
+  });
+  it('old price above the selling price (full-test 15/11 PRODUCTS-09)', () => {
+    expect(issues('create', filled({ price: '4600', oldPrice: '3000' }))).toEqual({ oldPrice: 'validation.old_price' });
+    expect(issues('create', filled({ price: '4600', oldPrice: '4600' }))).toEqual({ oldPrice: 'validation.old_price' });
+    expect(issues('create', filled({ price: '4600', oldPrice: '5500' }))).toEqual({});
   });
   it('variant rows: name and price required, duplicate names flagged on the second row', () => {
     const rows = [emptyVariantRow({ name: 'Noir', price: '100' }), emptyVariantRow({ name: ' noir ', price: '100' }), emptyVariantRow({ name: '', price: '0' })];
@@ -130,6 +143,14 @@ describe('toCreatePayload', () => {
     ]);
     expect(CreateProductSchema.safeParse(body).success).toBe(true);
     for (const v of body.variants!) expect(CreateVariantSchema.safeParse(v).success).toBe(true);
+  });
+  it('journey J02r-1: a product sold by variant needs no base price; it takes the lowest variant price and no old price', () => {
+    const rows = [emptyVariantRow({ name: 'S', price: '1600' }), emptyVariantRow({ name: 'M', price: '1500' })];
+    expect(issues('create', filled({ price: '', oldPrice: '900', stock: '', variants: rows }))).toEqual({});
+    const body = toCreatePayload(filled({ price: '', oldPrice: '900', stock: '', variants: rows }), { advanced: true });
+    expect(body).toMatchObject({ price: 1500 });
+    expect(body.oldPrice).toBeUndefined();
+    expect(CreateProductSchema.safeParse(body).success).toBe(true);
   });
 });
 

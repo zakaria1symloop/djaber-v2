@@ -1,6 +1,6 @@
 // AT-DLV-04 — status mapping tables (ZR Express, EcoTrack, Yalidine, 05-integrations §2.2–§2.4): every known raw
 // status → its mapped status (+ failure reason); case / accents / spacing ignored; unknown ⇒ null (event stored, status unchanged).
-import { ECOTRACK_STATUSES, mapCourierStatus, normalizeRaw, STATUS_TABLES, YALIDINE_STATUSES, ZREXPRESS_STATUSES } from './status-maps';
+import { ECOTRACK_STATUSES, mapCourierStatus, normalizeRaw, STATUS_TABLES, YALIDINE_REASONS, YALIDINE_STATUSES, yalidineReason, ZREXPRESS_STATUSES } from './status-maps';
 
 describe('AT-DLV-04 courier status mapping tables', () => {
   for (const [provider, rows] of Object.entries(STATUS_TABLES) as [keyof typeof STATUS_TABLES, typeof ZREXPRESS_STATUSES][]) {
@@ -36,6 +36,14 @@ describe('AT-DLV-04 courier status mapping tables', () => {
     expect(mapCourierStatus('ecotrack', 'Endommagé')).toEqual({ mapped: 'failed', failureReason: 'damaged' });
     expect(mapCourierStatus('yalidine', 'Echèc livraison')).toEqual({ mapped: 'failed', failureReason: 'other' });
     expect(mapCourierStatus('yalidine', 'Tentative échouée')).toEqual({ mapped: 'failed', failureReason: 'unreachable' });
+  });
+
+  it('Yalidine history reasons (API docs « Histories ») → failure reason; unknown ⇒ null', () => {
+    for (const [reason, code] of YALIDINE_REASONS) expect([reason, yalidineReason(reason)]).toEqual([reason, code]);
+    expect(yalidineReason('Client absent (reporté)')).toBe('unreachable');
+    expect(yalidineReason('CLIENT INCAPABLE DE PAYER')).toBe('refused');
+    expect(yalidineReason('Document manquant')).toBeNull();
+    expect(yalidineReason('')).toBeNull();
   });
 
   it('tables cover every ShipmentStatus a courier can report', () => {

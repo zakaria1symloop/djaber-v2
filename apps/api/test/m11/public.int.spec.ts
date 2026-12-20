@@ -8,6 +8,8 @@ import { mailsTo, tokenOf } from '../support/m1';
 import { forbidNetwork } from '../support/m3';
 import { db, pub, withKey, work } from '../support/m11';
 import { TokenService } from '../../src/core/auth/token.service';
+import { RedisService } from '../../src/core/redis/redis.provider';
+import { deletionMailCooldownKey } from '../../src/modules/auth/account-deletion.service';
 
 let app: TestApp;
 let net: ReturnType<typeof forbidNetwork>;
@@ -128,10 +130,19 @@ describe('public account deletion (PUB-06, FL-22 1b)', () => {
     expect(after.export).toMatchObject({ status: 'done', url: expect.stringContaining('.zip?exp=') });
     expect(await db.auditLog.count({ where: { actorId: member.userId, action: 'account.deletion_requested' } })).toBe(1);
 
+    // UX-047: « Exporter mes données » from the page / e-mail keeps a running or ready export, starts one otherwise
+    expect((await pub(app).post(`/api/v1/account-deletion/export/${done.cancelToken}`).send({}).expect(200)).body.data.export).toMatchObject({ jobId: after.export.jobId, status: 'done' });
+    await db.job.update({ where: { id: after.export.jobId }, data: { status: 'failed' } });
+    const restarted = (await pub(app).post(`/api/v1/account-deletion/export/${done.cancelToken}`).send({}).expect(200)).body.data;
+    expect(restarted.export).toMatchObject({ status: 'queued' });
+    expect(restarted.export.jobId).not.toBe(after.export.jobId);
+    expect(await db.auditLog.count({ where: { actorId: member.userId, action: 'account.data_export_requested' } })).toBe(1);
+
     const cancelled = (await pub(app).post(`/api/v1/account-deletion/cancel/${done.cancelToken}`).send({}).expect(200)).body.data;
     expect(cancelled).toMatchObject({ status: 'cancelled', cancelToken: null });
     expect((await db.user.findUniqueOrThrow({ where: { id: member.userId } })).status).toBe('active');
     await pub(app).post(`/api/v1/account-deletion/cancel/${done.cancelToken}`).send({}).expect(410);
+    await pub(app).post(`/api/v1/account-deletion/export/${done.cancelToken}`).send({}).expect(410);
   });
 
   it('owner of a live workspace ⇒ ACCOUNT_OWNS_WORKSPACE, request recorded BLOQUÉE with the owned workspace listed; a second request during grace ⇒ no new link', async () => {
@@ -149,6 +160,48 @@ describe('public account deletion (PUB-06, FL-22 1b)', () => {
     await pub(app).post(`/api/v1/account-deletion/confirm/${t2}`).send({}).expect(200);
     await ask(user.email, ip()).expect(200);
     expect(await mailsTo(app, user.email, 'auth/account-deletion-request')).toHaveLength(1);
+  });
+
+  it('UX-061 a second request while the link is valid ⇒ no new e-mail, the first link keeps working; one deletion e-mail per address per 24 h; always the same answer', async () => {
+    const user = await createUser();
+    // three connections: the 3 / h / IP limit of the route never applies here
+    const first = await ask(user.email, ip()).expect(200);
+    const second = await ask(user.email, ip()).expect(200);
+    const third = await ask(user.email, ip()).expect(200);
+    const unknown = await ask(`nobody-${randomUUID().slice(0, 6)}@test.local`, ip()).expect(200);
+    expect([second.body, third.body, unknown.body]).toEqual([first.body, first.body, first.body]);
+    const mails = await mailsTo(app, user.email, 'auth/account-deletion-request');
+    expect(mails).toHaveLength(1);
+    const token = tokenOf(mails[0]);
+    expect((await pub(app).get(`/api/v1/account-deletion/confirm/${token}`).expect(200)).body.data).toMatchObject({ status: 'pending_confirmation' });
+    expect(await db.auditLog.count({ where: { actorId: user.id, action: 'account.deletion_link_sent' } })).toBe(1);
+
+    // the link is cancelled: a new request the same day still sends nothing (24 h per address)
+    await pub(app).post(`/api/v1/account-deletion/cancel/${token}`).send({}).expect(200);
+    await ask(user.email, ip()).expect(200);
+    expect(await mailsTo(app, user.email, 'auth/account-deletion-request')).toHaveLength(1);
+
+    // 24 h later (cooldown over) ⇒ a new link, the old one stays dead
+    await app.app.get(RedisService).client.del(deletionMailCooldownKey(user.id));
+    await ask(user.email, ip()).expect(200);
+    const after = await mailsTo(app, user.email, 'auth/account-deletion-request');
+    expect(after).toHaveLength(2);
+    const token2 = tokenOf(after[0]); // the local mailbox lists the newest first
+    expect(token2).not.toBe(token);
+    await pub(app).get(`/api/v1/account-deletion/confirm/${token}`).expect(410);
+    await pub(app).get(`/api/v1/account-deletion/confirm/${token2}`).expect(200);
+  });
+
+  it('UX-061 an expired link (> 24 h) does not block a new one', async () => {
+    const user = await createUser();
+    await ask(user.email, ip()).expect(200);
+    const token = tokenOf((await mailsTo(app, user.email, 'auth/account-deletion-request'))[0]);
+    await db.accountDeletionRequest.updateMany({ where: { userId: user.id }, data: { requestedAt: new Date(Date.now() - 25 * 3600_000) } });
+    await app.app.get(RedisService).client.del(deletionMailCooldownKey(user.id));
+    await ask(user.email, ip()).expect(200);
+    const mails = await mailsTo(app, user.email, 'auth/account-deletion-request');
+    expect(mails).toHaveLength(2);
+    expect(tokenOf(mails[0])).not.toBe(token); // the local mailbox lists the newest first
   });
 });
 
@@ -174,6 +227,8 @@ describe('account data export (DEL-01, GET /me/data-export)', () => {
 describe('API docs (API-04)', () => {
   it('/api/docs serves Swagger UI; openapi.json generated from the zod DTOs; Postman collection', async () => {
     const ui = await pub(app).get('/api/docs').expect(200);
+    // tester notes 25/10: the CSP allows the whole swagger-ui-dist folder (a path without « / » matched one exact file)
+    expect(ui.headers['content-security-policy']).toContain("script-src 'self' https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/ ");
     expect(ui.text).toContain('swagger-ui');
     const doc = (await pub(app).get('/api/docs/openapi.json').expect(200)).body;
     expect(doc.openapi).toBe('3.0.3');

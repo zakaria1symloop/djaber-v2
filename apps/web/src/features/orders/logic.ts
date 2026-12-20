@@ -1,16 +1,26 @@
 // Orders — pure helpers of the list, the order page and the dialogs (unit tested in logic.spec.ts).
 // The UI never decides a status transition (04 §1: the server `actions` do); these helpers only format and derive.
-import { TIMEZONE } from '@djaber/shared';
+import { parcelStatusKey, TIMEZONE } from '@djaber/shared';
 import type { BulkResponse, ConfirmationStatus, DeliveryStatus, Order, OrderHistoryRow, OrderListItem, OrderStats, OrderStatus, ShipmentStatus, SourceBadge } from './contracts';
 import { ORDER_READ_ONLY_STATUSES } from './contracts';
+import { qtyLabel } from '@/lib/format-message';
 
 /* ---------- time (Africa/Algiers, UTC+1 all year) ---------- */
 const ALGIERS_OFFSET = '+01:00';
 /** `YYYY-MM-DD` of an instant in Africa/Algiers. */
 export const algiersDay = (d: Date): string => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-/** `16:00` in Africa/Algiers. */
-export const algiersTime = (iso: string | Date): string =>
-  new Intl.DateTimeFormat('en-GB', { timeZone: TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(typeof iso === 'string' ? new Date(iso) : iso);
+/**
+ * Journey J05r-5: an ISO instant (`2026-11-18T13:38:00.000Z`, with `Z` or an offset). Only these are read as dates — a
+ * localized text (« 18 نوفمبر، 02:38 م ») is never handed to `new Date()` (Invalid Date made `Intl.format` throw and the whole
+ * Arabic order page crash).
+ */
+export const isIsoInstant = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(v) && !Number.isNaN(Date.parse(v));
+/** `16:00` in Africa/Algiers ('' for anything that is not an instant — never throws). */
+export const algiersTime = (iso: string | Date): string => {
+  const d = typeof iso === 'string' ? (isIsoInstant(iso) ? new Date(iso) : null) : iso;
+  if (!d || Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', { timeZone: TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
+};
 const shiftDay = (day: string, delta: number): string => {
   const d = new Date(`${day}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + delta);
@@ -61,7 +71,8 @@ export function deliveryPill(row: Pick<OrderListItem, 'deliveryStatus' | 'shipme
   if (row.shipment) {
     const value: ShipmentStatus = row.shipment.stale ? 'stale' : row.shipment.status;
     const provider = row.shipment.provider && row.shipment.provider !== 'manual' && (value === 'in_transit' || value === 'out_for_delivery') ? row.shipment.provider : null;
-    return { enumKey: 'Shipment.status', value, labelKey: `enum.Shipment.status.${value}`, provider };
+    // journey J08v-1: the shared parcel label (a sent self-delivery reads « ENVOYÉE », as on the delivery screens)
+    return { enumKey: 'Shipment.status', value, labelKey: parcelStatusKey(value, row.shipment.provider), provider };
   }
   const value: DeliveryStatus = row.deliveryStatus;
   const labelKey = value === 'not_sent' || value === 'pending' ? `enum.Order.deliveryStatus.${value}` : `enum.Shipment.status.${value === 'sent' ? 'sent' : value}`;
@@ -88,22 +99,36 @@ export function sourceDetail(s: SourceBadge, o: { member: (u: { firstName: strin
   }
 }
 
+/**
+ * Row 104 (client list 29/11): the page an order comes from (« FB · Boutique Amel »), shown when the shop has several pages. The name
+ * keeps its own direction (isolate) in an Arabic line. Null: one page only, or an order without a page (manual, API, import).
+ */
+export const pageLabel = (channel: { platform: string; name: string } | null | undefined, pages: number | undefined, platform: (p: string) => string): string | null => (channel && (pages ?? 0) > 1 ? `${platform(channel.platform)} · \u2068${channel.name}\u2069` : null);
+
 /** "Sara K." */
 export const shortName = (u: { firstName: string; lastName: string } | null | undefined): string => (u ? `${u.firstName}${u.lastName ? ` ${u.lastName.slice(0, 1)}.` : ''}` : '');
 
 /** "Parfum Oud ×2" + "+ 1 article" */
-export function itemsSummary(items: OrderListItem['items'], itemCount: number): { first: string; more: number } {
+/** « 6,7 » in fr / ar, « 6.7 » in en — percentages with one decimal (full-test ORDERS-24; same rule as the agents screens). */
+export const decimalLabel = (n: number, locale: string): string => (locale === 'en' ? String(n) : String(n).replace('.', ','));
+
+/** First line + the number of OTHER lines (not units: a single line ×2 has nothing more; full-test ORDERS-09). */
+export function itemsSummary(items: OrderListItem['items']): { first: string; more: number } {
   const first = items[0];
   if (!first) return { first: '', more: 0 };
-  const label = `${first.name}${first.variant ? ` ${first.variant}` : ''}${first.qty > 1 ? ` ×${first.qty}` : ''}`;
-  return { first: label, more: Math.max(0, itemCount - 1) };
+  // journey J06r-4: name and quantity isolated apart (a mixed Latin / Arabic name kept « ×2 » inside its Arabic run)
+  const name = `${first.name}${first.variant ? ` ${first.variant}` : ''}`;
+  const label = first.qty > 1 ? qtyLabel(name, first.qty) : name;
+  return { first: label, more: Math.max(0, items.length - 1) };
 }
 
 /* ---------- order page ---------- */
 export const isReadOnly = (status: OrderStatus): boolean => ORDER_READ_ONLY_STATUSES.includes(status);
 
 /** 04 §1.6: confirming needs the wilaya, the commune and an address (or a stop-desk). */
-export function addressMissing(o: Pick<Order, 'address'>): boolean {
+export function addressMissing(o: Pick<Order, 'address'> & { noDelivery?: boolean }): boolean {
+  // UX-084: an order that is not delivered (services only) has no address to give
+  if (o.noDelivery) return false;
   const a = o.address;
   if (!a || !a.wilayaId) return true;
   if (!a.communeId && !a.communeText) return true;
@@ -118,6 +143,25 @@ export function confirmChecks(o: Pick<Order, 'address' | 'clientPhone'>): Addres
 /** Calls without answer before this one (confirm dialog "2 appels précédents sans réponse"). */
 export const unansweredCalls = (o: Pick<Order, 'calls'>): number => o.calls.filter((c) => c.result === 'no_answer' || c.result === 'busy' || c.result === 'voicemail').length;
 
+/**
+ * journey 16/11 J05-2: the « SANS RÉPONSE n/3 » count and the « RAPPEL hh:mm » time of a confirmation history line as they
+ * were when the line was written — never today's `callAttempts` / `callbackAt` (a line read 3/3, then 5/3 on reload). The
+ * count is the unanswered calls logged up to the line (1 s of slack: the call and its line are one transaction), minus the
+ * call of the line itself on the « from » side of a « no answer → no answer » line; the time is the last callback set up
+ * to the line (a call « rappeler » or « Programmer un rappel »).
+ */
+export function historyParams(o: Pick<Order, 'calls' | 'history'>, h: Pick<OrderHistoryRow, 'at' | 'from' | 'to'>, side: 'from' | 'to'): { attempts: number; time: string } {
+  const until = Date.parse(h.at) + 1000;
+  const unanswered = o.calls.filter((c) => (c.result === 'no_answer' || c.result === 'busy' || c.result === 'voicemail') && Date.parse(c.calledAt) <= until).length;
+  const attempts = Math.max(1, side === 'from' && h.from === 'no_answer' && h.to === 'no_answer' ? unanswered - 1 : unanswered);
+  const set: { at: number; callbackAt: string }[] = [
+    ...o.calls.filter((c) => c.callbackAt && Date.parse(c.calledAt) <= until).map((c) => ({ at: Date.parse(c.calledAt), callbackAt: c.callbackAt! })),
+    ...o.history.filter((x) => x.field === 'callbackAt' && isIsoInstant(x.to) && Date.parse(x.at) <= until).map((x) => ({ at: Date.parse(x.at), callbackAt: x.to! })),
+  ].sort((a, b) => a.at - b.at);
+  const last = set[set.length - 1];
+  return { attempts, time: last ? algiersTime(last.callbackAt) : '' };
+}
+
 /** Value labels of a history row: status-like fields read through the enum catalogue. */
 const ENUM_FIELDS: Record<string, string> = {
   status: 'enum.Order.status',
@@ -127,16 +171,49 @@ const ENUM_FIELDS: Record<string, string> = {
   paymentMethod: 'enum.Order.paymentMethod',
   cancelReason: 'enum.Order.cancelReason',
 };
-export function historyValue(field: string, value: string | null, has: (key: string) => boolean): { key: string | null; raw: string | null } {
+/**
+ * journey J08v-1: `provider` = the provider of the order's parcel at the line's moment (`parcelProviderAt`) — a delivery status reads as
+ * the parcel did on the screens (« Livraison : ENVOYÉE → ÉCHEC » for a self-delivered parcel, not « CRÉÉE → ÉCHEC »).
+ */
+export function historyValue(field: string, value: string | null, has: (key: string) => boolean, provider: string | null = null): { key: string | null; raw: string | null } {
   if (value === null || value === '') return { key: null, raw: null };
   const prefix = ENUM_FIELDS[field];
   if (prefix) {
     const key = `${prefix}.${value}`;
     if (has(key)) return { key, raw: null };
-    if (field === 'deliveryStatus' && has(`enum.Shipment.status.${value}`)) return { key: `enum.Shipment.status.${value}`, raw: null };
+    const parcel = parcelStatusKey(value, provider);
+    if (field === 'deliveryStatus' && has(parcel)) return { key: parcel, raw: null };
   }
   return { key: null, raw: value };
 }
+/**
+ * UX-059 (retest 12/11): the reason of a history line in words — « changed_mind » → « Le client a changé d'avis »,
+ * « COURIER_VALIDATION » → « Refusée par le transporteur (données) », « parcel_cancelled » → « colis annulé ». A member's
+ * note stays as typed; a code nobody can name is left out. The server joins reason and note with « · ».
+ */
+// full-test 15/11 MOBILE-A11Y-08: the return reasons of the « Retournée » dialog (« refused » read raw in Arabic)
+const REASON_KEYS = ['enum.Order.cancelReason', 'enum.Order.returnReason', 'orders.history.reason', 'orders.return.reason'];
+export function historyReason(reason: string | null | undefined, t: { (key: string): string; has: (key: string) => boolean }): string {
+  return (reason ?? '')
+    .split(' · ')
+    .map((raw) => raw.trim())
+    .filter(Boolean)
+    .map((part) => {
+      if (/^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(part)) {
+        const key = [`delivery.lastError.${part}`, `error.${part}`].find((k) => t.has(k));
+        return key ? t(key) : null;
+      }
+      if (/^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(part)) {
+        const key = REASON_KEYS.map((p) => `${p}.${part}`).find((k) => t.has(k));
+        // a single lowercase word may be a name (a courier account): kept; a snake_case code is not
+        return key ? t(key) : part.includes('_') ? null : part;
+      }
+      return part;
+    })
+    .filter((x): x is string => !!x)
+    .join(' · ');
+}
+
 /** IA / Système / member (history actor types of ORD-06). */
 export const actorKind = (h: Pick<OrderHistoryRow, 'actor'>): 'ai' | 'system' | 'user' => (h.actor.type === 'ai' || h.actor.type === 'agent' ? 'ai' : h.actor.type === 'system' || h.actor.type === 'courier' ? 'system' : 'user');
 
@@ -161,9 +238,10 @@ export function mergeRetry(first: BulkResponse, retry: BulkResponse): BulkRespon
 }
 
 /** Amount check of the payment dialog: integer > 0 and ≤ remaining. */
-export function paymentError(amount: number | null, remaining: number): 'validation.required' | 'validation.price' | 'orders.payment.overRemaining' | null {
+export function paymentError(amount: number | null, remaining: number): 'validation.required' | 'orders.payment.amountPositive' | 'orders.payment.overRemaining' | null {
   if (amount === null) return 'validation.required';
-  if (!Number.isInteger(amount) || amount <= 0) return 'validation.price';
+  // a payment message, not the product « selling price » one (full-test ORDERS-10)
+  if (!Number.isInteger(amount) || amount <= 0) return 'orders.payment.amountPositive';
   if (amount > remaining) return 'orders.payment.overRemaining';
   return null;
 }
@@ -185,10 +263,44 @@ export function effectiveDateError(iso: string | null, now = new Date(), maxDays
 export const draftChanged = <T>(draft: T | null, base: T | null | undefined): boolean => draft !== null && (base === null || base === undefined || JSON.stringify(draft) !== JSON.stringify(base));
 
 /** Blocks of the order page reachable from a link (`/orders/:id#delivery`, notifications and the Home queue). */
-export const ORDER_PAGE_ANCHORS = ['delivery', 'payment', 'calls'] as const;
+export const ORDER_PAGE_ANCHORS = ['items', 'delivery', 'payment', 'calls'] as const;
 export const orderAnchor = (hash: string): (typeof ORDER_PAGE_ANCHORS)[number] | null => {
   const id = hash.replace(/^#/, '');
   return (ORDER_PAGE_ANCHORS as readonly string[]).includes(id) ? (id as (typeof ORDER_PAGE_ANCHORS)[number]) : null;
 };
 
 export type { ConfirmationStatus };
+
+/**
+ * Journey J08r-5 (04 §4): the fee the order page's items editor shows. The server re-quotes the grid for the new subtotal
+ * (after the discount) unless the fee was an Admin override (≠ what the grid gave for the saved subtotal) or the Admin typed
+ * a fee in the editor — the editor kept the old fee (« 0 DA », total 9 800) and saved 500 / 10 300. `before` / `after`: the
+ * grid quotes for the saved and the edited subtotal (undefined while loading ⇒ the saved fee).
+ */
+export function itemsEditorFee(saved: number, draft: { deliveryFee: number; feeTouched?: boolean }, before?: { fee: number; wilayaServed: boolean } | null, after?: { fee: number; wilayaServed: boolean } | null): { fee: number; requoted: boolean } {
+  if (draft.feeTouched) return { fee: draft.deliveryFee, requoted: false };
+  if (!before || !after || !before.wilayaServed || !after.wilayaServed || before.fee !== saved) return { fee: saved, requoted: false };
+  return { fee: after.fee, requoted: after.fee !== saved };
+}
+
+/**
+ * Row 106 (client list 29/11, Boutique de Lalla CMD-1006): lines that name no variant while their product now has some — the
+ * order cannot be confirmed until each one gets its variant (`ORDER_LINE_VARIANT_MISSING`).
+ */
+export const linesWithoutVariant = <T extends { variantId: string | null; product: { hasVariants: boolean; trackStock: boolean } }>(items: readonly T[]): T[] => items.filter((i) => i.product.hasVariants && i.product.trackStock && !i.variantId);
+
+/**
+ * Row 106: the line once a variant is chosen in the items editor. A line that had a variant takes the new one's price; a line
+ * taken before the product had variants keeps the price agreed with the customer.
+ */
+export const withVariant = <L extends { variantId: string | null; unitPrice: number }>(line: L, variant: { id: string; price: number }): L => ({ ...line, variantId: variant.id, unitPrice: line.variantId ? variant.price : line.unitPrice });
+
+/** Figures of a stock refusal (row 95): `details` of `ORDER_INSUFFICIENT_STOCK`; null when the server sent none. */
+export const stockFigures = (details: unknown): { physical: number; reserved: number; free: number } | null => {
+  const d = (details ?? {}) as Record<string, unknown>;
+  return typeof d.physical === 'number' && typeof d.reserved === 'number' && typeof d.free === 'number' ? { physical: d.physical, reserved: d.reserved, free: d.free } : null;
+};
+
+/** Names of the order lines the current stock no longer covers (« Robe · rouge ») — the confirmation will be refused for them (L95). */
+export const shortStockNames = (items: readonly { productName: string; variantName: string | null; stockWarning: string | null }[]): string[] =>
+  items.filter((i) => i.stockWarning === 'insufficient').map((i) => (i.variantName ? `${i.productName} · ${i.variantName}` : i.productName));

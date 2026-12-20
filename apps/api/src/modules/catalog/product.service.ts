@@ -13,24 +13,33 @@ import { algiersDay } from '../../core/time/algiers';
 import { ExportService } from '../jobs/export.service';
 import { isForeignKey, isUnique, skuTaken, type Warning, type WithWarnings } from './catalog.util';
 import type { ProductsQuery } from './dto';
-import { computeMargins, MARGIN_PERIOD_DAYS } from './margin.calculator';
+import { computeMargins, MARGIN_PERIOD_DAYS, MARGIN_SOLD_ORDER_STATUS, marginSince } from './margin.calculator';
 import { ModerationHookService, needsReview } from './moderation-hook.service';
 import { PlanLimitService } from './plan-limit.service';
 import { folderOf, IMAGE_FILE, isProcessed, THUMB_FILE, thumbUrlOf } from './product-image.util';
-import { isProposed, LIST_INCLUDE, toImageView, toListItem, toVariantView, type ProductListRow } from './product.presenter';
+import { approvedImages } from './approved-content';
+import { isProposed, LIST_INCLUDE, toImageView, toListItem, toVariantView, unitOf, type ProductListRow } from './product.presenter';
+import { cardElement, cardLabels, productCards } from '../messaging/product-card';
 import { findProductIds } from './product.query';
 import { SkuService } from './sku.service';
-import { StockService } from './stock.service';
+import { StockService, reservedQuantities } from './stock.service';
 import { VariantService } from './variant.service';
+import { agentsSellingWhere } from '../ai/catalogue.service';
 
 const DAY_MS = 24 * 3600 * 1000;
 /** MOD-01: a restored product is re-submitted when its last validation is older than 90 days. */
 const RESUBMIT_AFTER_MS = 90 * DAY_MS;
-const SOLD_STATUSES = ['new', 'confirmed', 'preparing', 'shipped', 'delivered'] as const;
-const RESERVED_STATUSES = ['confirmed', 'preparing'] as const;
 
 const belowCost = (price: number, cost: number | null | undefined): Warning[] =>
   cost !== null && cost !== undefined && price < cost ? [{ code: 'SELLING_BELOW_COST', field: 'price' }] : [];
+
+/**
+ * 04 §12 (full-test 15/11 PRODUCTS-09): the « Ancien prix » is the struck-through price of a promotion, so it is above the
+ * selling price. The error goes on the field the member changed.
+ */
+export const assertOldPrice = (price: number, oldPrice: number | null, field: 'oldPrice' | 'price') => {
+  if (oldPrice !== null && oldPrice <= price) throw validationError({ [field]: 'validation.old_price' });
+};
 
 @Injectable()
 export class ProductService implements OnModuleInit {
@@ -60,7 +69,7 @@ export class ProductService implements OnModuleInit {
   /** `GET /products` */
   async list(q: ProductsQuery): Promise<Page<ProductListItemView>> {
     const { ids, total } = await findProductIds(q, toSkipTake(q));
-    return page((await this.rows(ids)).map(toListItem), total, q);
+    return page(await this.withTrueMargins((await this.rows(ids)).map(toListItem)), total, q);
   }
 
   /** `GET /products/search?q` — what an order form or the AI may sell: active, live, validated products. */
@@ -89,25 +98,70 @@ export class ProductService implements OnModuleInit {
     return row;
   }
 
-  /** Units and revenue of the last `days` days: orders not cancelled / returned + completed counter sales. */
-  async salesStats(productId: string, days = MARGIN_PERIOD_DAYS) {
-    const since = new Date(Date.now() - days * DAY_MS);
+  /**
+   * Units and line amounts (« Ventes brutes ») of the 30-day period: delivered orders (deliveredAt) + completed counter
+   * sales (soldAt) — the definition of Ventes par produit (04 §4; journey 16/11 J14-10: NEW orders were counted as sold).
+   */
+  async salesStats(productId: string) {
+    const since = marginSince();
     const [orders, sales] = await Promise.all([
-      prisma.orderItem.aggregate({ where: { productId, order: { status: { in: [...SOLD_STATUSES] }, orderedAt: { gte: since } } }, _sum: { quantity: true, total: true } }),
+      prisma.orderItem.aggregate({ where: { productId, order: { status: MARGIN_SOLD_ORDER_STATUS, deliveredAt: { gte: since } } }, _sum: { quantity: true, total: true } }),
       prisma.saleItem.aggregate({ where: { productId, sale: { status: 'completed', soldAt: { gte: since } } }, _sum: { quantity: true, total: true } }),
     ]);
     return { units: (orders._sum.quantity ?? 0) + (sales._sum.quantity ?? 0), revenue: (orders._sum.total ?? 0) + (sales._sum.total ?? 0) };
   }
 
+  /**
+   * The list shows the same margin as the product page — expenses included (tester report 2026-10-20: adding an expense
+   * left the list margin unchanged). Per-unit expenses and the 30-day fixed share are read for the whole page at once.
+   */
+  private async withTrueMargins(items: ProductListItemView[]): Promise<ProductListItemView[]> {
+    const ids = items.filter((i) => i.costPrice !== null).map((i) => i.id);
+    if (!ids.length) return items;
+    const since = marginSince();
+    const expenses = await prisma.productExpense.findMany({ where: { productId: { in: ids }, OR: [{ isPerUnit: true }, { date: { gte: since } }] }, select: { productId: true, amount: true, isPerUnit: true } });
+    if (!expenses.length) return items;
+    const withFixed = [...new Set(expenses.filter((e) => !e.isPerUnit).map((e) => e.productId))];
+    const [orders, sales] = withFixed.length
+      ? await Promise.all([
+          prisma.orderItem.groupBy({ by: ['productId'], where: { productId: { in: withFixed }, order: { status: MARGIN_SOLD_ORDER_STATUS, deliveredAt: { gte: since } } }, _sum: { quantity: true } }),
+          prisma.saleItem.groupBy({ by: ['productId'], where: { productId: { in: withFixed }, sale: { status: 'completed', soldAt: { gte: since } } }, _sum: { quantity: true } }),
+        ])
+      : [[], []];
+    const units = new Map<string, number>();
+    for (const g of [...orders, ...sales]) units.set(g.productId, (units.get(g.productId) ?? 0) + (g._sum.quantity ?? 0));
+    return items.map((i) => {
+      const own = expenses.filter((e) => e.productId === i.id);
+      if (!own.length) return i;
+      return { ...i, marginPct: computeMargins({ price: i.price, weightedCost: i.costPrice, expenses: own, unitsSold: units.get(i.id) ?? 0 }).marginPct };
+    });
+  }
+
   /** `GET /products/:id/margins` and the "Prix & marge" block of the product page (GDS-09, EXP-02). */
-  async margins(productId: string, product?: { price: number; costPrice: number | null }) {
+  /**
+   * PV 26/10 P4: a product with variants is sold at its variants' prices — the margin of each active variant (its price, its
+   * cost or else the product's; the product's expenses), and the product's figures are those of its lowest-margin variant.
+   */
+  async margins(productId: string, product?: { price: number; costPrice: number | null; hasVariants?: boolean }, variants?: { id: string; name: string; price: number; costPrice: number | null; isActive: boolean; deletedAt?: Date | null }[]) {
     const p = product ?? (await this.rowOrNotFound(productId));
-    const since = new Date(Date.now() - MARGIN_PERIOD_DAYS * DAY_MS);
+    const since = marginSince();
     const [expenses, sales30d] = await Promise.all([
       prisma.productExpense.findMany({ where: { productId, OR: [{ isPerUnit: true }, { date: { gte: since } }] }, select: { amount: true, isPerUnit: true } }),
       this.salesStats(productId),
     ]);
-    return { ...computeMargins({ price: p.price, weightedCost: p.costPrice, expenses, unitsSold: sales30d.units }), sales30d };
+    const base = computeMargins({ price: p.price, weightedCost: p.costPrice, expenses, unitsSold: sales30d.units });
+    const list = p.hasVariants ? (variants ?? (await prisma.productVariant.findMany({ where: { productId, deletedAt: null }, select: { id: true, name: true, price: true, costPrice: true, isActive: true, deletedAt: true } }))) : [];
+    const active = list.filter((v) => v.isActive && !v.deletedAt);
+    if (!active.length) return { ...base, sales30d };
+    const rows = active.map((v) => ({ id: v.id, name: v.name, price: v.price, ...computeMargins({ price: v.price, weightedCost: v.costPrice ?? p.costPrice, expenses, unitsSold: sales30d.units }) }));
+    const known = rows.filter((r) => r.marginPct !== null);
+    const worst = known.length ? known.reduce((a, b) => (b.marginPct! < a.marginPct! ? b : a)) : null;
+    return {
+      ...base,
+      ...(worst ? { trueCost: worst.trueCost, marginDzd: worst.marginDzd, marginPct: worst.marginPct } : { trueCost: null, marginDzd: null, marginPct: null }),
+      sales30d,
+      variants: rows.map((r) => ({ id: r.id, name: r.name, price: r.price, weightedCost: r.weightedCost, trueCost: r.trueCost, marginDzd: r.marginDzd, marginPct: r.marginPct })),
+    };
   }
 
   /** `GET /products/:id` — the full product page payload (archived products included: banner + Restaurer). */
@@ -118,21 +172,25 @@ export class ProductService implements OnModuleInit {
       prisma.productImage.findMany({ where: { productId: id }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
       prisma.productVariant.findMany({ where: { productId: id, deletedAt: row.deletedAt }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
       prisma.agentProduct.findMany({ where: { productId: id, agent: { deletedAt: null } }, select: { agent: { select: { id: true, name: true, status: true } } } }),
-      prisma.orderItem.aggregate({ where: { productId: id, order: { status: { in: [...RESERVED_STATUSES] } } }, _sum: { quantity: true } }),
+      // held by the orders not confirmed yet (no movement until they are — owner decision 2026-10-21)
+      reservedQuantities(prisma, [id]),
       this.margins(id, row),
       prisma.order.findMany({ where: { orderedAt: { gte: since }, items: { some: { productId: id } } }, select: { id: true, conversationId: true } }),
       this.moderation.detail(id),
     ]);
     const base = toListItem({ ...row, variants });
     const total = base.stock;
-    const reservedQty = reserved._sum.quantity ?? 0;
+    // tester log 26/10 UX-039: the pictures of a changed product that its approved version does not have yet
+    const approvedImageIds = row.moderationStatus === 'pending' && row.approvedSnapshot ? new Set(approvedImages(row, images).map((i) => i.id)) : null;
+    const reservedQty = [...reserved.values()].reduce((n, q) => n + q, 0);
     return {
       ...base,
+      marginPct: pricing.marginPct,
       primaryImageUrl: base.primaryImageUrl,
       description: row.description,
       weightGrams: row.weightGrams,
       keywords: row.keywords,
-      images: images.map(toImageView),
+      images: images.map((i) => ({ ...toImageView(i), awaitingReview: !!approvedImageIds && !approvedImageIds.has(i.id) })),
       variants: variants.map(toVariantView),
       stockDetail: {
         total,
@@ -176,6 +234,7 @@ export class ProductService implements OnModuleInit {
   async create(input: CreateProductInput, source: ModerationSource = 'create'): Promise<WithWarnings<ProductView>> {
     const tracked = input.trackStock !== false;
     const variants = input.variants ?? [];
+    assertOldPrice(input.price, input.oldPrice ?? null, 'oldPrice');
     const id = await this.write(async (tx) => {
       await this.limits.assertProductSlots(tx);
       await this.assertRefs(tx, input.categoryId, input.unitId);
@@ -189,6 +248,7 @@ export class ProductService implements OnModuleInit {
           categoryId: input.categoryId ?? null,
           unitId: input.unitId ?? null,
           trackStock: tracked,
+          sellOutOfStock: tracked && (input.sellOutOfStock ?? false),
           price: input.price,
           oldPrice: input.oldPrice ?? null,
           costPrice: input.costPrice ?? null,
@@ -219,6 +279,9 @@ export class ProductService implements OnModuleInit {
     if (before.deletedAt) throw conflict({ reason: 'PRODUCT_ARCHIVED', current: await this.get(id) });
     if (version !== before.version) throw await stale();
     if (fields.sku === null) throw validationError({ sku: 'validation.required' });
+    if (fields.price !== undefined || fields.oldPrice !== undefined) {
+      assertOldPrice(fields.price ?? before.price, fields.oldPrice === undefined ? before.oldPrice : fields.oldPrice, fields.oldPrice !== undefined ? 'oldPrice' : 'price');
+    }
 
     const ok = await this.write(async (tx) => {
       await this.assertRefs(tx, fields.categoryId, fields.unitId);
@@ -366,6 +429,7 @@ export class ProductService implements OnModuleInit {
           categoryId: src.categoryId,
           unitId: src.unitId,
           trackStock: src.trackStock,
+          sellOutOfStock: src.sellOutOfStock,
           price: src.price,
           oldPrice: src.oldPrice,
           costPrice: input.copyCost ? src.costPrice : null,
@@ -395,20 +459,27 @@ export class ProductService implements OnModuleInit {
 
   /** `GET /products/:id/relations` — counts + last rows for the quick-edit sheet tabs [FIG CAT-01 quick edit]. */
   async relations(id: string) {
-    await this.rowOrNotFound(id);
+    const p = await this.rowOrNotFound(id);
+    // full-test 15/11 PRODUCTS-07: the agents that sell it — explicit links, the whole catalogue, or its category (the
+    // same scope as `GET /agents?productId=` on the product page). AT-CAT-07: an archived product is out of every agent's
+    // selection — no whole-catalogue / category agent sells it either
+    const selling: Prisma.AgentWhereInput = {
+      deletedAt: null,
+      OR: agentsSellingWhere(p),
+    };
     const [orderCount, orderItems, movementCount, movements, agents, recoCount, recos] = await Promise.all([
       prisma.order.count({ where: { items: { some: { productId: id } } } }),
       prisma.orderItem.findMany({ where: { productId: id }, orderBy: { order: { orderedAt: 'desc' } }, take: 5, select: { quantity: true, total: true, variantName: true, order: { select: { id: true, number: true, status: true, orderedAt: true } } } }),
       prisma.stockMovement.count({ where: { productId: id } }),
       this.stock.listMovements({ page: 1, pageSize: 25, limit: 5, productId: id } as never),
-      prisma.agentProduct.findMany({ where: { productId: id, agent: { deletedAt: null } }, select: { agent: { select: { id: true, name: true, status: true } } } }),
+      p.deletedAt ? [] : prisma.agent.findMany({ where: selling, select: { id: true, name: true, status: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] }),
       prisma.recommendation.count({ where: { OR: [{ productId: id }, { recommendedId: id }] } }),
       prisma.recommendation.findMany({ where: { productId: id }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, type: true, isActive: true, recommended: { select: { id: true, name: true } } } }),
     ]);
     return {
       orders: { count: orderCount, last: orderItems.map((i) => ({ id: i.order.id, number: i.order.number, status: i.order.status, orderedAt: i.order.orderedAt.toISOString(), quantity: i.quantity, total: i.total, variantName: i.variantName })) },
       movements: { count: movementCount, last: movements.data },
-      agents: { count: agents.length, last: agents.map((a) => a.agent) },
+      agents: { count: agents.length, last: agents },
       recommendations: { count: recoCount, last: recos },
     };
   }
@@ -416,22 +487,18 @@ export class ProductService implements OnModuleInit {
   /** `GET /products/:id/card-preview` — the generic-template card a customer receives on Messenger (data, not HTML). */
   async cardPreview(id: string, locale: string) {
     const p = await this.rowOrNotFound(id);
-    const out = p.trackStock && (p.stock ?? 0) <= 0;
-    const labels: Record<string, { order: string; out: string }> = {
-      fr: { order: 'Commander', out: 'Rupture de stock' },
-      ar: { order: 'اطلب الآن', out: 'غير متوفر' },
-      en: { order: 'Order', out: 'Out of stock' },
-    };
-    const l = labels[locale] ?? labels.fr!;
-    const full = await prisma.productImage.findFirst({ where: { productId: id, isPrimary: true }, select: { url: true } });
+    // PV 09/11 « aperçu carte Messenger visuel incohérent, pas de bouton commander »: the very card the AI sends (approved
+    // content, variants and price range, buttons), built by the same function as the send
+    const [card] = await productCards(prisma, [id], { ai: true });
+    const element = card ? cardElement(card, cardLabels(locale === 'ar' || locale === 'en' ? locale : 'fr')) : null;
     return {
-      title: p.name.slice(0, 80),
-      subtitle: [formatMoney(p.price), p.oldPrice ? `(${formatMoney(p.oldPrice)})` : null, out ? l.out : null].filter(Boolean).join(' · ').slice(0, 80),
-      imageUrl: full?.url ?? null,
-      price: p.price,
+      title: element?.title ?? p.name.slice(0, 80),
+      subtitle: element?.subtitle ?? formatMoney(p.price),
+      imageUrl: element?.imageUrl ?? null,
+      price: card?.price ?? p.price,
       oldPrice: p.oldPrice,
       variants: p.hasVariants ? p.variants.filter((v) => v.isActive).map((v) => v.name) : [],
-      buttons: [{ type: 'postback' as const, title: l.order, payload: `ORDER:${p.id}`, disabled: out }],
+      buttons: (element?.buttons ?? []).map((b) => ({ type: 'postback' as const, title: b.title, payload: b.payload, disabled: false })),
       visibleToCustomers: isProposed(p),
     };
   }
@@ -439,11 +506,30 @@ export class ProductService implements OnModuleInit {
   // --- export (06 §7 "Products") ------------------------------------------------------------------------------------------
   private async exportTable(q: ProductsQuery, locale: 'fr' | 'ar' | 'en') {
     const { ids } = await findProductIds({ ...q, page: 1, pageSize: 25 } as ProductsQuery);
-    const rows: ProductListItemView[] = [];
-    for (let i = 0; i < ids.length; i += 500) rows.push(...(await this.rows(ids.slice(i, i + 500))).map(toListItem));
-    const counts = new Map((await prisma.productVariant.groupBy({ by: ['productId'], where: { deletedAt: null }, _count: { _all: true } })).map((g) => [g.productId, g._count._all]));
+    // PV 08/11 « l'export de la fiche produits se fait sans variantes et confusion sur le prix »: a product with variants
+    // was one line at its base price (never sold at it) with a variant count. Now one line per variant — its name, SKU,
+    // price, cost, stock and threshold; a product without variants keeps its own line.
+    // Client list L77 / L78 (Boutique de Lalla 22/11): the file imports back as the same catalogue — a product with
+    // variants has its own line first (its price, flags, description…; no stock: it is the sum of its variants), then one
+    // line per variant under the same SKU; the stock flags (« Suivi du stock », « Vente en rupture »), the description,
+    // the weight and the keywords are exported too. Every header is an alias of the import (import-rows HEADER_ALIASES).
+    type R = { sku: string; name: string; variant: string; variantSku: string; category: string; unit: string; price: number; oldPrice: number | null; cost: number | null; stock: number | null; min: number; active: boolean; product?: { trackStock: boolean; sellOutOfStock: boolean; description: string; weightGrams: number | null; keywords: string } };
+    const rows: R[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const [products, variants] = await Promise.all([this.rows(chunk), prisma.productVariant.findMany({ where: { productId: { in: chunk }, deletedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })]);
+      const byProduct = new Map<string, typeof variants>();
+      for (const v of variants) byProduct.set(v.productId, [...(byProduct.get(v.productId) ?? []), v]);
+      for (const p of products) {
+        const base = { sku: p.sku, name: p.name, category: p.category?.name ?? '', unit: unitOf(p.unit, locale)?.abbreviation ?? '' };
+        const list = p.hasVariants ? (byProduct.get(p.id) ?? []) : [];
+        const product = { trackStock: p.trackStock, sellOutOfStock: p.trackStock && p.sellOutOfStock, description: p.description ?? '', weightGrams: p.weightGrams, keywords: p.keywords.join(', ') };
+        rows.push({ ...base, variant: '', variantSku: '', price: p.price, oldPrice: p.oldPrice !== null && p.oldPrice > p.price ? p.oldPrice : null, cost: p.costPrice, stock: p.trackStock && !list.length ? p.stock : null, min: p.minStock, active: p.isActive, product });
+        for (const v of list) rows.push({ ...base, variant: v.name, variantSku: v.sku ?? '', price: v.price, oldPrice: null, cost: v.costPrice, stock: p.trackStock ? v.stock : null, min: v.minStock, active: v.isActive });
+      }
+    }
     const h = PRODUCT_HEADERS[locale] ?? PRODUCT_HEADERS.fr;
-    type R = ProductListItemView;
+    const flag = (v: boolean | undefined) => (v === undefined ? '' : v ? h.yes : h.no);
     return {
       sheetName: h.sheet,
       fileName: `produits-${algiersDay()}`,
@@ -451,22 +537,28 @@ export class ProductService implements OnModuleInit {
       columns: [
         { header: 'SKU', value: (r: R) => r.sku },
         { header: h.name, value: (r: R) => r.name },
-        { header: h.category, value: (r: R) => r.category?.name ?? '' },
-        { header: h.unit, value: (r: R) => r.unit?.abbreviation ?? '' },
+        { header: h.variant, value: (r: R) => r.variant },
+        { header: h.variantSku, value: (r: R) => r.variantSku },
+        { header: h.category, value: (r: R) => r.category },
+        { header: h.unit, value: (r: R) => r.unit },
         { header: h.price, value: (r: R) => r.price },
         { header: h.oldPrice, value: (r: R) => r.oldPrice },
-        { header: h.cost, value: (r: R) => r.costPrice },
+        { header: h.cost, value: (r: R) => r.cost },
         { header: h.stock, value: (r: R) => r.stock },
-        { header: h.min, value: (r: R) => r.minStock },
-        { header: h.variants, value: (r: R) => counts.get(r.id) ?? 0 },
-        { header: h.active, value: (r: R) => (r.isActive ? h.yes : h.no) },
+        { header: h.min, value: (r: R) => r.min },
+        { header: h.trackStock, value: (r: R) => flag(r.product?.trackStock) },
+        { header: h.sellOutOfStock, value: (r: R) => flag(r.product?.sellOutOfStock) },
+        { header: h.active, value: (r: R) => (r.active ? h.yes : h.no) },
+        { header: h.description, value: (r: R) => r.product?.description ?? '' },
+        { header: h.weight, value: (r: R) => r.product?.weightGrams ?? null },
+        { header: h.keywords, value: (r: R) => r.product?.keywords ?? '' },
       ],
     };
   }
 }
 
 const PRODUCT_HEADERS = {
-  fr: { sheet: 'Produits', name: 'Nom', category: 'Catégorie', unit: 'Unité', price: 'Prix', oldPrice: 'Ancien prix', cost: 'Coût', stock: 'Stock', min: 'Seuil', variants: 'Variantes', active: 'Actif', yes: 'Oui', no: 'Non' },
-  en: { sheet: 'Products', name: 'Name', category: 'Category', unit: 'Unit', price: 'Price', oldPrice: 'Old price', cost: 'Cost', stock: 'Stock', min: 'Threshold', variants: 'Variants', active: 'Active', yes: 'Yes', no: 'No' },
-  ar: { sheet: 'المنتجات', name: 'الاسم', category: 'الفئة', unit: 'الوحدة', price: 'السعر', oldPrice: 'السعر القديم', cost: 'التكلفة', stock: 'المخزون', min: 'الحد الأدنى', variants: 'المتغيّرات', active: 'نشط', yes: 'نعم', no: 'لا' },
+  fr: { sheet: 'Produits', name: 'Nom', category: 'Catégorie', unit: 'Unité', price: 'Prix', oldPrice: 'Ancien prix', cost: 'Coût', stock: 'Stock', min: 'Seuil', variant: 'Variante', variantSku: 'SKU variante', active: 'Actif', trackStock: 'Suivi du stock', sellOutOfStock: 'Vente en rupture', description: 'Description', weight: 'Poids (g)', keywords: 'Mots-clés', yes: 'Oui', no: 'Non' },
+  en: { sheet: 'Products', name: 'Name', category: 'Category', unit: 'Unit', price: 'Price', oldPrice: 'Old price', cost: 'Cost', stock: 'Stock', min: 'Threshold', variant: 'Variant', variantSku: 'Variant SKU', active: 'Active', trackStock: 'Track stock', sellOutOfStock: 'Sell out of stock', description: 'Description', weight: 'Weight (g)', keywords: 'Keywords', yes: 'Yes', no: 'No' },
+  ar: { sheet: 'المنتجات', name: 'الاسم', category: 'الفئة', unit: 'الوحدة', price: 'السعر', oldPrice: 'السعر القديم', cost: 'التكلفة', stock: 'المخزون', min: 'الحد الأدنى', variant: 'المتغيّر', variantSku: 'SKU المتغيّر', active: 'نشط', trackStock: 'تتبع المخزون', sellOutOfStock: 'البيع عند نفاد المخزون', description: 'الوصف', weight: 'الوزن (غ)', keywords: 'الكلمات المفتاحية', yes: 'نعم', no: 'لا' },
 } as const;

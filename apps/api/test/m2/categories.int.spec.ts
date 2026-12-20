@@ -131,7 +131,10 @@ describe('units', () => {
     const box = (await owner.post('/units', { name: 'Boîte de 6', abbreviation: 'b6', containsQty: 6, baseUnitId: piece.id }).expect(201)).body.data;
     expect(box).toMatchObject({ name: 'Boîte de 6', abbreviation: 'b6', isSystem: false, containsQty: 6, baseUnitId: piece.id });
     expect(box.actions).toEqual([{ key: 'edit', enabled: true }, { key: 'delete', enabled: true }]);
-    expect((await owner.post('/units', { name: 'boîte de 6', abbreviation: 'B6' }).expect(422)).body.error.fields).toEqual({ name: 'validation.invalid' });
+    expect((await owner.post('/units', { name: 'boîte de 6', abbreviation: 'B6' }).expect(422)).body.error.fields).toEqual({ name: 'validation.unit_name_taken', abbreviation: 'validation.unit_abbr_taken' });
+    // full-test 15/11 PRODUCTS-05: each one is unique on its own, system units included
+    expect((await owner.post('/units', { name: 'Carton', abbreviation: 'kg' }).expect(422)).body.error.fields).toEqual({ abbreviation: 'validation.unit_abbr_taken' });
+    expect((await owner.post('/units', { name: 'Kilogramme', abbreviation: 'kgx' }).expect(422)).body.error.fields).toEqual({ name: 'validation.unit_name_taken' });
     expect((await owner.post('/units', { name: 'Lot' }).expect(422)).body.error.fields.abbreviation).toBe('validation.required');
     expect((await owner.post('/units', { name: 'Lot', abbreviation: 'lot', baseUnitId: GHOST }).expect(422)).body.error.fields).toEqual({ baseUnitId: 'validation.invalid' });
     const pack = (await owner.post('/units', { name: 'Paquet', abbreviation: 'pq' }).expect(201)).body.data;
@@ -236,7 +239,14 @@ describe('bulk actions (06 §8.6)', () => {
     expect((await owner.get(`/products/${v.id}`).expect(200)).body.data.variants.map((x: any) => x.price)).toEqual([3105, 3505]);
     // without applyToVariants the variants keep their price
     await owner.post('/products/bulk/price', { ids: [v.id], op: 'set', value: 9000, unit: 'dzd' }).expect(200);
-    expect((await owner.get(`/products/${v.id}`).expect(200)).body.data).toMatchObject({ price: 9000, contentVersion: 2 }); // +190 % ⇒ re-submitted to moderation
+    expect((await owner.get(`/products/${v.id}`).expect(200)).body.data).toMatchObject({ price: 9000, contentVersion: 1 }); // +190 %: a price is never reviewed (PV 08/11)
+    // client list L78 (Houssem live 24/11): a price that reaches the crossed-out price ends the promotion — the old price is cleared (it stayed
+    // at 3 500 DA under a 4 000 DA price, and the exported file failed its own import); a price still under it keeps it
+    const promo = await createProduct(owner, { name: 'Sac promo', price: 3000, oldPrice: 3500 });
+    await owner.post('/products/bulk/price', { ids: [promo.id], op: 'set', value: 3200, unit: 'dzd' }).expect(200);
+    expect((await owner.get(`/products/${promo.id}`).expect(200)).body.data).toMatchObject({ price: 3200, oldPrice: 3500 });
+    await owner.post('/products/bulk/price', { ids: [promo.id], op: 'set', value: 4000, unit: 'dzd' }).expect(200);
+    expect((await owner.get(`/products/${promo.id}`).expect(200)).body.data).toMatchObject({ price: 4000, oldPrice: null });
     expect((await owner.get(`/products/${v.id}`).expect(200)).body.data.variants.map((x: any) => x.price)).toEqual([3105, 3505]);
 
     // a line that would fall to 0 or below is refused on its own, the others pass

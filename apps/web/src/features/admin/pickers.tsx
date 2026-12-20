@@ -1,10 +1,11 @@
 'use client';
 // Server-searched pickers of the admin dialogs: workspace (GET /admin/workspaces?q) and plan (GET /admin/plans).
 import type { AdminWorkspaceRowDto } from '@djaber/shared';
-import { Combobox } from '@djaber/ui';
+import { Combobox, type ComboOption } from '@djaber/ui';
 import { useEffect, useState } from 'react';
 import { useT } from '@/lib/i18n';
 import { useAdminList } from './api';
+import { workspaceIdentity } from './workspaces/status';
 
 export function WorkspacePicker({ id, value, onChange, invalid, initialLabel }: { id?: string; value: string | null; onChange: (id: string | null, ws: { id: string; name: string } | null) => void; invalid?: boolean; initialLabel?: string }) {
   const t = useT();
@@ -16,13 +17,23 @@ export function WorkspacePicker({ id, value, onChange, invalid, initialLabel }: 
   }, [q]);
   const list = useAdminList<AdminWorkspaceRowDto>('/admin/workspaces', { ...(debounced.trim().length >= 2 ? { q: debounced.trim() } : {}), pageSize: 25 });
   const rows = list.data?.rows ?? [];
-  const options = rows.map((w) => ({ value: w.id, label: w.name, hint: w.plan.name }));
-  if (value && initialLabel && !options.some((o) => o.value === value)) options.unshift({ value, label: initialLabel, hint: '' });
+  // names are not unique: the slug (unique) and the owner's e-mail tell two workspaces of the same name apart (bug hunt 01/12)
+  const options: ComboOption[] = rows.map((w) => ({ value: w.id, label: w.name, hint: w.plan.name, description: workspaceIdentity(w) }));
+  // the picked workspace stays shown when the next search no longer lists it
+  const [picked, setPicked] = useState<ComboOption | null>(null);
+  if (value && !options.some((o) => o.value === value)) {
+    // last: Enter in the search takes the first RESULT
+    if (picked?.value === value) options.push(picked);
+    else if (initialLabel) options.push({ value, label: initialLabel });
+  }
   return (
     <Combobox
       id={id}
       value={value}
-      onChange={(v, o) => onChange(v, v && o ? { id: v, name: o.label } : null)}
+      onChange={(v, o) => {
+        setPicked(o);
+        onChange(v, v && o ? { id: v, name: o.label } : null);
+      }}
       options={options}
       placeholder={t('admin.picker.workspace')}
       searchPlaceholder={t('admin.picker.workspaceSearch')}

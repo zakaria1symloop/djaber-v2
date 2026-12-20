@@ -5,7 +5,7 @@
 // Filters Sens / Type / Mode / Par / source in the URL; AUTO 🔒 rows open their reference and are locked
 // (`CAISSE_EDIT_AUTOMATIC` / `CAISSE_DELETE_AUTOMATIC`), MANUEL rows ⋯ Modifier ≤ 24 h · Supprimer · Dupliquer;
 // "Clôturer la journée" (theoretical vs counted) locks the day (`CASH_DAY_CLOSED`), "Rouvrir" (Admin+); export job.
-import { formatDateTime, formatMoney, formatNumber, type AppLocale } from '@djaber/shared';
+import { CASH_DISPLAY_METHODS, formatDateTime, formatMoney, formatNumber, type AppLocale } from '@djaber/shared';
 import {
   ActionsMenu,
   ActiveFilters,
@@ -15,6 +15,7 @@ import {
   cn,
   ConfirmDialog,
   DataTable,
+  DateInput,
   FilterChips,
   FilterDateRange,
   FilterDropdown,
@@ -25,8 +26,12 @@ import {
   SourceBadge,
   toast,
   type Column,
+  onRadioGroupKeyDown,
+  radioTabIndex,
 } from '@djaber/ui';
+import { Paperclip } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { SavedViews } from '@/features/saved-views/saved-views';
 import { AppPage } from '@/components/app-page';
 import { ListEmpty, ListFilteredEmpty, ListLoading, OfflineBanner, QueryError } from '@/components/global-states';
 import { ListPagination } from '@/features/catalog/ui';
@@ -35,17 +40,20 @@ import { refusal } from '@/features/orders/dialogs/common';
 import { useOffline } from '@/features/orders/offline';
 import { useMembers } from '@/features/workspace/api';
 import { useRouter } from '@/i18n/navigation';
-import { actionState, toMenuActions } from '@/lib/actions';
+import { actionState, toMenuActions, forbiddenReason } from '@/lib/actions';
+import { useHere, withBack } from '@/lib/back';
+import { iso, rangeArrow } from '@/lib/format-message';
 import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
-import { downloadUrl, trackJob } from '@/lib/jobs';
+import { downloadUrl, jobFileName, trackJob } from '@/lib/jobs';
 import { filterList, filterText, type ApiQuery, type ListSpec } from '@/lib/list-state';
+import { signedMoney, signedNumber } from '@/lib/money';
 import { useSession } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 import { gdsApi, useCash, useCashDays, useCashStats, useGdsRefresh } from './api';
-import { CashCategoryPill, AdvancedOnly, KpiSkeleton, shortName, useDayLabel } from './ui';
+import { CashCategoryPill, AdvancedOnly, KpiSkeleton, shortName, useClosedDayLabel, useDayLabel } from './ui';
 import { CloseDayDialog, ManualEntryDialog, ReopenDayDialog, type ManualMode } from './cash-dialogs';
-import { CASH_CATEGORIES, PAYMENT_METHODS, type CashRow, type GdsPeriodKey } from './contracts';
+import { CASH_CATEGORIES, type CashRow, type GdsPeriodKey } from './contracts';
 import { cashSelection, cashSelectionQuery, daysList, selectionDay } from './logic';
 
 export const CASH_SPEC: ListSpec = {
@@ -70,10 +78,12 @@ function CashLedger() {
   const router = useRouter();
   const { can } = useSession();
   const list = useListState(CASH_SPEC);
+  const here = useHere();
   const s = list.state;
   const offline = useOffline();
   const refresh = useGdsRefresh();
   const day = useDayLabel();
+  const closedDay = useClosedDayLabel();
   const today = algiersDay();
   const sel = cashSelection({ day: filterText(s, 'day'), period: filterText(s, 'period'), from: filterText(s, 'from'), to: filterText(s, 'to') }, today);
   const selQuery = cashSelectionQuery(sel);
@@ -105,7 +115,7 @@ function CashLedger() {
   const methods = filterList(s, 'method');
   const by = filterList(s, 'createdById');
   const source = filterText(s, 'source');
-  const selLabel = sel.kind === 'day' ? (sel.day === today ? t('gds.period.today') : day(sel.day)) : sel.kind === 'period' ? t(`gds.period.${sel.period}`) : `${day(sel.from)} → ${day(sel.to)}`;
+  const selLabel = sel.kind === 'day' ? (sel.day === today ? t('gds.period.today') : day(sel.day)) : sel.kind === 'period' ? t(`gds.period.${sel.period}`) : `${day(sel.from)} ${rangeArrow(locale)} ${day(sel.to)}`;
   const chips = [
     ...(direction ? [{ key: 'direction', label: `${t('cash.filter.direction')} : ${t(`cash.direction.${direction}`)}`, onRemove: () => list.setFilter('direction', null) }] : []),
     ...(categories.length ? [{ key: 'category', label: `${t('cash.col.type')} : ${categories.map((c) => t(`enum.Cash.category.${c}`)).join(', ')}`, onRemove: () => list.setFilter('category', null) }] : []),
@@ -116,21 +126,27 @@ function CashLedger() {
   const panelFiltered = chips.length > 0 || s.q.trim().length > 0;
   const clearPanel = () => list.set({ q: '', filters: { direction: null, category: null, method: null, createdById: null, source: null } });
 
-  // closing gap / reopening rows open their day; a correction row finds the row it corrects (same reference)
+  // closing gap / reopening rows open their day; a correction opens the document of the row it corrects (its
+  // reference), else finds that row (same label). The document page's "Retour" comes back here, filters kept.
   const openReference = (r: CashRow) => {
     const ref = r.reference;
     if (!ref) return;
-    if (ref.type === 'order') router.push(`/orders/${ref.id}`);
-    else if (ref.type === 'sale') router.push(`/sales/${ref.id}`);
-    else if (ref.type === 'purchase') router.push(`/purchases/${ref.id}`);
+    if (ref.type === 'order') router.push(withBack(`/orders/${ref.id}`, here));
+    else if (ref.type === 'sale') router.push(withBack(`/sales/${ref.id}`, here));
+    else if (ref.type === 'purchase') router.push(withBack(`/purchases/${ref.id}`, here));
     else if (ref.type === 'closing') list.set({ q: '', filters: { day: ref.label, period: null, from: null, to: null } });
     else if (ref.type === 'cash' && ref.label) list.set({ q: ref.label });
+  };
+  // the receipt photo of a row ("Justificatif" of the manual / correction dialog), in a new tab
+  const openProof = (r: CashRow) => {
+    if (r.proofUrl) window.open(r.proofUrl, '_blank', 'noopener');
   };
   const menu = (r: CashRow) =>
     toMenuActions(
       r.actions,
       {
         open_reference: { label: t('cash.action.openReference'), hint: r.reference?.type === 'closing' || r.reference?.type === 'cash' ? undefined : t('gds.hint.page'), onSelect: () => openReference(r), hidden: !r.reference || (r.reference.type === 'cash' && !r.reference.label) },
+        view_proof: { label: t('cash.action.viewProof'), hint: t('cash.proof.newTab'), onSelect: () => openProof(r), hidden: !r.proofUrl },
         edit: { label: t('action.edit'), hint: t('gds.hint.dialog'), onSelect: () => setManual({ kind: 'edit', row: r }) },
         duplicate: { label: t('action.duplicate'), onSelect: () => setManual({ kind: 'duplicate', row: r }) },
         correct: { label: t('cash.action.correct'), hint: t('gds.hint.dialog'), onSelect: () => setManual({ kind: 'correct', row: r }) },
@@ -145,10 +161,11 @@ function CashLedger() {
       const { jobId } = await gdsApi.exportCash({ ...shared, format: 'xlsx' });
       trackJob({
         jobId,
+        download: true,
         started: t('toast.jobStarted'),
         progress: (job) => t('toast.export.progress', { entity: t('cash.export.entity'), pct: job.progress, rows: formatNumber(job.total ?? 0) }),
-        done: (job) => ({ message: t('toast.export.done', { file: t('cash.export.file') }), action: job.resultUrl ? { label: t('action.download'), onClick: () => downloadUrl(job.resultUrl!) } : undefined }),
-        failed: (job, error) => (job?.error?.message ? `${job.error.message} (${job.error.code})` : errorMessage(error, t)),
+        done: (job) => ({ message: t('toast.export.done', { file: t('cash.export.file') }), action: job.resultUrl ? { label: t('action.download'), onClick: () => downloadUrl(job.resultUrl!, jobFileName(job)) } : undefined }),
+        failed: (job, error) => (job?.error?.message ? job.error.message : errorMessage(error, t)),
       });
     } catch (e) {
       toast({ tone: 'danger', message: refusal(e, t) });
@@ -171,25 +188,36 @@ function CashLedger() {
       header: t('cash.col.label'),
       className: 'max-w-[320px]',
       cell: (r) => (
-        <span className="block truncate" title={r.description ?? undefined}>
-          {r.description ?? r.reference?.label ?? '—'}
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate" title={r.description ?? undefined}>
+            {r.description ?? r.reference?.label ?? '—'}
+          </span>
+          {r.proofUrl ? (
+            <button type="button" className="shrink-0 text-text-muted hover:text-text-primary" onClick={(e) => {
+                e.stopPropagation();
+                openProof(r);
+              }} aria-label={t('cash.action.viewProof')} title={t('cash.action.viewProof')} data-testid="cash-proof">
+              <Paperclip className="size-3.5" aria-hidden />
+            </button>
+          ) : null}
         </span>
       ),
     },
     { key: 'type', header: t('cash.col.type'), cell: (r) => <CashCategoryPill category={r.category} /> },
-    { key: 'method', header: t('cash.col.method'), hideBelow: 'lg', cell: (r) => t(`orders.payment.method.${r.method}`) },
+    // retest 11/11 UX-055: cash collected on a delivered order reads « COD », as in the reports
+    { key: 'method', header: t('cash.col.method'), hideBelow: 'lg', cell: (r) => t(`orders.payment.method.${r.displayMethod}`) },
     { key: 'amount', header: t('cash.col.amount'), align: 'end', cell: (r) => <SignedAmount value={r.type === 'income' ? r.amount : -r.amount} formatted={formatNumber(r.amount)} /> },
-    { key: 'balance', header: t('cash.col.balance'), align: 'end', hideBelow: 'lg', cell: (r) => <Ltr className="tabular-nums text-text-secondary">{formatNumber(r.balanceAfter)}</Ltr> },
+    { key: 'balance', header: t('cash.col.balance'), align: 'end', hideBelow: 'lg', cell: (r) => <Ltr className="tabular-nums text-text-secondary">{signedNumber(r.balanceAfter)}</Ltr> },
     { key: 'by', header: t('cash.col.by'), hideBelow: 'xl', cell: (r) => shortName(r.createdBy) ?? <span className="text-text-secondary">{t('cash.system')}</span> },
     {
       key: 'source',
       header: t('cash.col.source'),
-      cell: (r) => <SourceBadge automatic={r.isAutomatic} autoLabel={t('cash.source.auto')} manualLabel={t('cash.source.manual')} reason={r.lockReason ? `${t(`error.${r.lockReason}`, { date: day(algiersDay(r.date)) })} (${r.lockReason})` : undefined} />,
+      cell: (r) => <SourceBadge automatic={r.isAutomatic} autoLabel={t('cash.source.auto')} manualLabel={t('cash.source.manual')} reason={r.lockReason ? t(`error.${r.lockReason}`, { date: day(algiersDay(r.date)) }) : undefined} />,
     },
   ];
 
   const since = q.dataUpdatedAt ? withoutYear(formatDateTime(new Date(q.dataUpdatedAt).toISOString(), locale)) : '—';
-  const writeBlocked = !canWrite ? t('toast.forbidden') : offline ? t('banner.offline') : undefined;
+  const writeBlocked = !canWrite ? forbiddenReason(t) : offline ? t('banner.offline') : undefined;
   const closeTheoretical = k?.day?.theoreticalCash ?? dayRow?.theoreticalCash ?? 0;
   return (
     <AppPage
@@ -204,7 +232,7 @@ function CashLedger() {
           </Button>
           <Button
             onClick={() => oneDay && setClosing(oneDay)}
-            disabledReason={writeBlocked ?? (!oneDay ? t('cash.close.pickDay') : closed ? `${t('error.CASH_DAY_CLOSED', { date: day(oneDay) })} (CASH_DAY_CLOSED)` : closeAction.present && !closeAction.enabled ? closeAction.reason : undefined)}
+            disabledReason={writeBlocked ?? (!oneDay ? t('cash.close.pickDay') : closed ? t('error.CASH_DAY_CLOSED', { date: closedDay(oneDay) }) : closeAction.present && !closeAction.enabled ? closeAction.reason : undefined)}
             data-testid="cash-close"
           >
             {t('cash.close.action')}
@@ -219,9 +247,10 @@ function CashLedger() {
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label={t('cash.kpi.label')} data-testid="cash-kpis">
         {k ? (
           <>
-            <KpiTile value={formatNumber(k.currentBalance)} label={t('cash.kpi.current')} meta={t('cash.kpi.opening', { day: day(k.from), amount: formatMoney(k.openingBalance) })} data-kpi="current" />
-            <KpiTile value={`+${formatNumber(k.income)}`} label={sel.kind === 'day' && sel.day === today ? t('cash.kpi.incomeToday') : t('cash.kpi.income')} meta={t('cash.kpi.incomeMeta', { sales: k.counts.sales, cod: k.counts.cod })} data-kpi="income" />
-            <KpiTile value={`−${formatNumber(k.expense)}`} label={t('cash.kpi.expense')} meta={t('cash.kpi.expenseMeta', { purchases: k.counts.purchases, fees: k.counts.fees })} data-kpi="expense" />
+            {/* full-test 15/11 SALES-CASH-12: a selection that ends before today shows the balance at its end, named so */}
+            <KpiTile value={signedNumber(k.currentBalance)} label={k.to < today ? t('cash.kpi.balanceAt', { day: day(k.to) }) : t('cash.kpi.current')} meta={t('cash.kpi.opening', { day: day(k.from), amount: iso(signedMoney(k.openingBalance)) })} data-kpi="current" />
+            <KpiTile value={k.income ? `+${formatNumber(k.income)}` : '0'} label={sel.kind === 'day' && sel.day === today ? t('cash.kpi.incomeToday') : t('cash.kpi.income')} meta={t('cash.kpi.incomeMeta', { sales: k.counts.sales, cod: k.counts.cod, other: k.counts.otherIncome ?? 0 })} data-kpi="income" />
+            <KpiTile value={k.expense ? `−${formatNumber(k.expense)}` : '0'} label={t('cash.kpi.expense')} meta={t('cash.kpi.expenseMeta', { purchases: k.counts.purchases, fees: k.counts.fees, other: k.counts.otherExpense ?? 0 })} data-kpi="expense" />
             <button type="button" className="text-start" disabled={!k.unclosedDays.length} onClick={() => k.unclosedDays[0] && list.set({ filters: { day: k.unclosedDays[0], period: null, from: null, to: null } })}>
               <KpiTile
                 value={formatNumber(k.unclosedDays.length)}
@@ -267,7 +296,7 @@ function CashLedger() {
           </div>
         </FilterDropdown>
         <FilterDropdown label={t('cash.col.method')} count={methods.length}>
-          <FilterChips label={t('cash.col.method')} multiple options={PAYMENT_METHODS.map((m) => ({ value: m, label: t(`orders.payment.method.${m}`) }))} value={methods} onChange={(v) => list.setFilter('method', v)} />
+          <FilterChips label={t('cash.col.method')} multiple options={CASH_DISPLAY_METHODS.map((m) => ({ value: m, label: t(`orders.payment.method.${m}`) }))} value={methods} onChange={(v) => list.setFilter('method', v)} />
         </FilterDropdown>
         <FilterDropdown label={t('cash.col.by')} count={by.length}>
           <FilterChips label={t('cash.col.by')} multiple options={memberOptions} value={by} onChange={(v) => list.setFilter('createdById', v)} />
@@ -279,17 +308,18 @@ function CashLedger() {
                 { key: 'today', label: t('gds.period.today'), on: sel.kind === 'day' && sel.day === today, set: { day: null, period: null, from: null, to: null } },
                 { key: 'yesterday', label: t('common.yesterday'), on: sel.kind === 'day' && sel.day === addDays(today, -1), set: { day: addDays(today, -1), period: null, from: null, to: null } },
                 ...CASH_PERIODS.map((p) => ({ key: p, label: t(`gds.period.${p}`), on: sel.kind === 'period' && sel.period === p, set: { day: null, period: p, from: null, to: null } })),
-              ].map((o) => (
-                <button key={o.key} type="button" role="radio" aria-checked={o.on} data-period={o.key} onClick={() => list.setFilters(o.set)} className={cn('h-7 rounded-[6px] border px-2.5 text-[12px]', o.on ? 'border-white bg-white text-black' : 'border-line-edge text-text-secondary hover:text-text-primary')}>
+              ].map((o, i, all) => (
+                // journey re-run J14r-4: one Tab stop, the arrows move (Space / Enter choose)
+                <button key={o.key} type="button" role="radio" aria-checked={o.on} tabIndex={radioTabIndex(i, all.findIndex((x) => x.on))} onKeyDown={(e) => onRadioGroupKeyDown(e, { select: false })} data-period={o.key} onClick={() => list.setFilters(o.set)} className={cn('h-7 rounded-[6px] border px-2.5 text-[12px]', o.on ? 'border-white bg-white text-black' : 'border-line-edge text-text-secondary hover:text-text-primary')}>
                   {o.label}
                 </button>
               ))}
             </div>
             <label className="flex flex-col gap-1 text-[12px] text-text-muted">
               {t('cash.filter.oneDay')}
-              <input type="date" value={sel.kind === 'day' ? sel.day : ''} max={today} onChange={(e) => list.setFilters({ day: e.target.value || null, period: null, from: null, to: null })} className="h-9 rounded-[6px] border border-line-edge bg-ink-surface px-2 text-[13px] text-text-primary [color-scheme:dark]" aria-label={t('cash.filter.oneDay')} />
+              <DateInput value={sel.kind === 'day' ? sel.day : ''} max={today} onValueChange={(v) => list.setFilters({ day: v || null, period: null, from: null, to: null })} className="!h-9 text-[13px]" aria-label={t('cash.filter.oneDay')} />
             </label>
-            <FilterDateRange from={sel.kind === 'range' ? sel.from : ''} to={sel.kind === 'range' ? sel.to : ''} onChange={(r) => list.setFilters({ from: r.from || null, to: r.to || null, day: null, period: null })} labels={{ from: t('common.from'), to: t('common.to'), presets: t('gds.period.custom') }} />
+            <FilterDateRange from={sel.kind === 'range' ? sel.from : ''} to={sel.kind === 'range' ? sel.to : ''} onChange={(r) => list.setFilters({ from: r.from || null, to: r.to || null, day: null, period: null })} labels={{ from: t('common.from'), to: t('common.to'), presets: t('gds.period.custom'), invalid: t('error.INVALID_DATE_RANGE') }} />
           </div>
         </FilterDropdown>
         {total !== null ? (
@@ -297,6 +327,7 @@ function CashLedger() {
             {t('cash.count', { count: total, period: selLabel })}
           </span>
         ) : null}
+        <SavedViews page="cash" list={list} spec={CASH_SPEC} columnKeys={columns.map((c) => c.key)} />
       </div>
       <ActiveFilters items={chips} label={t('list.activeFilters')} clearLabel={t('action.clearAll')} onClear={chips.length > 1 ? clearPanel : undefined} removeLabel={(label) => t('list.removeFilter', { label })} />
 

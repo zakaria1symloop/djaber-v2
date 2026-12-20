@@ -13,14 +13,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Controller, useFieldArray, useForm, type FieldErrors, type Path } from 'react-hook-form';
 import { AppPage } from '@/components/app-page';
 import { ConflictDialog } from '@/components/global-states';
+import { gdsApi } from '@/features/gds/api';
 import { Link, useRouter } from '@/i18n/navigation';
-import { actionState } from '@/lib/actions';
+import { actionState, forbiddenReason } from '@/lib/actions';
 import { ApiError, apiSession } from '@/lib/api';
 import { isOwnChange } from '@/lib/origin';
 import { conflictOf } from '@/lib/conflict';
 import { errorMessage, fieldError, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
-import { digitsToInt, marginPct } from '@/lib/money';
+import { digitsToInt, marginPct, pctText, priceText } from '@/lib/money';
 import { useSession, useWorkspaceId } from '@/lib/session';
 import { relativeTime } from '@/lib/time';
 import { AdjustStockDialog } from '../adjust-stock-dialog';
@@ -28,7 +29,7 @@ import { catalogApi, catalogKeys, useCatalogRefresh, useCategories, useUnits } f
 import { flattenCategories, type AiFillResult, type Product } from '../contracts';
 import { GenerateVariantsDialog, type GeneratedVariants } from '../generate-variants-dialog';
 import { ArchiveProductDialog, PlanLimitDialog, planLimitOf, type PlanLimitInfo } from '../product-dialogs';
-import { ModerationPill, ProductStatePill } from '../ui';
+import { ModerationPill, moderationPillStatus, ProductStatePill } from '../ui';
 import { clearDraft, readDraft, writeDraft } from './draft';
 import { aiFillUnavailable, FromPhotoDialog } from './from-photo-dialog';
 import { imageHandover } from './images';
@@ -40,6 +41,7 @@ import {
   emptyForm,
   emptyVariantRow,
   KEYWORD_MAX_LENGTH,
+  KEYWORDS_MAX,
   mergeAiFill,
   productFormSchema,
   rebaseForm,
@@ -149,12 +151,14 @@ export function ProductForm(props: Props) {
 
   const [done, setDone] = useState(false);
   const changes = useMemo(() => dirtyItems(base, values, mode), [base, values, mode]);
+  // the pictures chosen in this form stay in the browser until « Enregistrer » (new product, and in « Modifier » since
+  // tester log 26/10 UX-039: « Annuler » drops them, nothing reaches the product or moderation): an unsaved change
   const localCount = local.images.filter((i) => !i.rejected).length;
-  const dirty = !done && !archived && (changes.length > 0 || (mode === 'create' && localCount > 0));
+  const dirty = !done && !archived && (changes.length > 0 || localCount > 0);
   const changeLabels = useMemo(() => {
     const list = dirtyLabels(changes, { field: (f) => t(`products.form.dirty.${f}`), variant: (name) => t('products.form.dirty.variant', { name: name || t('products.form.variants.unnamed') }) });
-    return mode === 'create' && localCount > 0 ? [...list, t('products.form.dirty.images')] : list;
-  }, [changes, localCount, mode, t]);
+    return localCount > 0 ? [...list, t('products.form.dirty.images')] : list;
+  }, [changes, localCount, t]);
 
   const snapshot = JSON.stringify(values);
   useEffect(() => {
@@ -222,7 +226,7 @@ export function ProductForm(props: Props) {
     }
     // the row editor is rendered by the state change above: focus once it is there
     if (first) window.setTimeout(() => form.setFocus(first as Path<ProductFormValues>), 50);
-    setFormError(mapped > 0 && unknown === 0 ? null : `${errorMessage(e, t)} (${e.code})`);
+    setFormError(mapped > 0 && unknown === 0 ? null : errorMessage(e, t));
   };
   const applyRowError = (index: number, row: VariantRow, e: unknown) => {
     toggleRow(row.key, true);
@@ -236,7 +240,7 @@ export function ProductForm(props: Props) {
         }
       }
     }
-    if (!mapped) form.setError(`variants.${index}.name`, { type: 'server', message: e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t) });
+    if (!mapped) form.setError(`variants.${index}.name`, { type: 'server', message: errorMessage(e, t) });
   };
   const afterSave = (warnings: { code: string; params?: Record<string, unknown> }[]) => {
     setServerBelowCost(warnings.some((w) => w.code === 'SELLING_BELOW_COST'));
@@ -265,7 +269,7 @@ export function ProductForm(props: Props) {
       void refresh();
       toast(t('toast.saved'));
       afterSave(r.warnings);
-      if (r.warnings.some((w) => w.code === 'SELLING_BELOW_COST')) toast({ tone: 'warning', message: `${t('error.SELLING_BELOW_COST')} (SELLING_BELOW_COST)` });
+      if (r.warnings.some((w) => w.code === 'SELLING_BELOW_COST')) toast({ tone: 'warning', message: t('error.SELLING_BELOW_COST') });
       router.push(failed.length ? `/products/${id}/edit` : `/products/${id}`);
     } catch (e) {
       setSaving(false);
@@ -281,10 +285,13 @@ export function ProductForm(props: Props) {
     const from = baseRef.current;
     setSaving(true);
     setFormError(null);
+    // `?reco=` (stock recommendation "Modifier le prix" / "Créer une promo"): applied once a price is really saved
+    let priceSaved = false;
     try {
       const patch = toUpdatePayload(from, v, version, { advanced });
       if (Object.keys(patch).length > 1) {
         const r = await catalogApi.updateProduct(product.id, patch);
+        priceSaved = 'price' in patch || 'oldPrice' in patch;
         versionRef.current = r.data.version;
         qc.setQueryData<Product>(key, r.data);
         afterSave(r.warnings);
@@ -306,13 +313,25 @@ export function ProductForm(props: Props) {
         } else {
           const before = saved.get(row.key);
           const body = before ? variantUpdatePayload(before, row, { advanced }) : {};
-          if (Object.keys(body).length) await catalogApi.updateVariant(product.id, row.id, body);
+          if (Object.keys(body).length) {
+            await catalogApi.updateVariant(product.id, row.id, body);
+            if ('price' in body) priceSaved = true;
+          }
         }
       } catch (e) {
         refused.push({ key: row.key, error: e });
       }
     }
     const failed = refused.length;
+    // UX-039: the new pictures of this edit are sent now, in order (each goes to moderation with its upload); a failed
+    // one stays on its tile with its error (retry with « Enregistrer »)
+    const staged = local.images.filter((i) => !i.rejected);
+    const imageFailed = await uploadLocalImages(product.id, staged, local.patch, t);
+    for (const img of staged) if (!imageFailed.some((x) => x.key === img.key)) local.remove(img.key);
+    // the moderation request of this save (fields, variants and pictures), if anything changed
+    await catalogApi.submitChanges(product.id).catch(() => undefined);
+    const reco = search.get('reco');
+    if (reco && priceSaved) await gdsApi.applyStockReco(reco, { refType: search.get('recoRef') === 'promo' ? 'promo' : 'product', refId: product.id }).catch(() => undefined);
     await refresh({ productId: product.id });
     // The saved version becomes the baseline right here (not only through the WS / own-write heuristics of the effect
     // above): after a successful save the form is clean — no "unsaved" note, "Enregistrer" disabled, no leave guard.
@@ -334,6 +353,7 @@ export function ProductForm(props: Props) {
     }
     setSaving(false);
     if (failed) return setFormError(t('products.form.variants.someFailed', { count: failed }));
+    if (imageFailed.length) return setFormError(t('products.form.images.someFailed', { count: imageFailed.length }));
     setExpanded(new Set());
     toast(t('toast.saved'));
   };
@@ -379,10 +399,14 @@ export function ProductForm(props: Props) {
 
   /* ---------- derived display ---------- */
   const rejected = useMemo(() => (product?.moderation?.status === 'rejected' ? rejectedFieldSet(product.moderationDetail?.rejectedFields) : new Set<RejectedField>()), [product]);
+  // journey J02r-1: a product with variants is sold at its variants' prices only (PRODUCTS-03) — the base price and the old
+  // price are not edited here (no screen shows them); the cost stays, as the cost of the variants without one of their own
+  const byVariant = values.trackStock && values.variants.length > 0;
+  const variantPrices = byVariant ? values.variants.filter((r) => r.isActive).map((r) => digitsToInt(r.price)).filter((x): x is number => x !== null) : [];
   const price = digitsToInt(values.price);
   const cost = advanced ? digitsToInt(values.costPrice) : (product?.costPrice ?? null);
-  const margin = price !== null && cost !== null && price < cost ? marginPct(price, cost) : null;
-  const belowCost = margin !== null || (serverBelowCost && !changes.some((c) => c.kind === 'field' && (c.field === 'price' || c.field === 'costPrice')));
+  const margin = !byVariant && price !== null && cost !== null && price < cost ? marginPct(price, cost) : null;
+  const belowCost = margin !== null || (!byVariant && serverBelowCost && !changes.some((c) => c.kind === 'field' && (c.field === 'price' || c.field === 'costPrice')));
   const mark = (f: RejectedField | AiFillField) =>
     rejected.has(f as RejectedField) ? (
       <span className="ts-label-micro text-accent-alert" data-rejected={f}>
@@ -394,7 +418,7 @@ export function ProductForm(props: Props) {
       </span>
     ) : null;
   const tint = (f: RejectedField | AiFillField) => (rejected.has(f as RejectedField) ? 'border-accent-alert' : (f === 'name' || f === 'description' || f === 'categoryId' || f === 'unitId') && ai(f) ? 'border-accent-money' : undefined);
-  const params = (f: ScalarField): Record<string, string | number> => (f === 'description' ? { max: formatNumber(DESCRIPTION_MAX) } : f === 'keywords' ? { max: KEYWORD_MAX_LENGTH } : f === 'weightGrams' ? { min: 0, max: formatNumber(WEIGHT_MAX) } : { max: 255 });
+  const params = (f: ScalarField): Record<string, string | number> => (f === 'description' ? { max: formatNumber(DESCRIPTION_MAX) } : f === 'keywords' ? { max: KEYWORD_MAX_LENGTH, count: KEYWORDS_MAX } : f === 'weightGrams' ? { min: 0, max: formatNumber(WEIGHT_MAX) } : { max: 255 });
   const err = (f: ScalarField) => fieldError(t, errors[f]?.message, params(f));
 
   const archive = actionState(product?.actions, 'archive', t);
@@ -423,9 +447,9 @@ export function ProductForm(props: Props) {
   const photoButton =
     locked || aiOff ? (
       aiOff && !locked ? (
-        <Tooltip content={`${t('error.IMAGE_ANALYSIS_UNAVAILABLE')} (IMAGE_ANALYSIS_UNAVAILABLE)`}>
+        <Tooltip content={t('error.IMAGE_ANALYSIS_UNAVAILABLE')}>
           <span tabIndex={0} className="inline-flex" data-testid="photo-fill-off">
-            <Button disabledReason={`${t('error.IMAGE_ANALYSIS_UNAVAILABLE')} (IMAGE_ANALYSIS_UNAVAILABLE)`}>
+            <Button disabledReason={t('error.IMAGE_ANALYSIS_UNAVAILABLE')}>
               <Sparkles className="size-4" aria-hidden />
               {t('products.form.photo.button')}
             </Button>
@@ -449,7 +473,7 @@ export function ProductForm(props: Props) {
           <>
             <ProductStatePill product={{ archived: product.archived, isActive: product.isActive }} />
             {product.variants?.length ? <Pill className="rounded-[4px]">{t('products.form.header.variants', { count: product.variants.length })}</Pill> : null}
-            <ModerationPill status={product.moderation?.status} />
+            <ModerationPill status={moderationPillStatus(product.moderation)} />
           </>
         ) : undefined
       }
@@ -458,7 +482,7 @@ export function ProductForm(props: Props) {
         product && !archived ? (
           <>
             {archive.present || editable ? (
-              <Button className="!border-accent-alert/60 !text-accent-alert hover:!border-accent-alert" onClick={() => setDialog('archive')} disabledReason={!editable ? t('toast.forbidden') : archive.present && !archive.enabled ? archive.reason : undefined} data-testid="product-archive">
+              <Button className="!border-accent-alert/60 !text-accent-alert hover:!border-accent-alert" onClick={() => setDialog('archive')} disabledReason={!editable ? forbiddenReason(t) : archive.present && !archive.enabled ? archive.reason : undefined} data-testid="product-archive">
                 {t('action.archive')}
               </Button>
             ) : null}
@@ -491,6 +515,36 @@ export function ProductForm(props: Props) {
 
       <form id="product-form" onSubmit={submit} noValidate aria-busy={saving} className="grid items-start gap-5 lg:grid-cols-3" data-mode={mode}>
         <div className="flex min-w-0 flex-col gap-5 lg:col-span-2">
+          {/* owner 25/11: « people will not understand the difference — they think a service is added with the add-product page ».
+              The new-product form asks first what is sold; « service » is the product without stock (`trackStock = false`, CAT-11),
+              the same switch as « Suivre le stock » of the stock block */}
+          {mode === 'create' ? (
+            <div role="radiogroup" aria-label={t('products.form.kind.label')} className="grid gap-3 sm:grid-cols-2" data-testid="product-kind">
+              {(['product', 'service'] as const).map((k) => {
+                const active = (k === 'product') === values.trackStock;
+                const blocked = k === 'service' && values.variants.length > 0;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-kind={k}
+                    disabled={locked || blocked}
+                    title={blocked ? t('products.form.stock.trackLocked') : undefined}
+                    onClick={() => form.setValue('trackStock', k === 'product', { shouldDirty: true, shouldValidate: true })}
+                    className={cn(
+                      'rounded-card border p-3 text-start transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+                      active ? 'border-white bg-ink-raised' : 'border-line-edge bg-ink-surface hover:text-text-primary',
+                    )}
+                  >
+                    <span className="block text-[14px] font-medium">{t(`products.form.kind.${k}`)}</span>
+                    <span className="mt-1 block text-[13px] text-text-secondary">{t(`products.form.kind.${k}Hint`)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           <Section title={t('products.form.info.title')} name="info">
             <Field label={t('common.name')} htmlFor="name" required error={err('name')}>
               <Input id="name" dir="auto" maxLength={255} disabled={locked} aria-invalid={!!errors.name} className={tint('name')} {...form.register('name')} />
@@ -514,7 +568,14 @@ export function ProductForm(props: Props) {
           </Section>
 
           <Section title={t('products.form.price.title')} name="price">
-            <div className={cn('grid gap-4', advanced ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+            <div className={cn('grid gap-4', byVariant ? (advanced ? 'sm:grid-cols-2' : 'sm:grid-cols-1') : advanced ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+              {byVariant ? (
+                <Field label={t('products.form.price.selling')} hint={t('products.form.price.byVariant')}>
+                  <div className="flex h-9 items-center rounded-[6px] border border-line-hairline px-3 text-[13px] text-text-secondary" data-testid="form-price-range">
+                    {variantPrices.length ? <Ltr className="tabular-nums">{priceText({ price: 0, priceRange: { min: Math.min(...variantPrices), max: Math.max(...variantPrices) } })}</Ltr> : <span className="text-text-muted">—</span>}
+                  </div>
+                </Field>
+              ) : (
               <Field label={t('products.form.price.selling')} htmlFor="price" required error={err('price')}>
                 <Controller
                   control={form.control}
@@ -523,6 +584,8 @@ export function ProductForm(props: Props) {
                 />
                 {mark('price')}
               </Field>
+              )}
+              {byVariant ? null : (
               <Field label={t('products.form.price.old')} htmlFor="oldPrice" error={err('oldPrice')}>
                 <Controller
                   control={form.control}
@@ -530,8 +593,9 @@ export function ProductForm(props: Props) {
                   render={({ field }) => <MoneyInput id="oldPrice" ref={field.ref} value={field.value} onValueChange={field.onChange} onBlur={field.onBlur} disabled={locked} aria-invalid={!!errors.oldPrice} />}
                 />
               </Field>
+              )}
               {advanced ? (
-                <Field label={t('products.form.price.cost')} htmlFor="costPrice" error={err('costPrice')}>
+                <Field label={t('products.form.price.cost')} htmlFor="costPrice" error={err('costPrice')} hint={byVariant ? t('products.form.price.costByVariant') : undefined}>
                   <Controller
                     control={form.control}
                     name="costPrice"
@@ -542,13 +606,13 @@ export function ProductForm(props: Props) {
             </div>
             {belowCost ? (
               <p role="status" data-testid="below-cost" className="rounded-[6px] border-s-2 border-s-accent-starred bg-ink-raised px-3 py-2.5 text-[13px] text-accent-starred">
-                {margin !== null ? <WithLtr text={t('products.form.price.belowCost', { margin: SLOT })} value={`${margin < 0 ? '−' : ''}${Math.abs(margin)} %`} /> : t('products.form.price.belowCostSaved')}
+                {margin !== null ? <WithLtr text={t('products.form.price.belowCost', { margin: SLOT })} value={pctText(margin)} /> : t('products.form.price.belowCostSaved')}
               </p>
             ) : null}
           </Section>
 
           {product ? (
-            <ProductImagesSection product={product} disabled={!editable || archived} rejected={rejected.has('images')} footer={photoButton} />
+            <ProductImagesSection product={product} staged={local} disabled={!editable || archived} rejected={rejected.has('images')} footer={photoButton} />
           ) : (
             <LocalImagesSection state={local} disabled={locked} footer={photoButton} />
           )}
@@ -666,8 +730,8 @@ export function ProductForm(props: Props) {
       {formError ? <FormAlert>{formError}</FormAlert> : null}
 
       {archived ? null : (
-        <div className="sticky -bottom-6 z-20 -mx-4 -mb-6 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-hairline bg-ink-base px-4 py-3 md:-mx-8 md:px-8" data-testid="form-footer">
-          <p className={cn('min-w-0 flex-1 ts-label-meta', dirty ? 'text-accent-starred' : 'text-text-muted')} aria-live="polite" data-testid="dirty-note">
+        <div className="sticky -bottom-6 z-20 -mx-4 -mb-6 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-hairline bg-ink-base px-4 py-3 md:-mx-8 md:px-8" data-testid="form-footer" data-sticky-footer>
+          <p className={cn('min-w-0 flex-1 basis-48 ts-label-meta', dirty ? 'text-accent-starred' : 'text-text-muted')} aria-live="polite" data-testid="dirty-note">
             {dirty ? `● ${t('products.form.unsaved', { list: changeLabels.join(', ') })}` : ''}
           </p>
           {saving ? (

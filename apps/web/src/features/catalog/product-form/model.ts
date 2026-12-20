@@ -47,6 +47,8 @@ export type ProductFormValues = {
   oldPrice: string;
   costPrice: string;
   trackStock: boolean;
+  /** orders accepted at zero stock (PV 22/10) */
+  sellOutOfStock: boolean;
   stock: string;
   minStock: string;
   categoryId: string;
@@ -56,7 +58,7 @@ export type ProductFormValues = {
   variants: VariantRow[];
 };
 
-export const SCALAR_FIELDS = ['name', 'sku', 'keywords', 'description', 'price', 'oldPrice', 'costPrice', 'trackStock', 'stock', 'minStock', 'categoryId', 'unitId', 'weightGrams', 'isActive'] as const;
+export const SCALAR_FIELDS = ['name', 'sku', 'keywords', 'description', 'price', 'oldPrice', 'costPrice', 'trackStock', 'sellOutOfStock', 'stock', 'minStock', 'categoryId', 'unitId', 'weightGrams', 'isActive'] as const;
 export type ScalarField = (typeof SCALAR_FIELDS)[number];
 export const VARIANT_FIELDS = ['name', 'sku', 'price', 'costPrice', 'stock', 'minStock'] as const;
 export type VariantField = (typeof VARIANT_FIELDS)[number];
@@ -91,6 +93,7 @@ export const emptyForm = (o: { service?: boolean } = {}): ProductFormValues => (
   oldPrice: '',
   costPrice: '',
   trackStock: !o.service,
+  sellOutOfStock: false,
   stock: '',
   minStock: '',
   categoryId: '',
@@ -122,6 +125,7 @@ export const toForm = (p: Product): ProductFormValues => ({
   oldPrice: moneyDigits(p.oldPrice),
   costPrice: moneyDigits(p.costPrice),
   trackStock: p.trackStock,
+  sellOutOfStock: p.sellOutOfStock ?? false,
   stock: p.stock === null || p.stock === undefined ? '' : String(p.stock),
   minStock: String(p.minStock ?? 0),
   categoryId: p.category?.id ?? '',
@@ -159,11 +163,14 @@ const variantRowSchema = z.object({
   sku: text(productSku, true),
   price: digits(productPrice, true),
   costPrice: digits(productCost),
-  stock: digits(stockQty),
+  // UX-089 (Houssem live 24/11, client list L75): the stock of a saved row is read-only here and may be below zero (orders taken
+  // at zero stock) — it is checked only on a new row (superRefine of the form)
+  stock: z.string(),
   minStock: digits(stockQty),
   isActive: z.boolean(),
   attributes: z.record(z.string()),
 });
+const stockIssue = (s: string): string | null => (s === '' ? null : firstIssue(stockQty, Number(s)));
 
 /** `create`: the SKU may stay empty (server generates `PRD-XXXXXX`) and a tracked product without variants needs its opening stock. */
 export const productFormSchema = (mode: 'create' | 'edit') =>
@@ -173,14 +180,20 @@ export const productFormSchema = (mode: 'create' | 'edit') =>
       sku: text(productSku, mode === 'create'),
       keywords: z.string().superRefine((s, ctx) => {
         const list = parseKeywords(s);
-        if (list.length > KEYWORDS_MAX || list.some((k) => k.length > KEYWORD_MAX_LENGTH)) ctx.addIssue({ code: 'custom', message: 'validation.length' });
+        // full-test 15/11 PRODUCTS-10: the count and the length of one keyword are two rules, each with its own words
+        if (list.length > KEYWORDS_MAX) ctx.addIssue({ code: 'custom', message: 'validation.keywords_count' });
+        else if (list.some((k) => k.length > KEYWORD_MAX_LENGTH)) ctx.addIssue({ code: 'custom', message: 'validation.length' });
       }),
       description: z.string().refine((s) => s.trim().length <= DESCRIPTION_MAX, 'validation.length'),
-      price: digits(productPrice, true),
+      // required unless the product is sold by variant (superRefine below, journey J02r-1)
+      price: digits(productPrice),
       oldPrice: digits(productPrice),
       costPrice: digits(productCost),
       trackStock: z.boolean(),
-      stock: digits(stockQty),
+      sellOutOfStock: z.boolean(),
+      // on edit the stock is read-only (« le stock ne bouge que par ajustement ») and may be below zero: a product at −15 could not
+      // have « accepter les commandes en rupture » switched off (« Validation : 1 erreur — stock initial », UX-089)
+      stock: mode === 'create' ? digits(stockQty) : z.string(),
       minStock: digits(stockQty),
       categoryId: z.string(),
       unitId: z.string(),
@@ -190,6 +203,15 @@ export const productFormSchema = (mode: 'create' | 'edit') =>
     })
     .superRefine((v, ctx) => {
       if (mode === 'create' && v.trackStock && v.variants.length === 0 && v.stock === '') ctx.addIssue({ code: 'custom', path: ['stock'], message: 'validation.required' });
+      v.variants.forEach((row, i) => {
+        const message = mode === 'edit' && row.id ? null : stockIssue(row.stock);
+        if (message) ctx.addIssue({ code: 'custom', path: ['variants', i, 'stock'], message });
+      });
+      // journey J02r-1: a product sold by variant has no base / old price field (its variants carry the prices)
+      const byVariant = v.trackStock && v.variants.length > 0;
+      if (!byVariant && v.price === '') ctx.addIssue({ code: 'custom', path: ['price'], message: 'validation.required' });
+      // full-test 15/11 PRODUCTS-09: the struck-through « before » price is above the selling price (04 §12)
+      if (!byVariant && v.oldPrice !== '' && v.price !== '' && Number(v.oldPrice) <= Number(v.price)) ctx.addIssue({ code: 'custom', path: ['oldPrice'], message: 'validation.old_price' });
       const names = new Set<string>();
       v.variants.forEach((row, i) => {
         const k = row.name.trim().toLowerCase();
@@ -227,12 +249,15 @@ export function variantUpdatePayload(base: VariantRow, row: VariantRow, o: { adv
 /** `POST /products` body (`CreateProductSchema`, strict). The cost travels in advanced mode only. */
 export function toCreatePayload(v: ProductFormValues, o: { advanced: boolean }): CreateProductInput {
   const withVariants = v.trackStock && v.variants.length > 0;
-  const out: CreateProductInput = { name: v.name.trim(), price: int(v.price) ?? 0, trackStock: v.trackStock, isActive: v.isActive };
+  // journey J02r-1: sold by variant without a base price typed ⇒ the base price is the lowest variant price (never shown)
+  const lowest = withVariants ? Math.min(...v.variants.map((r) => int(r.price) ?? Number.MAX_SAFE_INTEGER)) : null;
+  const out: CreateProductInput = { name: v.name.trim(), price: int(v.price) ?? (lowest !== null && lowest < Number.MAX_SAFE_INTEGER ? lowest : 0), trackStock: v.trackStock, isActive: v.isActive };
+  if (v.trackStock && v.sellOutOfStock) out.sellOutOfStock = true;
   if (v.sku.trim()) out.sku = v.sku.trim();
   if (v.description.trim()) out.description = v.description.trim();
   if (v.categoryId) out.categoryId = v.categoryId;
   if (v.unitId) out.unitId = v.unitId;
-  if (v.oldPrice !== '') out.oldPrice = int(v.oldPrice);
+  if (v.oldPrice !== '' && !withVariants) out.oldPrice = int(v.oldPrice);
   if (o.advanced && v.costPrice !== '') out.costPrice = int(v.costPrice);
   if (v.weightGrams !== '') out.weightGrams = int(v.weightGrams);
   const keywords = parseKeywords(v.keywords);
@@ -284,6 +309,9 @@ export function toUpdatePayload(base: ProductFormValues, v: ProductFormValues, v
         break;
       case 'trackStock':
         out.trackStock = v.trackStock;
+        break;
+      case 'sellOutOfStock':
+        out.sellOutOfStock = v.sellOutOfStock;
         break;
       case 'minStock':
         out.minStock = int(v.minStock) ?? 0;
@@ -407,8 +435,8 @@ export function attributeHints(attributes: AiFillResult['attributes'] | null | u
 }
 
 /* ---------- moderation: rejected fields of the decision → form fields ---------- */
-export type RejectedField = 'name' | 'description' | 'price' | 'categoryId' | 'images';
-const REJECTED_ALIAS: Record<string, RejectedField> = { name: 'name', title: 'name', titre: 'name', description: 'description', price: 'price', prix: 'price', category: 'categoryId', categoryid: 'categoryId', image: 'images', images: 'images' };
+export type RejectedField = 'name' | 'description' | 'price' | 'categoryId' | 'images' | 'variants' | 'keywords';
+const REJECTED_ALIAS: Record<string, RejectedField> = { name: 'name', title: 'name', titre: 'name', description: 'description', price: 'price', prix: 'price', category: 'categoryId', categoryid: 'categoryId', image: 'images', images: 'images', variant: 'variants', variants: 'variants', keyword: 'keywords', keywords: 'keywords' };
 export const rejectedFieldSet = (fields: readonly string[] | null | undefined): Set<RejectedField> => {
   const out = new Set<RejectedField>();
   for (const f of fields ?? []) {

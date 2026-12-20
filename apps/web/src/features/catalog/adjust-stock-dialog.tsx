@@ -3,7 +3,7 @@
 // variant required on a variant product (PRODUCT_HAS_VARIANTS), Entrée / Sortie / Définir, reason required, note,
 // result preview, STOCK_INSUFFICIENT inline with "Forcer (stock négatif)", zero quantity disabled (STOCK_QUANTITY_ZERO).
 // `POST /stock/adjustments` with an Idempotency-Key created when the dialog opens and reused on retry.
-import { formatNumber, STOCK_ADJUSTMENT_REASONS, type StockAdjustmentInput } from '@djaber/shared';
+import { formatNumber, stockAdjustmentReasons, type StockAdjustmentInput } from '@djaber/shared';
 import { Button, Checkbox, Combobox, Dialog, Field, FormAlert, Input, NumberInput, RadioCards, Select, Skeleton, toast, type ComboOption } from '@djaber/ui';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
@@ -86,7 +86,9 @@ export function AdjustStockDialog({
   const qty = quantity === '' ? null : Number(quantity);
   const after = current !== null && qty !== null ? adjustedStock(current, type, qty) : null;
   const zero = qty !== null && (type === 'set' ? current !== null && qty === current : qty === 0);
-  const insufficient = type === 'out' && after !== null && after < 0;
+  // client list L76 (02/12): a product sold at zero stock goes below 0 on an adjustment too — no « Stock insuffisant », no « Forcer »
+  const backorder = (detail.data?.sellOutOfStock ?? false) && (detail.data?.trackStock ?? true);
+  const insufficient = type === 'out' && after !== null && after < 0 && !backorder;
   const missingVariant = hasVariants && !selected;
   const invalid = !target || missingVariant || qty === null || zero || !reason || (insufficient && !force);
 
@@ -103,10 +105,11 @@ export function AdjustStockDialog({
     setError(null);
     try {
       await save.mutateAsync();
-      await refresh({ productId: target.id });
       toast(t('stock.adjust.done', { name: targetName }));
       onDone?.();
+      // closed before the refetch: the fresh (possibly forced negative) stock never flashes « Stock insuffisant » (STOCK-12)
       onClose();
+      void refresh({ productId: target.id });
     } catch (e) {
       // the same key replays the stored answer; a refused request needs a new key for the corrected attempt
       setKey(uuid());
@@ -122,7 +125,7 @@ export function AdjustStockDialog({
       open={open}
       onOpenChange={(o) => !o && !busy && onClose()}
       title={t('dialog.adjustStock.title')}
-      description={target ? `${target.name.toUpperCase()}${hasVariants ? ` · ${t('stock.adjust.variantProduct')}` : ''}` : undefined}
+      description={target ? `${target.name}${hasVariants ? ` · ${t('stock.adjust.variantProduct')}` : ''}` : undefined}
       closeLabel={t('action.close')}
       size="md"
       footer={
@@ -130,7 +133,7 @@ export function AdjustStockDialog({
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             {t('action.cancel')}
           </Button>
-          <Button variant="primary" onClick={submit} loading={busy} disabled={service} disabledReason={zero ? `${t('error.STOCK_QUANTITY_ZERO')} (STOCK_QUANTITY_ZERO)` : undefined}>
+          <Button variant="primary" onClick={submit} loading={busy} disabled={service} disabledReason={zero ? t('error.STOCK_QUANTITY_ZERO') : !reason ? t('stock.adjust.reasonMissing') : undefined}>
             {t('stock.adjust.submit')}
           </Button>
         </>
@@ -166,13 +169,13 @@ export function AdjustStockDialog({
           </Field>
         ) : null}
 
-        {service ? <FormAlert tone="warning">{`${t('error.PRODUCT_NOT_STOCK_TRACKED')} (PRODUCT_NOT_STOCK_TRACKED)`}</FormAlert> : null}
+        {service ? <FormAlert tone="warning">{t('error.PRODUCT_NOT_STOCK_TRACKED')}</FormAlert> : null}
 
         {target && hasVariants ? (
           detail.isPending && !variants.length ? (
             <Skeleton className="h-10" />
           ) : (
-            <Field label={t('stock.adjust.variant')} htmlFor="adj-variant" required hint={t('stock.adjust.variantHint')} error={(touched && missingVariant) || error?.code === 'PRODUCT_HAS_VARIANTS' || error?.code === 'VARIANT_REQUIRED' ? `${t('error.PRODUCT_HAS_VARIANTS')} (PRODUCT_HAS_VARIANTS)` : undefined}>
+            <Field label={t('stock.adjust.variant')} htmlFor="adj-variant" required hint={t('stock.adjust.variantHint')} error={(touched && missingVariant) || error?.code === 'PRODUCT_HAS_VARIANTS' || error?.code === 'VARIANT_REQUIRED' ? t('error.PRODUCT_HAS_VARIANTS') : undefined}>
               <Select id="adj-variant" value={variant} disabled={busy} aria-invalid={touched && missingVariant} onChange={(e) => setVariant(e.target.value)}>
                 <option value="">{t('stock.adjust.variantPlaceholder')}</option>
                 {variants.map((v) => (
@@ -191,6 +194,8 @@ export function AdjustStockDialog({
           onChange={(v) => {
             setType(v);
             setForce(false);
+            // row 105 (client list 29/11): a reason of the other direction is not kept (« Perte » then « Entrée »)
+            if (reason && !(stockAdjustmentReasons(v) as readonly string[]).includes(reason)) setReason('');
           }}
           options={[
             { value: 'in', label: t('stock.adjust.in'), description: t('stock.adjust.inHint') },
@@ -206,7 +211,7 @@ export function AdjustStockDialog({
           <Field label={t('common.reason')} htmlFor="adj-reason" required error={touched && !reason ? t('validation.required') : undefined}>
             <Select id="adj-reason" value={reason} disabled={busy || service} aria-invalid={touched && !reason} onChange={(e) => setReason(e.target.value)}>
               <option value="">{t('stock.adjust.reasonPlaceholder')}</option>
-              {STOCK_ADJUSTMENT_REASONS.map((r) => (
+              {stockAdjustmentReasons(type).map((r) => (
                 <option key={r} value={r}>
                   {t(`enum.StockMovement.reason.${r}`)}
                 </option>
@@ -229,15 +234,17 @@ export function AdjustStockDialog({
             ) : null}
           </FormAlert>
         ) : null}
-        {error && !(error.code === 'PRODUCT_HAS_VARIANTS' || error.code === 'VARIANT_REQUIRED') ? <FormAlert>{error.code ? `${error.message} (${error.code})` : error.message}</FormAlert> : null}
+        {error && !(error.code === 'PRODUCT_HAS_VARIANTS' || error.code === 'VARIANT_REQUIRED') ? <FormAlert>{error.message}</FormAlert> : null}
 
         {target && current !== null && after !== null && !zero ? (
           <p className="ts-label-meta text-text-muted" data-testid="adjust-preview">
-            {t(insufficient && !force ? 'stock.adjust.previewBlocked' : 'stock.adjust.preview', {
-              name: selected?.name ?? target.name,
+            {t(insufficient && !force ? 'stock.adjust.previewBlocked' : backorder && after < 0 && after < current ? 'stock.adjust.previewBackorder' : 'stock.adjust.preview', {
+              // J07-11: a variant is named with its product (« Pull laine · S passe de 9 à 8 »)
+              name: selected ? `${target.name} · ${selected.name}` : target.name,
               from: formatNumber(current),
               to: `${after < 0 ? '−' : ''}${formatNumber(Math.abs(after))}`,
-              type: t(`stock.adjust.movement.${type === 'in' || (type === 'set' && after > current) ? 'in' : 'out'}`),
+              // the type the journal shows for the row written (`adjustment_in` / `adjustment_out`, 04 §20) — STOCK-12
+              type: t(`enum.StockMovement.type.${type === 'in' || (type === 'set' && after > current) ? 'adjustment_in' : 'adjustment_out'}`),
             })}
           </p>
         ) : null}

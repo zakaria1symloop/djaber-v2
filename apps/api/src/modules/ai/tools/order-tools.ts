@@ -17,6 +17,7 @@ export type CreateOrderRequest = {
   clientName: string;
   clientPhone: string;
   secondPhone: string | null;
+  /** 0 = an order of services only, not delivered (UX-082): stored as no wilaya */
   wilayaId: number;
   communeName: string | null;
   address: string | null;
@@ -25,13 +26,21 @@ export type CreateOrderRequest = {
   notes: string | null;
   items: { productId: string; variantId: string | null; quantity: number; name: string; variant: string | null; unitPrice: number }[];
   subtotal: number;
+  /** R8: DA taken off by the packs of the order (absent = none); `total` = subtotal − discount + deliveryFee */
+  discount?: number;
   deliveryFee: number;
   total: number;
   /** 04 §21: the customer confirmed the phone number again (required after a "faux numéro" on that phone) */
   phoneConfirmed?: boolean;
+  /** A9: the customer's order (still `new`) this one replaces — created first, then that one is cancelled */
+  replaces?: { id: string; number: string } | null;
 };
+/** `orderedAt`: Algiers wall clock for the model (`aiDateTime`), never UTC ISO. */
 export type CancellableOrder = { id: string; number: string; total: number; status: string; orderedAt: string };
 export type ToolResult = Record<string, unknown>;
+/** 04 §13: the answer to an order for a blocked customer — the AI says the shop cannot take it and hands off (live and dry run). */
+// journey retest R4-8: the platform sends the customer its own sentence (the team takes over) — never « réessayez plus tard »
+export const customerBlockedResult = (): ToolResult => ({ ok: false, error: { code: 'CUSTOMER_BLOCKED' }, hint: 'handoff', say: 'The shop cannot take this order in the chat: the team takes over the conversation and the platform tells the customer so. Never ask them to try again later and never mention a block.' });
 
 export interface OrderTools {
   /** false ⇒ the registry answers for the tool itself (dry run / unavailable) */
@@ -39,6 +48,8 @@ export interface OrderTools {
   /** Idempotent on `runId:callId` (api-contract §1.7). */
   createOrder(ctx: OrderToolContext, req: CreateOrderRequest): Promise<ToolResult>;
   cancelOrder(ctx: OrderToolContext, order: CancellableOrder, reason: string | null): Promise<ToolResult>;
+  /** 04 §13 block check, the same one `createOrder` runs — the dry run (playground, shared test link) asks it too (J09-14). */
+  isBlocked?(ctx: Pick<OrderToolContext, 'conversationId'>, phone: string): Promise<boolean>;
 }
 
 /**

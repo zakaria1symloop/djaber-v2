@@ -5,7 +5,7 @@
 // for a stop-desk with a courier that has points), address, COD, weight, content. States: editing · creating (202) ·
 // sending… (parcel `pending` until WS `shipment.updated`) · sent (tracking) · queued (`COURIER_UNAVAILABLE`, retries)
 // · courier refusal mapped to its field + banner "rien n'a été créé chez le transporteur" (AT-DLV-02) · no courier.
-import { formatMoney, formatPhoneDz } from '@djaber/shared';
+import { communeDisplayName, formatMoney, formatPhoneDz } from '@djaber/shared';
 import { Button, buttonClass, Dialog, Field, FormAlert, Input, Ltr, MoneyInput, RadioCards, SegmentedControl, Skeleton, toast } from '@djaber/ui';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -23,7 +23,7 @@ import { CourierDialog } from './couriers';
 import type { ShipmentErrorView } from '@djaber/shared';
 import type { CourierAccount, Shipment } from './contracts';
 import { CommuneCombobox, StopdeskCombobox, WilayaCombobox } from './geo';
-import { courierErrorField, daysLabel, parseWeight } from './logic';
+import { courierErrorField, courierHint, courierName, courierRefusalText, daysLabel, parseWeight } from './logic';
 
 type Draft = { courierId: string | null; wilayaId: number | null; communeId: number | null; communeText: string | null; isStopdesk: boolean; stopdeskId: string | null; address: string; cod: string; weight: string; content: string };
 type FieldKey = 'courier' | 'wilaya' | 'commune' | 'stopdesk' | 'address' | 'cod' | 'weight' | 'content' | 'phone';
@@ -90,9 +90,9 @@ export function SendToCourierDialog({
     setTouched(false);
     const e = initialError ?? null;
     const msg = e ? (e.message ?? t(`error.${e.code}`, { message: '' })) : '';
-    setBanner(e ? { tone: 'danger', text: e.code === 'COURIER_VALIDATION' ? t('send.courierRefused', { message: msg }) : `${msg} (${e.code})` } : null);
+    setBanner(e ? { tone: 'danger', text: e.code === 'COURIER_VALIDATION' || e.code === 'COURIER_CREDENTIALS_INVALID' ? courierRefusalText(t, e).long : msg } : null);
     const f = e ? courierErrorField(e.field) : null;
-    setFields(e && f ? { [f]: `${msg} (${e.code})` } : {});
+    setFields(e && f ? { [f]: msg } : {});
     setPendingId(null);
     key.current = uuid();
   });
@@ -126,8 +126,8 @@ export function SendToCourierDialog({
       const code = err?.code ?? parcel.lastError ?? 'COURIER_UNAVAILABLE';
       if (code === 'COURIER_UNAVAILABLE' && parcel.status === 'pending') return; // queued: shown below, retries running
       const f = courierErrorField(err?.field);
-      setBanner({ tone: 'danger', text: t('send.courierRefused', { message: err?.message ?? t(`error.${code}`, { message: '' }) }) });
-      if (f) setFields({ [f]: `${err?.message ?? t(`error.${code}`, { message: '' })} (${code})` });
+      setBanner({ tone: 'danger', text: courierRefusalText(t, { code: code === 'COURIER_CREDENTIALS_INVALID' ? code : 'COURIER_VALIDATION', message: err?.message ?? t(`error.${code}`, { message: '' }), field: err?.field }).long });
+      if (f) setFields({ [f]: `${err?.message ?? t(`error.${code}`, { message: '' })}` });
       setPendingId(null);
       void refresh({ orderId: order.id });
       return;
@@ -158,7 +158,7 @@ export function SendToCourierDialog({
     if (!d.communeId && !d.communeText) local.commune = t('validation.commune');
     if (needsPoint && !d.stopdeskId) local.stopdesk = t('send.stopdeskRequired', { courier: courier?.displayName ?? '' });
     if (!d.isStopdesk && d.address.trim().length < 10) local.address = t('validation.address');
-    if (cod === null) local.cod = t('validation.price');
+    if (cod === null) local.cod = t('send.codRequired');
     if (weight !== undefined && (Number.isNaN(weight) || weight < 0.1 || weight > 30)) local.weight = t('send.weightRange');
   }
   const shown = (k: FieldKey) => (touched ? (local[k] ?? fields[k]) : fields[k]);
@@ -199,11 +199,11 @@ export function SendToCourierDialog({
         }
         const f = courierErrorField((e.body.params as Record<string, unknown>)?.field ?? (e.body.details as { field?: string } | null)?.field);
         if (e.code === 'COURIER_VALIDATION') {
-          setBanner({ tone: 'danger', text: t('send.courierRefused', { message: String(e.body.params?.message ?? e.message) }) });
-          if (f) map[f] = `${e.message} (${e.code})`;
+          setBanner({ tone: 'danger', text: courierRefusalText(t, { code: 'COURIER_VALIDATION', message: String(e.body.params?.message ?? e.message), field: (e.body.params as Record<string, unknown>)?.field ?? (e.body.details as { field?: string } | null)?.field }).long });
+          if (f) map[f] = e.message;
         } else if (e.code === 'COURIER_UNAVAILABLE') {
-          setBanner({ tone: 'warning', text: `${errorMessage(e, t)} (${e.code})` });
-        } else if (!Object.keys(map).length) setBanner({ tone: 'danger', text: `${errorMessage(e, t)} (${e.code})` });
+          setBanner({ tone: 'warning', text: errorMessage(e, t) });
+        } else if (!Object.keys(map).length) setBanner({ tone: 'danger', text: errorMessage(e, t) });
         setFields(map);
       } else setBanner({ tone: 'danger', text: errorMessage(e, t) });
     } finally {
@@ -244,7 +244,7 @@ export function SendToCourierDialog({
           </div>
         ) : noCourier ? (
           <div className="flex flex-col gap-3" data-testid="send-no-courier">
-            <FormAlert tone="info">{`${t('error.DELIVERY_NO_COURIER')} (DELIVERY_NO_COURIER)`}</FormAlert>
+            <FormAlert tone="info">{t('error.DELIVERY_NO_COURIER')}</FormAlert>
             <p className="text-[13px] text-text-secondary">{t('delivery.noCourier.description')}</p>
             {/* configured right here (nested dialog): the shipment being prepared is not left behind */}
             {can('delivery.manage') ? (
@@ -280,7 +280,8 @@ export function SendToCourierDialog({
                 </>
               ) : null}
             </p>
-            <Field label={t('common.courier')} error={shown('courier')}>
+            {/* row 109 (client list 29/11): several couriers connected — which one is proposed, and that it can be changed here */}
+            <Field label={t('common.courier')} error={shown('courier')} hint={active.length > 1 ? courierHint(t, active) : undefined}>
               <RadioCards
                 label={t('common.courier')}
                 columns={2}
@@ -288,8 +289,9 @@ export function SendToCourierDialog({
                 onChange={(v) => set({ courierId: v, stopdeskId: null })}
                 options={active.map((c, i) => ({
                   value: c.id,
-                  label: c.isDefault ? `${c.displayName} · ${t('couriers.default').toUpperCase()}` : c.displayName,
-                  description: [costOf(c, i), delayOf(c)].filter(Boolean).join(' · ') || t(`couriers.provider.${c.provider}`),
+                  label: c.isDefault ? `${courierName(t, c)} · ${t('couriers.default').toUpperCase()}` : courierName(t, c),
+                  // the brand always shows under the account name the merchant typed (« zr express » → ZR Express; full-test ORDERS-23)
+                  description: [t(`couriers.provider.${c.provider}`), costOf(c, i), delayOf(c)].filter(Boolean).join(' · '),
                 }))}
               />
             </Field>
@@ -298,7 +300,7 @@ export function SendToCourierDialog({
                 <WilayaCombobox id="send-wilaya" value={d.wilayaId} invalid={!!shown('wilaya')} disabled={working} onChange={(id) => set({ wilayaId: id, communeId: null, communeText: null, stopdeskId: null })} />
               </Field>
               <Field label={t('common.commune')} htmlFor="send-commune" error={shown('commune')} hint={!d.communeId && d.communeText ? t('send.communeText', { commune: d.communeText }) : undefined}>
-                <CommuneCombobox id="send-commune" wilayaId={d.wilayaId} value={d.communeId} invalid={!!shown('commune')} disabled={working} onChange={(id, c) => set({ communeId: id, communeText: c?.nameFr ?? null, stopdeskId: null })} />
+                <CommuneCombobox id="send-commune" wilayaId={d.wilayaId} value={d.communeId} invalid={!!shown('commune')} disabled={working} onChange={(id, c) => set({ communeId: id, communeText: communeDisplayName(c?.nameFr), stopdeskId: null })} />
               </Field>
             </div>
             <SegmentedControl

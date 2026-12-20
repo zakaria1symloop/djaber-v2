@@ -5,11 +5,12 @@ import { Logger, Optional } from '@nestjs/common';
 import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import type { Namespace, Socket } from 'socket.io';
 import { prisma, TenantContext } from '@djaber/db';
-import type { ConversationHead, OrderSummary } from '@djaber/shared';
+import { isHidden, type ConversationHead, type OrderSummary } from '@djaber/shared';
 import { conversationHead } from '../../modules/messaging/messaging.presenter';
 import { SafetyService } from '../../modules/messaging/safety.service';
 import { orderSummary } from '../../modules/orders/order.presenter';
 import { TokenService } from '../auth/token.service';
+import { hiddenRoom } from './ws.emitter';
 
 /** 03-events §2: at most 200 rows of each kind in a `resync` answer. */
 export const RESYNC_MAX_ROWS = 200;
@@ -17,7 +18,8 @@ export const RESYNC_MAX_ROWS = 200;
 const TYPING_THROTTLE_MS = 2000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Claims = { sub: string; wid?: string; pr?: string; exp: number };
+type Claims = { sub: string; wid?: string; pr?: string; imp?: string; exp: number };
+const hiddenOf = (m: { role: string; hiddenSections: string[] } | null) => (!m || m.role === 'owner' ? [] : m.hiddenSections);
 export type ResyncPayload = { at: string; since: string | null; conversations: ConversationHead[]; orders: OrderSummary[]; notificationsUnread: number };
 
 @WebSocketGateway({ namespace: '/ws', cors: { origin: true, credentials: true } })
@@ -40,6 +42,7 @@ export class WsGateway implements OnGatewayInit, OnGatewayConnection {
             prisma.membership.findUnique({ where: { workspaceId_userId: { workspaceId: claims.wid!, userId: claims.sub } } }),
           );
           if (!m) return next(new Error('UNAUTHORIZED'));
+          socket.data.hidden = hiddenOf(m);
         }
         socket.data.claims = claims;
         next();
@@ -53,6 +56,8 @@ export class WsGateway implements OnGatewayInit, OnGatewayConnection {
   async handleConnection(socket: Socket) {
     const c = socket.data.claims as Claims;
     await socket.join(`user:${c.sub}`);
+    // « Accès par section »: the events of a hidden section skip this socket (joined before the workspace room)
+    for (const s of (socket.data.hidden as string[] | undefined) ?? []) await socket.join(hiddenRoom(`ws:${c.wid}`, s));
     if (c.wid) await socket.join(`ws:${c.wid}`);
     if (c.pr && c.pr !== 'none') await socket.join('admin:platform');
     const ms = c.exp * 1000 - Date.now() - 60_000;
@@ -67,7 +72,7 @@ export class WsGateway implements OnGatewayInit, OnGatewayConnection {
   /**
    * `resync { since }` → `resync { conversations, orders, notificationsUnread }`: the rows of the socket's workspace
    * changed after `since` (≤ 200 each, newest first, same shapes as `conversation.updated` / `order.updated`) and the
-   * member's unread notification count. Without a valid `since` (or without a workspace) the lists are empty.
+   * member's unread notification count. A section the Owner hid from the member stays empty. Without a valid `since` (or without a workspace) the lists are empty.
    */
   @SubscribeMessage('resync')
   async resync(@ConnectedSocket() socket: Socket, @MessageBody() body: unknown): Promise<{ event: 'resync'; data: ResyncPayload }> {
@@ -82,11 +87,14 @@ export class WsGateway implements OnGatewayInit, OnGatewayConnection {
     if (!claims?.sub || !claims.wid) return empty;
     const workspaceId = claims.wid;
     return TenantContext.runAs(workspaceId, async () => {
+      const hidden = hiddenOf(claims.imp ? null : await prisma.membership.findUnique({ where: { workspaceId_userId: { workspaceId, userId: claims.sub } } }));
+      const inbox = since && !isHidden(hidden, 'inbox.read');
+      const orderRows = since && !isHidden(hidden, 'orders.read');
       const [conversations, orders, notificationsUnread, index] = await Promise.all([
-        since ? prisma.conversation.findMany({ where: { updatedAt: { gt: since }, deletedAt: null }, include: { client: { select: { phone: true } } }, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: RESYNC_MAX_ROWS }) : [],
-        since ? prisma.order.findMany({ where: { updatedAt: { gt: since } }, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: RESYNC_MAX_ROWS }) : [],
+        inbox ? prisma.conversation.findMany({ where: { updatedAt: { gt: since! }, deletedAt: null }, include: { client: { select: { phone: true } } }, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: RESYNC_MAX_ROWS }) : [],
+        orderRows ? prisma.order.findMany({ where: { updatedAt: { gt: since! } }, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: RESYNC_MAX_ROWS }) : [],
         prisma.notification.count({ where: { userId: claims.sub, readAt: null, OR: [{ workspaceId }, { workspaceId: null }] } }),
-        since && this.safety ? this.safety.index() : null,
+        inbox && this.safety ? this.safety.index() : null,
       ]);
       return {
         ...empty,
@@ -115,6 +123,6 @@ export class WsGateway implements OnGatewayInit, OnGatewayConnection {
     if (this.lastTyping.size > 10_000) this.lastTyping.clear();
     const exists = await TenantContext.runAs(c.wid, () => prisma.conversation.findFirst({ where: { id: conversationId, deletedAt: null }, select: { id: true } }));
     if (!exists) return;
-    socket.to(`ws:${c.wid}`).emit('conversation.typing', { conversationId, userId: c.sub, at: new Date(now).toISOString() });
+    socket.to(`ws:${c.wid}`).except(hiddenRoom(`ws:${c.wid}`, 'inbox')).emit('conversation.typing', { conversationId, userId: c.sub, at: new Date(now).toISOString() });
   }
 }

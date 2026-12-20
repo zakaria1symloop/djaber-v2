@@ -6,7 +6,7 @@
 // status legend. Prefill from `?supplierId`, the stock "Réapprovisionner" (`?productId&variantId&quantity&unitCost`).
 // Server field errors land on their line; content is kept; leave guard while dirty.
 import { formatMoney, formatNumber } from '@djaber/shared';
-import { Button, Card, CodeInput, Field, FormAlert, Input, Ltr, MoneyInput, QtyStepper, Select, Skeleton, Textarea, toast } from '@djaber/ui';
+import { Button, Card, CodeInput, focusSoon, Field, FormAlert, Input, Ltr, MoneyInput, QtyStepper, Select, Skeleton, Textarea, toast } from '@djaber/ui';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, X } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
@@ -27,8 +27,10 @@ import { gdsApi, useGdsRefresh, usePurchase, useSupplier, useSuppliers } from '.
 import { PAYMENT_METHODS, type CashMethod, type Purchase } from './contracts';
 import { int, lineVariants, purchaseTotals } from './logic';
 import { ProductPicker, toPicked, useProductVariants, type PickedProduct } from './product-picker';
-import { SupplierDialog } from './suppliers';
+import { SupplierDialog, supplierLabel } from './suppliers';
 import { AdvancedOnly } from './ui';
+import { forbiddenReason } from '@/lib/actions';
+import { docRef } from '@/lib/format-message';
 
 type Line = { key: string; productId: string; name: string; sku: string; trackStock: boolean; hasVariants: boolean; variants: PickedProduct['variants']; variantId: string | null; quantity: number; unitCost: string };
 type Form = { supplierId: string; expectedAt: string; invoice: string; tax: string; shipping: string; paid: string; method: CashMethod; notes: string; lines: Line[] };
@@ -121,7 +123,7 @@ function PurchaseForm({ purchase }: { purchase?: Purchase }) {
   const [newSupplier, setNewSupplier] = useState(false);
   const [dirty, setDirty] = useState(false);
   const key = useRef(uuid());
-  const { guard } = useLeaveGuard(dirty && busy === null, purchase ? `#${purchase.number}` : t('purchases.form.title'));
+  const { guard } = useLeaveGuard(dirty && busy === null, purchase ? `${docRef(t, purchase.number)}` : t('purchases.form.title'));
 
   // "Réapprovisionner" / recommendation prefill: one line of the product (variant, quantity, cost)
   const prefillId = !purchase ? params.get('productId') : null;
@@ -150,20 +152,22 @@ function PurchaseForm({ purchase }: { purchase?: Purchase }) {
   if (!f.supplierId) errs.supplierId = t('validation.required');
   if (!f.lines.length) errs.items = t('purchases.form.noLines');
   f.lines.forEach((l, i) => {
-    if (!l.trackStock) errs[`items.${i}.productId`] = `${t('error.PURCHASE_UNTRACKED_PRODUCT', { product: l.name })} (PURCHASE_UNTRACKED_PRODUCT)`;
-    else if (l.hasVariants && !l.variantId) errs[`items.${i}.variantId`] = `${t('error.VARIANT_REQUIRED')} (VARIANT_REQUIRED)`;
+    if (!l.trackStock) errs[`items.${i}.productId`] = t('error.PURCHASE_UNTRACKED_PRODUCT', { product: l.name });
+    else if (l.hasVariants && !l.variantId) errs[`items.${i}.variantId`] = t('error.VARIANT_REQUIRED');
+    // journey J07r-4: an emptied cost is not saved silently at 0 DA (a free line is typed « 0 »)
+    else if (l.unitCost === '' || l.unitCost === '-') errs[`items.${i}.unitCost`] = `${l.name} : ${t('validation.required')}`;
   });
   if (totals.overpaid) errs.amountPaid = t('purchases.form.overpaid');
+  // full-test 15/11 STOCK-14: the summary follows the form — it shrinks / goes away as the merchant fixes the lines
+  const errCount = Object.keys(errs).length;
+  const summary = touched && errCount ? t('state.form.validationSummary', { count: errCount, list: Object.values(errs).slice(0, 3).join(' · ') }) : null;
   const shown = (k: string) => (touched ? errs[k] : undefined) ?? (fields[k] ? (t.has(fields[k]!) ? t(fields[k]!, { max: '', min: '' }) : fields[k]) : undefined);
 
   const save = async (status: 'draft' | 'pending') => {
     setTouched(true);
     setError(null);
     setFields({});
-    if (Object.keys(errs).length) {
-      setError(t('state.form.validationSummary', { count: Object.keys(errs).length, list: Object.values(errs).slice(0, 3).join(' · ') }));
-      return;
-    }
+    if (errCount) return;
     setBusy(status);
     const items = f.lines.map((l) => ({ productId: l.productId, variantId: l.variantId, quantity: l.quantity, unitCost: int(l.unitCost) }));
     const common = {
@@ -184,9 +188,10 @@ function PurchaseForm({ purchase }: { purchase?: Purchase }) {
       } else {
         saved = await gdsApi.createPurchase({ ...common, status, amountPaid: totals.paid || undefined }, key.current);
         key.current = uuid();
-        // opened from a restock recommendation: the card turns APPLIQUÉE, linked to this purchase
+        // opened from a restock recommendation: the card turns APPLIQUÉE, linked to this purchase, once it is ordered (a
+        // draft orders nothing yet — the card stays)
         const reco = params.get('reco');
-        if (reco) await gdsApi.applyStockReco(reco, { refType: 'purchase', refId: saved.id }).catch(() => undefined);
+        if (reco && saved.status !== 'draft') await gdsApi.applyStockReco(reco, { refType: 'purchase', refId: saved.id }).catch(() => undefined);
       }
       setDirty(false);
       await refresh();
@@ -201,7 +206,7 @@ function PurchaseForm({ purchase }: { purchase?: Purchase }) {
   };
 
   const supplierOptions = suppliers.data?.rows ?? [];
-  const blocked = !can('gds.write') ? t('toast.forbidden') : offline ? t('banner.offline') : undefined;
+  const blocked = !can('gds.write') ? forbiddenReason(t) : offline ? t('banner.offline') : undefined;
   return (
     <AppPage
       title={purchase ? t('purchases.form.editTitle', { number: purchase.number }) : t('purchases.form.title')}
@@ -215,9 +220,10 @@ function PurchaseForm({ purchase }: { purchase?: Purchase }) {
             <div className="flex gap-2">
               <Select id="pf-supplier" value={f.supplierId} onChange={(e) => (e.target.value === '__new' ? setNewSupplier(true) : set({ supplierId: e.target.value }))} aria-invalid={!!shown('supplierId') || undefined}>
                 <option value="">{t('purchases.form.pickSupplier')}</option>
+                {/* name + phone + e-mail: suppliers of the same name are told apart (tester report 2026-10-20 UX-003) */}
                 {supplierOptions.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {supplierLabel(s)}
                   </option>
                 ))}
                 {purchase?.supplier && !supplierOptions.some((s) => s.id === purchase.supplier!.id) ? <option value={purchase.supplier.id}>{purchase.supplier.name}</option> : null}
@@ -298,7 +304,7 @@ function PurchaseForm({ purchase }: { purchase?: Purchase }) {
                           <Ltr className="tabular-nums">{l.trackStock ? formatMoney(l.quantity * int(l.unitCost)) : '—'}</Ltr>
                         </td>
                         <td className="px-1 align-top">
-                          <button type="button" aria-label={t('orderForm.items.remove', { name: l.name })} onClick={() => set({ lines: f.lines.filter((_, j) => j !== i) })} className="mt-2 p-1 text-text-muted hover:text-text-primary">
+                          <button type="button" aria-label={t('orderForm.items.remove', { name: l.name })} onClick={() => (set({ lines: f.lines.filter((_, j) => j !== i) }), focusSoon('#purchase-product'))} className="mt-2 p-1 text-text-muted hover:text-text-primary">
                             <X className="size-3.5" aria-hidden />
                           </button>
                         </td>
@@ -327,7 +333,7 @@ function PurchaseForm({ purchase }: { purchase?: Purchase }) {
             <Select id="pf-method" value={f.method} onChange={(e) => set({ method: e.target.value as CashMethod })}>
               {PAYMENT_METHODS.map((m) => (
                 <option key={m} value={m}>
-                  {t(`orders.payment.method.${m}`)}
+                  {t(`sales.method.${m}`)}
                 </option>
               ))}
             </Select>
@@ -339,7 +345,7 @@ function PurchaseForm({ purchase }: { purchase?: Purchase }) {
 
         <div className="flex flex-wrap items-center gap-3 border-t border-line-hairline pt-4">
           <p className="ts-label-meta text-text-muted" data-testid="purchase-totals">
-            <Ltr>{t('purchases.form.totals', { total: formatMoney(totals.total), remaining: formatMoney(totals.remaining), units: formatNumber(f.lines.reduce((s, l) => s + l.quantity, 0)) })}</Ltr>
+            <Ltr>{t('purchases.form.totals', { total: formatMoney(totals.total), remaining: formatMoney(totals.remaining), unitsN: f.lines.reduce((s, l) => s + l.quantity, 0), units: formatNumber(f.lines.reduce((s, l) => s + l.quantity, 0)) })}</Ltr>
           </p>
           <div className="ms-auto flex gap-2">
             <Button variant="ghost" onClick={() => void save('draft')} loading={busy === 'draft'} disabled={busy !== null} disabledReason={blocked} data-testid="purchase-save-draft">
@@ -350,8 +356,7 @@ function PurchaseForm({ purchase }: { purchase?: Purchase }) {
             </Button>
           </div>
         </div>
-        {error ? <FormAlert>{error}</FormAlert> : null}
-        <p className="ts-label-micro !normal-case text-text-muted">{t('purchases.form.legend')}</p>
+        {summary || error ? <FormAlert>{summary ?? error}</FormAlert> : null}
       </Card>
       <SupplierDialog
         open={newSupplier}

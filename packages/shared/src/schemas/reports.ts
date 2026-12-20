@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { email } from '../validators';
 import { ANALYTICS_PERIODS, type AnalyticsUnit, type MoneyFigureName } from './analytics';
 
-export const REPORT_GROUPS = ['sales', 'orders', 'stock', 'purchases_cash', 'clients'] as const;
+export const REPORT_GROUPS = ['sales', 'orders', 'stock', 'purchases_cash', 'clients', 'ai'] as const;
 export type ReportGroup = (typeof REPORT_GROUPS)[number];
 
 export const REPORT_KEYS = [
@@ -39,6 +39,8 @@ export const REPORT_KEYS = [
   // CLIENTS
   'top_customers',
   'inactive_customers',
+  // IA (CDC §7.5 « Performance IA », PV-DJABER-01 D3, 29/11)
+  'ai_performance',
 ] as const;
 export type ReportKey = (typeof REPORT_KEYS)[number];
 export const isReportKey = (v: unknown): v is ReportKey => typeof v === 'string' && (REPORT_KEYS as readonly string[]).includes(v);
@@ -48,7 +50,8 @@ export const REPORT_CSV_IMMEDIATE_MAX_ROWS = 5000;
 export const REPORT_EXPORT_FORMATS = ['csv', 'xlsx', 'pdf'] as const;
 export type ReportExportFormat = (typeof REPORT_EXPORT_FORMATS)[number];
 
-export type ReportColumnType = 'text' | 'int' | 'money' | 'pct' | 'date' | 'datetime' | 'days' | 'enum';
+/** `file`: signed link to an attached file (cash proof) — "Voir" on screen, left out of the exported files */
+export type ReportColumnType = 'text' | 'int' | 'money' | 'pct' | 'date' | 'datetime' | 'days' | 'enum' | 'file';
 /** Row links of the template ("tout tableau est cliquable"): the row carries the id in `_ref`. */
 export type ReportLink = 'product' | 'order' | 'sale' | 'purchase' | 'client' | 'supplier' | 'category';
 export type ReportColumnDef = {
@@ -63,7 +66,8 @@ export type ReportColumnDef = {
   /** enum cells: i18n prefix (`enum.Order.status`) */
   enumKey?: string;
 };
-export type ReportKpiDef = { key: string; unit: AnalyticsUnit; figure?: MoneyFigureName; advanced?: boolean };
+/** `snapshot`: a state of now (stock lines) — never compared with the previous period (J11-7 e: a « 0 % » pill on « 6 articles ») */
+export type ReportKpiDef = { key: string; unit: AnalyticsUnit; figure?: MoneyFigureName; advanced?: boolean; snapshot?: boolean };
 /**
  * M11 (Figma ANA-04 "Ventes par produit"): `source` = sold lines of counter sales, of delivered orders or both (default);
  * `channelId` = delivered orders of one page only (counter sales have no channel, so they drop out); `groupBy` = one row per
@@ -109,37 +113,45 @@ export const REPORT_DEFINITIONS: Record<ReportKey, ReportDefinition> = {
     kpis: [k('revenue', 'money', { figure: 'revenue' }), k('netRevenue', 'money', { figure: 'net_revenue' }), k('salesCount', 'count'), k('deliveredOrders', 'count'), k('avgBasket', 'money')],
     chart: { type: 'line', x: 'day', y: ['revenue'] },
     filters: [],
-    defaultSort: 'day',
+    // journey J06r-5e: newest day first — oldest first put 25 empty days on page 1 and today's sales on page 2
+    defaultSort: '-day',
   },
+  // full-test 15/11 ANALYTICS-03: line amounts before document discounts / without delivery fees — not the named figure
+  // « Revenus » of 04 §4 (it showed 23 692 next to 19 722 for the same days)
   sales_by_product: {
     key: 'sales_by_product',
     group: 'sales',
     simple: true,
     period: 'range',
-    columns: [product, variant, sku, category, c('quantity', 'int', { sum: true }), c('revenue', 'money', { sum: true }), c('cogs', 'money', { sum: true, advanced: true }), c('margin', 'money', { sum: true, advanced: true }), c('marginPct', 'pct', { advanced: true }), c('sharePct', 'pct')],
-    kpis: [k('revenue', 'money', { figure: 'revenue' }), k('quantity', 'count'), k('products', 'count'), k('marginPct', 'pct', { advanced: true })],
-    chart: { type: 'bar', x: 'product', y: ['revenue'] },
+    columns: [product, variant, sku, category, c('quantity', 'int', { sum: true }), c('grossSales', 'money', { sum: true }), c('cogs', 'money', { sum: true, advanced: true }), c('margin', 'money', { sum: true, advanced: true }), c('marginPct', 'pct', { advanced: true }), c('sharePct', 'pct')],
+    kpis: [k('grossSales', 'money'), k('quantity', 'count'), k('products', 'count'), k('marginPct', 'pct', { advanced: true })],
+    chart: { type: 'bar', x: 'product', y: ['grossSales'] },
     filters: ['categoryId', 'productId', 'source', 'channelId', 'groupBy', 'q'],
-    defaultSort: '-revenue',
+    defaultSort: '-grossSales',
   },
+  // full-test 15/11 ANALYTICS-03: line amounts before document discounts / without delivery fees — not the named figure
+  // « Revenus » of 04 §4 (it showed 23 692 next to 19 722 for the same days)
   sales_by_category: {
     key: 'sales_by_category',
     group: 'sales',
     simple: true,
     period: 'range',
-    columns: [category, c('quantity', 'int', { sum: true }), c('revenue', 'money', { sum: true }), c('cogs', 'money', { sum: true, advanced: true }), c('margin', 'money', { sum: true, advanced: true }), c('sharePct', 'pct')],
-    kpis: [k('revenue', 'money', { figure: 'revenue' }), k('quantity', 'count'), k('categories', 'count')],
-    chart: { type: 'donut', x: 'category', y: ['revenue'] },
+    columns: [category, c('quantity', 'int', { sum: true }), c('grossSales', 'money', { sum: true }), c('cogs', 'money', { sum: true, advanced: true }), c('margin', 'money', { sum: true, advanced: true }), c('sharePct', 'pct')],
+    kpis: [k('grossSales', 'money'), k('quantity', 'count'), k('categories', 'count')],
+    chart: { type: 'donut', x: 'category', y: ['grossSales'] },
     filters: ['source', 'channelId'],
-    defaultSort: '-revenue',
+    defaultSort: '-grossSales',
   },
+  // full-test 15/11 ANALYTICS-03: line amounts before document discounts / without delivery fees — not the named figure
+  // « Revenus » of 04 §4 (it showed 23 692 next to 19 722 for the same days)
   top_products: {
     key: 'top_products',
     group: 'sales',
     simple: true,
     period: 'range',
-    columns: [c('rank', 'int'), product, sku, category, c('quantity', 'int', { sum: true }), c('orders', 'int', { sum: true }), c('revenue', 'money', { sum: true })],
-    kpis: [k('quantity', 'count'), k('revenue', 'money', { figure: 'revenue' }), k('products', 'count')],
+    // J11-7 (h): `documents` = delivered orders + counter sales holding the product (it was titled « Commandes »)
+    columns: [c('rank', 'int'), product, sku, category, c('quantity', 'int', { sum: true }), c('documents', 'int', { sum: true }), c('grossSales', 'money', { sum: true })],
+    kpis: [k('quantity', 'count'), k('grossSales', 'money'), k('products', 'count')],
     chart: { type: 'bar', x: 'product', y: ['quantity'] },
     filters: ['categoryId', 'source', 'channelId', 'q'],
     defaultSort: '-quantity',
@@ -193,9 +205,13 @@ export const REPORT_DEFINITIONS: Record<ReportKey, ReportDefinition> = {
     group: 'orders',
     simple: false,
     period: 'range',
-    columns: [c('date', 'datetime'), c('documentType', 'enum', { enumKey: 'report.documentType' }), c('number', 'text', { link: 'order' }), c('party', 'text'), c('method', 'enum', { enumKey: 'enum.Order.paymentMethod' }), c('direction', 'enum', { enumKey: 'report.direction' }), c('amount', 'money', { sum: true }), c('reference', 'text')],
+    columns: [c('date', 'datetime'), c('documentType', 'enum', { enumKey: 'report.documentType' }), c('number', 'text', { link: 'order' }), c('party', 'text'), c('method', 'enum', { enumKey: 'report.paymentMethod' }), c('direction', 'enum', { enumKey: 'report.direction' }), c('received', 'money', { sum: true }), c('paid', 'money', { sum: true }), c('reference', 'text')],
     kpis: [k('received', 'money'), k('paid', 'money'), k('count', 'count')],
-    chart: { type: 'donut', x: 'method', y: ['amount'] },
+    // journeys 18/11 J10r-1 / J11r-1: one money column per direction (« Encaissé » / « Payé », like the KPIs and the Caisse's
+    // Entrées / Sorties) — a single « Montant » column summed both directions (« TOTAL 65 600 » = 47 600 in + 18 000 out)
+    // journeys 16/11 J11-1: the donut splits the money collected (rows « in ») by mode — the payments to suppliers are not
+    // added to it (« Espèces 24 000 » mixed 16 000 collected and 8 000 paid out)
+    chart: { type: 'donut', x: 'method', y: ['received'] },
     filters: ['q'],
     defaultSort: '-date',
   },
@@ -204,8 +220,10 @@ export const REPORT_DEFINITIONS: Record<ReportKey, ReportDefinition> = {
     group: 'stock',
     simple: false,
     period: 'snapshot',
+    // journeys 16/11 J11-3: a line without a cost price has cost / value at cost null (« — »), left out of « Valeur au coût »;
+    // `unknownCostUnits` = its units in stock (the value at cost says what it does not count)
     columns: [product, variant, sku, category, c('stock', 'int', { sum: true }), c('costPrice', 'money'), c('valueAtCost', 'money', { sum: true }), c('price', 'money'), c('valueAtRetail', 'money', { sum: true })],
-    kpis: [k('valueAtCost', 'money'), k('valueAtRetail', 'money'), k('units', 'count'), k('lines', 'count')],
+    kpis: [k('valueAtCost', 'money'), k('valueAtRetail', 'money'), k('units', 'count'), k('lines', 'count'), k('unknownCostUnits', 'count')],
     chart: null,
     filters: ['categoryId', 'q'],
     defaultSort: '-valueAtCost',
@@ -239,7 +257,7 @@ export const REPORT_DEFINITIONS: Record<ReportKey, ReportDefinition> = {
     simple: false,
     period: 'range',
     columns: [product, variant, sku, c('stock', 'int', { sum: true }), c('soldQty', 'int', { sum: true }), c('avgDailySales', 'int'), c('coverDays', 'days'), c('lastReceivedAt', 'date'), c('ageDays', 'days')],
-    kpis: [k('items', 'count'), k('avgCoverDays', 'days')],
+    kpis: [k('items', 'count', { snapshot: true }), k('avgCoverDays', 'days')],
     chart: null,
     filters: ['categoryId', 'q'],
     defaultSort: '-coverDays',
@@ -304,7 +322,7 @@ export const REPORT_DEFINITIONS: Record<ReportKey, ReportDefinition> = {
     group: 'purchases_cash',
     simple: false,
     period: 'range',
-    columns: [c('date', 'datetime'), c('description', 'text', { sortable: false }), c('reference', 'text', { sortable: false }), c('category', 'enum', { enumKey: 'enum.Cash.category' }), c('method', 'enum', { enumKey: 'enum.Order.paymentMethod' }), c('income', 'money', { sum: true }), c('expense', 'money', { sum: true }), c('balance', 'money', { sortable: false })],
+    columns: [c('date', 'datetime'), c('description', 'text', { sortable: false }), c('reference', 'text', { sortable: false }), c('category', 'enum', { enumKey: 'enum.Cash.category' }), c('method', 'enum', { enumKey: 'report.paymentMethod' }), c('income', 'money', { sum: true }), c('expense', 'money', { sum: true }), c('balance', 'money', { sortable: false }), c('proof', 'file', { sortable: false })],
     kpis: [k('openingBalance', 'money'), k('income', 'money'), k('expense', 'money'), k('closingBalance', 'money')],
     chart: null,
     filters: ['q'],
@@ -337,8 +355,10 @@ export const REPORT_DEFINITIONS: Record<ReportKey, ReportDefinition> = {
     group: 'clients',
     simple: true,
     period: 'range',
-    columns: [c('rank', 'int'), c('client', 'text', { link: 'client' }), c('phone', 'text', { sortable: false }), c('orders', 'int', { sum: true }), c('sales', 'int', { sum: true }), c('revenue', 'money', { sum: true }), c('lastOrderAt', 'date')],
-    kpis: [k('clients', 'count'), k('revenue', 'money', { figure: 'revenue' })],
+    // journeys 16/11 J11-2 / J11-4: the KPI is the Revenue of the identified clients only (walk-in sales have no client) —
+    // not the named « Revenus »; the count column is the delivered orders of the period; the date is the last order or sale
+    columns: [c('rank', 'int'), c('client', 'text', { link: 'client' }), c('phone', 'text', { sortable: false }), c('deliveredOrders', 'int', { sum: true }), c('sales', 'int', { sum: true }), c('ordersRevenue', 'money', { sum: true }), c('salesRevenue', 'money', { sum: true }), c('revenue', 'money', { sum: true }), c('lastPurchaseAt', 'date')],
+    kpis: [k('clients', 'count'), k('identifiedRevenue', 'money')],
     chart: { type: 'bar', x: 'client', y: ['revenue'] },
     filters: ['q'],
     defaultSort: '-revenue',
@@ -355,10 +375,25 @@ export const REPORT_DEFINITIONS: Record<ReportKey, ReportDefinition> = {
     defaultSort: '-daysInactive',
     defaultDays: 90,
   },
+  // CDC §7.1 widget « Performance IA » + §7.5 weekly report « taux résolution, temps réponse, escalades » (PV-DJABER-01 D3, 29/11):
+  // per day, the conversations the AI kept without a hand-off (resolution = Analytics « aiHandledPct »), the hand-offs, the AI replies
+  // (not understood / unknown answer / errors) and the median AI response time — the same rollups as Analytics › Conversations and › IA
+  ai_performance: {
+    key: 'ai_performance',
+    group: 'ai',
+    simple: true,
+    period: 'range',
+    columns: [c('day', 'date'), c('conversations', 'int', { sum: true }), c('aiResolved', 'int', { sum: true }), c('handoffs', 'int', { sum: true }), c('resolutionPct', 'pct'), c('aiReplies', 'int', { sum: true }), c('aiUnclear', 'int', { sum: true }), c('aiUnknown', 'int', { sum: true }), c('aiErrors', 'int', { sum: true }), c('aiResponseSec', 'int')],
+    kpis: [k('resolutionPct', 'pct'), k('conversations', 'count'), k('handoffs', 'count'), k('aiResponseTime', 'seconds'), k('aiReplies', 'count')],
+    // UX-111 remark (29/11): a line of 0 % read « No data » — the bars of the conversations and of those the AI kept alone
+    chart: { type: 'bar', x: 'day', y: ['conversations', 'aiResolved'] },
+    filters: [],
+    defaultSort: '-day',
+  },
 };
 
 /** P&L lines of `profit_loss`, in display order (04 §4: purchases are listed for information, never subtracted). */
-export const PNL_LINES = ['salesRevenue', 'ordersRevenue', 'revenue', 'cogs', 'grossMargin', 'manualExpenses', 'productExpenses', 'returnCosts', 'expenses', 'net', 'purchasesPaid'] as const;
+export const PNL_LINES = ['salesRevenue', 'ordersRevenue', 'revenue', 'cogs', 'unknownCostSales', 'grossMargin', 'manualExpenses', 'productExpenses', 'returnCosts', 'expenses', 'net', 'purchasesPaid'] as const;
 
 /** Reports listed in simple stock mode (D62). */
 export const SIMPLE_MODE_REPORTS = REPORT_KEYS.filter((key) => REPORT_DEFINITIONS[key].simple);

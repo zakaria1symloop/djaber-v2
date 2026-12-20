@@ -2,13 +2,16 @@
 // the receive dialog summary, the inventory variance rule (04 §19), the expense margin preview (EXP-01/02), the cash
 // period selection (09 §4: pills, table and KPIs read the same parameters) and small labels.
 import { inventoryNeedsNote, inventoryVariancePct, roundHalfUp } from '@djaber/shared';
+import { integerOf } from '@djaber/ui';
 import { addDays, algiersDay } from '@/features/catalog/stock/logic';
+import { algiersInstant } from '@/features/orders/logic';
 import type { GdsPeriodKey } from './contracts';
 
 /* ---------- money ---------- */
 export const int = (s: string | number | null | undefined): number => {
   if (typeof s === 'number') return Number.isFinite(s) ? Math.trunc(s) : 0;
-  const n = Number(String(s ?? '').replace(/\D/g, ''));
+  // full-test 15/11: the text of a NumberInput (digits, maybe a leading « - ») — never digits glued from « 2,5 » or a lost sign
+  const n = integerOf(String(s ?? '').replace(/[\s\u00a0\u202f]/g, '')) ?? 0;
   return Number.isFinite(n) ? n : 0;
 };
 
@@ -34,7 +37,9 @@ export function saleTotals(lines: readonly SaleLineDraft[], o: { discount: strin
   const paid = Math.min(received, total);
   const change = Math.max(0, received - total);
   const remaining = Math.max(0, total - paid);
-  return { subtotal, discount, total, received, paid, change, remaining, partial: remaining > 0 && total > 0 };
+  // full-test 15/11 SALES-CASH-09: more than the subtotal (or 100 %) is refused with a message, never silently capped
+  const discountOver = raw > 0 && (o.discountMode === 'percent' ? raw > 100 : raw > subtotal);
+  return { subtotal, discount, total, received, paid, change, remaining, partial: remaining > 0 && total > 0, discountOver };
 }
 /** "PRIX MODIFIÉ (4 500 → 4 200)" when the line price differs from the catalogue price. */
 export const priceEdited = (l: SaleLineDraft): boolean => int(l.unitPrice) !== l.catalogPrice;
@@ -91,6 +96,15 @@ export function receiveSummary(lines: readonly ReceiveLineDraft[]) {
 }
 /** Default of "REÇU AUJOURD'HUI": what is still due on the line. */
 export const defaultReceiveQty = (ordered: number, received: number) => Math.max(0, ordered - received);
+
+/**
+ * Cancel dialog of a partly received purchase (04 §20, journeys 16/11 J07-5): what the received units cost (lines + tax +
+ * shipping, never below what was paid) and what is still owed for them — the server's figures after the cancellation.
+ */
+export function partialCancelOwed(p: { items: readonly { receivedQty: number; unitCost: number }[]; tax: number; shippingCost: number; amountPaid: number }) {
+  const value = Math.max(p.items.reduce((s, i) => s + i.receivedQty * i.unitCost, 0) + p.tax + p.shippingCost, p.amountPaid);
+  return { value, remaining: Math.max(0, value - p.amountPaid) };
+}
 
 /* ---------- inventory (INV-02, 04 §19) ---------- */
 export function variance(expected: number, counted: number | null) {
@@ -154,9 +168,11 @@ export function periodDays(p: GdsPeriodKey, today: string = algiersDay()): { fro
  */
 export type CashSelection = { kind: 'day'; day: string } | { kind: 'period'; period: GdsPeriodKey } | { kind: 'range'; from: string; to: string };
 export function cashSelection(s: { day?: string; period?: string; from?: string; to?: string }, today: string = algiersDay()): CashSelection {
-  if (s.from || s.to) return { kind: 'range', from: s.from || s.to!, to: s.to || s.from! };
+  // full-test 15/11 SALES-CASH-15: a day after today (typed in the URL; the picker stops at today) is today
+  const notAfterToday = (d: string) => (d > today ? today : d);
+  if (s.from || s.to) return { kind: 'range', from: notAfterToday(s.from || s.to!), to: notAfterToday(s.to || s.from!) };
   if (s.period && s.period !== 'today' && (['7d', '30d', 'month', 'last_month', '90d', 'year'] as string[]).includes(s.period)) return { kind: 'period', period: s.period as GdsPeriodKey };
-  return { kind: 'day', day: s.day && /^\d{4}-\d{2}-\d{2}$/.test(s.day) ? s.day : today };
+  return { kind: 'day', day: s.day && /^\d{4}-\d{2}-\d{2}$/.test(s.day) ? notAfterToday(s.day) : today };
 }
 export const cashSelectionQuery = (sel: CashSelection): Record<string, string> => (sel.kind === 'day' ? { day: sel.day } : sel.kind === 'period' ? { period: sel.period } : { from: sel.from, to: sel.to });
 /** the single day of a selection (close / reopen act on one day), else null */
@@ -178,4 +194,22 @@ export const daysSinceIso = (iso: string, now = Date.now()) => Math.floor((now -
 export const unitsLabel = (u: { ordered: number; received: number }) => `${u.received}/${u.ordered}`;
 
 /** Theoretical vs counted: the gap of the close dialog (counted − theoretical); a note is required when ≠ 0. */
-export const closingGap = (theoretical: number, counted: string) => (counted.trim() === '' ? null : int(counted) * (counted.trim().startsWith('-') ? -1 : 1) - theoretical);
+// journey J06r-2: the counted amount is read once, with its sign (« -1 000 » was negated twice into +1 000); a lone « - » is no number
+export const closingGap = (theoretical: number, counted: string) => {
+  const n = integerOf(counted.replace(/[\s\u00a0\u202f]/g, ''));
+  return n === null ? null : n - theoretical;
+};
+
+/* ---------- cash row date (manual / correction dialog) ---------- */
+/**
+ * Instant of the row: the day and the time of the dialog, both Africa/Algiers (the time column of the ledger shows that
+ * time — tester report 2026-10-20: an edited row kept a time nobody could see or change). An empty time means noon.
+ */
+export const cashDateIso = (day: string, time: string) => algiersInstant(day, /^\d{2}:\d{2}$/.test(time) ? time : '12:00').toISOString();
+
+/** Supplier sheet « CONDITIONS »: the payment days and the typed terms, the terms dropped when they only repeat the days (J07-11). */
+export const supplierTermsLine = (days: string | null, terms: string | null): string => {
+  const norm = (x: string) => x.replace(/\s+/g, ' ').trim().toLowerCase();
+  const typed = terms?.trim() ? terms.trim() : null;
+  return [days, typed && (!days || norm(typed) !== norm(days)) ? typed : null].filter(Boolean).join(' · ');
+};

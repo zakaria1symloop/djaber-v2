@@ -7,6 +7,7 @@ import { apiReady, type Account } from './support/m1';
 import { signIn } from './support/m4-agents';
 import { apiCall, dialog, open, seedProduct, shopOwner } from './support/m5-orders';
 import { confirmedOrder, deliveryReady, seedCourier, sendOrder } from './support/m6';
+import { errText } from './support/error-text';
 
 test.describe.configure({ mode: 'serial', timeout: 240_000 });
 test.use({ viewport: { width: 1440, height: 1000 } });
@@ -43,8 +44,13 @@ test('AT-DLV-01 (couriers) — empty state, add ZR Express: per-provider fields,
   await expect(page.locator('#cr-token')).toHaveCount(0);
 
   await d.getByRole('radio', { name: 'ZR Express' }).click();
-  await page.locator('#cr-token').fill('e2e-token-ok');
-  await page.locator('#cr-key').fill('e2e-key-ok');
+  // two ZR platforms: the new one by default (API key + tenant id), Procolis on demand (token + key)
+  await d.getByRole('radio', { name: 'Ancienne plateforme (Procolis)' }).click();
+  await expect(page.locator('#cr-token')).toBeVisible();
+  await d.getByRole('radio', { name: 'Nouvelle plateforme (zrexpress.app)' }).click();
+  await expect(page.locator('#cr-token')).toHaveCount(0);
+  await page.locator('#cr-apiKey').fill('e2e-key-ok');
+  await page.locator('#cr-tenantId').fill('e2e-tenant-ok');
   await page.locator('#cr-sname').fill('Boutique Amel');
   await page.locator('#cr-sphone').fill('0550112233');
   await page.getByTestId('dialog-submit').click();
@@ -53,7 +59,8 @@ test('AT-DLV-01 (couriers) — empty state, add ZR Express: per-provider fields,
   const card = page.locator('[data-testid="courier-card"][data-courier="zrexpress"]');
   await expect(card).toContainText(/connecté/i);
   await expect(card).toContainText('PAR DÉFAUT');
-  await expect(card).toContainText('étiquette ✗');
+  await expect(card).toContainText('CLÉ API + ID TENANT');
+  await expect(card).toContainText('étiquette ✓');
   await expect(page.locator('[data-testid="courier-provider-card"]')).toHaveCount(2);
   // D9 auto-send: workspace setting next to the couriers
   await page.getByTestId('auto-send').getByRole('switch').click();
@@ -67,11 +74,15 @@ test('AT-DLV-01 (couriers) — test states: refused credentials (COURIER_CREDENT
   await page.locator('[data-testid="courier-provider-card"][data-courier="yalidine"]').getByRole('button').click();
   const d = page.getByTestId('courier-dialog');
   await expect(d).toHaveAttribute('data-provider', 'yalidine');
+  // 03/12: the same API on two hosts — Yalidine by default, Guepex on demand
+  await expect(d).toContainText('Guepex (guepex.app)');
   await page.locator('#cr-apiId').fill('invalid-id');
   await page.locator('#cr-apiToken').fill('invalid-token');
   await page.getByTestId('courier-dialog-test').click();
   await expect(d.getByTestId('courier-test')).toHaveAttribute('data-state', 'rejected', { timeout: 30_000 });
-  await expect(d.getByTestId('courier-test')).toContainText('COURIER_CREDENTIALS_INVALID');
+  await expect(d.getByTestId('courier-test')).toContainText(errText('COURIER_CREDENTIALS_INVALID'));
+  // keys refused on Yalidine's host: the other host is named
+  await expect(d.getByTestId('courier-test')).toContainText('clés créées sur Guepex');
   // the account exists (saved before the test): the dialog stays in edit mode
   await page.getByRole('button', { name: 'Annuler' }).click();
   await expect(page.locator('[data-testid="courier-card"][data-courier="yalidine"]')).toContainText(/identifiants refusés/i);
@@ -81,7 +92,7 @@ test('AT-DLV-01 (couriers) — test states: refused credentials (COURIER_CREDENT
   await page.locator('#cr-token').fill('down-token');
   await page.getByTestId('dialog-submit').click();
   await expect(d.getByTestId('courier-test')).toHaveAttribute('data-state', 'unreachable', { timeout: 30_000 });
-  await expect(d.getByTestId('courier-test')).toContainText('COURIER_UNAVAILABLE');
+  await expect(d.getByTestId('courier-test')).toContainText(errText('COURIER_UNAVAILABLE'));
   await page.getByRole('button', { name: 'Annuler' }).click();
   await expect(page.locator('[data-testid="courier-card"][data-courier="ecotrack"]')).toBeVisible();
 });
@@ -97,7 +108,7 @@ test('AT-DLV-01 (couriers) — delete blocked while parcels are on the way (COUR
   const card = page.locator('[data-testid="courier-card"][data-courier="zrexpress"]');
   await card.getByTestId('courier-delete').click();
   await expect(page.getByTestId('delete-courier-dialog')).toHaveAttribute('data-blocked', 'true');
-  await expect(page.getByTestId('courier-delete-blocked')).toContainText('COURIER_HAS_ACTIVE_SHIPMENTS');
+  await expect(page.getByTestId('courier-delete-blocked')).toContainText(errText('COURIER_HAS_ACTIVE_SHIPMENTS'));
   await page.getByTestId('courier-deactivate').click();
   await expect(card).toContainText(/inactif/i);
   // back on for the next specs

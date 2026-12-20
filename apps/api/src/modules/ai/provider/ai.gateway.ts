@@ -18,7 +18,7 @@ export type AiMessage =
 export type AiToolDef = { name: string; description: string; parameters: Record<string, unknown> };
 
 /** What the call is for: routes the fake adapter's default answers and labels metrics; never changes the live request. */
-export type AiPurpose = 'reply' | 'vision_describe' | 'vision_match' | 'caption' | 'product_vision' | 'page_post' | 'agent_generation' | 'faq_extract';
+export type AiPurpose = 'reply' | 'vision_describe' | 'vision_match' | 'caption' | 'product_vision' | 'page_post' | 'agent_generation' | 'faq_extract' | 'voice_fix' | 'faq_learn';
 
 export type AiGenerateRequest = {
   model: AiModelRef;
@@ -26,10 +26,21 @@ export type AiGenerateRequest = {
   system: string;
   messages: AiMessage[];
   tools?: AiToolDef[];
+  /**
+   * Every tool of the turn, in a fixed order, whatever this step offers (`tools`). With `AI_STABLE_TOOLS=on` the live Anthropic
+   * adapter sends this list instead of `tools`, so the cached start of the request (tools, then the system prefix) is the same on
+   * every step and every turn; a call to a tool that is not in `tools` comes back in `rejectedToolCalls`, as before.
+   */
+  allTools?: AiToolDef[];
   temperature?: number;
   maxTokens?: number;
   /** per model call (`AiRoute.timeoutSec`) */
   timeoutMs: number;
+  /**
+   * full-test 15/11 proposal 13: the stable start of `system` (identity → catalogue, the same from one turn to the next):
+   * the providers that support it cache it (Anthropic prompt caching). Ignored when `system` does not start with it.
+   */
+  systemCachePrefix?: string;
 };
 export type AiUsage = { inputTokens: number; outputTokens: number };
 export type AiGenerateResult = {
@@ -38,10 +49,27 @@ export type AiGenerateResult = {
   /** tool calls the model asked for; empty when the step is the final answer */
   toolCalls: AiToolCallRequest[];
   usage: AiUsage;
+  /** 22/11 (slow replies): the prompt-cache tokens of the step (Anthropic), kept on `AiRun.meta.steps` */
+  cache?: { read: number; write: number };
   finishReason: string;
+  /**
+   * journey retest R1-1 (17/11): calls the model made to a tool this step did not offer (handoff_to_human withheld on an
+   * order-field message) or with arguments that are not JSON. They are not run: the pipeline tells the model and goes on.
+   * The SDK refused the whole step for them (`AI_NoSuchToolError`), which was logged as a bare `provider_error`.
+   */
+  rejectedToolCalls?: AiToolCallRequest[];
 };
 
-export type AiTranscribeRequest = { model: AiModelRef; audio: Buffer; mime: string; timeoutMs: number };
+export type AiTranscribeRequest = {
+  model: AiModelRef;
+  audio: Buffer;
+  mime: string;
+  timeoutMs: number;
+  /** ISO 639-1 hint (« ar »): the provider transcribes in that language instead of guessing it */
+  language?: string;
+  /** vocabulary / style hint for the speech model (a sentence in the expected dialect) */
+  prompt?: string;
+};
 export type AiTranscribeResult = { text: string; language: string | null; durationSec: number | null };
 
 /**
@@ -57,6 +85,12 @@ export class AiProviderError extends Error {
     public readonly status?: number,
     /** the provider's reason, for the logs only */
     public readonly detail?: string,
+    /**
+     * journey retest R1-1: the failure happened in this process (the SDK refused the request or the answer: invalid prompt,
+     * unsupported option, unreadable step), not at the provider — it says nothing of the provider's health and never
+     * counts in the circuit breaker.
+     */
+    public readonly local = false,
   ) {
     super(message);
     this.name = 'AiProviderError';
@@ -67,6 +101,11 @@ export interface AiGateway {
   readonly driver: 'fake' | 'live';
   generate(req: AiGenerateRequest): Promise<AiGenerateResult>;
   transcribe(req: AiTranscribeRequest): Promise<AiTranscribeResult>;
+  /**
+   * Admin key test (ADM-06): lists the provider's models with this key — no model id involved, so a wrong or retired model
+   * cannot make a good key look unreachable (tester report 2026-10-21 UX-013). Live driver only.
+   */
+  checkKey?(provider: AiProviderName, apiKey: string, timeoutMs: number): Promise<{ models: string[] }>;
 }
 
 /** Non-reply calls carry their input as one JSON line after this marker (the fake adapter reads it back). */

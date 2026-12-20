@@ -1,6 +1,6 @@
 // M3 — MSG-02…09: inbound message types, attachment download, echoes of manual replies, the batching hook, outbound
 // sends (24 h window, tags, skipped_window, retries, error mapping), product cards, retention purge.
-import { getMessages } from '@djaber/shared';
+import { formatMoney, getMessages } from '@djaber/shared';
 import { prisma, TenantContext, type Tx } from '@djaber/db';
 import { ProcessorRegistry } from '../../src/core/queue/processor.registry';
 import { jobId, QueueService } from '../../src/core/queue/queue.service';
@@ -222,7 +222,9 @@ describe('MSG-05 batching hook and MSG-09 unsupported media', () => {
       expect(a.message!.id).not.toBe(first.message!.id);
       const mine = (await queue.getJobs(['delayed', 'waiting', 'active'])).filter((j) => j.data.conversationId === first.conversation.id);
       expect(mine).toHaveLength(1);
-      expect(job!.opts.delay).toBe(3000); // agent.responseDelaySec default
+      // agent.responseDelaySec default (3 s), counted from the customer's send time (L4 / L27, 24/11)
+      expect(job!.opts.delay).toBeGreaterThanOrEqual(1000);
+      expect(job!.opts.delay).toBeLessThanOrEqual(3000);
       expect(meta.callsOf('senderAction').slice(typing).every((c) => c.args.action === 'typing_on' && c.args.recipientId === sender)).toBe(true);
       expect(meta.callsOf('senderAction').length - typing).toBe(3);
 
@@ -231,6 +233,16 @@ describe('MSG-05 batching hook and MSG-09 unsupported media', () => {
       await job!.remove();
       await receive(app, channel, sender, { text: 'allo ?' });
       expect(await queue.getJob(jobId(`ai:${first.conversation.id}`))).toBeUndefined();
+      // client (Boutique de Lalla) 25/11: a pause the team put ends once nobody of the team has written for 24 h — paused an hour ago
+      // it holds, paused 25 hours ago the customer's next message is answered again
+      const pausedAt = (hoursAgo: number) => db.conversation.update({ where: { id: first.conversation.id }, data: { aiPaused: true, context: { aiPausedById: owner.userId, aiPausedAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString() } } });
+      await pausedAt(1);
+      await receive(app, channel, sender, { text: 'vous êtes là ?' });
+      expect(await queue.getJob(jobId(`ai:${first.conversation.id}`))).toBeUndefined();
+      await pausedAt(25);
+      await receive(app, channel, sender, { text: 'bonjour, je reviens' });
+      expect(await queue.getJob(jobId(`ai:${first.conversation.id}`))).toBeDefined();
+      expect(await db.conversation.findUniqueOrThrow({ where: { id: first.conversation.id } })).toMatchObject({ status: 'active', aiPaused: false });
       const noAgent = await asOwner(app);
       const bare = await connectedPage(noAgent, app);
       const lone = await receive(app, bare, newSender(), { text: 'Salam' });
@@ -292,7 +304,7 @@ describe('MSG-05 batching hook and MSG-09 unsupported media', () => {
 });
 
 describe('MSG-06 outbound rules', () => {
-  it('AT-MSG-05 transactional notification on FB > 24 h after last customer message ⇒ sent with POST_PURCHASE_UPDATE; on IG ⇒ skipped_window', async () => {
+  it('AT-MSG-05 transactional notification > 24 h after last customer message ⇒ skipped_window on FB (POST_PURCHASE_UPDATE retired by Meta) and on IG', async () => {
     const owner = await asOwner(app);
     const page = await connectedPage(owner, app);
     const ig = (await instagramChild(page.id))!;
@@ -308,9 +320,9 @@ describe('MSG-06 outbound rules', () => {
     const sentIg = await inWorkspace(owner.workspaceId, () => outbound.sendSystemText(insta.conversation.id, 'orderShipped', params, { kind: 'transactional' }));
     await work(app, [owner.workspaceId]);
 
-    expect(await db.message.findUniqueOrThrow({ where: { id: sentFb!.id } })).toMatchObject({ deliveryStatus: 'sent', author: 'system', text: 'Votre commande #1042 est en route · suivi ZR-778 (ZR Express).' });
-    expect(sendsTo(fbSender)).toHaveLength(1);
-    expect(sendsTo(fbSender)[0]!.args).toMatchObject({ messagingType: 'MESSAGE_TAG', tag: 'POST_PURCHASE_UPDATE' });
+    // Messenger: Meta answers #100 to every POST_PURCHASE_UPDATE since 2026-04-27 (changelog 2026-03-27) ⇒ stored, labelled, never attempted
+    expect(await db.message.findUniqueOrThrow({ where: { id: sentFb!.id } })).toMatchObject({ deliveryStatus: 'skipped_window', author: 'system', text: 'Votre commande #1042 est en route · suivi ZR-778 (ZR Express).' });
+    expect(sendsTo(fbSender)).toHaveLength(0);
     // Instagram outside the window: stored, labelled, never attempted
     expect(await db.message.findUniqueOrThrow({ where: { id: sentIg!.id } })).toMatchObject({ deliveryStatus: 'skipped_window', error: null });
     expect(sendsTo(igSender)).toHaveLength(0);
@@ -326,7 +338,7 @@ describe('MSG-06 outbound rules', () => {
     const ai = await inWorkspace(owner.workspaceId, () => prisma.$transaction((tx) => outbound.store(tx as Tx, fb.conversation.id, { author: 'ai', kind: 'ai', text: 'réponse IA tardive' })));
     await work(app, [owner.workspaceId]);
     expect(ai.message.deliveryStatus).toBe('skipped_window');
-    expect(sendsTo(fbSender)).toHaveLength(1);
+    expect(sendsTo(fbSender)).toHaveLength(0);
   });
 
   it('AT-MSG-06 AI reply send fails with 10/2018278 ⇒ no tag retry, message failed, conversation needs_human', async () => {
@@ -409,7 +421,10 @@ describe('MSG-06 outbound rules', () => {
     const p4 = await dataOf(four.message.id);
     meta.failNext('send', new MetaError('user_unavailable', 'This person isn\'t available right now', 551, 1545041, 400));
     expect(await outbound.process(p4.data, job(0))).toBe('failed');
-    expect(await db.message.findUniqueOrThrow({ where: { id: four.message.id } })).toMatchObject({ deliveryStatus: 'failed', error: 'PROVIDER_UNAVAILABLE' });
+    expect(await db.message.findUniqueOrThrow({ where: { id: four.message.id } })).toMatchObject({ deliveryStatus: 'failed', error: 'PROVIDER_UNAVAILABLE', payload: { _sendError: { kind: 'user_unavailable', code: 551, subcode: 1545041, http: 400, message: "This person isn't available right now" } } });
+    // Meta's own answer stays on the row for the diagnosis (tester account 26/10), never in the message DTO
+    const thread4 = await owner.get(`/conversations/${four.message.conversationId}/messages`).expect(200);
+    expect(JSON.stringify(thread4.body.data)).not.toContain('sendError');
     // an unknown error is retried 3 times at most
     const five = await draft('inconnu');
     const p5 = await dataOf(five.message.id);
@@ -430,6 +445,9 @@ describe('MSG-06 outbound rules', () => {
     const archived = await createProduct(owner, { name: 'Ancien', price: 900 });
     await db.product.update({ where: { id: archived.id }, data: { deletedAt: new Date() } });
     await db.productImage.create({ data: { productId: products[0]!.id, storageKey: 'ws/x/p.webp', url: 'https://cdn.djaber.test/p1.webp', width: 800, height: 800, isPrimary: true } });
+    // an AI card shows approved pictures only (tester report 25/10 UX-006): this one is part of the approved snapshot
+    const approved = await db.product.findUniqueOrThrow({ where: { id: products[0]!.id } });
+    await db.product.update({ where: { id: approved.id }, data: { approvedSnapshot: { ...(approved.approvedSnapshot as object), images: ['https://cdn.djaber.test/p1.webp'] } } });
 
     const message = await inWorkspace(owner.workspaceId, () => outbound.sendCards(conversation.id, [archived.id, ...products.map((p) => p.id)], { author: 'ai', kind: 'ai' }));
     const cards = (message!.payload as { cards: { productId: string; name: string; price: number; imageUrl: string | null }[] }).cards;
@@ -437,11 +455,13 @@ describe('MSG-06 outbound rules', () => {
     expect(cards.map((c) => c.name)).toEqual(['Robe 1', 'Robe 2', 'Robe 3', 'Robe 4', 'Robe 5']);
     expect(message).toMatchObject({ type: 'product_cards', author: 'ai' });
     await work(app, [owner.workspaceId]);
-    const calls = sendsTo(sender).map((c) => c.args.message as { kind: string; text?: string; url?: string });
-    // card = image (when the product has one) + "name / price DA" text
-    expect(calls.filter((c) => c.kind === 'text')).toHaveLength(5);
-    expect(calls.filter((c) => c.kind === 'attachment')).toEqual([{ kind: 'attachment', type: 'image', url: 'https://cdn.djaber.test/p1.webp' }]);
-    expect(calls[1]!.text).toBe('Robe 1\n2 500 DA');
+    const calls = sendsTo(sender).map((c) => c.args.message as { kind: string; elements?: { title: string; subtitle?: string; imageUrl?: string; buttons: { title: string; payload: string }[] }[] });
+    // PV 09/11: the 5 cards are one generic template — picture when there is one, name, price, « Commander »
+    const template = calls.filter((c) => c.kind === 'generic');
+    expect(template).toHaveLength(1);
+    expect(template[0]!.elements!.map((e) => e.title)).toEqual(['Robe 1', 'Robe 2', 'Robe 3', 'Robe 4', 'Robe 5']);
+    expect(template[0]!.elements![0]).toEqual({ title: 'Robe 1', subtitle: formatMoney(2500), imageUrl: 'https://cdn.djaber.test/p1.webp', buttons: [{ title: 'Commander', payload: `ORDER:${products[0]!.id}` }] });
+    expect(template[0]!.elements![1]!.imageUrl).toBeUndefined();
     const view = (await owner.get(`/conversations/${conversation.id}/messages`).expect(200)).body.data[0];
     expect(view).toMatchObject({ type: 'product_cards', deliveryStatus: 'sent' });
     expect(view.payload.cards).toHaveLength(5);

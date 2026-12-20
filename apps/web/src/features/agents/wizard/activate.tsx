@@ -7,7 +7,7 @@
 // are greyed with the list of what to fix; a scheduled activation can be cancelled (`DELETE /agents/:id/activate`).
 // Tests are free and never touch customers or orders.
 import { Button, buttonClass, Dialog, Field, FormAlert, FormSection, Input, Ltr, ReadinessRow, Skeleton, toast } from '@djaber/ui';
-import { formatDateTime, type AppLocale, type TestScenarioKey } from '@djaber/shared';
+import { formatDateTime, formatNumber, type AppLocale, type TestScenarioKey } from '@djaber/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { QueryError } from '@/components/global-states';
 import { Link } from '@/i18n/navigation';
@@ -115,6 +115,13 @@ export function ActivateStep({ agent, activation }: { agent: Agent; activation: 
                 }
               >
                 {c.label}
+                {/* full-test 15/11 AGENTS-09: the counts the server sends (how many products lack a photo, policies n / 4…) */}
+                {typeof c.count === 'number' ? (
+                  <span className="text-text-muted" data-testid="readiness-count">
+                    {' · '}
+                    {c.count < 0 ? t('agents.activate.ready.unlimited') : <Ltr>{c.total ? `${formatNumber(c.count)} / ${formatNumber(c.total)}` : formatNumber(c.count)}</Ltr>}
+                  </span>
+                ) : null}
               </ReadinessRow>
             ))}
           </ul>
@@ -123,12 +130,6 @@ export function ActivateStep({ agent, activation }: { agent: Agent; activation: 
           <FormAlert>
             <span data-testid="activation-error" data-code={error.code ?? ''}>
               {error.missing.length ? t('agents.activate.incomplete') : error.message}
-              {error.code ? (
-                <>
-                  {' '}
-                  <Ltr>({error.code})</Ltr>
-                </>
-              ) : null}
             </span>
             {error.missing.length ? (
               <ul className="mt-1.5 list-inside list-disc" data-testid="activation-missing">
@@ -190,7 +191,7 @@ function ScenarioRow({ run, running, onOpen }: { run: ScenarioRun; running: bool
           {t(`agents.scenario.full.${run.scenarioKey}`)}
         </span>
         <span dir="auto" className="ts-label-meta mt-1 block truncate text-text-muted">
-          {run.summary ?? (running ? t('agents.activate.scenarios.pending') : run.status ? t(`agents.activate.scenarios.status.${run.status}`) : t('agents.activate.scenarios.never'))}
+          {scenarioSummary(run.summary, t) ?? (running ? t('agents.activate.scenarios.pending') : run.status ? t(`agents.activate.scenarios.status.${run.status}`) : t('agents.activate.scenarios.never'))}
         </span>
       </span>
       <button type="button" onClick={onOpen} className="ts-label-meta shrink-0 text-accent-inbound hover:underline" data-testid="scenario-open">
@@ -212,7 +213,7 @@ function EmbeddedPlayground({ agent, open, scenario, onClose }: { agent: Agent; 
 function EmbeddedBody({ agent, scenario }: { agent: Agent; scenario: TestScenarioKey | null }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const transport = useCallback(agentTransport(agent.id), [agent.id]);
-  const pg = usePlayground(transport);
+  const pg = usePlayground(transport, { usage: () => agentsApi.testUsage(agent.id) });
   const { send } = pg;
   useEffect(() => {
     if (scenario) void send({ text: '', scenario });
@@ -284,7 +285,7 @@ export function ActivationRail({ agent, activation, onSaveDraft }: { agent: Agen
         </p>
       ) : null}
       <p className="ts-label-meta text-text-muted">
-        {t('agents.activate.note')} <Ltr>(AGENT_CHANNEL_SWITCH_NEXT_THREAD)</Ltr>
+        {t('agents.activate.note')}
       </p>
       <Dialog
         open={schedule}
@@ -311,4 +312,17 @@ export function ActivationRail({ agent, activation, onSaveDraft }: { agent: Agen
       </Dialog>
     </div>
   );
+}
+
+/** full-test 15/11 AGENTS-02: the server's codes (« failed:replied,language_respected », « handoff ») in words; a reply as is. */
+export function scenarioSummary(summary: string | null | undefined, t: ReturnType<typeof useT>): string | null {
+  if (!summary) return null;
+  if (summary === 'handoff') return t('agents.activate.scenarios.handedOff');
+  // journey 16/11 J03-8: the photo scenario could not run (no product photo in the scope, photos off): said, never a ✓
+  const untested = /^not_tested:(no_photo|image_off)$/.exec(summary);
+  if (untested) return t(`agents.activate.scenarios.notTested.${untested[1]}`);
+  const failed = /^failed:\s*(.+)$/.exec(summary);
+  if (failed) return t('agents.activate.scenarios.failedChecks', { checks: failed[1]!.split(/,\s*/).map((c) => (t.has(`agents.scenario.check.${c}`) ? t(`agents.scenario.check.${c}`) : c)).join(' · ') });
+  if (/^[A-Z][A-Z_]+$/.test(summary)) return t.has(`error.${summary}`) ? t(`error.${summary}`) : t('agents.activate.scenarios.status.error');
+  return summary;
 }

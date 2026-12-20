@@ -1,12 +1,13 @@
 // M11 — public site API (06 §12, route map §3.1): CMS pages, captcha config, published API docs (API-04).
-import { Controller, Get, Header, NotFoundException, Param, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, Header, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, Res } from '@nestjs/common';
 import { DiscoveryService } from '@nestjs/core';
 import { createZodDto } from 'nestjs-zod';
 import { CmsListQuerySchema, CmsPublicQuerySchema } from '@djaber/shared';
-import { Public } from '../../core/auth/decorators';
+import { CurrentUser, Public, RequirePermission, type AuthUser } from '../../core/auth/decorators';
 import { CaptchaService } from '../../core/captcha/captcha.service';
 import { ConfigService } from '../../core/config/config.service';
 import { RawResponse } from '../../core/http/envelope.interceptor';
+import { AnnouncementsService } from './announcements.service';
 import { CmsPublicService } from './cms-public.service';
 import { buildOpenApi, toPostman, type OpenApiDoc } from './openapi';
 
@@ -20,12 +21,23 @@ const lang = (q: { lang?: string }, req: any): 'fr' | 'ar' | 'en' => {
 
 @Controller('cms')
 export class CmsPublicController {
-  constructor(private readonly cms: CmsPublicService) {}
+  constructor(
+    private readonly cms: CmsPublicService,
+    private readonly announcements: AnnouncementsService,
+  ) {}
 
   @Public()
   @Get()
   list(@Query() q: CmsListQueryDto, @Req() req: any) {
     return this.cms.list(q, lang(q, req));
+  }
+
+  /** Public site banner: live announcements of channel `web` meant for every workspace (before `:key`). */
+  @Public()
+  @Get('announcements')
+  @Header('Cache-Control', 'public, max-age=60')
+  publicAnnouncements(@Query() q: CmsQueryDto, @Req() req: any) {
+    return this.announcements.publicList(lang(q, req));
   }
 
   @Public()
@@ -39,6 +51,31 @@ export class CmsPublicController {
   @Get(':key')
   get(@Param('key') key: string, @Query() q: CmsQueryDto, @Req() req: any) {
     return this.cms.get(key.slice(0, 120), lang(q, req), { preview: q.preview });
+  }
+}
+
+/** 06 §8.1 — announcements in the merchant app (banner channel; `GET /announcements/:id` = the notification's target). */
+@Controller('announcements')
+export class AnnouncementsController {
+  constructor(private readonly announcements: AnnouncementsService) {}
+
+  @Get()
+  @RequirePermission('workspace.read')
+  list(@CurrentUser() user: AuthUser, @Query() q: CmsQueryDto, @Req() req: any) {
+    return this.announcements.list(user.id, lang(q, req));
+  }
+
+  @Get(':id')
+  @RequirePermission('workspace.read')
+  get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query() q: CmsQueryDto, @Req() req: any) {
+    return this.announcements.get(user.id, id, lang(q, req));
+  }
+
+  @Post(':id/dismiss')
+  @HttpCode(204)
+  @RequirePermission('workspace.read')
+  async dismiss(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    await this.announcements.dismiss(user.id, id);
   }
 }
 
@@ -103,7 +140,10 @@ export class ApiDocsController {
   ui(@Res({ passthrough: true }) res: any) {
     this.doc();
     const cdn = 'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14';
-    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self' ${cdn} 'sha256-${UI_SCRIPT_HASH}'; style-src 'self' 'unsafe-inline' ${cdn}; img-src 'self' data: ${cdn}; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'`);
+    // a CSP source with a path matches that exact path unless it ends with « / »: without it the browser refused
+    // swagger-ui-bundle.js and the page showed only its two links (tester notes 25/10)
+    const src = `${cdn}/`;
+    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self' ${src} 'sha256-${UI_SCRIPT_HASH}'; style-src 'self' 'unsafe-inline' ${src}; img-src 'self' data: ${src}; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'`);
     return new RawResponse(
       `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Djaber API</title>` +
         `<link rel="stylesheet" href="${cdn}/swagger-ui.css"></head><body><div id="ui"></div><p style="font:13px system-ui;margin:8px 16px"><a href="/api/docs/openapi.json">openapi.json</a> · <a href="/api/docs/postman.json">Postman collection</a></p>` +

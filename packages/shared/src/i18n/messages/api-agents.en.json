@@ -1,8 +1,12 @@
 {
+ "agent.api.bulk.notActive": "Only an active agent can be paused (this one is a draft or already paused).",
+ "agent.api.bulk.notPaused": "Only a paused agent can be resumed.",
  "agent.api.copySuffix": "(copy)",
  "agent.api.defaultName": "New agent",
  "agent.api.generatedName": "{page} agent",
  "agent.api.readiness.catalog": "Active products in the agent’s scope",
+ "agent.api.readiness.catalogPending": "No product approved yet: your {count} products are waiting for Djaber’s approval — until then, the agent tells customers the products will be online soon",
+ "agent.api.readiness.catalogPendingOne": "No product approved yet: your product is waiting for Djaber’s approval — until then, the agent tells customers the products will be online soon",
  "agent.api.readiness.channels": "Linked pages",
  "agent.api.readiness.credits": "Credits available",
  "agent.api.readiness.emailVerified": "Verified e-mail address",

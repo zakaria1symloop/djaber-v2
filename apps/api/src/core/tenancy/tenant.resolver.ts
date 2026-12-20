@@ -6,6 +6,13 @@ import { RedisService } from '../redis/redis.provider';
 import { loadConfig } from '../config/config.service';
 import type { AuthUser } from '../auth/decorators';
 
+/** Status of a workspace that can still be used. A `purged` stub (07-non-functional §4: billing rows kept 10 years) is gone. */
+export type LiveWorkspaceStatus = 'active' | 'suspended' | 'deletion_scheduled';
+export const liveWorkspaceStatus = (s: LiveWorkspaceStatus | 'purged'): LiveWorkspaceStatus => {
+  if (s === 'purged') throw new AppException('NOT_FOUND');
+  return s;
+};
+
 type WorkspaceCtx = {
   workspaceId: string;
   status: 'active' | 'suspended' | 'deletion_scheduled';
@@ -22,8 +29,15 @@ type WorkspaceCtx = {
 const CURRENT = ['trial', 'active', 'dunning'] as const;
 const SUSPENDED_ALLOWED = [/^\/api\/v1\/workspace$/, /^\/api\/v1\/billing\//, /^\/api\/v1\/credits$/, /^\/api\/v1\/me(\/|$)/, /^\/api\/v1\/help\//, /^\/api\/v1\/support\//];
 
-/** D41 testing exemption (`PLATFORM_2FA_EXEMPT_EMAILS`); never in production. */
-export const twoFaExempt = (email: string): boolean => {
+/** Owner decision 10/11/2026: `PLATFORM_2FA_OFF_UNTIL=YYYY-MM-DD` pauses D41 for everyone until the end of that day (Algiers, UTC+1). */
+export const twoFaPaused = (now = new Date()): boolean => {
+  const until = loadConfig().PLATFORM_2FA_OFF_UNTIL;
+  return !!until && now.getTime() < Date.parse(`${until}T23:59:59+01:00`);
+};
+
+/** D41 testing exemption (`PLATFORM_2FA_EXEMPT_EMAILS`, never in production), or the dated pause above. */
+export const twoFaExempt = (email: string, now = new Date()): boolean => {
+  if (twoFaPaused(now)) return true;
   const cfg = loadConfig();
   if (cfg.NODE_ENV === 'production') return false;
   return cfg.PLATFORM_2FA_EXEMPT_EMAILS.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean).includes(email.toLowerCase());
@@ -65,7 +79,7 @@ export class TenantResolver {
         : NO_LIMITS;
       const out: WorkspaceCtx = {
         workspaceId: ws.id,
-        status: ws.status,
+        status: liveWorkspaceStatus(ws.status),
         deletionScheduledAt: ws.deletionScheduledAt ? ws.deletionScheduledAt.toISOString() : null,
         locale: ws.locale,
         stockMode: ws.stockMode,
@@ -135,8 +149,10 @@ export class TenantResolver {
         userId: u.id,
         role: membership.role as MembershipRole,
         readOnly: membership.readOnly,
+        hiddenSections: membership.role === 'owner' ? [] : membership.hiddenSections,
         platformRole: u.platformRole === 'none' ? undefined : u.platformRole,
         emailVerified: !!u.emailVerifiedAt,
+        userLocale: u.locale,
       });
     });
   }
@@ -152,6 +168,7 @@ export class TenantResolver {
         readOnly: false,
         platformRole: u.platformRole === 'none' ? undefined : u.platformRole,
         locale: u.locale,
+        userLocale: u.locale,
         stockMode: 'simple' as const,
         suspended: false,
         limits: NO_LIMITS,
@@ -185,6 +202,8 @@ export class TenantResolver {
       if (u.status !== 'active' || !['super_admin', 'support'].includes(u.platformRole)) throw new AppException('ADMIN_IMPERSONATION_EXPIRED');
       const ctx = await this.workspaceCtx(session.workspaceId);
       if (!ctx) throw new AppException('ADMIN_IMPERSONATION_EXPIRED');
+      // J13r-1: the per-user screens (notifications, preferences, saved views, sessions…) show the shop owner's rows
+      const owner = await prisma.membership.findFirst({ where: { workspaceId: session.workspaceId, role: 'owner' }, select: { userId: true } });
       await prisma.impersonationSession.update({ where: { id: session.id }, data: { actionsCount: { increment: 1 } } });
       await prisma.auditLog.create({
         data: {
@@ -202,9 +221,9 @@ export class TenantResolver {
         },
       });
       return {
-        ...this.toInfo(ctx, { userId: u.id, role: 'admin' as MembershipRole, readOnly: true, platformRole: u.platformRole, emailVerified: true }),
+        ...this.toInfo(ctx, { userId: u.id, role: 'admin' as MembershipRole, readOnly: true, platformRole: u.platformRole, emailVerified: true, userLocale: u.locale }),
         suspended: false,
-        impersonation: { sessionId: session.id, adminId: u.id },
+        impersonation: { sessionId: session.id, adminId: u.id, ...(owner ? { ownerUserId: owner.userId } : {}) },
       };
     });
   }

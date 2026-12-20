@@ -46,6 +46,12 @@ describe('list state ↔ URL', () => {
     expect(s).toMatchObject({ sort: '-price', page: 3, pageSize: 50, density: 'compact', tab: 'pending', sheet: 'p1', layout: 'grid', hide: ['cost', 'margin'] });
   });
 
+  it('journeys 16/11 J06-7: an inverted date pair in the URL is read in order (from / to and xFrom / xTo)', () => {
+    expect(parse('createdFrom=2026-11-16&createdTo=2026-11-01').filters).toEqual({ createdFrom: '2026-11-01', createdTo: '2026-11-16' });
+    expect(parse('createdFrom=2026-11-01&createdTo=2026-11-16').filters).toEqual({ createdFrom: '2026-11-01', createdTo: '2026-11-16' });
+    expect(parseListState({ ...SPEC, filters: { from: 'date', to: 'date' } }, new URLSearchParams('from=2026-11-16&to=2026-11-01')).filters).toEqual({ from: '2026-11-01', to: '2026-11-16' });
+  });
+
   it('falls back on a sort outside the whitelist, a bad page size, an unknown tab', () => {
     const s = parse('sort=-secret&pageSize=20&page=0&tab=nope&density=huge&layout=cards&lowStock=0');
     expect(s).toMatchObject({ sort: 'name', pageSize: 25, page: 1, tab: null, density: null, layout: null });
@@ -139,11 +145,11 @@ describe('server actions → menu', () => {
     expect(menu[0]).toMatchObject({ primary: true, hint: 'Enter' });
   });
 
-  it('greys a disabled action with its reason and code, and never runs it', () => {
+  it('greys a disabled action with its reason (never the code — retest 11/11 UX-056), and never runs it', () => {
     const menu = toMenuActions(descriptors, { adjust_stock: { label: 'Ajuster', onSelect: noop, hint: 'DIALOGUE' }, delete: { label: 'Supprimer', onSelect: noop, destructive: true } }, t);
-    expect(menu[0]).toMatchObject({ key: 'adjust_stock', hint: 'DIALOGUE', disabledReason: "Ce produit n'a pas de stock (service). (PRODUCT_NOT_STOCK_TRACKED)" });
+    expect(menu[0]).toMatchObject({ key: 'adjust_stock', hint: 'DIALOGUE', disabledReason: "Ce produit n'a pas de stock (service)." });
     expect(menu[0]!.onSelect).toBeUndefined();
-    expect(menu[1]).toMatchObject({ destructive: true, disabledReason: 'Référencé par commandes/ventes : archivez-le. (PRODUCT_HAS_ORDERS)' });
+    expect(menu[1]).toMatchObject({ destructive: true, disabledReason: 'Référencé par commandes/ventes : archivez-le.' });
   });
 
   it('adds local navigation items without a descriptor and drops hidden ones', () => {
@@ -152,8 +158,8 @@ describe('server actions → menu', () => {
     expect(menu[1]!.onSelect).toBe(noop);
   });
 
-  it('reason text falls back to the code, and to FORBIDDEN without a code', () => {
-    expect(reasonText(t, 'SOME_NEW_CODE')).toBe('SOME_NEW_CODE');
+  it('reason text never shows an unknown code (UX-059), and falls back to FORBIDDEN without a code', () => {
+    expect(reasonText(t, 'SOME_NEW_CODE')).toBe('actions.reason.unavailable');
     expect(reasonText(t, undefined)).toBe('Action non autorisée.');
   });
 
@@ -198,9 +204,9 @@ describe('money', () => {
     expect(digitsToInt('0')).toBe(0);
   });
   it('margin on the selling price, half-up, negative when selling below cost', () => {
-    expect(marginPct(4900, 2600)).toBe(47);
-    expect(marginPct(4900, 5200)).toBe(-6);
-    expect(marginPct(1000, 995)).toBe(1);
+    expect(marginPct(4900, 2600)).toBe(46.9);
+    expect(marginPct(4900, 5200)).toBe(-6.1);
+    expect(marginPct(1000, 995)).toBe(0.5);
     expect(marginPct(0, 10)).toBeNull();
     expect(marginPct(100, null)).toBeNull();
   });
@@ -209,6 +215,10 @@ describe('money', () => {
     expect(compactAmount(2_310_000, 'en')).toBe('2.31 M');
     expect(compactAmount(2_500_000, 'ar')).toBe('2,5 M');
     expect(compactAmount(999_999, 'fr').replace(/\s/g, ' ')).toBe('999 999');
+    // journey J02-2: the whole part is grouped
+    expect(compactAmount(1_000_952_900, 'fr').replace(/\s/g, ' ')).toBe('1 000,95 M');
+    expect(compactAmount(1_000_952_900, 'en').replace(/\s/g, ' ')).toBe('1 000.95 M');
+    expect(compactAmount(-3_000_000, 'fr')).toBe('-3,0 M');
   });
 });
 

@@ -10,7 +10,7 @@ import { useState } from 'react';
 import type { Cycle } from '@/features/billing/logic';
 import { useT } from '@/lib/i18n';
 import type { Read } from '@/lib/public-fetch';
-import { bestYearlyDiscount, markdownSections, type PublicPlan } from './logic';
+import { bestYearlyDiscount, markdownSections, yearlyDiscountVaries, type PublicPlan } from './logic';
 import { PricingCards } from './pricing-cards';
 import { CmsBody, FallbackBanner, PreviewBanner, PublicError } from './shared';
 
@@ -44,7 +44,7 @@ export function PricingView({ plans, faq, minPack, initialCycle }: { plans: Read
           onChange={change}
           options={[
             { value: 'monthly', label: t('public.pricing.cycle.monthly') },
-            { value: 'yearly', label: pct > 0 ? t('public.pricing.cycle.yearly', { pct }) : t('public.pricing.cycle.yearlyPlain') },
+            { value: 'yearly', label: pct > 0 ? t(yearlyDiscountVaries(list) ? 'public.pricing.cycle.yearlyUpTo' : 'public.pricing.cycle.yearly', { pct }) : t('public.pricing.cycle.yearlyPlain') },
           ]}
         />
       ) : null}

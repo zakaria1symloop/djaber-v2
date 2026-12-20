@@ -3,7 +3,7 @@
 // and every outbox row (WS, notifications, customer texts, outbound webhooks, Sheets). Always inside the caller's
 // transaction; controllers and the other order services never touch stock or cash.
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { derivePaymentStatus, formatMoney } from '@djaber/shared';
+import { derivePaymentStatus, formatMoney, storedText } from '@djaber/shared';
 import { TenantContext, type CashMethod, type MovementReason, type NotificationType, type Order, type PaymentMethod, type Tx } from '@djaber/db';
 import { AppException } from '../../core/errors/app.exception';
 import { OutboxService } from '../../core/outbox/outbox.service';
@@ -12,10 +12,13 @@ import { algiersDay } from '../../core/time/algiers';
 import { StockService } from '../catalog/stock.service';
 import { ClientAggregatesService } from '../clients/client-aggregates.service';
 import { OutboundSendService } from '../messaging/outbound-send.service';
+import { OrderReviewService } from '../messaging/order-review.service';
+import { UnfinishedOrderService } from '../messaging/unfinished-order.service';
 import { CrossSellService } from '../recommendations/cross-sell.service';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { orderPublic, orderSummary } from './order.presenter';
 import { stockDeltas, stockKey, type StockLine } from './order-rules';
+import { cashDate } from '../gds/cash-rows';
 
 export type Actor = { type: 'user' | 'ai' | 'system' | 'api' | 'courier'; id: string | null; name?: string };
 const CASH_METHOD: Record<PaymentMethod, CashMethod> = { cash: 'cash', card: 'card', transfer: 'transfer', ccp: 'ccp', other: 'other' };
@@ -31,6 +34,8 @@ export class OrderEffects implements OnModuleInit {
     private readonly outbound: OutboundSendService,
     private readonly registry: ProcessorRegistry,
     private readonly crossSell: CrossSellService,
+    private readonly reviews: OrderReviewService,
+    readonly unfinished: UnfinishedOrderService,
   ) {}
 
   onModuleInit() {
@@ -39,7 +44,7 @@ export class OrderEffects implements OnModuleInit {
     if (!this.registry.outbox.has('sheets')) this.registry.onOutbox('sheets', async () => undefined);
   }
 
-  // --- stock (04 §3: taken at creation, given back on cancel / return / delete) -------------------------------------------
+  // --- stock (04 §3: reserved while new, taken when confirmed, given back on cancel / return / delete) ---------------------
   /** Net quantity this order took per product / variant (Σ of its movements, ≤ 0). */
   async netMovements(tx: Tx, orderId: string): Promise<Map<string, number>> {
     const rows = await tx.stockMovement.groupBy({ by: ['productId', 'variantId'], where: { refType: 'order', refId: orderId }, _sum: { quantity: true } });
@@ -55,6 +60,15 @@ export class OrderEffects implements OnModuleInit {
     // takes first in a stable order (product id) so two orders never lock the same rows in opposite orders
     deltas.sort((a, b) => a.productId.localeCompare(b.productId) || (a.variantId ?? '').localeCompare(b.variantId ?? ''));
     for (const d of deltas) {
+      // client list L95 (Boutique de Lalla 22/11: « j'arrive pas à confirmer la commande… Erreur → Ajustez le stock par variante »): the
+      // product of a line got variants after the order was taken, so the line names none — the stock writer's own message said nothing of
+      // the order. The confirmation is refused with what to do: edit the order and choose the variant of that line.
+      if (!d.variantId && d.delta < 0) {
+        const p = await tx.product.findFirst({ where: { id: d.productId }, select: { name: true, hasVariants: true, trackStock: true } });
+        if (p?.trackStock && p.hasVariants) throw new AppException('ORDER_LINE_VARIANT_MISSING', { product: p.name }, {}, { productId: d.productId });
+      }
+      // row 95 (client list 29/11): the refusal gives the figures — in stock, held by the other unconfirmed orders, free
+      const held = d.delta < 0 ? ((await this.stock.reservedQty(tx, [d.productId], [order.id])).get(stockKey(d.productId, d.variantId)) ?? 0) : 0;
       await this.stock.move(tx, {
         productId: d.productId,
         variantId: d.variantId,
@@ -65,25 +79,41 @@ export class OrderEffects implements OnModuleInit {
         refType: 'order',
         refId: order.id,
         actorId,
-        insufficient: (available, p) => new AppException('ORDER_INSUFFICIENT_STOCK', { product: p.name, available }, {}, { productId: d.productId, variantId: d.variantId, available }),
+        insufficient: (available, p) => new AppException('ORDER_INSUFFICIENT_STOCK', { product: p.name, available }, {}, { productId: d.productId, variantId: d.variantId, available, physical: available, reserved: held, free: Math.max(0, available - held) }),
       });
     }
+  }
+
+  /**
+   * Stock of an order being created or edited (owner decision 2026-10-21): still `new` ⇒ the quantities are only
+   * reserved (checked against stock − the other unconfirmed orders, no movement); confirmed and later ⇒ moved now.
+   * The movements of a `new` order are written by `syncStock` when it is confirmed (transition plan `commit`).
+   */
+  async holdStock(tx: Tx, order: Pick<Order, 'id' | 'number' | 'status'>, lines: StockLine[], actorId?: string | null, releasing: string[] = []) {
+    if (order.status !== 'new') return this.syncStock(tx, order, lines, 'order_cancelled', actorId);
+    await this.stock.reserve(
+      tx,
+      order.id,
+      lines.filter((l) => l.trackStock),
+      (available, p) => new AppException('ORDER_INSUFFICIENT_STOCK', { product: p.name, available }, {}, { productId: p.productId, variantId: p.variantId, available, physical: p.physical, reserved: p.reserved, free: available }),
+      releasing,
+    );
   }
 
   /** Return without restock (04 §21): no `return` movement, one `adjustment_out` / `loss` line per tracked item for the audit trail. */
   async lossTrail(tx: Tx, order: Pick<Order, 'id' | 'number'>, lines: StockLine[], actorId?: string | null) {
     for (const l of lines.filter((x) => x.trackStock)) {
-      await this.stock.trail(tx, { productId: l.productId, variantId: l.variantId, type: 'adjustment_out', reason: 'loss', note: `${order.number} · ${l.quantity} non remis en stock`, refType: 'order', refId: order.id, actorId });
+      await this.stock.trail(tx, { productId: l.productId, variantId: l.variantId, type: 'adjustment_out', reason: 'loss', note: storedText('stored.stock.notRestocked', { number: order.number, quantity: l.quantity }), refType: 'order', refId: order.id, actorId });
     }
   }
 
   // --- money (04 §1.4, §3, §21; PaymentEntry rows → locked automatic cash rows) --------------------------------------------
-  /** The day of a cash row: the effective date only if that day is still open, else today (04 §20 / §21). */
-  async cashDate(tx: Tx, at: Date): Promise<Date> {
-    const day = algiersDay(at);
-    if (day === algiersDay()) return at;
-    const closed = await tx.cashClosing.findFirst({ where: { day: new Date(`${day}T00:00:00Z`), reopenedAt: null }, select: { id: true } });
-    return closed ? new Date() : at;
+  /**
+   * The day of a cash row: the effective date only if that day is still open, else today (04 §20 / §21); today closed too ⇒
+   * a member's action is refused (`409 CASH_DAY_CLOSED`), a courier / webhook / AI event goes to the next open day (J06-1).
+   */
+  cashDate(tx: Tx, at: Date, actor: Actor): Promise<Date> {
+    return cashDate(tx, at, actor.type === 'user' || actor.type === 'api' ? 'refuse' : 'next');
   }
 
   /** The member recorded on a payment entry (`createdById` is required): the actor, else the workspace owner. */
@@ -100,7 +130,7 @@ export class OrderEffects implements OnModuleInit {
     const paidAt = p.paidAt ?? new Date();
     const createdById = await this.payer(tx, actor);
     const cash = await tx.cashTransaction.create({
-      data: { workspaceId, type: p.amount > 0 ? 'income' : 'expense', amount: Math.abs(p.amount), category: p.amount > 0 ? 'order' : 'refund', method: CASH_METHOD[p.method], reference: order.number, description: p.description, date: await this.cashDate(tx, paidAt), isAutomatic: true, sourceType: 'payment_entry', createdById },
+      data: { workspaceId, type: p.amount > 0 ? 'income' : 'expense', amount: Math.abs(p.amount), category: p.amount > 0 ? 'order' : 'refund', method: CASH_METHOD[p.method], reference: order.number, description: p.description, date: await this.cashDate(tx, paidAt, actor), isAutomatic: true, sourceType: 'payment_entry', createdById },
     });
     const entry = await tx.paymentEntry.create({ data: { workspaceId, sourceType: 'order', sourceId: order.id, amount: p.amount, method: p.method, reference: p.reference ?? null, note: p.note ?? null, paidAt, createdById, cashTransactionId: cash.id } });
     await tx.cashTransaction.update({ where: { id: cash.id }, data: { sourceId: entry.id } });
@@ -129,7 +159,7 @@ export class OrderEffects implements OnModuleInit {
   async addReturnExpense(tx: Tx, order: Pick<Order, 'id' | 'number'>, fee: number, at: Date, actor: Actor) {
     if (fee <= 0) return null;
     return tx.cashTransaction.create({
-      data: { workspaceId: TenantContext.workspaceId(), type: 'expense', amount: fee, category: 'shipping', method: 'cash', reference: order.number, description: `Commande #${order.number} retournée (frais de retour)`, date: await this.cashDate(tx, at), isAutomatic: true, sourceType: 'order', sourceId: order.id, createdById: actor.type === 'user' ? actor.id : null },
+      data: { workspaceId: TenantContext.workspaceId(), type: 'expense', amount: fee, category: 'shipping', method: 'cash', reference: order.number, description: storedText('stored.cash.orderReturnFee', { number: order.number }), date: await this.cashDate(tx, at, actor), isAutomatic: true, sourceType: 'order', sourceId: order.id, createdById: actor.type === 'user' ? actor.id : null },
     });
   }
 
@@ -197,6 +227,11 @@ export class OrderEffects implements OnModuleInit {
     const conv = await tx.conversation.findFirst({ where: { id: order.conversationId, deletedAt: null }, select: { id: true } });
     if (!conv) return null;
     return this.outbound.sendSystemText(conv.id, key, params, { tx, kind: 'transactional' });
+  }
+
+  /** PV-DJABER-02 D5: the review question after the « livrée » text (now inside the 24 h window, else at the customer's next message). */
+  askReview(tx: Tx, order: Pick<Order, 'id' | 'number' | 'conversationId' | 'reviewAskedAt' | 'reviewAnsweredAt'>) {
+    return this.reviews.askAfterDelivery(tx, order);
   }
 
   /** A thread event on the order's conversation (never sent): order created / cancelled / address updated … */

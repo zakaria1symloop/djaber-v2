@@ -35,6 +35,11 @@ describe('POST /stock/adjustments', () => {
     const noReason = await adjust(owner, { productId: p.id, variantId: s.id, type: 'in', quantity: 1 }).expect(422);
     expect(noReason.body.error.fields).toEqual({ reason: 'validation.required' });
     expect((await adjust(owner, { productId: p.id, variantId: s.id, type: 'in', quantity: 1, reason: 'order_created' }).expect(422)).body.error.fields.reason).toBe('validation.required');
+    // row 105 (client list 29/11): the reason fits the direction — no loss on an entry, no restock on an exit
+    for (const [type, reason] of [['in', 'loss'], ['in', 'breakage'], ['out', 'restock'], ['out', 'initial']]) {
+      const refusedReason = (await adjust(owner, { productId: p.id, variantId: s.id, type, quantity: 1, reason }).expect(422)).body.error;
+      expect([refusedReason.code, refusedReason.fields.reason]).toEqual(['VALIDATION_ERROR', 'validation.invalid']);
+    }
     expect((await adjust(owner, { productId: p.id, variantId: s.id, type: 'in', quantity: 0, reason: 'other' }).expect(422)).body.error.code).toBe('STOCK_QUANTITY_ZERO');
     expect((await adjust(owner, { productId: p.id, variantId: s.id, type: 'set', quantity: 9, reason: 'other' }).expect(422)).body.error.code).toBe('STOCK_QUANTITY_ZERO');
     expect((await adjust(owner, { productId: p.id, variantId: s.id, type: 'in', quantity: -3, reason: 'other' }).expect(422)).body.error.fields.quantity).toBe('validation.quantity');
@@ -129,9 +134,19 @@ describe('POST /stock/adjustments', () => {
     const forced = await adjust(owner, { productId: p.id, type: 'out', quantity: 4, reason: 'loss', force: true }).expect(201);
     expect(forced.body.data).toMatchObject({ before: 3, after: -1 });
     expect((await owner.get(`/products/${p.id}`).expect(200)).body.data).toMatchObject({ stock: -1, stockState: 'out' });
+    // client list L75 (Boutique de Lalla 22/11): a stock below 0 can be refilled — an entry or a « définir » that raises it is not refused
+    const back = await adjust(owner, { productId: p.id, type: 'out', quantity: 10, reason: 'loss', force: true }).expect(201);
+    expect(back.body.data).toMatchObject({ before: -1, after: -11 });
+    expect((await adjust(owner, { productId: p.id, type: 'in', quantity: 5, reason: 'correction' }).expect(201)).body.data).toMatchObject({ before: -11, after: -6 });
+    await adjust(owner, { productId: p.id, type: 'out', quantity: 4, reason: 'loss', force: true }).expect(201); // -10
+    expect((await adjust(owner, { productId: p.id, type: 'set', quantity: 2, reason: 'inventory' }).expect(201)).body.data).toMatchObject({ before: -10, after: 2 });
+    expect((await adjust(owner, { productId: p.id, type: 'out', quantity: 3, reason: 'loss' }).expect(422)).body.error.code).toBe('STOCK_INSUFFICIENT');
     expect((await adjust(owner, { productId: '018f0000-0000-7000-8000-000000000000', type: 'in', quantity: 1, reason: 'other' }).expect(404)).body.error.code).toBe('NOT_FOUND');
     const audit = await eventually(() => db.auditLog.findFirst({ where: { workspaceId: owner.workspaceId, action: 'stock.adjust', entityId: out.body.data.id } }));
     expect(audit).toMatchObject({ entity: 'StockMovement', actorId: owner.userId });
+    // client list L76 (02/12): a product sold out of stock goes below 0 on a manual « Sortie » without « Forcer »
+    const backorder = await createProduct(owner, { name: 'Veste rupture', stock: 2, sellOutOfStock: true });
+    expect((await adjust(owner, { productId: backorder.id, type: 'out', quantity: 5, reason: 'loss' }).expect(201)).body.data).toMatchObject({ before: 2, after: -3 });
   });
 
   it('Idempotency-Key required; replay returns the stored movement once; roles (Admin+) and cross-workspace 404', async () => {
@@ -167,6 +182,16 @@ describe('POST /stock/adjustments', () => {
 });
 
 describe('low stock (CAT-09)', () => {
+  it('tester notes 25/10: two variants of one product going low the same day ⇒ one alert each', async () => {
+    const owner = await asOwner(app);
+    const p = await createProduct(owner, { name: 'Tee', sku: 'TEE-V', variants: [{ name: 'S', price: 1500, stock: 5, minStock: 2 }, { name: 'M', price: 1500, stock: 5, minStock: 2 }] });
+    const [vs, vm] = (await owner.get(`/products/${p.id}/variants`).expect(200)).body.data;
+    await adjust(owner, { productId: p.id, variantId: vs.id, type: 'out', quantity: 3, reason: 'breakage' }).expect(201);
+    await adjust(owner, { productId: p.id, variantId: vm.id, type: 'out', quantity: 3, reason: 'breakage' }).expect(201);
+    const keys = (await db.outbox.findMany({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: { startsWith: 'stock_low:' } } })).map((r) => r.key).sort();
+    expect(keys).toEqual([`stock_low:${p.id}:${vm.id}:${algiersDay()}`, `stock_low:${p.id}:${vs.id}:${algiersDay()}`].sort());
+  });
+
   it('AT-CAT-08 low-stock crossing ⇒ one notification per day max; `stock.low` webhook once', async () => {
     const owner = await asOwner(app);
     const admin = await asAdmin(app, owner.workspaceId);
@@ -243,7 +268,9 @@ describe('movements journal (GDS-02), reverse, snapshot', () => {
     const reversed = await owner.post(`/stock/movements/${out.id}/reverse`, { note: 'Erreur de saisie' }).expect(201);
     expect(reversed.body.data).toMatchObject({ type: 'adjustment_in', quantity: 5, before: 15, after: 20, reason: 'correction', note: 'Erreur de saisie', reference: { type: 'manual', id: out.id } });
     const original = (await owner.get(`/stock/movements/${out.id}`).expect(200)).body.data;
-    expect(original).toMatchObject({ reversed: true, quantity: -5 });
+    expect(original).toMatchObject({ reversed: true, quantity: -5, lockedBy: 'reversed', reversedAt: expect.any(String) });
+    // full-test 15/11 STOCK-06: the reversal names the movement it cancels, never a raw id as its reference label
+    expect(reversed.body.data).toMatchObject({ reversalOf: { id: out.id }, lockedBy: 'reversal', reference: { label: '' } });
     expect(original.actions.find((x: any) => x.key === 'reverse')).toEqual({ key: 'reverse', enabled: false, reasonCode: 'GDS_MOVEMENT_IMMUTABLE' });
     expect((await owner.post(`/stock/movements/${out.id}/reverse`).expect(403)).body.error.code).toBe('GDS_MOVEMENT_IMMUTABLE'); // once (a body is optional)
     expect((await owner.post(`/stock/movements/${reversed.body.data.id}/reverse`, {}).expect(403)).body.error.code).toBe('GDS_MOVEMENT_IMMUTABLE'); // a reversal is final
@@ -306,6 +333,12 @@ describe('expenses & margins (GDS-09)', () => {
     const margins = (await owner.get(`/products/${p.id}/margins`).expect(200)).body.data;
     expect(margins).toMatchObject({ expensesPerUnit: 300, trueCost: 3300, marginDzd: 2700, marginPct: 45, sales30d: { units: 10, revenue: 60000 } });
     expect((await owner.get(`/products/${p.id}`).expect(200)).body.data.pricing).toEqual(margins);
+    // tester report 2026-10-20: the list shows (and filters on) the same margin as the product page, expenses included
+    const listed = (await owner.get(`/products?ids=${p.id}`).expect(200)).body.data[0];
+    expect(listed.marginPct).toBe(45);
+    expect((await owner.get(`/products/${p.id}`).expect(200)).body.data.marginPct).toBe(45);
+    expect((await owner.get(`/products?ids=${p.id}&minMargin=46`).expect(200)).body.data).toHaveLength(0);
+    expect((await owner.get(`/products?ids=${p.id}&minMargin=44&maxMargin=46`).expect(200)).body.data).toHaveLength(1);
 
     expect((await owner.patch(`/products/${p.id}/expenses/${ads.body.data.id}`, { amount: 500, date: algiersDay() }).expect(200)).body.data).toMatchObject({ amount: 500 });
     expect((await owner.get(`/products/${p.id}/margins`).expect(200)).body.data.expensesPerUnit).toBe(350);
@@ -323,5 +356,32 @@ describe('expenses & margins (GDS-09)', () => {
     await stranger.post(`/products/${p.id}/expenses`, { category: 'other', amount: 5, isPerUnit: true }).expect(404);
     await stranger.patch(`/products/${p.id}/expenses/${ads.body.data.id}`, { amount: 1 }).expect(404);
     await stranger.delete(`/products/${p.id}/expenses/${ads.body.data.id}`).expect(404);
+  });
+
+  it('journey J14-10 « Ventes 30 j » and the margin units = Ventes par produit (04 §4): delivered orders + completed counter sales, never new / confirmed orders', async () => {
+    const owner = await asOwner(app);
+    const stranger = await asOwner(app);
+    const p = await createProduct(owner, { name: 'Musc J14', price: 3500, costPrice: 1500, stock: 20 });
+    await testOrder(owner.workspaceId, p, { quantity: 2, unitPrice: 3500, status: 'new' });
+    await testOrder(owner.workspaceId, p, { quantity: 1, unitPrice: 3500, status: 'confirmed' });
+    await testOrder(owner.workspaceId, p, { quantity: 3, unitPrice: 3500, status: 'returned' });
+    await testOrder(owner.workspaceId, p, { quantity: 1, unitPrice: 3500, status: 'delivered' });
+    const sale = (number: string, status: 'completed' | 'draft', quantity: number) =>
+      db.sale.create({ data: { workspaceId: owner.workspaceId, number, status, subtotal: quantity * 3500, total: quantity * 3500, createdById: owner.userId, items: { create: [{ productId: p.id, productName: p.name, quantity, unitPrice: 3500, costPrice: 1500, total: quantity * 3500 }] } } });
+    await sale('VNT-J14-1', 'completed', 1);
+    await sale('VNT-J14-2', 'draft', 5);
+
+    const report = ((await owner.get('/reports/sales_by_product?period=30d&groupBy=product').expect(200)).body.data.rows as any[]).find((r) => r.product === 'Musc J14');
+    expect(report).toMatchObject({ quantity: 2, grossSales: 7000 });
+    const detail = (await owner.get(`/products/${p.id}`).expect(200)).body.data;
+    // the 2 units of the NEW order are « réservé », not sold
+    expect(detail).toMatchObject({ pricing: { sales30d: { units: 2, revenue: 7000 } }, stockDetail: { reserved: 2 } });
+
+    // the fixed expense of the period is shared over the same 2 units
+    await owner.post(`/products/${p.id}/expenses`, { category: 'marketing', amount: 1000, isPerUnit: false }).expect(201);
+    expect((await owner.get(`/products/${p.id}/margins`).expect(200)).body.data).toMatchObject({ expensesPerUnit: 500, trueCost: 2000, marginDzd: 1500, marginPct: 42.9, sales30d: { units: 2, revenue: 7000 } });
+    expect((await owner.get(`/products?ids=${p.id}`).expect(200)).body.data[0].marginPct).toBe(42.9);
+    expect((await owner.get(`/products?ids=${p.id}&minMargin=42&maxMargin=43`).expect(200)).body.data).toHaveLength(1);
+    await stranger.get(`/products/${p.id}/margins`).expect(404);
   });
 });

@@ -1,5 +1,6 @@
 // Inbox rules: 24 h window → composer state, banner priority, thread grouping / day separators, optimistic
 // reconciliation, tab / filter codec, quick replies.
+import { formatMoney } from '@djaber/shared';
 import { describe, expect, it } from 'vitest';
 import type { Conversation, Message } from './contracts';
 import {
@@ -16,6 +17,7 @@ import {
   filterQuickReplies,
   imageError,
   inboxApiQuery,
+  galleryPhotos,
   inboxQueryString,
   isFiltered,
   isWithinWindow,
@@ -31,6 +33,15 @@ import {
   sortByLastMessage,
   threadBanner,
 } from './logic';
+
+describe('galleryPhotos (row 29, client list 29/11)', () => {
+  const card = (n: number, imageUrl: string | null) => ({ productId: 'p1', name: 'Robe', price: 4500, imageUrl, photo: { n, total: 3 } });
+  it('every picture of a gallery message (the cards share their product id), none for product cards', () => {
+    expect(galleryPhotos({ gallery: true, cards: [card(1, 'a'), card(2, 'b'), card(3, 'c')] })).toEqual(['a', 'b', 'c']);
+    expect(galleryPhotos({ cards: [card(1, 'a')] })).toEqual([]);
+    expect(galleryPhotos(null)).toEqual([]);
+  });
+});
 
 const NOW = Date.parse('2026-10-11T12:00:00.000Z');
 const ago = (h: number) => new Date(NOW - h * 3600_000).toISOString();
@@ -110,10 +121,10 @@ describe('composer state', () => {
   it('is hidden for a read-only member, whatever the conversation', () => {
     expect(composerState(conv({ blocked: true }), { readOnly: true, now: NOW })).toEqual({ mode: 'hidden', reason: 'readOnly', code: 'READ_ONLY_MEMBER' });
   });
-  it('is disabled with REPLY_CHANNEL_INACTIVE when the page is not active; reconnect is offered for needs_reconnect only', () => {
+  it('is disabled with REPLY_CHANNEL_INACTIVE when the page is not active; reconnect is offered for needs_reconnect and disconnected (full-test 15/11 CHANNELS-INBOX-02)', () => {
     for (const status of ['needs_reconnect', 'paused', 'disabled', 'disconnected', 'pending_review'] as const) {
       const s = composerState(conv({ channel: { ...conv().channel, status } }), { readOnly: false, now: NOW });
-      expect(s).toMatchObject({ mode: 'disabled', reason: 'channelInactive', code: 'REPLY_CHANNEL_INACTIVE', reconnect: status === 'needs_reconnect' });
+      expect(s).toMatchObject({ mode: 'disabled', reason: 'channelInactive', code: 'REPLY_CHANNEL_INACTIVE', reconnect: status === 'needs_reconnect' || status === 'disconnected' });
     }
   });
   it('is disabled for a blocked customer', () => {
@@ -121,7 +132,9 @@ describe('composer state', () => {
   });
   it('outside the window: Messenger offers a template message, Instagram nothing', () => {
     const late = { lastCustomerMessageAt: ago(30), within24h: false };
-    expect(composerState(conv(late), { readOnly: false, now: NOW })).toEqual({ mode: 'disabled', reason: 'outsideWindow', code: 'REPLY_OUTSIDE_WINDOW', template: true });
+    expect(composerState(conv({ ...late, composer: undefined }), { readOnly: false, now: NOW })).toEqual({ mode: 'disabled', reason: 'outsideWindow', code: 'REPLY_OUTSIDE_WINDOW', template: true });
+    // the server says the HUMAN_AGENT tag cannot be used (app not approved for « Human Agent », tester account 26/10): no template either
+    expect(composerState(conv(late), { readOnly: false, now: NOW })).toMatchObject({ reason: 'outsideWindow', template: false });
     expect(composerState(conv({ ...late, channel: { ...conv().channel, platform: 'instagram' } }), { readOnly: false, now: NOW })).toMatchObject({ reason: 'outsideWindow', template: false });
   });
   it('outside the window on Messenger, the reply is allowed with the HUMAN_AGENT tag while the server says so; never on Instagram', () => {
@@ -130,11 +143,12 @@ describe('composer state', () => {
     expect(composerState(conv({ ...late, composer }), { readOnly: false, now: NOW })).toEqual({ mode: 'ready', tagged: true });
     expect(composerState(conv({ ...late, composer, channel: { ...conv().channel, platform: 'instagram' } }), { readOnly: false, now: NOW })).toMatchObject({ mode: 'disabled', template: false });
     // the window closed while the thread was open: the stale server flag (inside the window, no tag) is not trusted
-    expect(composerState(conv({ ...late, composer: { ...composer, within24h: true, humanAgentTag: false } }), { readOnly: false, now: NOW })).toMatchObject({ mode: 'disabled', reason: 'outsideWindow', template: true });
+    expect(composerState(conv({ ...late, composer: { ...composer, within24h: true, humanAgentTag: false } }), { readOnly: false, now: NOW })).toMatchObject({ mode: 'disabled', reason: 'outsideWindow', template: false });
   });
   it('honours a refusal computed by the server when the local rule sees none', () => {
     const composer = { canSend: false, reasonCode: 'REPLY_OUTSIDE_WINDOW', channelStatus: 'active', within24h: false, humanAgentTag: false, windowEndsAt: null };
-    expect(composerState(conv({ composer }), { readOnly: false, now: NOW })).toMatchObject({ reason: 'outsideWindow', template: true });
+    expect(composerState(conv({ composer }), { readOnly: false, now: NOW })).toMatchObject({ reason: 'outsideWindow', template: false });
+    expect(composerState(conv({ composer: { ...composer, humanAgentTag: true } }), { readOnly: false, now: NOW })).toMatchObject({ reason: 'outsideWindow', template: true });
     expect(composerState(conv({ composer: { ...composer, reasonCode: 'READ_ONLY_MEMBER' } }), { readOnly: false, now: NOW })).toMatchObject({ mode: 'hidden' });
   });
   it('the inactive page wins over the window and the block', () => {
@@ -179,6 +193,11 @@ describe('conversation banner priority', () => {
     expect(threadBanner({ ...active, creditsExhausted: false, aiUnavailable: false }, { now: NOW })).toBe('blocked');
     expect(threadBanner({ ...active, creditsExhausted: false, aiUnavailable: false, blocked: false }, { now: NOW })).toBe('outsideWindow');
     expect(threadBanner(conv(), { now: NOW })).toBeNull();
+    // full-test 15/11 CHANNELS-INBOX-02: a disconnected page asks for the reconnection, never « hors fenêtre » + template
+    const old = { ...active, creditsExhausted: false, aiUnavailable: false, blocked: false };
+    expect(threadBanner({ ...old, channel: { ...all.channel, status: 'disconnected' } }, { now: NOW })).toBe('reconnect');
+    expect(threadBanner({ ...old, channel: { ...all.channel, status: 'disabled' } }, { now: NOW })).toBeNull();
+    expect(composerState(conv({ channel: { ...conv().channel, status: 'disconnected' } }), { readOnly: false, now: NOW })).toMatchObject({ reason: 'channelInactive', reconnect: true });
   });
   it('a manual pause on an active conversation shows the pause banner', () => {
     expect(threadBanner(conv({ aiPaused: true }), { now: NOW })).toBe('aiPaused');
@@ -346,6 +365,9 @@ describe('quick replies', () => {
   it('fills the first-name variable, or removes it', () => {
     expect(fillQuickReply(replies[1]!.body, { firstName: 'Amina' })).toBe('Merci Amina ! Nous vous appelons pour confirmer la livraison.');
     expect(fillQuickReply('Merci {prénom} !', { firstName: null })).toBe('Merci !');
+    // tester notes 25/10: {boutique} and {total} are filled too; an unknown total is left out
+    expect(fillQuickReply('Bonjour {prénom}, {boutique} confirme {total}.', { firstName: 'Amina', shop: 'Boutique Yasmine', total: 12500 })).toBe(`Bonjour Amina, Boutique Yasmine confirme ${formatMoney(12500)}.`);
+    expect(fillQuickReply('Total : {total} chez {boutique}', { shop: 'Atelier' })).toBe('Total : chez Atelier');
   });
 });
 

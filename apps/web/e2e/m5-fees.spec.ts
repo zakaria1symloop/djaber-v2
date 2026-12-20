@@ -5,6 +5,7 @@ import { expectNoA11yViolations } from './support/a11y';
 import { apiReady, createAccount, expectUrl, loginHome, type Account } from './support/m1';
 import { failWith, inviteOperator } from './support/m3-inbox';
 import { feesReady, getFees, putFee } from './support/m5-clients';
+import { errText } from './support/error-text';
 
 test.describe.configure({ mode: 'serial' });
 let owner: Account;
@@ -38,6 +39,9 @@ test('AT-DLV-09 · 69 rows, inline edit saved on blur, fill missing keeps custom
   await page.getByTestId('fees-fill').click();
   await expect(page.getByText(/wilayas? complétées?|Aucune wilaya manquante/)).toBeVisible();
   await expect(setif.getByRole('textbox', { name: /DOMICILE · Sétif/ })).toHaveValue('450');
+  // journey J08v-3: with nothing missing the click still says so — an announced toast (role status)
+  await page.getByTestId('fees-fill').click();
+  await expect(page.getByRole('status').filter({ hasText: 'Aucune wilaya manquante : la grille est complète' })).toBeVisible();
 
   // reset row ↺ back to default
   await setif.getByRole('button', { name: 'Réinitialiser la ligne (valeurs par défaut)' }).click();
@@ -90,7 +94,7 @@ test('AT-UX-04 · a refused write shows the error on the row and restores the va
   const before = await home.inputValue();
   await home.fill('1234');
   await home.blur();
-  await expect(row.getByRole('alert').last()).toContainText('VALIDATION_ERROR');
+  await expect(row.getByRole('alert').last()).toContainText(errText('VALIDATION_ERROR'));
   await expect(home).toHaveValue(before);
 });
 

@@ -13,7 +13,7 @@ import { fullName, Num, ShortDate, useFormats } from '@/features/admin/ui';
 import { useWorkspaceActions } from '@/features/admin/workspaces/actions';
 import { CreateWorkspaceDialog } from '@/features/admin/workspaces/dialogs';
 import { WorkspaceSheet } from '@/features/admin/workspaces/sheet';
-import { WorkspaceStatusPill } from '@/features/admin/workspaces/status';
+import { creditsText, WorkspaceStateCell, WorkspaceSubscriptionCell } from '@/features/admin/workspaces/status';
 import { WORKSPACES_LIST } from '@/features/admin/specs';
 import { useGeoWilayas } from '@/features/delivery/api';
 import { wilayaLabel } from '@/features/delivery/geo';
@@ -46,7 +46,7 @@ export default function AdminWorkspacesPage() {
       },
       { kind: 'single', key: 'credits', label: t('admin.ws.col.credits'), options: (['lt20', 'exhausted'] as const).map((v) => ({ value: v, label: t(`admin.ws.filter.credits.${v}`) })) },
       { kind: 'date', key: 'created', label: t('admin.ws.filter.created'), from: 'createdFrom', to: 'createdTo' },
-      { kind: 'single', key: 'wilayaId', label: t('common.wilaya'), options: (wilayas.data ?? []).map((w) => ({ value: String(w.id), label: wilayaLabel(w, locale) })) },
+      { kind: 'single', key: 'wilayaId', label: t('admin.ws.filter.wilaya'), options: (wilayas.data ?? []).map((w) => ({ value: String(w.id), label: wilayaLabel(w, locale) })) },
     ],
     [t, plans.data, wilayas.data, locale],
   );
@@ -59,7 +59,7 @@ export default function AdminWorkspacesPage() {
         options: (['trial', 'active', 'dunning', 'expired', 'cancelled'] as const).map((v) => ({ value: v, label: t(`enum.Subscription.status.${v}`) })),
       },
       { kind: 'multi', key: 'trustLevel', label: t('admin.ws.filter.trust'), options: (['new', 'standard', 'trusted', 'watch'] as const).map((v) => ({ value: v, label: t(`enum.Workspace.trustLevel.${v}`) })) },
-      { kind: 'single', key: 'inactiveDays', label: t('admin.ws.filter.activity'), options: ['7', '30', '90'].map((v) => ({ value: v, label: t('admin.ws.filter.inactive', { days: v }) })) },
+      { kind: 'single', key: 'inactiveDays', label: t('admin.ws.filter.activity'), options: ['7', '30', '90'].map((v) => ({ value: v, label: t('admin.ws.filter.inactive', { days: Number(v) }) })) },
       { kind: 'range', key: 'pages', label: t('admin.ws.col.pages'), min: 'minPages', max: 'maxPages' },
       { kind: 'range', key: 'products', label: t('admin.ws.filter.products'), min: 'minProducts', max: 'maxProducts' },
       { kind: 'range', key: 'revenue', label: t('admin.ws.filter.revenue'), min: 'minRevenue', max: 'maxRevenue', unit: 'DA' },
@@ -85,13 +85,14 @@ export default function AdminWorkspacesPage() {
       ),
     },
     { key: 'plan', header: t('admin.common.plan'), cell: (r) => r.plan.name },
-    { key: 'status', header: t('admin.common.status'), cell: (r) => <WorkspaceStatusPill ws={r} /> },
+    { key: 'status', header: t('admin.common.status'), cell: (r) => <WorkspaceStateCell ws={r} /> },
+    { key: 'subscription', header: t('admin.ws.filter.subscription'), cell: (r) => <WorkspaceSubscriptionCell ws={r} /> },
     {
       key: 'credits',
       header: t('admin.ws.col.creditsMonth'),
       cell: (r) => (
         <span dir="ltr" className={r.credits.exhausted ? 'whitespace-nowrap tabular-nums text-accent-alert' : 'whitespace-nowrap tabular-nums'}>
-          {f.num(r.credits.used)} / {f.num(r.credits.limit)}
+          {creditsText(r.credits, f.num, t)}
           {r.credits.exhausted ? ` · ${t('admin.ws.credits.exhausted')}` : ''}
         </span>
       ),
@@ -118,6 +119,7 @@ export default function AdminWorkspacesPage() {
       <AdminFilterBar list={list} search={t('admin.ws.search')} quick={quick} panel={panel} count={query.data ? t('admin.ws.count', { count: query.data.total }) : undefined} />
       <AdminListBody
         testId="ws-list"
+        filters={[...quick, ...panel]}
         query={query}
         list={list}
         columns={columns}
@@ -132,7 +134,7 @@ export default function AdminWorkspacesPage() {
             <button type="button" onClick={() => list.openSheet(r.id)} className="min-w-0 flex-1 text-start">
               <span className="block truncate text-[14px] font-medium">{r.name}</span>
               <span className="flex flex-wrap items-center gap-2 ts-label-meta text-text-muted">
-                {r.plan.name} <WorkspaceStatusPill ws={r} />
+                {r.plan.name} {r.status !== 'active' ? <WorkspaceStateCell ws={r} /> : null} <WorkspaceSubscriptionCell ws={r} />
               </span>
             </button>
             {menu(r)}

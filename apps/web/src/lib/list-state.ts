@@ -16,6 +16,12 @@ export type ListSpec = {
   /** status tabs: the tab is a filter preset chosen by the page (`?tab=pending`) */
   tabs?: readonly string[];
   layouts?: readonly string[];
+  /**
+   * URL namespace of a second list on the same page (`dd.` ⇒ `?dd.status=pending&dd.page=2`): every parameter of this
+   * list is read and written with the prefix, so two lists never share `page` / `status` (ADM-16: account deletions and
+   * customer data deletions). The API query keeps the plain names.
+   */
+  prefix?: string;
 };
 
 export type ListState = {
@@ -67,8 +73,30 @@ const parseFilter = (kind: FilterKind, raw: string): FilterValue | undefined => 
 
 type Params = { get(name: string): string | null };
 
+/** URL name of a list parameter (`page` ⇒ `dd.page` for a prefixed list). */
+export const urlParam = (spec: Pick<ListSpec, 'prefix'>, name: string): string => `${spec.prefix ?? ''}${name}`;
+
+/**
+ * A `from` / `to` (or `xFrom` / `xTo`) pair typed or shared inverted in the URL is read in the right order (journeys 16/11
+ * J06-7: `?from=2026-11-16&to=2026-11-01` broke Caisse and Ventes with « Impossible de charger »). The date picker never
+ * applies an inverted range; only the URL can carry one.
+ */
+export function swapInvertedRanges(filters: Record<string, FilterValue>) {
+  for (const name of Object.keys(filters)) {
+    const to = name === 'from' ? 'to' : name.endsWith('From') ? `${name.slice(0, -4)}To` : null;
+    if (!to) continue;
+    const a = filters[name];
+    const b = filters[to];
+    if (typeof a === 'string' && typeof b === 'string' && DATE.test(a) && DATE.test(b) && a > b) {
+      filters[name] = b;
+      filters[to] = a;
+    }
+  }
+}
+
 /** Reads the state from the query string; unknown or malformed values fall back to the defaults (never throws). */
-export function parseListState(spec: ListSpec, params: Params): ListState {
+export function parseListState(spec: ListSpec, all: Params): ListState {
+  const params: Params = spec.prefix ? { get: (name) => all.get(urlParam(spec, name)) } : all;
   const filters: Record<string, FilterValue> = {};
   for (const [name, kind] of Object.entries(spec.filters)) {
     const raw = params.get(name);
@@ -76,6 +104,7 @@ export function parseListState(spec: ListSpec, params: Params): ListState {
     const value = parseFilter(kind, raw);
     if (value !== undefined) filters[name] = value;
   }
+  swapInvertedRanges(filters);
   const sortRaw = params.get('sort') ?? '';
   const sort = spec.sorts.includes(parseSort(sortRaw).key) ? sortRaw : spec.defaultSort;
   const page = Number(params.get('page'));
@@ -107,6 +136,7 @@ const encodeFilter = (value: FilterValue): string | null => {
 /** Writes the state as query pairs in a stable order; defaults are omitted so that a pristine list has a clean URL. */
 export function serializeListState(spec: ListSpec, s: ListState): [string, string][] {
   const out: [string, string][] = [];
+  const done = () => (spec.prefix ? out.map(([k, v]): [string, string] => [urlParam(spec, k), v]) : out);
   if (s.tab) out.push(['tab', s.tab]);
   if (s.q.trim()) out.push(['q', s.q.trim()]);
   for (const name of Object.keys(spec.filters)) {
@@ -122,13 +152,13 @@ export function serializeListState(spec: ListSpec, s: ListState): [string, strin
   if (s.layout) out.push(['layout', s.layout]);
   if (s.hide.length) out.push(['hide', s.hide.join(',')]);
   if (s.sheet) out.push(['sheet', s.sheet]);
-  return out;
+  return done();
 }
 
 /** Query string (without `?`), keeping the parameters of the page that are not part of the list state. */
 export function listQueryString(spec: ListSpec, s: ListState, current?: Iterable<[string, string]>): string {
   const p = new URLSearchParams();
-  const own = new Set([...RESERVED, ...Object.keys(spec.filters)]);
+  const own = new Set([...RESERVED, ...Object.keys(spec.filters)].map((k) => urlParam(spec, k)));
   for (const [k, v] of current ?? []) if (!own.has(k)) p.append(k, v);
   for (const [k, v] of serializeListState(spec, s)) p.set(k, v);
   return p.toString();
@@ -186,3 +216,18 @@ export const filterText = (s: ListState, name: string): string => {
   return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
 };
 export const filterBool = (s: ListState, name: string): boolean => s.filters[name] === true;
+
+/**
+ * Journeys 18/11 J10r-2: the URL filters of this list that a failed request refused. `fields` = the field names of the 400 /
+ * 422 answer (`action`, `action.0`), `queryKey` = the JSON of the failed query's key — the filter must be part of that
+ * request, so a refusal of another form on the page never drops a filter. `sort` counts when the answer names it.
+ */
+export function rejectedUrlFilters(spec: ListSpec, s: ListState, fields: string[], queryKey: string): string[] {
+  const names = new Set(fields.map((f) => f.split(/[.[]/)[0]!).filter(Boolean));
+  const out: string[] = [];
+  for (const name of names) {
+    if (name === 'sort' && s.sort !== spec.defaultSort && queryKey.includes(`"sort":${JSON.stringify(s.sort)}`)) out.push('sort');
+    else if (name in spec.filters && s.filters[name] !== undefined && queryKey.includes(`"${name}":`)) out.push(name);
+  }
+  return out;
+}

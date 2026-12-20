@@ -702,6 +702,8 @@ describe('workspace/quick-replies', () => {
 ```
 Same keys in `ar.json`, `en.json` (`dialog.quickReply.title`, `action.*` already exist in 06).
 
+Loading (PUBLIC-04, 02-next-route-map §7): a client component reads keys only with `useT()` — never `getMessages` from the `@djaber/shared` barrel (an empty stand-in in the browser; use `@djaber/shared/messages` when another language's whole catalogue is really needed). A screen of `(app)` / `(admin)` / `(onboarding)` gets every key; a component used by a public, auth, status or tracking page gets the public subset, regenerated with `node apps/web/scripts/public-messages.mjs` (keys built at run time from API values must match a literal, a `prefix.` + value, a `prefix.${x}` template or a namespace path in the code, or be added to `ALWAYS_PREFIXES`).
+
 ### 3.9 Web — API hooks (`apps/web/src/features/quick-replies/api.ts`)
 ```ts
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -894,7 +896,7 @@ Schema conventions: arrays as `z.string().transform((s) => s.split(',')).optiona
 Rule: the API returns `actions: ActionDescriptor[]` (`{ key, enabled, reasonCode?, primary?, shortcut? }`, api-contract §1.12) for every list row and detail of Order, Shipment, Conversation, Product, Agent, Channel so the UI never computes business transitions; `toRowActions(actions, handlers, t)` maps `key` → label `action.<key>` + handler, `enabled=false` → `disabledReason=reasonCode`.
 
 ### 4.3 `ActionsDropdown` behaviour (inside `packages/ui/src/actions-dropdown.tsx`)
-- Renders a chip `Actions ⌄`; menu via Radix `DropdownMenu`; items in given order; `primary` first with highlight; `disabledReason` ⇒ `aria-disabled`, greyed, and a footer line `"{label} grisé : {t('error.'+code)} ({code})"`; `destructive` ⇒ red text; `shortcut` right-aligned mono.
+- Renders a chip `Actions ⌄`; menu via Radix `DropdownMenu`; items in given order; `primary` first with highlight; `disabledReason` ⇒ `aria-disabled`, greyed, and a footer line `"{label} : {reason}"` — the reason as a sentence from `lib/actions.ts` `reasonText` / `descriptorReason` (params filled, never the code — UX-056 / UX-059 / UX-060); a descriptor refused by the state machine (`isNotOffered`) is not rendered; `destructive` ⇒ red text; `shortcut` right-aligned mono.
 - Keyboard: row focus + shortcut key fires `onSelect` without opening; `Enter` = primary.
 
 ### 4.4 Side sheet with ‹ ›
@@ -936,6 +938,12 @@ export const fmtDa = (n: number) => `${new Intl.NumberFormat('fr-FR', { useGroup
 export const fmtPhone = (p: string) => p.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})$/, '$1 $2 $3 $4');
 export const fmtDate = (iso: string, locale: Locale) => formatInTimeZone(iso, 'Africa/Algiers', 'dd MMM yyyy', { locale: dateLocales[locale] });
 ```
+Journeys 19/11 J14v-1 / J14v-3 / J14v-4: a document number joined into a sentence by code (`` `#${o.number} · …` ``) is `docRef(t, o.number)`
+(`lib/format-message.ts`, an isolate in Arabic — the catalogue's `#{number}` is isolated by `isolateRefs`); display text is never
+upper- / lower-cased by code (`toUpperCase()` / `toLowerCase()`): capitals are CSS (`uppercase`), and they do nothing in Arabic, so
+« DA » lower-cased by code stays « da »; a member's, a product's or a courier account's name keeps its case. Arabic counts of a
+noun are ICU plurals on the number, the formatted value in its own placeholder (`{count, plural, one {{n} وحدة} two {وحدتان} few {{n}
+وحدات} many {{n} وحدةً} other {{n} وحدة}}`, `packages/shared/src/i18n/arabic-plurals.spec.ts`).
 
 ---
 

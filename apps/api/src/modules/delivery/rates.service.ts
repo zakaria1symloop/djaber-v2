@@ -15,8 +15,16 @@ import { isCourierError } from './adapters/courier-adapter';
 import { normalizeRaw } from './adapters/status-maps';
 import { CourierAccountService } from './courier-account.service';
 import { CourierLimiter } from './courier-limiter';
+import { RedisService } from '../../core/redis/redis.provider';
 
 const TTL_MS = 3_600_000;
+/**
+ * UX-101 (courier audit 25/11): ZR refused its price list (HTTP 400) and « Copier depuis un transporteur » stayed on
+ * « Récupération des tarifs… » for ever, because a failed fetch left no trace. A failed or empty fetch is now remembered
+ * for this long: the screens stop waiting and say the courier gave nothing; a new try is queued once it is over.
+ */
+const FAILED_TTL_S = 600;
+const failedKey = (courierAccountId: string) => `rates:failed:${courierAccountId}`;
 
 type Rate = { wilayaId: number; home: number | null; stopdesk: number | null };
 /**
@@ -32,6 +40,14 @@ export const expandCourierRates = (rates: Rate[]): Rate[] => {
   return [...rates, ...extra];
 };
 
+/**
+ * Live ZR price list 25/11: Illizi, Tindouf, Bordj Badji Mokhtar and Djanet come back « home 0 DA, pickup 10 DA » — the
+ * courier's way of writing a wilaya it does not serve. A price of 0 is not a price, and a row whose home price is 0 is not
+ * served at all: copied as it is, it would have made the delivery free in the merchant's grid.
+ */
+export const realRate = <T extends { home: number | null; stopdesk: number | null }>(r: T): T =>
+  r.home === 0 ? { ...r, home: null, stopdesk: null } : { ...r, home: r.home !== null && r.home > 0 ? r.home : null, stopdesk: r.stopdesk !== null && r.stopdesk > 0 ? r.stopdesk : null };
+
 @Injectable()
 export class RatesService implements OnModuleInit {
   constructor(
@@ -42,7 +58,12 @@ export class RatesService implements OnModuleInit {
     private readonly outbox: OutboxService,
     private readonly registry: ProcessorRegistry,
     private readonly audit: AuditService,
+    private readonly redis: RedisService,
   ) {}
+
+  private async failed(courierAccountId: string): Promise<boolean> {
+    return (await this.redis.client.exists(failedKey(courierAccountId))) === 1;
+  }
 
   onModuleInit() {
     this.registry.register('courier', 'fetch-rates', (data: { courierAccountId: string; workspaceId: string }) => this.fetch(data), { concurrency: 2 });
@@ -58,7 +79,7 @@ export class RatesService implements OnModuleInit {
     await TenantContext.runAs(data.workspaceId, async () => {
       const a = await prisma.courierAccount.findFirst({ where: { id: data.courierAccountId } });
       if (!a) return;
-      const adapter = this.adapters.get(a.provider);
+      const adapter = this.adapters.get(a.provider, a.baseUrl);
       if (!adapter.listStopdesks) return;
       const creds = this.accounts.open(a);
       const norm = (s: string) => normalizeRaw(s);
@@ -73,7 +94,8 @@ export class RatesService implements OnModuleInit {
           throw e;
         }
         if (!desks.length) continue;
-        const communes = await prisma.commune.findMany({ where: { wilayaId: { in: wilayasOfCourierCode(w) } }, select: { id: true, nameFr: true } });
+        // ordered: a centre whose commune name matches none falls back to the first commune of the wilaya — the same one every sync
+        const communes = await prisma.commune.findMany({ where: { wilayaId: { in: wilayasOfCourierCode(w) } }, select: { id: true, nameFr: true }, orderBy: { id: 'asc' } });
         const byName = new Map(communes.map((c) => [norm(c.nameFr), c.id]));
         for (const d of desks) {
           const communeId = byName.get(norm(d.communeName)) ?? communes[0]?.id;
@@ -89,7 +111,8 @@ export class RatesService implements OnModuleInit {
   }
 
   private async refresh(courierAccountId: string) {
-    const bucket = Math.floor(Date.now() / TTL_MS);
+    // one try per failure window: a fetch that failed can be tried again without waiting for the hour
+    const bucket = Math.floor(Date.now() / (FAILED_TTL_S * 1000));
     await prisma.$transaction((db) => this.queueOutbox.add(db as Tx, 'courier', 'fetch-rates', { courierAccountId, workspaceId: TenantContext.workspaceId() }, `rates:${courierAccountId}:${bucket}`, { attempts: 2, backoff: { type: 'fixed', delay: 60_000 } }));
   }
 
@@ -97,19 +120,24 @@ export class RatesService implements OnModuleInit {
   async get(q: { courierAccountId: string; wilayaId?: number; stopdesk?: boolean }): Promise<CourierRatesView> {
     const a = await prisma.courierAccount.findFirst({ where: { id: q.courierAccountId } });
     if (!a) throw notFound();
-    const supported = this.adapters.get(a.provider).capabilities.rates;
+    const supported = this.adapters.get(a.provider, a.baseUrl).capabilities.rates;
     const rows = supported ? await prisma.courierRateCache.findMany({ where: { courierAccountId: a.id, ...(q.wilayaId ? { wilayaId: q.wilayaId } : {}) }, orderBy: { wilayaId: 'asc' } }) : [];
     const fetchedAt = rows.length ? new Date(Math.min(...rows.map((r) => r.fetchedAt.getTime()))) : null;
     const stale = supported && (!fetchedAt || Date.now() - fetchedAt.getTime() > TTL_MS || (!q.wilayaId && rows.length < WILAYA_COUNT));
-    if (stale) await this.refresh(a.id);
+    const failed = stale && (await this.failed(a.id));
+    if (stale && !failed) await this.refresh(a.id);
     return {
       courierAccountId: a.id,
       provider: a.provider,
-      rates: rows.map((r) => ({ wilayaId: r.wilayaId, homePrice: r.homePrice, stopdeskPrice: r.stopdeskPrice, price: q.stopdesk ? r.stopdeskPrice : r.homePrice, fetchedAt: r.fetchedAt.toISOString() })),
+      rates: rows.map((r) => {
+        const real = realRate({ home: r.homePrice, stopdesk: r.stopdeskPrice });
+        return { wilayaId: r.wilayaId, homePrice: real.home, stopdeskPrice: real.stopdesk, price: q.stopdesk ? real.stopdesk : real.home, fetchedAt: r.fetchedAt.toISOString() };
+      }),
       fetchedAt: fetchedAt?.toISOString() ?? null,
       stale,
-      refreshing: stale,
+      refreshing: stale && !failed,
       supported,
+      ...(failed ? { failed: true } : {}),
     };
   }
 
@@ -118,7 +146,7 @@ export class RatesService implements OnModuleInit {
     await TenantContext.runAs(data.workspaceId, async () => {
       const a = await prisma.courierAccount.findFirst({ where: { id: data.courierAccountId } });
       if (!a) return;
-      const adapter = this.adapters.get(a.provider);
+      const adapter = this.adapters.get(a.provider, a.baseUrl);
       const creds = this.accounts.open(a);
       const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: a.workspaceId }, select: { senderWilayaId: true } });
       const from = courierWilayaId(a.senderWilayaId ?? ws.senderWilayaId ?? 16);
@@ -135,10 +163,17 @@ export class RatesService implements OnModuleInit {
           }
         }
       } catch (e) {
+        await this.redis.client.set(failedKey(a.id), isCourierError(e) ? e.kind : 'error', 'EX', FAILED_TTL_S);
         if (isCourierError(e) && e.kind !== 'unavailable') return;
         throw e;
       }
-      rates = expandCourierRates(rates);
+      rates = expandCourierRates(rates.map(realRate));
+      if (!rates.length) {
+        // the courier answered with no price at all: nothing to wait for either
+        await this.redis.client.set(failedKey(a.id), 'empty', 'EX', FAILED_TTL_S);
+        return;
+      }
+      await this.redis.client.del(failedKey(a.id));
       const now = new Date();
       await prisma.$transaction(async (db) => {
         const tx = db as Tx;
@@ -164,7 +199,8 @@ export class RatesService implements OnModuleInit {
       prisma.deliveryFeeRule.findMany({ where: { wilayaId: { in: wanted } } }),
       prisma.wilaya.findMany({ where: { id: { in: wanted } }, select: { id: true, nameFr: true } }),
     ]);
-    const rate = new Map(cache.map((c) => [c.wilayaId, c]));
+    // rows cached before the rule above may still hold a 0
+    const rate = new Map(cache.map((c) => [c.wilayaId, { ...c, ...(({ home, stopdesk }) => ({ homePrice: home, stopdeskPrice: stopdesk }))(realRate({ home: c.homePrice, stopdesk: c.stopdeskPrice })) }]));
     const rule = new Map(rules.map((r) => [r.wilayaId, r]));
     const names = new Map(wilayas.map((w) => [w.id, w.nameFr]));
     const rows: CopyFeesDiffView['rows'] = [];
@@ -197,8 +233,11 @@ export class RatesService implements OnModuleInit {
       const t = TenantContext.get();
       await this.audit.write({ workspaceId, actorType: 'user', actorId: t.userId ?? null, actorRole: t.role ?? null, action: 'delivery.fees.copy_from_courier', entity: 'DeliveryFeeRule', entityId: null, after: { courierAccountId: a.id, wilayaIds: rows.filter((x) => x.changed).map((x) => x.wilayaId) } });
     }
-    const refreshing = missing.length > 0 && this.adapters.get(a.provider).capabilities.rates;
+    // a wilaya the courier does not price stays « missing » once the list is in the cache: only an empty cache is waited for
+    const wanting = missing.length > 0 && cache.length === 0 && this.adapters.get(a.provider, a.baseUrl).capabilities.rates;
+    const failed = wanting && (await this.failed(a.id));
+    const refreshing = wanting && !failed;
     if (refreshing) await this.refresh(a.id);
-    return { rows, missing, written, dryRun: input.dryRun, refreshing };
+    return { rows, missing, written, dryRun: input.dryRun, refreshing, ...(failed ? { failed: true } : {}) };
   }
 }

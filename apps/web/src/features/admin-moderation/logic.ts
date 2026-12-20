@@ -6,9 +6,25 @@ import type { ApiQuery, ListSpec } from '@/lib/list-state';
 export const MOD_TABS = ['todo', 'urgent', 'appeals', 'sample', 'rejected', 'prompts'] as const;
 export type ModTab = (typeof MOD_TABS)[number];
 
+/**
+ * Retest 12/11 (Badro: « the page still says "product moderation"; filters to tell products from AI agent names »): the
+ * « Type » filter of the queue — what a moderator reviews. The « Agents IA » tab only offers the agent types.
+ */
+export const MOD_TYPES = ['product', 'product_image', 'category', 'agent_name', 'agent_prompt'] as const;
+export type ModType = (typeof MOD_TYPES)[number];
+const AGENT_TYPES: readonly ModType[] = ['agent_name', 'agent_prompt'];
+export const typeOptions = (tab: ModTab): readonly ModType[] => (tab === 'prompts' ? AGENT_TYPES : MOD_TYPES);
+
+/**
+ * journeys 16/11 J13-11: motifs of an agent-name review, mapped onto the stored `ModerationDecision` values (no schema change):
+ * prohibited = offensive / forbidden name, misleading = impersonation (a person, another shop, Djaber), counterfeit = protected
+ * brand, other = free text. Labels `adminMod.reasonName.<key>`.
+ */
+export const AGENT_NAME_REASONS = ['prohibited', 'misleading', 'counterfeit', 'other'] as const;
+
 /** URL state: tab, search, filters with the API names (AdminModerationQuery), the reviewed item in `sheet`. */
 export const MOD_SPEC: ListSpec = {
-  filters: { aiFlag: 'list', scoreMin: 'text', scoreMax: 'text', trustLevel: 'list', categoryId: 'text', waitingOver: 'int' },
+  filters: { type: 'list', aiFlag: 'list', scoreMin: 'text', scoreMax: 'text', trustLevel: 'list', categoryId: 'text', waitingOver: 'int' },
   sorts: ['urgency', 'submittedAt'],
   defaultSort: 'urgency',
   tabs: MOD_TABS.filter((t) => t !== 'todo'),
@@ -24,7 +40,8 @@ export function tabQuery(tab: ModTab): ApiQuery {
     case 'rejected':
       return { status: ['rejected', 'appeal_rejected'], sort: '-submittedAt' };
     case 'prompts':
-      return { type: ['agent_prompt'] };
+      // owner request 11/11: agent names wait in the same tab as the agent prompts
+      return { type: ['agent_prompt', 'agent_name'] };
     case 'appeals':
       return { status: 'pending' };
     case 'sample':
@@ -34,7 +51,18 @@ export function tabQuery(tab: ModTab): ApiQuery {
   }
 }
 
-/** Tab counts from the KPIs (the sample tab carries no count in the frame). */
+/**
+ * Request of the queue: the URL filters with the tab preset over them. On « Agents IA » the chosen types narrow the
+ * preset (agent names only, prompts only); a choice with no agent type there keeps both.
+ */
+export function queueQuery(tab: ModTab, base: ApiQuery): ApiQuery {
+  const preset = tabQuery(tab);
+  if (tab !== 'prompts') return { ...base, ...preset };
+  const chosen = (Array.isArray(base.type) ? base.type : typeof base.type === 'string' ? [base.type] : []).filter((x) => AGENT_TYPES.includes(x as ModType));
+  return { ...base, ...preset, type: chosen.length ? chosen : (preset.type as string[]) };
+}
+
+/** Tab counts from the KPIs. */
 export function tabCount(tab: ModTab, s: ModerationStatsDto | undefined): number | null {
   if (!s) return null;
   switch (tab) {
@@ -48,6 +76,8 @@ export function tabCount(tab: ModTab, s: ModerationStatsDto | undefined): number
       return s.rejected7d;
     case 'prompts':
       return s.agentPrompts;
+    case 'sample':
+      return s.autoApproved7d;
     default:
       return null;
   }
@@ -75,14 +105,17 @@ export function formatScore(score: number | null, locale: string): string {
 export const scoreTone = (score: number | null): 'danger' | 'success' | undefined => (score === null ? undefined : score >= MODERATION_AUTO_APPROVE_SCORE ? 'success' : 'danger');
 
 /** "2 h 40" — waiting time in hours and minutes (Latin digits, no day unit: the SLA is counted in hours). */
-export function formatWaiting(minutes: number): string {
+/** Units of the viewer's language (journeys 16/11 J13-12: « 32 min » stayed Latin in Arabic) — `waitUnits(t)` in ui.tsx. */
+export type WaitUnits = { min: string; h: string };
+const LATIN_UNITS: WaitUnits = { min: 'min', h: 'h' };
+export function formatWaiting(minutes: number, u: WaitUnits = LATIN_UNITS): string {
   const m = Math.max(0, Math.round(minutes));
-  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+  return `${Math.floor(m / 60)} ${u.h} ${String(m % 60).padStart(2, '0')}`;
 }
 /** "38 min" under one hour, "1 h 05" above; null ⇒ "—". */
-export function formatDelay(minutes: number | null): string {
+export function formatDelay(minutes: number | null, u: WaitUnits = LATIN_UNITS): string {
   if (minutes === null || minutes === undefined) return '—';
-  return minutes < 60 ? `${Math.round(minutes)} min` : formatWaiting(minutes);
+  return minutes < 60 ? `${Math.round(minutes)} ${u.min}` : formatWaiting(minutes, u);
 }
 
 /** State of a decision for this row: the server descriptor when present, otherwise the role + status. */
@@ -108,7 +141,8 @@ export function refusableFields(item: Pick<ModerationItemDto, 'product'>): strin
  */
 export function flaggedFields(item: Pick<ModerationItemDto, 'aiFlags' | 'product'>): string[] {
   const out = new Set<string>();
-  for (const f of item.aiFlags) if (f.field && !/^images?$/i.test(f.field.trim())) out.add(normaliseField(f.field));
+  // `variants` / `keywords` (PV1 keyword hits) are shown as evidence but are not refusable fields of the merchant view
+  for (const f of item.aiFlags) if (f.field && !/^(images?|variants|keywords)$/i.test(f.field.trim())) out.add(normaliseField(f.field));
   item.product?.images.forEach((img, i) => {
     if (img.flag) out.add(`image:${i + 1}`);
   });

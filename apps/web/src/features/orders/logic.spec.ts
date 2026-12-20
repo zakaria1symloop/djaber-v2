@@ -2,30 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseListState, serializeListState } from '@/lib/list-state';
 import type { BulkResponse, OrderListItem } from './contracts';
 import { activeChips, ORDERS_LIST, ordersQuery, periodOf, tabCountsQuery } from './list/spec';
-import {
-  draftChanged,
-  orderAnchor,
-  actorKind,
-  addressMissing,
-  algiersInstant,
-  callbackPresets,
-  confirmationPillParams,
-  confirmChecks,
-  courierShort,
-  deliveryPill,
-  effectiveDateError,
-  historyValue,
-  isoToLocalInput,
-  isReadOnly,
-  itemsSummary,
-  localInputToIso,
-  mergeRetry,
-  paymentError,
-  shortName,
-  sourceDetail,
-  sourceSplit,
-  unansweredCalls,
-} from './logic';
+import { historyParams, algiersTime, isIsoInstant, draftChanged, orderAnchor, actorKind, addressMissing, algiersInstant, callbackPresets, confirmationPillParams, confirmChecks, courierShort, deliveryPill, effectiveDateError, historyReason, historyValue, isoToLocalInput, isReadOnly, itemsSummary, localInputToIso, mergeRetry, paymentError, shortName, sourceDetail, sourceSplit, unansweredCalls, shortStockNames, linesWithoutVariant, pageLabel, stockFigures, withVariant } from './logic';
 import { statusTargets } from './use-order-actions';
 
 const params = (qs: string) => new URLSearchParams(qs);
@@ -68,14 +45,16 @@ describe('orders list spec (URL state)', () => {
     expect(periodOf(parseListState(ORDERS_LIST, params('')))).toBeNull();
   });
   it('one chip per active value, removable', () => {
-    const s = parseListState(ORDERS_LIST, params('q=x&confirmationStatus=no_answer,callback&minCalls=2&hasRemaining=1&paymentMethod=cash&period=7d'));
+    const s = parseListState(ORDERS_LIST, params('q=x&confirmationStatus=no_answer,callback&minCalls=2&hasRemaining=1&paymentMethod=cash&period=7d&importJobId=j1'));
     const dict = new Proxy({}, { get: (_t, k) => String(k).toUpperCase() }) as Record<string, string>;
     const chips = activeChips(s, {
       search: (q) => `«${q}»`, confirmation: dict, minCalls: (n) => `≥ ${n}`, neverCalled: 'NEVER', payment: dict, method: dict, hasRemaining: 'RESTE', delivery: dict, provider: dict, source: dict,
-      channel: (n) => n, channelName: (id) => id, agent: (n) => n, agentName: (id) => id, assignee: (n) => n, assigneeName: (id) => id, wilaya: (n) => n, wilayaName: (id) => id,
+      channel: (n) => n, channelName: (id) => id, importJob: 'IMPORT : a.csv', agent: (n) => n, agentName: (id) => id, assignee: (n) => n, assigneeName: (id) => id, wilaya: (n) => n, wilayaName: (id) => id,
       stopdesk: { true: 'SD', false: 'HOME' }, total: (r) => r, period: dict, range: (a, b) => `${a}→${b}`, product: 'P', client: 'C', risk: dict, callbackDue: 'CB', ids: (n) => `${n}`,
     });
-    expect(chips.map((c) => c.label)).toEqual(['«x»', 'NO_ANSWER', 'CALLBACK', '≥ 2', 'CASH', 'RESTE', '7D']);
+    expect(chips.map((c) => c.label)).toEqual(['«x»', 'NO_ANSWER', 'CALLBACK', '≥ 2', 'CASH', 'RESTE', 'IMPORT : a.csv', '7D']);
+    // row 103 (client list 29/11): the orders of one import
+    expect(chips.find((c) => c.key === 'importJobId')?.clear).toEqual({ importJobId: null });
     expect(chips.find((c) => c.key === 'period')?.clear).toEqual({ period: null });
   });
 });
@@ -102,8 +81,9 @@ describe('pills', () => {
     expect(sourceDetail({ source: 'import', importFileName: 'CSV', importedAt: '2026-10-04T10:00:00Z' }, o)).toBe('CSV · 04 oct.');
   });
   it('items summary', () => {
-    expect(itemsSummary([{ name: 'Parfum Oud', variant: null, qty: 2 }], 3)).toEqual({ first: 'Parfum Oud ×2', more: 2 });
-    expect(itemsSummary([], 0)).toEqual({ first: '', more: 0 });
+    expect(itemsSummary([{ name: 'Parfum Oud', variant: null, qty: 2 }])).toEqual({ first: '\u2068Parfum Oud\u2069 \u2066×2\u2069', more: 0 });
+    expect(itemsSummary([{ name: 'Parfum Oud', variant: null, qty: 2 }, { name: 'Sac', variant: null, qty: 1 }])).toEqual({ first: '\u2068Parfum Oud\u2069 \u2066×2\u2069', more: 1 });
+    expect(itemsSummary([])).toEqual({ first: '', more: 0 });
   });
 });
 
@@ -142,9 +122,36 @@ describe('order page rules', () => {
     expect(actorKind({ actor: { type: 'system', name: 'x' } } as never)).toBe('system');
     expect(actorKind({ actor: { type: 'user', name: 'x' } } as never)).toBe('user');
   });
+  it('journey J08v-1: a delivery status of a self-delivered parcel reads « ENVOYÉE » in the history and the orders list, a courier one « CRÉÉE »', async () => {
+    const { parcelProviderAt } = await import('@djaber/shared');
+    const has = (k: string) => k === 'parcel.manual.sent' || k.startsWith('enum.Shipment.status.');
+    expect(historyValue('deliveryStatus', 'sent', has, 'manual')).toEqual({ key: 'parcel.manual.sent', raw: null });
+    expect(historyValue('deliveryStatus', 'sent', has, 'zrexpress')).toEqual({ key: 'enum.Shipment.status.sent', raw: null });
+    expect(historyValue('deliveryStatus', 'failed', has, 'manual')).toEqual({ key: 'enum.Shipment.status.failed', raw: null });
+    // the parcel of the line's moment: a courier parcel cancelled, then a self-delivery
+    const parcels = [{ provider: 'zrexpress', createdAt: '2026-11-19T09:00:00.000Z' }, { provider: 'manual', createdAt: '2026-11-19T10:00:00.000Z' }];
+    expect(parcelProviderAt(parcels, '2026-11-19T09:30:00.000Z')).toBe('zrexpress');
+    expect(parcelProviderAt(parcels, '2026-11-19T09:59:58.000Z')).toBe('manual'); // written in the same transaction
+    expect(parcelProviderAt(parcels, '2026-11-19T11:00:00.000Z')).toBe('manual');
+    expect(parcelProviderAt(parcels, '2026-11-19T08:00:00.000Z')).toBeNull();
+    expect(deliveryPill({ status: 'shipped', deliveryStatus: 'sent', shipment: { provider: 'manual', trackingNumber: null, status: 'sent', stale: false } }).labelKey).toBe('parcel.manual.sent');
+    expect(deliveryPill({ status: 'shipped', deliveryStatus: 'sent', shipment: { provider: 'zrexpress', trackingNumber: 'ZR-1', status: 'sent', stale: false } }).labelKey).toBe('enum.Shipment.status.sent');
+  });
+  it('UX-059: history reasons in words, never a code', () => {
+    const L: Record<string, string> = { 'enum.Order.cancelReason.changed_mind': 'Le client a changé d’avis', 'delivery.lastError.COURIER_VALIDATION': 'Refusée par le transporteur (données)', 'orders.history.reason.parcel_cancelled': 'colis annulé' };
+    const t = Object.assign((k: string) => L[k] ?? k, { has: (k: string) => k in L });
+    expect(historyReason('changed_mind', t)).toBe('Le client a changé d’avis');
+    expect(historyReason('changed_mind · rappelle demain', t)).toBe('Le client a changé d’avis · rappelle demain');
+    expect(historyReason('COURIER_VALIDATION', t)).toBe('Refusée par le transporteur (données)');
+    expect(historyReason('parcel_cancelled', t)).toBe('colis annulé');
+    expect(historyReason('SOME_CODE', t)).toBe('');
+    expect(historyReason('some_unknown_code', t)).toBe('');
+    expect(historyReason('ZR Express', t)).toBe('ZR Express');
+    expect(historyReason(null, t)).toBe('');
+  });
   it('payment amount: integer > 0 and ≤ remaining (AT-ORD-22)', () => {
     expect(paymentError(null, 1000)).toBe('validation.required');
-    expect(paymentError(0, 1000)).toBe('validation.price');
+    expect(paymentError(0, 1000)).toBe('orders.payment.amountPositive');
     expect(paymentError(1200, 1000)).toBe('orders.payment.overRemaining');
     expect(paymentError(300, 1000)).toBeNull();
   });
@@ -204,7 +211,97 @@ describe('order page: inline edits and anchors', () => {
     expect(orderAnchor('#delivery')).toBe('delivery');
     expect(orderAnchor('#payment')).toBe('payment');
     expect(orderAnchor('calls')).toBe('calls');
-    expect(orderAnchor('#items')).toBeNull();
+    expect(orderAnchor('#items')).toBe('items'); // row 106: opens the items editor
+    expect(orderAnchor('#history')).toBeNull();
     expect(orderAnchor('')).toBeNull();
+  });
+});
+
+describe('journey 16/11 J05-2 — history counts of their own moment', () => {
+  const call = (result: string, calledAt: string, callbackAt: string | null = null) => ({ id: calledAt, user: null, result, callbackAt, notes: null, calledAt }) as never;
+  const o = {
+    calls: [call('no_answer', '2026-11-16T16:00:00.000Z'), call('no_answer', '2026-11-16T16:05:00.000Z'), call('no_answer', '2026-11-16T16:10:00.000Z'), call('callback', '2026-11-16T16:15:00.000Z', '2026-11-16T17:15:00.000Z'), call('picked_up', '2026-11-16T16:20:00.000Z')],
+    history: [{ id: 'h', field: 'callbackAt', from: null, to: '2026-11-16T17:30:00.000Z', at: '2026-11-16T16:25:00.000Z' }] as never,
+  };
+  const h = (at: string, from: string | null, to: string) => ({ at, from, to });
+  it('« no answer n/3 » counts the unanswered calls up to the line, not today', () => {
+    expect(historyParams(o, h('2026-11-16T16:00:00.000Z', 'pending', 'no_answer'), 'to').attempts).toBe(1);
+    expect(historyParams(o, h('2026-11-16T16:05:00.000Z', 'no_answer', 'no_answer'), 'from').attempts).toBe(1);
+    expect(historyParams(o, h('2026-11-16T16:05:00.000Z', 'no_answer', 'no_answer'), 'to').attempts).toBe(2);
+    expect(historyParams(o, h('2026-11-16T16:15:00.000Z', 'no_answer', 'callback'), 'from').attempts).toBe(3);
+  });
+  it('« callback hh:mm » is the callback set up to the line (a later one or a cleared one does not rewrite it)', () => {
+    expect(historyParams(o, h('2026-11-16T16:15:00.000Z', 'no_answer', 'callback'), 'to').time).toBe('18:15');
+    expect(historyParams(o, h('2026-11-16T16:20:00.000Z', 'callback', 'confirmed'), 'from').time).toBe('18:15');
+    expect(historyParams(o, h('2026-11-16T16:00:00.000Z', 'pending', 'no_answer'), 'to').time).toBe('');
+  });
+});
+
+describe('journey J05r-5 — a localized date is never parsed', () => {
+  it('isIsoInstant accepts the API instants only', () => {
+    expect(isIsoInstant('2026-11-18T13:38:00.000Z')).toBe(true);
+    expect(isIsoInstant('2026-11-18T14:38:00+01:00')).toBe(true);
+    for (const v of ['18 نوفمبر، 02:38 م', '18 nov., 14:38', '2026-11-18', '', null, undefined]) expect(isIsoInstant(v)).toBe(false);
+  });
+  it('algiersTime never throws', () => {
+    expect(algiersTime('18 نوفمبر، 02:38 م')).toBe('');
+    expect(algiersTime(new Date(Number.NaN))).toBe('');
+    expect(algiersTime('2026-11-18T13:38:00.000Z')).toBe('14:38');
+  });
+  it('a « Rappel » line written as text by an older server is skipped, not read as a date', () => {
+    const o = { calls: [], history: [{ id: 'h', field: 'callbackAt', from: null, to: '18 نوفمبر، 02:38 م', at: '2026-11-18T12:38:00.000Z' }] as never };
+    expect(() => historyParams(o, { at: '2026-11-18T12:40:00.000Z', from: 'pending', to: 'callback' }, 'to')).not.toThrow();
+    expect(historyParams(o, { at: '2026-11-18T12:40:00.000Z', from: 'pending', to: 'callback' }, 'to').time).toBe('');
+  });
+});
+
+describe('journey J08r-5 — items editor fee follows the grid like the server', () => {
+  const q = (fee: number) => ({ fee, wilayaServed: true });
+  it('grid fee re-quoted for the new subtotal; an Admin override or a typed fee kept; loading ⇒ saved fee', async () => {
+    const { itemsEditorFee } = await import('./logic');
+    expect(itemsEditorFee(0, { deliveryFee: 0 }, q(0), q(500))).toEqual({ fee: 500, requoted: true });
+    expect(itemsEditorFee(500, { deliveryFee: 500 }, q(500), q(500))).toEqual({ fee: 500, requoted: false });
+    expect(itemsEditorFee(300, { deliveryFee: 300 }, q(500), q(0))).toEqual({ fee: 300, requoted: false });
+    expect(itemsEditorFee(0, { deliveryFee: 0, feeTouched: true }, q(0), q(500))).toEqual({ fee: 0, requoted: false });
+    expect(itemsEditorFee(0, { deliveryFee: 0 }, undefined, q(500))).toEqual({ fee: 0, requoted: false });
+  });
+});
+
+// client list L95 (Houssem live 24/11): the confirm dialog said « le stock est déjà réservé » above « Stock insuffisant »
+describe('client list 29/11', () => {
+  const line = (variantId: string | null, hasVariants = true) => ({ variantId, product: { hasVariants, trackStock: true } });
+  it('row 106: lines without variant of a product that now has variants', () => {
+    expect(linesWithoutVariant([line(null), line('v1'), line(null, false), { variantId: null, product: { hasVariants: true, trackStock: false } }])).toEqual([line(null)]);
+  });
+  it('row 106: the agreed price is kept when the line had no variant, the variant price otherwise', () => {
+    expect(withVariant({ id: 'l1', variantId: null, unitPrice: 4000 }, { id: 'v2', price: 4500 })).toEqual({ id: 'l1', variantId: 'v2', unitPrice: 4000 });
+    expect(withVariant({ id: 'l1', variantId: 'v1', unitPrice: 4000 }, { id: 'v2', price: 4500 })).toEqual({ id: 'l1', variantId: 'v2', unitPrice: 4500 });
+  });
+  it('row 104: the page of an order, only when the shop has several', () => {
+    const fb = { platform: 'facebook', name: 'Boutique Amel' };
+    const short = (p: string) => (p === 'facebook' ? 'FB' : 'IG');
+    expect(pageLabel(fb, 2, short)).toBe('FB · \u2068Boutique Amel\u2069');
+    expect(pageLabel(fb, 1, short)).toBeNull();
+    expect(pageLabel(fb, undefined, short)).toBeNull();
+    expect(pageLabel(null, 3, short)).toBeNull();
+  });
+  it('row 95: figures of a stock refusal', () => {
+    expect(stockFigures({ physical: 14, reserved: 406, free: 0, productId: 'p' })).toEqual({ physical: 14, reserved: 406, free: 0 });
+    expect(stockFigures({ available: 3 })).toBeNull();
+    expect(stockFigures(undefined)).toBeNull();
+  });
+});
+
+describe('shortStockNames', () => {
+  it('names the lines the stock no longer covers, with their variant', () => {
+    const items = [
+      { productName: 'Satin dress', variantName: 'red', stockWarning: 'insufficient' },
+      { productName: 'Sac', variantName: null, stockWarning: 'last_unit' },
+      { productName: 'Bougie', variantName: null, stockWarning: 'insufficient' },
+      { productName: 'Robe', variantName: 'M', stockWarning: 'backorder' },
+      { productName: 'Savon', variantName: null, stockWarning: null },
+    ];
+    expect(shortStockNames(items)).toEqual(['Satin dress · red', 'Bougie']);
+    expect(shortStockNames([])).toEqual([]);
   });
 });

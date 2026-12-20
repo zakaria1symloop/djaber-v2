@@ -4,9 +4,13 @@
 import { asAdmin, asOperator, asOwner } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { csv, drain, jobOf, upload } from '../support/m2';
-import { seedFees } from '../support/m5';
+import request from 'supertest';
+import { orderBody, seedFees } from '../support/m5';
 import { db, idem, product } from '../support/m7';
+import { TenantResolver } from '../../src/core/tenancy/tenant.resolver';
 import { RecommendationsScheduler } from '../../src/modules/recommendations/recommendations.module';
+import { algiersDay } from '../../src/core/time/algiers';
+import { emptyDay } from '../../src/modules/analytics/day-metrics';
 
 let app: TestApp;
 beforeAll(async () => {
@@ -17,9 +21,59 @@ afterAll(async () => {
 });
 
 const file = (rows: (string | number)[][]) => [{ buffer: csv(rows), name: 'commandes.csv', type: 'text/csv' }];
+/** Body of a file behind a signed URL, fetched through the API like a browser would. */
+const download = (url: string) =>
+  request(app.http())
+    .get(new URL(url).pathname + new URL(url).search)
+    .buffer(true)
+    .parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
 
 describe('order import (carry-over M5, D69)', () => {
-  it('preview with row errors → commit job ⇒ orders source=import, client found or created, stock taken; second commit writes nothing; SOURCE badge = file name', async () => {
+  it('PV 08/11 « fichier plateforme conforme »: a file exported by Commandes › Exporter (XLSX in French and Arabic, ZR Express CSV) is imported back, variants without their own SKU included', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    const robe = await product(owner, { name: 'Robe satin', sku: 'ROB-1', price: 4500, stock: 50 });
+    const kab = await product(owner, { name: 'Kabyle brodée', sku: 'KAB', price: 5000, stock: undefined, variants: [{ name: 'M', price: 5000, stock: 40 }, { name: 'L', price: 5200, stock: 40 }] });
+    const m = kab.variants.find((v: { name: string }) => v.name === 'M');
+    const placed = (await owner.post('/orders', orderBody(robe.id, { items: [{ productId: robe.id, quantity: 2 }, { productId: kab.id, variantId: m.id, quantity: 1 }] })).set(idem()).expect(201)).body.data;
+    // L80: the « Date » cell of the export (to the minute) is read back as the order date; the ZR Express layout has none
+    const minute = new Date(Math.floor(Date.parse(placed.orderedAt) / 60_000) * 60_000).toISOString();
+    const exported = async (query: string, locale = 'fr') => {
+      const jobId = (await owner.get(`/orders/export?${query}`).set('Accept-Language', locale).expect(202)).body.data.jobId;
+      await drain(app, owner.workspaceId, ['job']);
+      const job = await jobOf(owner, jobId);
+      expect(job.status).toBe('done');
+      return { buffer: (await download(job.resultUrl).expect(200)).body as Buffer, name: job.result.fileName as string, type: job.result.fileName.endsWith('.csv') ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+    };
+    const reimport = async (f: { buffer: Buffer; name: string; type: string }) => {
+      const jobId = (await upload(owner, app, '/orders/import', 'file', [f]).expect(202)).body.data.jobId;
+      await drain(app, owner.workspaceId, ['job']);
+      return jobOf(owner, jobId);
+    };
+    const lines = (p: any) => p.result.rows[0].values.items.map((i: any) => [i.productId, i.variantId, i.quantity]);
+    const want = [[robe.id, null, 2], [kab.id, m.id, 1]];
+    for (const [query, locale] of [['scope=all', 'fr'], ['scope=all&format=csv&courierFormat=zrexpress', 'fr']] as const) {
+      const preview = await reimport(await exported(query, locale));
+      expect([query, preview.status, preview.result.stage, preview.result.totals]).toEqual([query, 'done', 'preview', expect.objectContaining({ rows: 1, valid: 1, invalid: 0 })]);
+      expect(lines(preview)).toEqual(want);
+      expect([query, preview.result.rows[0].values.orderedAt]).toEqual([query, query.includes('zrexpress') ? null : minute]);
+    }
+    // the workspace is switched to Arabic: wilayas and communes are exported in Arabic
+    await db.workspace.update({ where: { id: owner.workspaceId }, data: { locale: 'ar' } });
+    await db.user.update({ where: { id: owner.userId }, data: { locale: 'ar' } });
+    await app.app.get(TenantResolver).invalidate(owner.workspaceId);
+    const arabic = await reimport(await exported('scope=all', 'ar'));
+    expect(arabic.result.totals).toMatchObject({ rows: 1, valid: 1 });
+    expect(lines(arabic)).toEqual(want);
+    expect(arabic.result.rows[0].values.orderedAt).toBe(minute);
+    expect(arabic.result.rows[0].values.wilayaId).toBe(16);
+  });
+
+  it('preview with row errors → commit job ⇒ orders source=import, client found or created, stock held; second commit writes nothing; SOURCE badge = file name', async () => {
     const owner = await asOwner(app);
     await seedFees(app, owner.workspaceId);
     const robe = await product(owner, { name: 'Robe', sku: 'ROBE-01', price: 4500, stock: 3 });
@@ -58,7 +112,9 @@ describe('order import (carry-over M5, D69)', () => {
       ['import', 'new', jobId, '0770112233'],
     ]);
     expect(orders[0]!.notes).toBe('appeler le soir');
-    expect((await db.product.findUniqueOrThrow({ where: { id: robe.id } })).stock).toBe(0);
+    // imported orders are `new`: their 3 units are held (no movement) until they are confirmed (owner decision 2026-10-21)
+    expect((await db.product.findUniqueOrThrow({ where: { id: robe.id } })).stock).toBe(3);
+    expect((await owner.get(`/products/${robe.id}`).expect(200)).body.data.stockDetail.reserved).toBe(3);
     expect(await db.client.count({ where: { workspaceId: owner.workspaceId } })).toBe(2);
     const view = (await owner.get(`/orders/${orders[0]!.id}`).expect(200)).body.data;
     expect(view.source).toMatchObject({ source: 'import', importFileName: 'commandes.csv' });
@@ -66,6 +122,167 @@ describe('order import (carry-over M5, D69)', () => {
     await owner.post(`/orders/import/${jobId}/commit`).set(idem()).expect(202);
     await drain(app, owner.workspaceId, ['job']);
     expect(await db.order.count({ where: { workspaceId: owner.workspaceId } })).toBe(2);
+  });
+
+  it('row 80 (client list 29/11): the units already held by unconfirmed orders are not free; a product sold out of stock is imported with a warning', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    const robe = await product(owner, { name: 'Robe', sku: 'ROBE-R', price: 4500, stock: 14 });
+    const sac = await product(owner, { name: 'Sac', sku: 'SAC-R', price: 2000, stock: 14, sellOutOfStock: true });
+    const kab = await product(owner, { name: 'Kabyle', sku: 'KAB-R', price: 5000, stock: undefined, variants: [{ name: 'M', sku: 'KAB-R-M', price: 5000, stock: 3 }] });
+    await owner.post('/orders', orderBody(robe.id, { items: [{ productId: robe.id, quantity: 12 }, { productId: sac.id, quantity: 10 }, { productId: kab.id, variantId: kab.variants[0].id, quantity: 2 }] })).set(idem()).expect(201);
+    const line = (n: number, items: string) => [`Client Essai ${'ABCDEFG'[n]}`, `05551234${10 + n}`, '16', 'Bab Ezzouar', 'Cité 200 logements Bt 4', items];
+    const res = await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Wilaya', 'Commune', 'Adresse', 'Articles'], line(0, 'ROBE-R×3'), line(1, 'ROBE-R×2'), line(2, 'SAC-R×30'), line(3, 'SAC-R×30'), line(4, 'KAB-R-M×2')])).expect(202);
+    const jobId = res.body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    const preview = await jobOf(owner, jobId);
+    expect(preview.result.rows.map((r: any) => [r.ok, r.errors.map((e: any) => e.params), (r.warnings ?? []).map((w: any) => [w.code, w.params])])).toEqual([
+      [false, [{ product: 'Robe', available: 2 }], []],
+      [true, [], []],
+      [true, [], [['ORDER_INSUFFICIENT_STOCK', { product: 'Sac', beyond: 26 }]]],
+      [true, [], [['ORDER_INSUFFICIENT_STOCK', { product: 'Sac', beyond: 30 }]]],
+      [false, [{ product: 'Kabyle · M', available: 1 }], []],
+    ]);
+    await owner.post(`/orders/import/${jobId}/commit`).set(idem()).expect(202);
+    await drain(app, owner.workspaceId, ['job']);
+    expect((await jobOf(owner, jobId)).result.report).toMatchObject({ created: 3, skipped: 2, failed: [] });
+    expect((await owner.get(`/products/${robe.id}`).expect(200)).body.data.stockDetail.reserved).toBe(14);
+  });
+
+  it('row 102 (client list 29/11): an order of services only is imported without wilaya, commune nor address — no delivery, no fee, confirmed without an address', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    const service = await product(owner, { name: 'Retouche', sku: 'RET-1', price: 1500, trackStock: false, stock: undefined });
+    await product(owner, { name: 'Robe', sku: 'ROBE-S', price: 4500, stock: 5 });
+    // a file of services has neither column
+    const only = (await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Articles'], ['Amine Benali', '0555123451', 'RET-1×2']])).expect(202)).body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    expect(await jobOf(owner, only)).toMatchObject({ status: 'done', result: { stage: 'preview', missingColumns: [], totals: { rows: 1, valid: 1 }, rows: [{ ok: true, noDelivery: true, total: 3000 }] } });
+    await owner.post(`/orders/import/${only}/commit`).set(idem()).expect(202);
+    await drain(app, owner.workspaceId, ['job']);
+    expect(await jobOf(owner, only)).toMatchObject({ status: 'done', result: { report: { created: 1, failed: [] } } });
+    const row = (await owner.get('/orders').expect(200)).body.data[0];
+    expect(row).toMatchObject({ noDelivery: true, total: 3000, source: { source: 'import' } });
+    const view = (await owner.get(`/orders/${row.id}`).expect(200)).body.data;
+    expect(view).toMatchObject({ noDelivery: true, deliveryFee: 0, address: null });
+    expect(view.actions.map((a: any) => a.key)).not.toContain('send_courier');
+    expect((await owner.post(`/orders/${row.id}/status`, { to: 'confirmed', version: view.version }).set(idem()).expect(200)).body.data.status).toBe('confirmed');
+    // a delivered order in the file: the columns are missing again; with them, a mixed row still needs the address
+    const mixed = (await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Articles'], ['Amine Benali', '0555123451', 'RET-1×1'], ['Sara Kaci', '0770112251', 'ROBE-S×1']])).expect(202)).body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    expect(await jobOf(owner, mixed)).toMatchObject({ status: 'failed', error: { code: 'IMPORT_COLUMNS_MISSING' }, result: { stage: 'mapping', missingColumns: ['wilaya', 'address'] } });
+    const rows = (await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Wilaya', 'Adresse', 'Articles'], ['Amine Benali', '0555123451', '', '', 'RET-1×1'], ['Sara Kaci', '0770112251', '', '', 'RET-1×1;ROBE-S×1']])).expect(202)).body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    expect((await jobOf(owner, rows)).result.rows.map((r: any) => [r.ok, !!r.noDelivery, r.errors.map((e: any) => e.field)])).toEqual([[true, true, []], [false, false, ['wilaya', 'address']]]);
+    // the product became tracked after the preview: the order is refused, not created without an address
+    await db.product.update({ where: { id: service.id }, data: { trackStock: true, stock: 5 } });
+    await owner.post(`/orders/import/${rows}/commit`).set(idem()).expect(202);
+    await drain(app, owner.workspaceId, ['job']);
+    expect((await jobOf(owner, rows)).result.report).toMatchObject({ created: 0, failed: [{ row: 2, code: 'ORDER_ADDRESS_REQUIRED' }] });
+  });
+
+  it('row 103 (client list 29/11): `importJobId` lists (and counts) the orders of one import only; not readable across workspaces', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    await product(owner, { name: 'Robe', sku: 'ROBE-I', price: 4500, stock: 50 });
+    const run = async (phones: string[]) => {
+      const jobId = (await upload(owner, app, '/orders/import', 'file', file([['Nom', 'Téléphone', 'Wilaya', 'Adresse', 'Articles'], ...phones.map((p) => ['Amine Benali', p, '16', 'Cité 200 logements Bt 4', 'ROBE-I×1'])])).expect(202)).body.data.jobId;
+      await drain(app, owner.workspaceId, ['job']);
+      await owner.post(`/orders/import/${jobId}/commit`).set(idem()).expect(202);
+      await drain(app, owner.workspaceId, ['job']);
+      return jobId as string;
+    };
+    const first = await run(['0555123461', '0555123462']);
+    const second = await run(['0555123463']);
+    expect((await owner.get('/orders?source=import').expect(200)).body.meta.total).toBe(3);
+    const listed = (await owner.get(`/orders?importJobId=${second}`).expect(200)).body;
+    expect([listed.meta.total, listed.data[0].source.importFileName]).toEqual([1, 'commandes.csv']);
+    expect((await owner.get(`/orders/stats?importJobId=${first}`).expect(200)).body.data.total).toBe(2);
+    expect((await owner.get('/orders?importJobId=nope').expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    const other = await asOwner(app);
+    expect((await other.get(`/orders?importJobId=${first}`).expect(200)).body.meta.total).toBe(0);
+  });
+
+  it('L80 (client list 22/11): the order date comes from the file (Algiers wall time, stored UTC); empty ⇒ import time; unreadable / future ⇒ row error; reports read the imported date', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    await product(owner, { name: 'Robe', sku: 'ROBE-D', price: 4500, stock: 10 });
+    const now = Date.now();
+    const old = algiersDay(new Date(now - 15 * 86_400_000));
+    const [y, m, d] = old.split('-');
+    const tomorrow = algiersDay(new Date(now + 86_400_000)).split('-').reverse().join('/');
+    // the nightly rollup already wrote the old day (empty): the imported order must not stay invisible in the reports
+    await db.dailyStat.create({ data: { workspaceId: owner.workspaceId, day: new Date(`${old}T00:00:00Z`), metrics: emptyDay() as object } });
+    const res = await upload(owner, app, '/orders/import', 'file', file([
+      ['Date', 'Nom', 'Téléphone', 'Wilaya', 'Adresse', 'Articles'],
+      [`${d}/${m}/${y} 14:30`, 'Amine Benali', '0555123401', '16', 'Cité 200 logements Bt 4', 'ROBE-D×1'],
+      ['', 'Sara Kaci', '0770112202', '16', 'Rue Didouche Mourad 12', 'ROBE-D×1'],
+      ['31/02/2026', 'Nadia Fares', '0661223303', '16', 'Rue Larbi Ben Mhidi 3', 'ROBE-D×1'],
+      [tomorrow, 'Karim Ziani', '0661223304', '16', 'Rue Larbi Ben Mhidi 4', 'ROBE-D×1'],
+    ])).expect(202);
+    const jobId = res.body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    const preview = await jobOf(owner, jobId);
+    expect(preview.result).toMatchObject({ stage: 'preview', mapping: { orderedAt: 'Date' }, totals: { rows: 4, valid: 2, invalid: 2 } });
+    expect(preview.result.rows.map((r: any) => [r.values.orderedAt, r.errors.map((e: any) => [e.field, e.code, e.params?.reason])])).toEqual([
+      [`${old}T13:30:00.000Z`, []],
+      [null, []],
+      [null, [['orderedAt', 'VALIDATION_ERROR', 'format']]],
+      [expect.any(String), [['orderedAt', 'VALIDATION_ERROR', 'future']]],
+    ]);
+    const before = Date.now();
+    await owner.post(`/orders/import/${jobId}/commit`).set(idem()).expect(202);
+    await drain(app, owner.workspaceId, ['job']);
+    const orders = await db.order.findMany({ where: { workspaceId: owner.workspaceId }, orderBy: { number: 'asc' } });
+    expect(orders.map((o) => o.clientPhone)).toEqual(['0555123401', '0770112202']);
+    expect(orders[0]!.orderedAt.toISOString()).toBe(`${old}T13:30:00.000Z`);
+    // the record's own creation stamp stays the import time (audit); the empty date row is dated at the import
+    expect(orders[0]!.createdAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    expect(orders[1]!.orderedAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    const view = (await owner.get(`/orders/${orders[0]!.id}`).expect(200)).body.data;
+    expect(view.orderedAt).toBe(`${old}T13:30:00.000Z`);
+    // orders list « date » filter, analytics of that day (the stale rollup row was dropped) and « today » all read orderedAt
+    const listed = (await owner.get(`/orders?from=${old}&to=${old}`).expect(200)).body.data;
+    expect(listed.map((o: any) => o.id)).toEqual([orders[0]!.id]);
+    expect(await db.dailyStat.count({ where: { workspaceId: owner.workspaceId, day: new Date(`${old}T00:00:00Z`) } })).toBe(0);
+    const day = (await owner.get(`/analytics/orders?from=${old}&to=${old}`).expect(200)).body.data;
+    expect(day.kpis.orders.value).toBe(1);
+    const today = algiersDay();
+    expect((await owner.get(`/orders?from=${today}&to=${today}`).expect(200)).body.data.map((o: any) => o.id)).toEqual([orders[1]!.id]);
+  });
+
+  it('L81 (client list 22/11): an imported order is cancelled through the normal cancel endpoint — reservation released, order cancelled', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    const robe = await product(owner, { name: 'Robe', sku: 'ROBE-C', price: 4500, stock: 5 });
+    const res = await upload(owner, app, '/orders/import', 'file', file([
+      ['Nom', 'Téléphone', 'Wilaya', 'Commune', 'Adresse', 'Articles'],
+      ['Amine Benali', '0555123411', '16', 'Bab Ezzouar', 'Cité 200 logements Bt 4', 'ROBE-C×2'],
+      ['Sara Kaci', '0770112212', '16', 'Hydra', 'Rue Didouche Mourad 12', 'ROBE-C×1'],
+    ])).expect(202);
+    const jobId = res.body.data.jobId;
+    await drain(app, owner.workspaceId, ['job']);
+    await owner.post(`/orders/import/${jobId}/commit`).set(idem()).expect(202);
+    await drain(app, owner.workspaceId, ['job']);
+    const [first, second] = await db.order.findMany({ where: { workspaceId: owner.workspaceId }, orderBy: { number: 'asc' } });
+    expect((await owner.get(`/products/${robe.id}`).expect(200)).body.data.stockDetail.reserved).toBe(3);
+    // the order page offers « Annuler » enabled
+    const page = (await owner.get(`/orders/${first!.id}`).expect(200)).body.data;
+    expect(page.source.source).toBe('import');
+    expect(page.actions.find((a: any) => a.key === 'cancel')).toMatchObject({ enabled: true });
+    // the web dialog body: reason + version (notifyCustomer omitted, no conversation)
+    const cancelled = (await owner.post(`/orders/${first!.id}/cancel`, { reason: 'changed_mind', note: null, version: page.version }).expect(200)).body.data;
+    expect(cancelled).toMatchObject({ status: 'cancelled', cancelReason: 'changed_mind' });
+    expect((await owner.get(`/products/${robe.id}`).expect(200)).body.data.stockDetail.reserved).toBe(1);
+    expect((await db.product.findUniqueOrThrow({ where: { id: robe.id } })).stock).toBe(5);
+    // a confirmed imported order gives its taken stock back on cancel
+    const s = (await owner.get(`/orders/${second!.id}`).expect(200)).body.data;
+    await owner.post(`/orders/${second!.id}/status`, { to: 'confirmed', version: s.version }).set(idem()).expect(200);
+    expect((await db.product.findUniqueOrThrow({ where: { id: robe.id } })).stock).toBe(4);
+    const s2 = (await owner.get(`/orders/${second!.id}`).expect(200)).body.data;
+    await owner.post(`/orders/${second!.id}/cancel`, { reason: 'other', version: s2.version }).expect(200);
+    expect((await db.product.findUniqueOrThrow({ where: { id: robe.id } })).stock).toBe(5);
+    expect((await owner.get(`/products/${robe.id}`).expect(200)).body.data.stockDetail.reserved).toBe(0);
   });
 
   it('missing columns ⇒ failed with IMPORT_COLUMNS_MISSING and stage mapping; mapping dialog ⇒ preview again; roles (Admin+ only) and tenancy', async () => {

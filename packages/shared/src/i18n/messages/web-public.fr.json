@@ -48,6 +48,7 @@
   "public.landing.pricing.title": "Un vendeur IA pour votre page, à partir de {price} DA",
   "public.landing.pricing.cta": "Voir les tarifs",
   "public.features.cta": "Essai gratuit 14 j",
+  "public.pricing.cycle.yearlyUpTo": "Annuel, jusqu’à −{pct} %",
   "public.pricing.title": "Un vendeur IA pour votre page, à partir de {price} DA",
   "public.pricing.sub": "Crédits inclus chaque mois · paiement CIB / Edahabia · sans engagement · prix TTC en dinars",
   "public.pricing.cycle.label": "Cycle de facturation",
@@ -136,7 +137,7 @@
   "public.deletion.export.expires": "lien valable jusqu’au {date}",
   "public.deletion.export.failed": "L’export n’a pas pu être préparé. Contactez le support pour le recevoir.",
   "public.deletion.cancelled.title": "Suppression annulée",
-  "public.deletion.cancelled.text": "Votre compte est réactivé. Reconnectez-vous pour retrouver vos espaces.",
+  "public.deletion.cancelled.text": "Votre compte est réactivé. Votre propre boutique reste accessible ; l’accès aux boutiques où vous étiez membre n’est pas rétabli : demandez à leur propriétaire de vous inviter à nouveau.",
   "public.deletion.expired.title": "Ce lien a expiré (24 h).",
   "public.deletion.expired.text": "Les liens de confirmation sont valables 24 h et ne servent qu’une fois.",
   "public.deletion.expired.action": "Refaire une demande",
@@ -151,5 +152,11 @@
   "public.captcha.loading": "Vérification anti-robot…",
   "public.captcha.error": "La vérification anti-robot n’a pas pu se charger. Fermez puis rouvrez la fenêtre.",
   "public.contact.subject": "Contact Djaber",
-  "public.contact.subjectDeletion": "Suppression de compte"
+  "public.contact.subjectDeletion": "Suppression de compte",
+  "public.deletion.invalid.title": "Ce lien n’est pas valide.",
+  "public.deletion.invalid.text": "Le lien est incomplet ou mal copié. Refaites une demande pour recevoir un nouveau lien (valable 24 h).",
+  "public.pricing.cta.member": "Choisir ce plan",
+  "public.meta.status.description": "Disponibilité des services Djaber.ai en temps réel et historique des incidents.",
+  "dataDeletion.status.no_data": "AUCUNE DONNÉE",
+  "dataDeletion.noData": "Demande traitée le {date} : aucune conversation ni fiche client liée à ce compte Facebook n'a été trouvée chez les boutiques qui utilisent Djaber. Si vous avez écrit à une boutique, écrivez-nous à {email} avec le nom de la page et votre numéro de téléphone : nous ferons la suppression à la main."
 }

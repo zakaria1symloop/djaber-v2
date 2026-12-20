@@ -1,12 +1,15 @@
 'use client';
 // One hook for the client `Actions ⌄` (list rows, side sheet, full page): handlers, dialogs and their outcomes.
 import { toast, type MenuAction } from '@djaber/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { useConfirmAction } from '@/components/confirm-action';
+import { safetyApi, safetyKeys } from '@/features/safety/api';
+import { BlockCustomerDialog } from '@/features/safety/dialogs';
 import { useRouter } from '@/i18n/navigation';
-import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
-import { useSession } from '@/lib/session';
+import { useSession, useWorkspaceId } from '@/lib/session';
 import { clientsApi, useClientsExport, useClientsRefresh } from './api';
 import { clientMenuActions } from './client-actions';
 import type { Client, ClientListItem } from './contracts';
@@ -25,9 +28,13 @@ export function useClientActions(o: { openSheet: (id: string) => void; afterDele
   const [del, setDel] = useState<Row | null>(null);
   const [merge, setMerge] = useState<Row | null>(null);
   const [tags, setTags] = useState<Row | null>(null);
+  const [blockFor, setBlockFor] = useState<Row | null>(null);
+  const confirm = useConfirmAction();
+  const qc = useQueryClient();
+  const ws = useWorkspaceId();
 
   const perms = { write: can('clients.write'), remove: can('clients.delete'), orders: can('orders.read'), ordersWrite: can('orders.write'), inbox: can('inbox.read') };
-  const fail = (e: unknown) => toast({ tone: 'danger', message: e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t) });
+  const fail = (e: unknown) => toast({ tone: 'danger', message: errorMessage(e, t) });
 
   const edit = async (c: Row) => {
     try {
@@ -47,8 +54,57 @@ export function useClientActions(o: { openSheet: (id: string) => void; afterDele
     }
   };
 
+  // UX-015: unblock from the list — the block id is in the detail view only
+  const unblock = (c: Row) =>
+    confirm.ask({
+      title: t('safety.unblock.title', { name: c.name }),
+      description: t('safety.unblock.description'),
+      confirmLabel: t('clients.action.unblock'),
+      run: async () => {
+        try {
+          const full = isFull(c) ? c : await clientsApi.client(c.id);
+          if (!full.block) return void (await refresh({ clientId: c.id }));
+          await safetyApi.unblock(full.block.id);
+          void qc.invalidateQueries({ queryKey: safetyKeys.blocks(ws) });
+          await refresh({ clientId: c.id });
+          toast(t('safety.unblock.done', { name: c.name }));
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+
+  // full-test CLIENTS-03: an archived card comes back (its orders and risk history with it)
+  const restore = (c: Row) =>
+    confirm.ask({
+      title: t('clients.restore.title', { name: c.name }),
+      description: t('clients.restore.description'),
+      confirmLabel: t('clients.action.restore'),
+      run: async () => {
+        try {
+          await clientsApi.restore(c.id);
+          await refresh({ clientId: c.id });
+          toast(t('clients.toast.restored', { name: c.name }));
+        } catch (e) {
+          fail(e);
+        }
+      },
+    });
+  // full-test CLIENTS-14: a list row has no conversation list — its first conversation is read from the card
+  const openFirstConversation = async (c: Row) => {
+    try {
+      const full = isFull(c) ? c : await clientsApi.client(c.id);
+      const id = full.conversations[0]?.id;
+      if (id) router.push(`/inbox/${id}`);
+      else toast({ tone: 'warning', message: t('clients.toast.noConversation') });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const menu = (c: Row, opts: { sheet?: boolean } = {}): MenuAction[] => {
     const conversationId = isFull(c) ? (c.conversations[0]?.id ?? null) : null;
+    const hasConversation = !!conversationId || (!isFull(c) && c.actions.some((a) => a.key === 'open_conversation' && a.enabled));
     return clientMenuActions(
       c,
       {
@@ -56,13 +112,16 @@ export function useClientActions(o: { openSheet: (id: string) => void; afterDele
         edit: () => void edit(c),
         complete: () => void edit(c),
         merge: () => setMerge(c),
-        openConversation: conversationId ? () => router.push(`/inbox/${conversationId}`) : undefined,
+        openConversation: conversationId ? () => router.push(`/inbox/${conversationId}`) : hasConversation ? () => void openFirstConversation(c) : undefined,
         newOrder: () => router.push(`/orders/new?clientId=${c.id}`),
         orders: () => router.push(`/orders?clientId=${c.id}`),
         tags: () => setTags(c),
         export: () => void exportClients(() => clientsApi.bulkExport([c.id])),
         risk: () => void risk(c),
+        block: () => setBlockFor(c),
+        unblock: () => unblock(c),
         delete: () => setDel(c),
+        restore: () => restore(c),
       },
       perms,
       t,
@@ -86,7 +145,7 @@ export function useClientActions(o: { openSheet: (id: string) => void; afterDele
         }}
       />
       <DeleteClientDialog
-        client={del ? { id: del.id, name: del.name, orderCount: del.orderCount, blocked: del.blocked, conversations: isFull(del) ? del.metrics.conversations : undefined } : null}
+        client={del ? { id: del.id, name: del.name, orderCount: del.orderCount, blocked: del.blocked, conversations: isFull(del) ? del.metrics.conversations : undefined, archive: del.actions.some((a) => a.key === 'archive') } : null}
         onClose={() => setDel(null)}
         onDone={() => {
           const id = del?.id;
@@ -102,9 +161,20 @@ export function useClientActions(o: { openSheet: (id: string) => void; afterDele
           o.openSheet(keptId);
         }}
       />
+      <BlockCustomerDialog
+        open={!!blockFor}
+        clientId={blockFor?.id}
+        clientName={blockFor?.name ?? ''}
+        onClose={() => setBlockFor(null)}
+        onDone={() => {
+          if (blockFor) void refresh({ clientId: blockFor.id });
+        }}
+      />
+      {confirm.element}
       <TagsDialog
         ids={tags ? [tags.id] : null}
-        known={[...new Set([...(o.knownTags ?? []), ...(tags?.tags ?? [])])]}
+        known={[...new Set([...(tags?.tags ?? []), ...(o.knownTags ?? [])])]}
+        current={tags?.tags ?? []}
         onClose={() => setTags(null)}
         onDone={(r) => {
           setTags(null);

@@ -2,6 +2,7 @@
 // disable · enable · disconnect, `needs_reconnect` on a Meta token error, App Review status. Nothing here calls Meta from
 // an HTTP handler: Meta work is queued (CLAUDE.md rule 4) and done by channel-jobs.service.ts.
 import { Inject, Injectable } from '@nestjs/common';
+import { autonomyPct } from '@djaber/shared';
 import type {
   ActionDescriptor,
   AppReviewStatusView,
@@ -112,9 +113,11 @@ export class ChannelService {
       a('reconnect', true, undefined, c.status === 'needs_reconnect' || c.status === 'disconnected'),
       a('pause', c.status === 'active', 'REPLY_CHANNEL_INACTIVE'),
       a('resume', resumable && (slotsFree || c.parentChannelId !== null), resumable ? 'PLAN_LIMIT' : 'CONFLICT'),
-      a('syncInfo', live && c.accessToken !== null, 'PAGE_TOKEN_EXPIRED'),
+      // full-test 15/11 CHANNELS-INBOX-10 / -04: the reasons are true for the page — a page a member disconnected is not
+      // « déconnectée par Meta », and an already disconnected page is not « modifié entre-temps »
+      a('syncInfo', live && c.accessToken !== null, live ? 'PAGE_TOKEN_EXPIRED' : 'CHANNEL_DISCONNECTED'),
       a('syncHistory', c.status === 'active', 'REPLY_CHANNEL_INACTIVE'),
-      a('disconnect', live, 'CONFLICT'),
+      a('disconnect', live, 'CHANNEL_ALREADY_DISCONNECTED'),
     ];
   }
 
@@ -210,7 +213,8 @@ export class ChannelService {
       children: children.map(channelRef),
       lastHistorySyncJobId: lastJob?.id ?? null,
       aiOrders30d,
-      aiResolutionPct30d: r && r.total ? Math.round(((r.total - r.handed) * 1000) / r.total) / 10 : null,
+      // owner 26/11: the one formula of « Autonomie de l'IA » (`@djaber/shared` `autonomyPct`), with the decimal this tile shows
+      aiResolutionPct30d: r ? autonomyPct(r.total, r.handed, 1) : null,
     };
   }
 

@@ -27,9 +27,25 @@ const M = 36;
 const ROW_H = 18;
 
 export const money = (n: number) => formatSlipAmount(n);
+
+/**
+ * full-test 15/11 SALES-CASH-20: the embedded fonts have no emoji / dingbats — pdfkit printed « ? » for « ✓ » and « 😀 ».
+ * Those signs are left out (letters of every script, digits and punctuation stay).
+ */
+// Joiners, variation selectors, the keycap mark and skin-tone modifiers are alternatives, not class members
+// (a class holding combining marks trips eslint no-misleading-character-class).
+const NO_GLYPH = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|[\u2600-\u27BF\u2B00-\u2BFF]|\uFE0E|\uFE0F|\u200D|\u20E3/gu;
+export const printable = (text: string): string => (text ? text.replace(NO_GLYPH, '').replace(/[ \t]{2,}/g, ' ').trim() : text);
 export const dateLabel = (iso: string) => formatSlipDate(iso);
 
-export async function renderGdsDocument(d: GdsDocument): Promise<Buffer> {
+export async function renderGdsDocument(input: GdsDocument): Promise<Buffer> {
+  const d: GdsDocument = {
+    ...input,
+    shopName: printable(input.shopName),
+    meta: input.meta.map((m) => ({ label: m.label, value: printable(m.value) })),
+    rows: input.rows.map((row) => row.map(printable)),
+    note: input.note ? printable(input.note) : input.note,
+  };
   return new Promise<Buffer>((resolvePdf, reject) => {
     const doc = new PDFDocument({ autoFirstPage: false, margin: 0, lang: d.lang === 'ar' ? 'ar-DZ' : d.lang === 'fr' ? 'fr-DZ' : 'en', info: { Title: `${d.title} ${d.number}`, Creator: 'Djaber', Producer: 'Djaber' } });
     const chunks: Buffer[] = [];
@@ -120,18 +136,18 @@ export const GDS_LABELS: Record<GdsLang, Record<string, string>> = {
     purchase: 'Bon de commande fournisseur', sale: 'Ticket de vente', inventory: "Feuille d'inventaire", supplier: 'Fournisseur', date: 'Date', expected: 'Livraison prévue',
     invoice: 'Facture fournisseur', status: 'Statut', product: 'Produit', variant: 'Variante', qty: 'Qté', received: 'Reçu', unitCost: 'Coût unit.', unitPrice: 'Prix unit.',
     total: 'Total', subtotal: 'Sous-total', tax: 'Taxe', shipping: 'Frais de port', discount: 'Remise', paid: 'Payé', remaining: 'Reste dû', client: 'Client', seller: 'Vendeur',
-    payment: 'Paiement', sku: 'SKU', expectedQty: 'Attendu', counted: 'Compté', scope: 'Périmètre', startedAt: 'Commencé le', note: 'Note', walkIn: 'Passage',
+    payment: 'Paiement', sku: 'SKU', expectedQty: 'Attendu', counted: 'Compté', scope: 'Périmètre', startedAt: 'Commencé le', note: 'Note', walkIn: 'Passage', amountReceived: 'Montant reçu', change: 'Rendu',
   },
   ar: {
     purchase: 'وصل طلب مورّد', sale: 'وصل البيع', inventory: 'ورقة الجرد', supplier: 'المورّد', date: 'التاريخ', expected: 'التسليم المتوقع',
     invoice: 'فاتورة المورّد', status: 'الحالة', product: 'المنتج', variant: 'المتغيّر', qty: 'الكمية', received: 'المستلم', unitCost: 'تكلفة الوحدة', unitPrice: 'سعر الوحدة',
     total: 'المجموع', subtotal: 'المجموع الفرعي', tax: 'الضريبة', shipping: 'مصاريف الشحن', discount: 'التخفيض', paid: 'المدفوع', remaining: 'المتبقي', client: 'الزبون', seller: 'البائع',
-    payment: 'الدفع', sku: 'SKU', expectedQty: 'المتوقع', counted: 'المعدود', scope: 'النطاق', startedAt: 'بدأ في', note: 'ملاحظة', walkIn: 'زبون عابر',
+    payment: 'الدفع', sku: 'SKU', expectedQty: 'المتوقع', counted: 'المعدود', scope: 'النطاق', startedAt: 'بدأ في', note: 'ملاحظة', walkIn: 'زبون عابر', amountReceived: 'المبلغ المستلم', change: 'الباقي المُرجَع',
   },
   en: {
     purchase: 'Purchase order', sale: 'Sales receipt', inventory: 'Inventory count sheet', supplier: 'Supplier', date: 'Date', expected: 'Expected delivery',
     invoice: 'Supplier invoice', status: 'Status', product: 'Product', variant: 'Variant', qty: 'Qty', received: 'Received', unitCost: 'Unit cost', unitPrice: 'Unit price',
     total: 'Total', subtotal: 'Subtotal', tax: 'Tax', shipping: 'Shipping', discount: 'Discount', paid: 'Paid', remaining: 'Remaining', client: 'Client', seller: 'Seller',
-    payment: 'Payment', sku: 'SKU', expectedQty: 'Expected', counted: 'Counted', scope: 'Scope', startedAt: 'Started', note: 'Note', walkIn: 'Walk-in',
+    payment: 'Payment', sku: 'SKU', expectedQty: 'Expected', counted: 'Counted', scope: 'Scope', startedAt: 'Started', note: 'Note', walkIn: 'Walk-in', amountReceived: 'Amount received', change: 'Change',
   },
 };

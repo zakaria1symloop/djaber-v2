@@ -4,7 +4,12 @@
 // (R-H): `Agent.modelId` follows the platform routing at every save.
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import {
+  AGENT_DEFAULT_STYLE,
   AGENT_INSTRUCTIONS_MAX,
+  AGENT_TONE_OF_PERSONALITY,
+  AUTONOMY_DAYS,
+  agentAutonomy,
+  autonomyPct,
   type ActionDescriptor,
   type AgentDto,
   type AgentMetrics,
@@ -26,9 +31,10 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { ModerationHookService } from '../catalog/moderation-hook.service';
+import { ModerationPrescreenService } from '../catalog/moderation-prescreen.service';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
-import { CatalogueService } from '../ai/catalogue.service';
+import { agentProductScope, agentsSellingWhere, CatalogueService } from '../ai/catalogue.service';
 import { InsightService } from '../ai/insight.service';
 import { RoutingService } from '../ai/routing.service';
 import { channelRef } from '../channels/channel.service';
@@ -47,9 +53,11 @@ import {
   DEFAULT_ORDER_FIELDS,
   diffSnapshots,
   EMPTY_METRICS,
+  LEARNING_PENDING,
   merchantInstructions,
   normalizeHandoffRules,
   normalizeOrderFields,
+  presetInstructions,
   snapshotOf,
   snapshotToData,
   wizardOf,
@@ -87,7 +95,19 @@ export class AgentService implements OnModuleInit {
     private readonly conversations: ConversationService,
     private readonly outbound: OutboundSendService,
     private readonly safety: SafetyService,
+    private readonly prescreen: ModerationPrescreenService,
   ) {}
+
+  /**
+   * recette 09/11 (Badro, « VERY URGENT »): the names customers read — the agent's name and its display name — never
+   * carry a banned word or an insult (422 on the field, the form says which one).
+   */
+  private async assertCleanNames(names: { name?: string | null; displayName?: string | null }) {
+    const fields: Record<string, string> = {};
+    if (await this.prescreen.bannedInName(names.name)) fields.name = 'validation.banned_word';
+    if (await this.prescreen.bannedInName(names.displayName)) fields['wizard.displayName'] = 'validation.banned_word';
+    if (Object.keys(fields).length) throw validationError(fields);
+  }
 
   onModuleInit() {
     // `POST /agents/:id/activate { at }`: scheduled activations (same checks as an immediate one)
@@ -113,7 +133,7 @@ export class AgentService implements OnModuleInit {
       imageRecognition: config.imageRecognition !== false,
       voiceTranscription: config.voiceNotes !== false,
       responseDelaySec: config.replyDelaySec ?? 3,
-      instructions: locales[locale]?.systemPrompt ?? locales.fr?.systemPrompt ?? '',
+      instructions: presetInstructions(locales, locale),
     };
   }
 
@@ -129,24 +149,26 @@ export class AgentService implements OnModuleInit {
     return row;
   }
 
-  /** AGT-09 figures of several agents over a period, in a handful of grouped queries. */
+  /**
+   * AGT-09 figures of several agents over a period, in a handful of grouped queries.
+   *
+   * Owner decision 26/11 (« Autonomie de l'IA »): `handoffs` = the conversations of the period where the AI asked a person to step
+   * in — a reply run that ended `handoff` (the model's decision or a server rule of the turn: limits, risky customer, third unclear
+   * message, blocked word), the definition Statistiques and the page overview already used. `handledWithoutHuman` is the rest.
+   * It used to be « not in the queue now and no team message since the start of the period »: a member who took a thread by hand
+   * (`manual`), the pause of the agent, or a member who simply answered counted against the AI, and a thread the AI handed off then
+   * got back counted for it; `handoffs` counted runs (several per conversation) and the `unknown` turns, which no longer hand off.
+   */
   private async metricsOf(agentIds: string[], from: Date, to: Date): Promise<Map<string, AgentMetrics & { aiMessages: number; handoffs: number }>> {
     const out = new Map<string, AgentMetrics & { aiMessages: number; handoffs: number }>();
     if (!agentIds.length) return out;
     const ids = Prisma.join(agentIds.map((id) => Prisma.sql`${id}::uuid`));
     const workspaceId = TenantContext.workspaceId();
-    const [runs, human, orders, reactions, messages] = await Promise.all([
+    const [runs, orders, reactions, messages] = await Promise.all([
       prisma.$queryRaw<{ agentId: string; conversations: bigint; avg: number | null; p95: number | null; credits: bigint | null; handoffs: bigint }[]>`
         SELECT "agentId", count(DISTINCT "conversationId") AS conversations, avg("latencyMs")::float AS avg, percentile_cont(0.95) WITHIN GROUP (ORDER BY "latencyMs")::float AS p95,
-               sum("creditsCharged") AS credits, count(*) FILTER (WHERE "status" IN ('handoff','unknown')) AS handoffs
+               sum("creditsCharged") AS credits, count(DISTINCT "conversationId") FILTER (WHERE "status" = 'handoff') AS handoffs
         FROM "AiRun" WHERE "workspaceId" = ${workspaceId}::uuid AND "kind" = 'reply' AND "agentId" IN (${ids}) AND "startedAt" >= ${from} AND "startedAt" < ${to} GROUP BY "agentId"`,
-      prisma.$queryRaw<{ agentId: string; n: bigint }[]>`
-        SELECT r."agentId", count(DISTINCT r."conversationId") AS n
-        FROM "AiRun" r JOIN "Conversation" c ON c."id" = r."conversationId"
-        WHERE r."workspaceId" = ${workspaceId}::uuid AND r."kind" = 'reply' AND r."agentId" IN (${ids}) AND r."startedAt" >= ${from} AND r."startedAt" < ${to}
-          AND c."status" <> 'needs_human'
-          AND NOT EXISTS (SELECT 1 FROM "Message" m WHERE m."conversationId" = c."id" AND m."author" = 'human' AND m."createdAt" >= ${from})
-        GROUP BY r."agentId"`,
       prisma.order.groupBy({ by: ['agentId', 'status'], where: { agentId: { in: agentIds }, source: 'ai', orderedAt: { gte: from, lt: to } }, _count: { _all: true } }),
       prisma.$queryRaw<{ agentId: string; likes: bigint; votes: bigint }[]>`
         SELECT r."agentId", count(*) FILTER (WHERE m."customerReaction" = 'like') AS likes, count(*) AS votes
@@ -162,9 +184,11 @@ export class AgentService implements OnModuleInit {
       const total = mine.reduce((n, o) => n + o._count._all, 0);
       const confirmed = mine.filter((o) => !['new', 'cancelled'].includes(o.status)).reduce((n, o) => n + o._count._all, 0);
       const react = reactions.find((x) => x.agentId === id);
+      const conversations = Number(r?.conversations ?? 0);
+      const handoffs = Math.min(Number(r?.handoffs ?? 0), conversations);
       out.set(id, {
-        conversations: Number(r?.conversations ?? 0),
-        handledWithoutHuman: Number(human.find((x) => x.agentId === id)?.n ?? 0),
+        conversations,
+        handledWithoutHuman: conversations - handoffs,
         orders: total,
         confirmedPct: total ? Math.round((confirmed / total) * 100) : 0,
         delivered: mine.filter((o) => o.status === 'delivered').reduce((n, o) => n + o._count._all, 0),
@@ -173,7 +197,7 @@ export class AgentService implements OnModuleInit {
         credits: Number(r?.credits ?? 0),
         satisfaction: react && Number(react.votes) > 0 ? { score: Math.round((Number(react.likes) / Number(react.votes)) * 100) / 100, votes: Number(react.votes) } : null,
         aiMessages: Number(messages.find((x) => x.agentId === id)?.n ?? 0),
-        handoffs: Number(r?.handoffs ?? 0),
+        handoffs,
       });
     }
     return out;
@@ -197,9 +221,13 @@ export class AgentService implements OnModuleInit {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
     const t = TenantContext.get();
-    const [metrics, pending, presetVersions, products] = await Promise.all([
-      this.metricsOf(ids, new Date(Date.now() - 30 * DAY), new Date()),
+    const [badge, metrics, pending, learning, presetVersions, products] = await Promise.all([
+      // QA 10/12 R3: the badge is the model that answers now (the fallback during a failover), not the one of the agent's last save
+      this.routing.badges().then((b) => b.find((x) => x.capability === 'text')?.model ?? null),
+      this.metricsOf(ids, new Date(Date.now() - AUTONOMY_DAYS * DAY), new Date()),
       prisma.agentInsight.groupBy({ by: ['agentId'], where: { agentId: { in: ids }, status: 'pending' }, _count: { _all: true } }),
+      // owner 26/11: the suggestions learnt from the team's replies that wait for the shop's review (one query for the whole list)
+      prisma.agentFaq.groupBy({ by: ['agentId'], where: { agentId: { in: ids }, ...LEARNING_PENDING }, _count: { _all: true } }),
       prisma.agentPreset.findMany({ where: { id: { in: rows.map((r) => r.presetId).filter((x): x is string => !!x) } }, select: { id: true, currentVersion: true } }),
       o.productIds ? prisma.agentProduct.findMany({ where: { agentId: { in: ids } }, select: { agentId: true, productId: true } }) : Promise.resolve([]),
     ]);
@@ -208,6 +236,7 @@ export class AgentService implements OnModuleInit {
     const slotFree = !rows.some((r) => r.status === 'paused' && r.pausedReason === 'plan') || t.limits.maxAgents < 0 || (await this.slotHolders()) < t.limits.maxAgents;
     return rows.map((a, i) => {
       const current = presetVersions.find((p) => p.id === a.presetId)?.currentVersion ?? null;
+      const m = metrics.get(a.id) ?? { ...EMPTY_METRICS, aiMessages: 0, handoffs: 0 };
       return {
         id: a.id,
         name: a.name,
@@ -215,12 +244,14 @@ export class AgentService implements OnModuleInit {
         status: a.status,
         pausedReason: a.pausedReason === 'moderation' ? 'manual' : a.pausedReason,
         isActive: a.status === 'active',
+        // owner request 11/11: the names customers read are approved by a moderator
+        nameReview: { status: a.nameStatus, approvedName: a.approvedName, approvedDisplayName: a.approvedDisplayName, reason: a.nameRejectReason },
         personality: a.personality,
         customInstructions: merchantInstructions(a.customInstructions),
         productCardTemplate: a.productCardTemplate,
         closingInstructions: a.closingInstructions,
         humanHandoffRules: a.humanHandoffRules,
-        model: { id: a.model.id, label: a.model.displayName, provider: a.model.provider.displayName },
+        model: badge ?? { id: a.model.id, label: a.model.displayName, provider: a.model.provider.displayName },
         temperature: Number(a.temperature),
         maxTokens: a.maxTokens,
         responseDelaySec: a.responseDelaySec,
@@ -230,13 +261,15 @@ export class AgentService implements OnModuleInit {
         imageRecognition: a.imageRecognition,
         voiceTranscription: a.voiceTranscription,
         channels: a.channels.map((c) => channelRef(c.channel)),
-        preset: a.preset ? { key: a.preset.key, name: this.i18n.pick(a.preset.name, locale), version: a.presetVersion ?? 0, updateAvailable: current !== null && a.presetVersion !== null && current > a.presetVersion ? current : null } : null,
+        preset: a.preset ? { key: a.preset.key, name: this.i18n.pick(a.preset.name, locale), version: a.presetVersion ?? 0, /* a draft has no « Apply » (QA 10/12): its update shows once it is activated */ updateAvailable: a.status !== 'draft' && current !== null && a.presetVersion !== null && current > a.presetVersion ? current : null } : null,
         currentVersion: a.currentVersion,
         lastActiveAt: a.lastActiveAt?.toISOString() ?? null,
         scheduledActivateAt: a.scheduledActivateAt?.toISOString() ?? null,
         wizardStep: a.wizardStep,
         wizard: wizardOf(a, { avatarUrl: a.avatar?.url ?? null, faqCount: a._count.faqs }),
-        metrics30d: (({ aiMessages: _m, handoffs: _h, ...m }) => m)(metrics.get(a.id) ?? { ...EMPTY_METRICS, aiMessages: 0, handoffs: 0 }),
+        metrics30d: (({ aiMessages: _m, handoffs: _h, ...rest }) => rest)(m),
+        autonomy: agentAutonomy(m.conversations, m.handoffs),
+        learningPending: learning.find((l) => l.agentId === a.id)?._count._all ?? 0,
         pendingInsights: pending.find((p) => p.agentId === a.id)?._count._all ?? 0,
         version: a.version,
         createdAt: a.createdAt.toISOString(),
@@ -261,20 +294,19 @@ export class AgentService implements OnModuleInit {
     if (q.productId) {
       // "Agents qui le vendent": the catalogue scope of `CatalogueService.scopeWhere` read the other way round. A product of
       // another workspace (or an unknown id) is a 404, like every cross-workspace reference.
-      const p = await prisma.product.findFirst({ where: { id: q.productId }, select: { id: true, categoryId: true } });
+      const p = await prisma.product.findFirst({ where: { id: q.productId }, select: { id: true, categoryId: true, deletedAt: true } });
       if (!p) throw notFound();
+      // AT-CAT-07: an archived product is out of every agent's selection (whole catalogue and category scopes included)
       and.push({
-        OR: [
-          { sellAllProducts: false, products: { some: { productId: p.id } } },
-          { sellAllProducts: true, catalogScope: 'all' },
-          ...(p.categoryId ? [{ sellAllProducts: true, catalogScope: 'categories' as const, scopeCategoryIds: { has: p.categoryId } }] : []),
-        ],
+        OR: p.deletedAt ? [{ id: { in: [] } }] : agentsSellingWhere(p),
       });
     }
     const sort = q.sort ?? '-lastActiveAt';
     const dir = sort.startsWith('-') ? 'desc' : 'asc';
     const orderBy: Prisma.AgentOrderByWithRelationInput[] = sort.endsWith('name') ? [{ name: dir }, { id: 'asc' }] : [{ lastActiveAt: { sort: dir, nulls: 'last' } }, { createdAt: 'desc' }];
     const rows = await prisma.agent.findMany({ where: { AND: and }, include, orderBy });
+    // full-test 15/11 AGENTS-13: « Nom » ignores the case and the accents (Postgres sorted capitals first)
+    if (sort.endsWith('name')) rows.sort((x, y) => x.name.localeCompare(y.name, locale, { sensitivity: 'base', numeric: true }) * (dir === 'asc' ? 1 : -1) || x.id.localeCompare(y.id));
     return this.present(rows, locale);
   }
 
@@ -337,7 +369,8 @@ export class AgentService implements OnModuleInit {
       const updated = await tx.agent.update({ where: { id }, data: { ...data, customInstructions: compileInstructions(merged, snapshot.customInstructions ?? ''), modelId: await this.routing.agentModelId(), version: { increment: 1 } } });
       if (Array.isArray(snapshot.productIds)) await this.setProducts(tx, id, snapshot.productIds);
       await this.recordVersion(tx, id, 'restore', { restoredFromVersion: version, note: null });
-      await this.emit(tx, updated);
+      await this.moderation.syncAgentName(tx, id);
+      await this.emit(tx, await tx.agent.findUniqueOrThrow({ where: { id: updated.id } }));
     });
     return this.get(id, locale);
   }
@@ -404,11 +437,23 @@ export class AgentService implements OnModuleInit {
       if (p.status === 'archived' || p.archivedAt) throw new AppException('PRESET_ARCHIVED');
       preset = { ...this.presetView(p, p.versions[0], locale), id: p.id };
     }
+    await this.assertCleanNames({ name: input.name, displayName: input.wizard?.displayName });
     const id = await prisma.$transaction(async (db) => {
       const tx = db as Tx;
       await this.assertRefs(tx, input.wizard);
-      const wizard = this.wizardData(input.wizard ?? {});
-      const style = { languages: input.wizard?.languages ?? [], defaultLanguage: input.wizard?.defaultLanguage ?? null, tone: input.wizard?.tone ?? null, formality: input.wizard?.formality ?? null, emojiLevel: input.wizard?.emojiLevel ?? null };
+      // journey 16/11 J01-3: a style field the body leaves out starts at the wizard's default (the preset's tone), so a draft
+      // made in one click from a preset is the ready-to-use template and not an empty agent
+      const w0 = input.wizard ?? {};
+      const languages = w0.languages ?? (w0.defaultLanguage && !AGENT_DEFAULT_STYLE.languages.includes(w0.defaultLanguage) ? [...AGENT_DEFAULT_STYLE.languages, w0.defaultLanguage] : [...AGENT_DEFAULT_STYLE.languages]);
+      const defaultLanguage = w0.defaultLanguage !== undefined ? w0.defaultLanguage : languages.includes(AGENT_DEFAULT_STYLE.defaultLanguage) ? AGENT_DEFAULT_STYLE.defaultLanguage : (languages[0] ?? null);
+      const style = {
+        languages,
+        defaultLanguage,
+        tone: w0.tone !== undefined ? w0.tone : AGENT_TONE_OF_PERSONALITY[preset?.personality ?? 'friendly'],
+        formality: w0.formality !== undefined ? w0.formality : AGENT_DEFAULT_STYLE.formality,
+        emojiLevel: w0.emojiLevel !== undefined ? w0.emojiLevel : AGENT_DEFAULT_STYLE.emojiLevel,
+      };
+      const wizard = this.wizardData({ ...w0, ...style });
       const imageRecognition = input.wizard?.capabilities?.imageRecognition ?? preset?.imageRecognition ?? true;
       const voiceTranscription = input.wizard?.capabilities?.voiceTranscription ?? preset?.voiceTranscription ?? true;
       const agent = await tx.agent.create({
@@ -439,7 +484,9 @@ export class AgentService implements OnModuleInit {
         },
       });
       await this.recordVersion(tx, agent.id, 'wizard', { note: preset ? `preset:${preset.key}` : null });
-      await this.emit(tx, agent);
+      // owner request 11/11: the names customers read wait for a moderator
+      await this.moderation.syncAgentName(tx, agent.id);
+      await this.emit(tx, await tx.agent.findUniqueOrThrow({ where: { id: agent.id } }));
       return agent.id;
     });
     return this.get(id, locale);
@@ -458,6 +505,8 @@ export class AgentService implements OnModuleInit {
     };
     if (version !== before.version) throw await stale();
     if (customInstructions !== undefined && customInstructions.length > AGENT_INSTRUCTIONS_MAX) throw validationError({ customInstructions: 'validation.length' });
+    // a name saved before the check keeps working until it is edited; any edit of it is checked
+    await this.assertCleanNames({ name: fields.name !== before.name ? fields.name : undefined, displayName: wizard?.displayName !== before.displayName ? wizard?.displayName : undefined });
     const modelId = await this.routing.agentModelId();
     const ok = await prisma.$transaction(async (db) => {
       const tx = db as Tx;
@@ -477,7 +526,8 @@ export class AgentService implements OnModuleInit {
       await this.recordVersion(tx, id, before.status === 'draft' ? 'wizard' : 'manual', { note: note ?? null });
       const saved = await tx.agent.findUniqueOrThrow({ where: { id } });
       await this.moderation.submitAgentPrompt(tx, id, saved.customInstructions); // MOD-08 (M10)
-      await this.emit(tx, saved);
+      await this.moderation.syncAgentName(tx, id); // owner request 11/11: names approved by a moderator
+      await this.emit(tx, await tx.agent.findUniqueOrThrow({ where: { id } }));
       return true;
     });
     if (!ok) throw await stale();
@@ -610,7 +660,7 @@ export class AgentService implements OnModuleInit {
         const handoffAt = new Date().toISOString();
         const moved = await tx.conversation.update({
           where: { id: c.id },
-          data: { status: 'needs_human', aiPaused: true, version: { increment: 1 }, context: { ...contextOf(c), handoffAt, handoffReason: 'manual', handoffRemindedAt: null, aiPausedById: userId } as Prisma.InputJsonValue },
+          data: { status: 'needs_human', aiPaused: true, version: { increment: 1 }, context: { ...contextOf(c), handoffAt, handoffReason: 'manual', handoffRemindedAt: null, aiPausedById: userId, aiPausedAt: handoffAt, pausedWithAgent: { id, at: handoffAt } } as Prisma.InputJsonValue },
         });
         await this.conversations.emitUpdated(tx, moved);
         // once per thread (and never twice in 24 h if the AI already sent it outside the business hours)
@@ -631,6 +681,21 @@ export class AgentService implements OnModuleInit {
       if (a.pausedReason === 'plan') await this.assertSlot(tx, id);
       const updated = await tx.agent.update({ where: { id }, data: { status: 'active', isActive: true, pausedReason: null, modelId, version: { increment: 1 } } });
       await this.emit(tx, updated);
+      // client (Boutique de Lalla) 25/11: « agent actif, page connectée, mais il ne répond pas » — pausing an agent hands its open threads
+      // to the team, and resuming it gave none back. The threads this agent's pause handed off come back to the AI with it, unless a
+      // member answered meanwhile or the thread was handed off again since (another `handoffAt`).
+      const handed = await tx.conversation.findMany({ where: { channelId: { in: a.channels.map((c) => c.channelId) }, status: 'needs_human', deletedAt: null, context: { path: ['pausedWithAgent', 'id'], equals: id } } });
+      for (const c of handed) {
+        const ctx = contextOf(c);
+        if (!ctx.pausedWithAgent || ctx.handoffAt !== ctx.pausedWithAgent.at) continue;
+        if (await tx.message.count({ where: { conversationId: c.id, author: 'human', createdAt: { gt: new Date(ctx.pausedWithAgent.at) } } })) continue;
+        const back = await tx.conversation.update({
+          where: { id: c.id },
+          data: { status: 'active', aiPaused: false, version: { increment: 1 }, context: { ...ctx, handoffAt: null, handoffReason: null, handoffRemindedAt: null, handoffMessageSentAt: null, aiPausedById: null, pausedWithAgent: null } as Prisma.InputJsonValue },
+        });
+        await this.outbound.addThreadEvent(tx, back, 'ai_resumed', { reason: 'manual' });
+        await this.conversations.emitUpdated(tx, back);
+      }
     });
     return this.get(id, locale);
   }
@@ -646,11 +711,13 @@ export class AgentService implements OnModuleInit {
       const copy = await tx.agent.create({
         data: { ...rest, name: `${a.name} ${this.i18n.t(locale, agentTextKey('copySuffix'))}`.slice(0, 100), status: 'draft', isActive: false, pausedReason: null, wizardStep: 1, policies: json(policies), capabilities: json(capabilities), orderFields: json(orderFields), handoffRules: json(handoffRules), businessHours: json(businessHours) },
       });
-      const [faqs, products] = await Promise.all([tx.agentFaq.findMany({ where: { agentId: id, source: { not: 'ai_suggested' } } }), tx.agentProduct.findMany({ where: { agentId: id } })]);
-      if (faqs.length) await tx.agentFaq.createMany({ data: faqs.map((f) => ({ workspaceId: f.workspaceId, agentId: copy.id, question: f.question, answer: f.answer, source: f.source, sortOrder: f.sortOrder, isActive: f.isActive })) });
+      // (a suggestion learnt from the team that still waits for its review stays with the agent it was learnt for; an approved one is an entry like the others)
+      const [faqs, products] = await Promise.all([tx.agentFaq.findMany({ where: { agentId: id, source: { not: 'ai_suggested' }, NOT: LEARNING_PENDING } }), tx.agentProduct.findMany({ where: { agentId: id } })]);
+      if (faqs.length) await tx.agentFaq.createMany({ data: faqs.map((f) => ({ workspaceId: f.workspaceId, agentId: copy.id, question: f.question, answer: f.answer, source: f.source, sortOrder: f.sortOrder, isActive: f.isActive, sourceConversationId: f.sourceConversationId })) });
       if (products.length) await tx.agentProduct.createMany({ data: products.map((p) => ({ agentId: copy.id, productId: p.productId })) });
       await this.recordVersion(tx, copy.id, 'manual', { note: `duplicate:${id}` });
-      await this.emit(tx, copy);
+      await this.moderation.syncAgentName(tx, copy.id);
+      await this.emit(tx, await tx.agent.findUniqueOrThrow({ where: { id: copy.id } }));
       return copy.id;
     });
     return this.get(copyId, locale);
@@ -690,13 +757,19 @@ export class AgentService implements OnModuleInit {
         results.push({ id, ok: true });
       } catch (e) {
         if (!(e instanceof AppException)) throw e;
-        results.push({ id, ok: false, error: { code: e.code, message: this.i18n.t(ctx.locale, `error.${e.code}`, e.params), params: e.params, ref: ctx.ref } });
+        // full-test 15/11 AGENTS-12: « not in this state » is said as it is (the generic CONFLICT text invited a useless reload)
+        const reason = e.code === 'CONFLICT' ? (e.details as { reason?: unknown } | undefined)?.reason : undefined;
+        const message = reason === 'AGENT_NOT_ACTIVE' || reason === 'AGENT_NOT_PAUSED' ? this.i18n.t(ctx.locale, agentTextKey(`bulk.${reason === 'AGENT_NOT_ACTIVE' ? 'notActive' : 'notPaused'}`)) : this.i18n.t(ctx.locale, `error.${e.code}`, e.params);
+        results.push({ id, ok: false, error: { code: e.code, message, params: e.params, ref: ctx.ref } });
       }
     }
     return { results };
   }
 
-  /** `POST /agents/:id/apply-preset-update { presetVersion }` (D53): preset parameters refreshed, instructions kept. */
+  /**
+   * `POST /agents/:id/apply-preset-update { presetVersion }` (D53): preset parameters refreshed, the merchant's instructions
+   * kept — empty ones take the preset's (agents created while a non-French preset text was blank, UX-008).
+   */
   async applyPresetUpdate(id: string, presetVersion: number, locale: string): Promise<AgentDto> {
     const a = await this.rowOrNotFound(id);
     if (!a.presetId) throw conflict({ reason: 'NO_PRESET' });
@@ -706,7 +779,8 @@ export class AgentService implements OnModuleInit {
     const p = this.presetView(v.preset, v, locale);
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
-      const updated = await tx.agent.update({ where: { id }, data: { personality: p.personality, temperature: p.temperature, maxTokens: p.maxTokens, presetVersion, modelId: await this.routing.agentModelId(), version: { increment: 1 } } });
+      const own = merchantInstructions(a.customInstructions).trim();
+      const updated = await tx.agent.update({ where: { id }, data: { personality: p.personality, temperature: p.temperature, maxTokens: p.maxTokens, presetVersion, ...(own || !p.instructions ? {} : { customInstructions: compileInstructions(a, p.instructions) }), modelId: await this.routing.agentModelId(), version: { increment: 1 } } });
       await this.recordVersion(tx, id, 'preset_update', { note: `preset v${presetVersion}` });
       await this.emit(tx, updated);
     });
@@ -716,8 +790,8 @@ export class AgentService implements OnModuleInit {
   /** `GET /agents/:id/export` — the configuration as JSON (no secret, no id of another workspace's data). */
   async export(id: string, locale: string) {
     const dto = await this.get(id, locale);
-    const faqs = await prisma.agentFaq.findMany({ where: { agentId: id, source: { not: 'ai_suggested' } }, orderBy: { sortOrder: 'asc' }, select: { question: true, answer: true, source: true, isActive: true } });
-    const { metrics30d: _m, actions: _a, pendingInsights: _p, ...config } = dto;
+    const faqs = await prisma.agentFaq.findMany({ where: { agentId: id, source: { not: 'ai_suggested' }, NOT: LEARNING_PENDING }, orderBy: { sortOrder: 'asc' }, select: { question: true, answer: true, source: true, isActive: true } });
+    const { metrics30d: _m, autonomy: _au, learningPending: _l, actions: _a, pendingInsights: _p, ...config } = dto;
     return { exportedAt: new Date().toISOString(), agent: config, faqs };
   }
 
@@ -726,21 +800,26 @@ export class AgentService implements OnModuleInit {
     const a = await this.rowOrNotFound(id);
     const t = TenantContext.get();
     const scope = this.catalogue.scopeWhere(a);
+    // full-test 15/11 AI-CHAT-17: the products the agent would sell (its own scope: list, categories or all) — not the whole shop's
+    const own: Prisma.ProductWhereInput = { deletedAt: null, isActive: true, AND: [agentProductScope(a)] };
     const [products, withoutPhoto, fees, pendingModeration, balance, user] = await Promise.all([
       prisma.product.count({ where: scope }),
-      prisma.product.count({ where: { AND: [scope, { images: { none: {} } }] } }),
+      // journey 16/11 J04-1: the products waiting for Djaber count too (9 products without a photo showed « Produits sans photo · 0 »)
+      prisma.product.count({ where: { ...own, images: { none: {} } } }),
       prisma.deliveryFeeRule.count({ where: { isActive: true } }),
-      prisma.product.count({ where: { deletedAt: null, isActive: true, moderationStatus: 'pending', ...(a.sellAllProducts ? {} : { agentProducts: { some: { agentId: id } } }) } }),
+      prisma.product.count({ where: { ...own, moderationStatus: 'pending' } }),
       this.credits.balance(t.workspaceId),
       t.userId ? prisma.user.findUnique({ where: { id: t.userId }, select: { emailVerifiedAt: true } }) : null,
     ]);
     const policies = (a.policies ?? {}) as Record<string, string>;
     const label = (key: string) => this.i18n.t(locale, agentTextKey(`readiness.${key}`));
     const checks: AgentReadinessDto['checks'] = [
-      { key: 'catalog', ok: products > 0, label: label('catalog'), count: products, link: '/products', blocking: false },
+      // journey 16/11 J04-1 (04 §12: a new product waits for a moderator): with nothing validated yet the row says what the
+      // agent answers meanwhile — « Produits actifs · 0 » read as an empty catalogue; journey J01r-1: a singular for one product
+      { key: 'catalog', ok: products > 0, label: products === 0 && pendingModeration > 0 ? this.i18n.t(locale, agentTextKey(pendingModeration === 1 ? 'readiness.catalogPendingOne' : 'readiness.catalogPending'), { count: pendingModeration }) : label('catalog'), count: products, link: products === 0 && pendingModeration > 0 ? '/products?moderationStatus=pending' : '/products', blocking: false },
       { key: 'productsWithoutPhoto', ok: withoutPhoto === 0, label: label('productsWithoutPhoto'), count: withoutPhoto, link: '/products', blocking: false },
       { key: 'feeGrid', ok: fees > 0, label: label('feeGrid'), count: fees, link: '/delivery/fees', blocking: false },
-      { key: 'policies', ok: ['delivery', 'payment', 'returns'].every((k) => (policies[k] ?? '').trim().length > 0), label: label('policies'), blocking: false },
+      { key: 'policies', ok: ['delivery', 'payment', 'returns'].every((k) => (policies[k] ?? '').trim().length > 0), label: label('policies'), count: ['delivery', 'payment', 'returns', 'hours'].filter((k) => (policies[k] ?? '').trim()).length, total: 4, blocking: false },
       { key: 'channels', ok: a.channels.length > 0, label: label('channels'), count: a.channels.length, link: '/channels', blocking: true },
       { key: 'emailVerified', ok: !!user?.emailVerifiedAt, label: label('emailVerified'), link: '/settings/security', blocking: true },
       { key: 'credits', ok: !balance.exhausted, label: label('credits'), count: balance.unlimited ? -1 : balance.total, link: '/settings/credits', blocking: false },
@@ -756,6 +835,6 @@ export class AgentService implements OnModuleInit {
     const from = q.from ? algiersDayStart(q.from) : new Date(to.getTime() - 30 * DAY);
     if (from >= to) throw validationError({ from: 'validation.date' });
     const m = (await this.metricsOf([id], from, to)).get(id)!;
-    return { ...m, from: from.toISOString(), to: to.toISOString(), resolutionRate: m.conversations ? Math.round((m.handledWithoutHuman / m.conversations) * 100) : 0, lastActiveAt: a.lastActiveAt?.toISOString() ?? null };
+    return { ...m, from: from.toISOString(), to: to.toISOString(), resolutionRate: autonomyPct(m.conversations, m.handoffs) ?? 0, lastActiveAt: a.lastActiveAt?.toISOString() ?? null };
   }
 }

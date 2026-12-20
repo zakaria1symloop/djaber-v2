@@ -4,6 +4,7 @@
 // `labels-merge` (one merged PDF; orders without a created parcel skipped with `SHIPMENT_NOT_CREATED`; optional
 // "bordereau imprimé" stamp on `Order.labelPrintedAt`; M11: `onePdfPerOrder` ⇒ a ZIP of one PDF per order, `includeRecap`
 // ⇒ an internal recap first). Also the M2 product label sheet (`POST /products/bulk/labels`).
+import { communeNameOf } from '@djaber/shared';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { zipSync } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
@@ -14,6 +15,7 @@ import { AppException, notFound } from '../../core/errors/app.exception';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { StorageService } from '../../core/storage/storage.service';
 import { JobService } from '../jobs/job.service';
+import { stopdeskLabels } from './stopdesk-names';
 import { CourierAdapters } from './adapters/courier-registry';
 import { isCourierError, PROVIDER_NAMES, type CourierProvider } from './adapters/courier-adapter';
 import { CourierAccountService } from './courier-account.service';
@@ -47,6 +49,7 @@ export class LabelService implements OnModuleInit {
   }
 
   private lang(l?: string | null): LabelLang {
+    // a document for the courier / end customer: the shop's language by default, never the viewer's (07 §4 Language source)
     const t = l ?? TenantContext.get().locale;
     return t === 'ar' || t === 'en' ? t : 'fr';
   }
@@ -57,9 +60,10 @@ export class LabelService implements OnModuleInit {
     await TenantContext.runAs(data.workspaceId, async () => {
       const s = await prisma.shipment.findFirst({ where: { id: data.shipmentId } });
       if (!s || !s.trackingNumber || s.labelUrl || !s.courierAccountId) return;
-      const adapter = this.adapters.get(s.provider);
       const account = await prisma.courierAccount.findFirst({ where: { id: s.courierAccountId } });
-      if (!adapter.getLabel || !account) return;
+      if (!account) return;
+      const adapter = this.adapters.get(s.provider, account.baseUrl);
+      if (!adapter.getLabel) return;
       try {
         await this.limiter.take(account.id, 'other');
         const r = await adapter.getLabel(this.accounts.open(account), s.trackingNumber);
@@ -78,8 +82,8 @@ export class LabelService implements OnModuleInit {
   private async labelData(shipments: (Shipment & { order: Awaited<ReturnType<LabelService['orderFor']>> })[], lang: LabelLang): Promise<Map<string, DjaberLabelData>> {
     const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: TenantContext.workspaceId() }, select: { name: true, phone: true, address: true, senderWilaya: { select: { code: true, nameFr: true, nameAr: true } } } });
     const accounts = new Map((await prisma.courierAccount.findMany({ where: { id: { in: shipments.map((s) => s.courierAccountId).filter((x): x is string => !!x) } } })).map((a) => [a.id, a]));
-    const stopdeskIds = shipments.map((s) => s.stopdeskId).filter((x): x is string => !!x);
-    const stopdesks = new Map((stopdeskIds.length ? await prisma.courierStopdesk.findMany({ where: { externalId: { in: stopdeskIds } } }) : []).map((d) => [d.externalId, d.name]));
+    // UX-049: the desk's name whether the shipment holds Djaber's row id or the courier's desk id
+    const stopdesks = await stopdeskLabels(shipments.map((s) => s.stopdeskId));
     const web = this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '');
     const name = (x: { nameFr: string; nameAr: string } | null | undefined) => (x ? (lang === 'ar' ? x.nameAr : x.nameFr) : null);
     const out = new Map<string, DjaberLabelData>();
@@ -98,10 +102,10 @@ export class LabelService implements OnModuleInit {
         phone: o.clientPhone,
         phone2: o.clientPhone2,
         wilaya: o.wilaya ? `${o.wilaya.code} · ${name(o.wilaya)}` : null,
-        commune: o.communeText ?? name(o.commune),
+        commune: communeNameOf(o, lang),
         address: o.address,
         isStopdesk: o.isStopdesk,
-        stopdeskName: s.stopdeskId ? (stopdesks.get(s.stopdeskId) ?? s.stopdeskId) : null,
+        stopdeskName: s.stopdeskId ? (stopdesks.get(s.stopdeskId)?.name ?? null) : null,
         codAmount: s.codAmount,
         itemsSummary: s.contentSummary ?? o.items.map((i) => `${i.productName}${i.variantName ? ` ${i.variantName}` : ''} ×${i.quantity}`).join(', '),
         trackingUrl: `${web}/s/${s.publicTrackingToken}`,
@@ -126,7 +130,7 @@ export class LabelService implements OnModuleInit {
   // --- one label --------------------------------------------------------------------------------------------------------------
   /** `GET /shipments/:id/label` → the courier label when stored, else the Djaber label (+ `LABEL_UNAVAILABLE` warning). */
   async single(id: string, q: LabelQuery): Promise<{ file: LabelFileView; warning: 'LABEL_UNAVAILABLE' | null }> {
-    const s = await prisma.shipment.findFirst({ where: { id } });
+    const s = await prisma.shipment.findFirst({ where: { id }, include: { courierAccount: { select: { baseUrl: true } } } });
     if (!s) throw notFound();
     if (NOT_CREATED.includes(s.status) || (!s.trackingNumber && s.provider !== 'manual')) throw new AppException('SHIPMENT_NOT_CREATED');
     const expiresAt = new Date(Date.now() + URL_TTL_S * 1000).toISOString();
@@ -139,7 +143,7 @@ export class LabelService implements OnModuleInit {
     const data = await this.labelData([{ ...s, order }], lang);
     const pdf = await renderDjaberLabels([data.get(s.id)!], q.format, lang);
     const { key } = await this.store(pdf, `${order.number}-${q.format}-${Date.now()}`, TenantContext.get().userId);
-    const courierHasLabels = s.provider !== 'manual' && this.adapters.get(s.provider).capabilities.label;
+    const courierHasLabels = s.provider !== 'manual' && this.adapters.get(s.provider, s.courierAccount?.baseUrl).capabilities.label;
     return { file: { url: this.storage.signedUrl(key, URL_TTL_S), fileName: `${order.number}.pdf`, size: pdf.length, source: 'djaber', format: q.format, expiresAt }, warning: q.source === 'djaber' || courierHasLabels ? null : 'LABEL_UNAVAILABLE' };
   }
 

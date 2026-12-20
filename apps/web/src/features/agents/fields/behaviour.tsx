@@ -5,21 +5,25 @@
 // closing instructions. The handoff / out-of-hours texts are the workspace system messages (read-only here, R-G).
 // The model is assigned by the platform routing (`GET /ai/routes`): read-only badge, never a choice (D54).
 import { Button, Checkbox, CheckChip, Dialog, Field, FormAlert, FormSection, Ltr, MoneyInput, NumberInput, RangeSlider, ScheduleEditor, Select, TagInput, Textarea, ToggleRow } from '@djaber/ui';
-import { CREDIT_COST, formatMoney, type AppLocale } from '@djaber/shared';
-import { useState } from 'react';
+import { CREDIT_COST, formatMoney, type AppLocale, type CreditCosts } from '@djaber/shared';
+import { useRef, useState } from 'react';
 import { Link } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { digitsToInt, moneyDigits } from '@/lib/money';
 import { useSession } from '@/lib/session';
+import { useCredits } from '@/features/credits/api';
 import { useAiRoutes } from '../api';
 import type { CapabilityKey } from '../contracts';
 import { CAPABILITY_KEYS, HANDOFF_RULES } from '../contracts';
-import { CLOSING_MAX, DELAY_MAX, DELAY_MIN, KEYWORD_MAX_LENGTH, KEYWORDS_MAX, ruleOn, setOrderField, setRule, TEMPLATE_MAX } from '../logic';
+import { CLOSING_MAX, DELAY_MAX, DELAY_MIN, insertToken, KEYWORD_MAX_LENGTH, KEYWORDS_MAX, ruleOn, setOrderField, setRule, TEMPLATE_MAX } from '../logic';
 import { ModelBadge } from '../ui';
 import { issueText, type SectionProps } from './identity';
 
-const COST: Partial<Record<CapabilityKey, number>> = { replyText: CREDIT_COST.text, imageRecognition: CREDIT_COST.image, voiceTranscription: CREDIT_COST.voice, takeOrders: CREDIT_COST.order };
+/** What each capability costs the shop now (`GET /credits` `costs`, UX-160). */
+const COST_OF: Partial<Record<CapabilityKey, keyof CreditCosts>> = { replyText: 'text', imageRecognition: 'image', voiceTranscription: 'voice', takeOrders: 'order' };
 const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+/** The placeholders offered as chips (the stock is never given to customers as a number: {stock} reads « en stock »). */
+export const TEMPLATE_PLACEHOLDERS = ['name', 'price', 'description', 'stock'] as const;
 /** Product card template placeholders (03 AGT-02) filled with a sample product for the live preview. */
 export const renderCardTemplate = (template: string, sample: { name: string; price: string; description: string; stock: string }): string =>
   template.replace(/\[PRODUCT_CARD\]/g, '').replace(/\{(name|price|description|stock)\}/g, (_m, k: keyof typeof sample) => sample[k]).trim();
@@ -29,11 +33,26 @@ export function BehaviourFields({ draft: d, set, errors, readOnly, badge, inTunn
   const locale = useLocaleCode() as AppLocale;
   const { workspace, can } = useSession();
   const routes = useAiRoutes();
+  const costs = useCredits().data?.costs ?? CREDIT_COST;
   const [modelInfo, setModelInfo] = useState(false);
   const text = routes.data?.find((r) => r.capability === 'text');
   const failover = (routes.data ?? []).some((r) => r.failover);
   const system = (key: 'handoff' | 'out_of_hours') => workspace?.systemMessages?.[key]?.[locale]?.trim() || workspace?.systemMessages?.[key]?.fr?.trim() || '';
-  const sample = { name: t('agents.template.sample.name'), price: formatMoney(4900), description: t('agents.template.sample.description'), stock: '7' };
+  const sample = { name: t('agents.template.sample.name'), price: formatMoney(4900), description: t('agents.template.sample.description'), stock: t('agents.template.sample.stock') };
+  const templateRef = useRef<HTMLTextAreaElement>(null);
+  const insertPlaceholder = (p: (typeof TEMPLATE_PLACEHOLDERS)[number]) => {
+    const el = templateRef.current;
+    const value = d.productCardTemplate;
+    const token = `{${p}}`;
+    const start = el ? el.selectionStart : value.length;
+    const end = el ? el.selectionEnd : value.length;
+    const { next, caret } = insertToken(value, start, end, token);
+    set({ productCardTemplate: next });
+    window.requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(caret, caret);
+    });
+  };
 
   return (
     <>
@@ -57,12 +76,13 @@ export function BehaviourFields({ draft: d, set, errors, readOnly, badge, inTunn
           <ToggleRow
             key={k}
             name={k}
-            checked={d.capabilities[k]}
+            // PV-DJABER-02 D5: an agent saved before the review option has none — it is on
+            checked={d.capabilities[k] ?? k === 'reviewRequest'}
             // answering text messages is what an agent does: the switch stays on
             disabled={readOnly || k === 'replyText'}
             onChange={(on) => set({ capabilities: { ...d.capabilities, [k]: on } })}
             title={t(`agents.capabilities.${k}`)}
-            description={<Ltr>{t(`agents.capabilities.${k}.hint`, { cost: COST[k] ?? 0 })}</Ltr>}
+            description={<Ltr>{t(`agents.capabilities.${k}.hint`, { cost: COST_OF[k] ? costs[COST_OF[k]] : 0 })}</Ltr>}
           />
         ))}
       </FormSection>
@@ -93,10 +113,11 @@ export function BehaviourFields({ draft: d, set, errors, readOnly, badge, inTunn
               <option value="handoff">{t('agents.order.risky.handoff')}</option>
             </Select>
           </Field>
-          <Field label={t('agents.order.recap')} htmlFor="agent-recap">
-            <Select id="agent-recap" value={d.recapMode} disabled={readOnly} onChange={(e) => set({ recapMode: e.target.value as typeof d.recapMode })}>
+          {/* journey 16/11 J03-12 (AGV-02, 04 §5): the recap and the customer's « oui » are always required by the server —
+              « Seulement en cas de doute » had no effect, so the wizard no longer offers it and says so */}
+          <Field label={t('agents.order.recap')} htmlFor="agent-recap" hint={t('agents.order.recap.alwaysHint')}>
+            <Select id="agent-recap" value="always" disabled aria-readonly="true" data-testid="agent-recap">
               <option value="always">{t('agents.order.recap.always')}</option>
-              <option value="when_unsure">{t('agents.order.recap.when_unsure')}</option>
             </Select>
           </Field>
         </div>
@@ -136,7 +157,24 @@ export function BehaviourFields({ draft: d, set, errors, readOnly, badge, inTunn
       <FormSection title={t('agents.template.title')} description={t('agents.template.description')} data-section="template">
         <div className="grid gap-4 lg:grid-cols-2">
           <Field label={t('agents.template.label')} htmlFor="agent-template" error={issueText(t, errors.productCardTemplate)} hint={t('agents.template.hint')}>
-            <Textarea id="agent-template" dir="auto" value={d.productCardTemplate} maxLength={TEMPLATE_MAX + 100} disabled={readOnly} placeholder="{name} — {price}" aria-invalid={!!errors.productCardTemplate || undefined} onChange={(e) => set({ productCardTemplate: e.target.value })} />
+            <Textarea ref={templateRef} id="agent-template" dir="auto" value={d.productCardTemplate} maxLength={TEMPLATE_MAX} disabled={readOnly} placeholder="{name} — {price}" aria-invalid={!!errors.productCardTemplate || undefined} onChange={(e) => set({ productCardTemplate: e.target.value })} />
+            {/* recette 09/11 (Badro): the placeholders are picked, not typed — one click writes « {price} » where the cursor is */}
+            <div role="group" aria-label={t('agents.template.insert')} className="flex flex-wrap items-center gap-1.5" data-testid="template-placeholders">
+              <span className="ts-label-meta text-text-muted">{t('agents.template.insert')}</span>
+              {TEMPLATE_PLACEHOLDERS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  disabled={readOnly}
+                  data-placeholder={p}
+                  title={t(`agents.template.placeholder.${p}`)}
+                  onClick={() => insertPlaceholder(p)}
+                  className="rounded-[4px] border border-line-edge bg-ink-surface px-2 py-0.5 font-mono text-[12px] text-accent-inbound hover:border-accent-inbound disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <bdi dir="ltr">{`{${p}}`}</bdi>
+                </button>
+              ))}
+            </div>
           </Field>
           <div className="flex flex-col gap-1.5">
             <span className="ts-label-meta uppercase text-text-secondary">{t('agents.template.preview')}</span>
@@ -146,7 +184,7 @@ export function BehaviourFields({ draft: d, set, errors, readOnly, badge, inTunn
           </div>
         </div>
         <Field label={t('agents.closing.label')} htmlFor="agent-closing" error={issueText(t, errors.closingInstructions)} hint={t('agents.closing.hint')}>
-          <Textarea id="agent-closing" dir="auto" className="!min-h-16" value={d.closingInstructions} maxLength={CLOSING_MAX + 100} disabled={readOnly} aria-invalid={!!errors.closingInstructions || undefined} onChange={(e) => set({ closingInstructions: e.target.value })} />
+          <Textarea id="agent-closing" dir="auto" className="!min-h-16" value={d.closingInstructions} maxLength={CLOSING_MAX} disabled={readOnly} aria-invalid={!!errors.closingInstructions || undefined} onChange={(e) => set({ closingInstructions: e.target.value })} />
         </Field>
       </FormSection>
 
@@ -163,7 +201,7 @@ export function BehaviourFields({ draft: d, set, errors, readOnly, badge, inTunn
         }
       >
         <FormAlert tone="warning">
-          <Ltr>AGENT_MODEL_UNAVAILABLE</Ltr> : {t('agents.model.unavailable')}
+          {t('agents.model.unavailable')}
         </FormAlert>
       </Dialog>
     </>

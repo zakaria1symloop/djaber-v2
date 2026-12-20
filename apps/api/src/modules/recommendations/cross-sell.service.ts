@@ -5,10 +5,11 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { RECO_ATTRIBUTION_DAYS, RECO_MAX_PER_TURN, RECO_REGENERATE_COOLDOWN_S, RECOMMENDATION_SORTS, type CreateRecommendationInput, type RecommendationsJobResult, type RecommendationsQuery, type RecommendationStatsView, type RecommendationView, type UpdateRecommendationInput } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Job, type Tx } from '@djaber/db';
-import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
+import { AppException, notFound, validationError } from '../../core/errors/app.exception';
 import { page, type Page } from '../../core/http/pagination';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { RedisService } from '../../core/redis/redis.provider';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { algiersDay, algiersDayStart } from '../../core/time/algiers';
 import { action, isUnique } from '../catalog/catalog.util';
 import { thumbUrlOf } from '../catalog/product-image.util';
@@ -42,7 +43,7 @@ export class CrossSellService implements OnModuleInit {
     if (!r) return null;
     const m = /^(co_purchase|same_category|keywords)(?::(\d+))?$/.exec(r);
     if (!m) return r;
-    const l = TenantContext.get().locale;
+    const l = viewerLocale();
     const lang = l === 'ar' || l === 'en' ? l : 'fr';
     return REASONS[m[1]!]![lang].replace('{n}', m[2] ?? '');
   }
@@ -57,6 +58,7 @@ export class CrossSellService implements OnModuleInit {
       product: this.ref(r.product),
       recommended: this.ref(r.recommended),
       type: r.type,
+      discount: r.type === 'bundle' ? r.discount : null,
       score: r.score,
       reason: this.reasonText(r.reason),
       source: r.source,
@@ -100,26 +102,59 @@ export class CrossSellService implements OnModuleInit {
     return this.view(r);
   }
 
+  /** R8: a pack takes off less than the price of each of its two products (their cheapest variant). */
+  private async checkDiscount(discount: number | null | undefined, productIds: string[]) {
+    if (!discount) throw validationError({ discount: 'validation.required' });
+    const products = await prisma.product.findMany({ where: { id: { in: productIds } }, select: { price: true, hasVariants: true, variants: { where: { isActive: true, deletedAt: null }, select: { price: true } } } });
+    const lowest = Math.min(...products.map((p) => (p.hasVariants && p.variants.length ? Math.min(...p.variants.map((v) => v.price)) : p.price)));
+    if (discount >= lowest) throw validationError({ discount: 'validation.packDiscount' });
+  }
+
   async create(input: CreateRecommendationInput): Promise<RecommendationView> {
     const products = await prisma.product.findMany({ where: { id: { in: [input.productId, input.recommendedId] }, deletedAt: null }, select: { id: true } });
     if (!products.some((p) => p.id === input.productId)) throw validationError({ productId: 'validation.invalid' });
     if (!products.some((p) => p.id === input.recommendedId)) throw validationError({ recommendedId: 'validation.invalid' });
+    if (input.type === 'bundle') {
+      await this.checkDiscount(input.discount, [input.productId, input.recommendedId]);
+      await this.reversedPack(input.productId, input.recommendedId);
+    }
     try {
-      const r = await prisma.recommendation.create({ data: { workspaceId: TenantContext.workspaceId(), productId: input.productId, recommendedId: input.recommendedId, type: input.type, score: input.score, reason: input.reason ?? null, isActive: input.isActive, source: 'manual' } as Prisma.RecommendationUncheckedCreateInput });
+      const r = await prisma.recommendation.create({ data: { workspaceId: TenantContext.workspaceId(), productId: input.productId, recommendedId: input.recommendedId, type: input.type, discount: input.type === 'bundle' ? input.discount : null, score: input.score, reason: input.reason ?? null, isActive: input.isActive, source: 'manual' } as Prisma.RecommendationUncheckedCreateInput });
       return this.get(r.id);
     } catch (e) {
-      if (isUnique(e)) throw conflict({ reason: 'RECOMMENDATION_EXISTS' });
+      if (isUnique(e)) throw await this.duplicate(input.productId, input.recommendedId, input.type);
       throw e;
     }
   }
 
+  /** R8: a pack has no direction — the same two products the other way round are the same pack. */
+  private async reversedPack(productId: string, recommendedId: string) {
+    if (await prisma.recommendation.count({ where: { productId: recommendedId, recommendedId: productId, type: 'bundle' } })) throw await this.duplicate(recommendedId, productId, 'bundle');
+  }
+
+  /**
+   * journeys 16/11 J11-5: the pair already has a rule of this type — `RECOMMENDATION_ALREADY_EXISTS` with the existing rule
+   * (`details.recommendation`) so the dialog says it and offers « Modifier la règle existante » (it was the generic CONFLICT
+   * « Modifié entre-temps, rechargez. », which the dialog showed as nothing).
+   */
+  private async duplicate(productId: string, recommendedId: string, type: CreateRecommendationInput['type']) {
+    const r = await prisma.recommendation.findFirst({ where: { productId, recommendedId, type }, select: { id: true } });
+    const view = r ? await this.get(r.id) : null;
+    return new AppException('RECOMMENDATION_ALREADY_EXISTS', { product: view?.product.name ?? '', recommended: view?.recommended.name ?? '' }, {}, { recommendation: view });
+  }
+
   /** A rule-generated pair edited by a person becomes `manual` (the next run keeps it). */
   async update(id: string, input: UpdateRecommendationInput): Promise<RecommendationView> {
-    await this.get(id);
+    const current = await this.get(id);
+    const bundle = (input.type ?? current.type) === 'bundle';
+    const discount = bundle ? (input.discount ?? current.discount) : null;
+    // (switching a rule on or off never asks for its amount again)
+    if (bundle && (input.type !== undefined || input.discount !== undefined || !discount)) await this.checkDiscount(discount, [current.product.id, current.recommended.id]);
+    if (bundle && current.type !== 'bundle') await this.reversedPack(current.product.id, current.recommended.id);
     try {
-      await prisma.recommendation.update({ where: { id }, data: { ...input, source: 'manual' } });
+      await prisma.recommendation.update({ where: { id }, data: { ...input, discount, source: 'manual' } });
     } catch (e) {
-      if (isUnique(e)) throw conflict({ reason: 'RECOMMENDATION_EXISTS' });
+      if (isUnique(e)) throw await this.duplicate(current.product.id, current.recommended.id, input.type ?? current.type);
       throw e;
     }
     return this.get(id);
@@ -246,11 +281,14 @@ export class CrossSellService implements OnModuleInit {
     }
   }
 
-  /** The AI showed `recommendations[]` in a reply (structured output, ≤ 3 per turn). Unknown / inactive pairs are ignored. */
-  async impressions(tx: Tx, conversationId: string, shown: { sourceId: string; recommendedId: string }[]) {
+  /**
+   * The AI showed `recommendations[]` in a reply (structured output, ≤ 3 per turn). Unknown / inactive pairs are ignored.
+   * `type`: the rule the server itself offered (a pack at the recap); absent = the cross-sell / up-sell rules of the pair (the model's list).
+   */
+  async impressions(tx: Tx, conversationId: string, shown: { sourceId: string; recommendedId: string; type?: 'bundle' }[]) {
     const pairs = shown.slice(0, RECO_MAX_PER_TURN).filter((p) => /^[0-9a-f-]{36}$/i.test(p.sourceId) && /^[0-9a-f-]{36}$/i.test(p.recommendedId));
     if (!pairs.length) return 0;
-    const rules = await tx.recommendation.findMany({ where: { isActive: true, OR: pairs.map((p) => ({ productId: p.sourceId, recommendedId: p.recommendedId })) }, select: { id: true } });
+    const rules = await tx.recommendation.findMany({ where: { isActive: true, OR: pairs.flatMap((p) => [{ productId: p.sourceId, recommendedId: p.recommendedId, type: p.type ?? { not: 'bundle' as const } }, ...(p.type === 'bundle' ? [{ productId: p.recommendedId, recommendedId: p.sourceId, type: p.type }] : [])]) }, select: { id: true } });
     for (const r of rules) await tx.recommendationEvent.create({ data: { recommendationId: r.id, conversationId, kind: 'impression' } });
     await this.recompute(tx, rules.map((r) => r.id));
     return rules.length;
@@ -263,9 +301,10 @@ export class CrossSellService implements OnModuleInit {
     if (!items.length) return 0;
     const shown = await tx.recommendationEvent.findMany({
       where: { conversationId: order.conversationId, kind: 'impression', at: { gte: new Date(order.orderedAt.getTime() - RECO_ATTRIBUTION_DAYS * DAY_MS), lte: new Date(Math.max(order.orderedAt.getTime(), Date.now())) }, recommendation: { recommendedId: { in: items.map((i) => i.productId) } } },
-      select: { recommendationId: true },
+      select: { recommendationId: true, recommendation: { select: { type: true, productId: true } } },
     });
-    const ids = [...new Set(shown.map((s) => s.recommendationId))];
+    // (a pack is taken when both of its products are ordered)
+    const ids = [...new Set(shown.filter((s) => s.recommendation.type !== 'bundle' || items.some((i) => i.productId === s.recommendation.productId)).map((s) => s.recommendationId))];
     for (const id of ids) {
       const already = await tx.recommendationEvent.count({ where: { recommendationId: id, orderId: order.id, kind: 'conversion' } });
       if (!already) await tx.recommendationEvent.create({ data: { recommendationId: id, conversationId: order.conversationId, kind: 'conversion', orderId: order.id } });

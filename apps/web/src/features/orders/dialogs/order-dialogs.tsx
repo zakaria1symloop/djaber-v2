@@ -3,9 +3,10 @@
 // Programmer un rappel · Annuler la commande · Changer le statut · Marquer livrée manuellement · Marquer retournée ·
 // Supprimer la commande (typed number) · Enregistrer un paiement · Assigner (one or many) · Marquer expédiée (manuel).
 // "Envoyer au transporteur" (DLV-05) lives in `features/delivery/send-dialog.tsx`. Server errors render inline in the open dialog; the content is preserved.
-import { formatMoney } from '@djaber/shared';
+import { ACTIVE_SHIPMENT_STATUSES, formatMoney } from '@djaber/shared';
 import { Checkbox, CodeInput, Dialog, Field, FormAlert, Input, MoneyInput, Pill, Select, Textarea, toast } from '@djaber/ui';
 import { useState } from 'react';
+import { ClosedDayHint } from '@/components/closed-day-hint';
 import { ConflictDialog } from '@/components/global-states';
 import { useMembers } from '@/features/workspace/api';
 import { digitsToInt, moneyDigits } from '@/lib/money';
@@ -15,9 +16,10 @@ import { useSession } from '@/lib/session';
 import { deliveryApi } from '@/features/delivery/api';
 import { ordersApi } from '../api';
 import { CANCEL_REASONS, FAILURE_REASONS, ORDER_BACKDATE_MAX_DAYS, PAYMENT_METHODS, type BulkResponse, type CancelReason, type FailureReason, type Order, type OrderStatus, type PaymentMethod } from '../contracts';
-import { effectiveDateError, isoToLocalInput, localInputToIso, paymentError } from '../logic';
-import { DialogFooter, orderContext, RadioList, useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
+import { algiersTime, effectiveDateError, isoToLocalInput, localInputToIso, paymentError } from '../logic';
+import { ChooseVariantButton, DialogFooter, orderContext, RadioList, useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
 import { CallbackPicker } from './outcome';
+import { docRef } from '@/lib/format-message';
 
 type Props = DialogBaseProps & { open: boolean };
 
@@ -30,7 +32,7 @@ function VersionConflict({ s, onReload, onOverwrite }: { s: ReturnType<typeof us
     <ConflictDialog
       open={!!c}
       name={c?.changedBy || t('orders.conflict.someone')}
-      ago={c?.changedAt ? relativeTime(c.changedAt, locale).replace(/^il y a /, '') : '—'}
+      ago={c?.changedAt ? relativeTime(c.changedAt, locale) : '—'}
       onReload={() => {
         s.clearConflict();
         onReload();
@@ -72,7 +74,7 @@ export function CallbackDialog({ order, open, onClose, onDone }: Props) {
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
       title={t('dialog.reminder.title')}
-      description={`#${order.number} · ${order.clientName} · ${t(`enum.Order.confirmationStatus.${order.confirmationStatus}`, { attempts: order.callAttempts, time: '' })}`}
+      description={`${docRef(t, order.number)} · ${order.clientName} · ${t(`enum.Order.confirmationStatus.${order.confirmationStatus}`, { attempts: order.callAttempts, time: '' })}`}
       closeLabel={t('action.close')}
       size="md"
       footer={
@@ -92,7 +94,7 @@ export function CallbackDialog({ order, open, onClose, onDone }: Props) {
               {t('orders.callback.clear')}
             </button>
           ) : null}
-          <DialogFooter onClose={onClose} busy={s.busy || clear.busy} onSubmit={() => void submit()} label={t('orders.callback.submit')} note={t('orders.callback.note')} />
+          <DialogFooter onClose={onClose} busy={s.busy || clear.busy} onSubmit={() => void submit()} label={t('orders.callback.submit')} note={t('orders.callback.noteAt', { time: at && !past ? algiersTime(at) : '…' })} />
         </>
       }
     >
@@ -148,7 +150,7 @@ export function CancelOrderDialog({ order, open, onClose, onDone }: Props) {
       description={orderContext(t, order)}
       closeLabel={t('action.close')}
       size="md"
-      footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('action.cancelOrder').replace(/^✕\s*/, '')} danger closeLabel={t('action.keep')} note={t('orders.cancel.note')} />}
+      footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('action.cancelOrder').replace(/^✕\s*/, '')} danger closeLabel={t('action.keep')} note={t(order.status === 'new' ? 'orders.cancel.note' : 'orders.cancel.noteRestock')} />}
     >
       <div className="flex flex-col gap-4" data-testid="cancel-dialog">
         <Pill tone="danger" className="w-fit !rounded-[4px]">
@@ -160,6 +162,8 @@ export function CancelOrderDialog({ order, open, onClose, onDone }: Props) {
         <Field label={t('common.noteOptional')} htmlFor="cancel-note" error={s.fieldError('note')}>
           <Input id="cancel-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
         </Field>
+        {/* journey 16/11 J05-12: as the return dialog, the merchant is told the deposit leaves the cash register (04 §3) */}
+        {order.amountPaid > 0 ? <FormAlert tone="info">{t('orders.cancel.paymentsCleared', { amount: formatMoney(order.amountPaid) })}</FormAlert> : null}
         <label className="flex items-center gap-2 text-[13px]">
           <Checkbox checked={notify} onChange={(e) => setNotify(e.target.checked)} disabled={!order.conversationId} />
           <span>
@@ -167,7 +171,12 @@ export function CancelOrderDialog({ order, open, onClose, onDone }: Props) {
             {!order.conversationId ? <span className="block ts-label-meta text-text-muted">{t('gaps.orders.notify.noConversation')}</span> : null}
           </span>
         </label>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -175,7 +184,7 @@ export function CancelOrderDialog({ order, open, onClose, onDone }: Props) {
 
 /* ---------- Changer le statut (targets of 04 §1.2, effective date ≤ 7 d) + "Échec de livraison" (parcel, 12 §20) ---------- */
 type StatusTarget = OrderStatus | 'delivery_failed';
-export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onReload }: Props & { targets: OrderStatus[]; onReload: () => void }) {
+export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onReload, onChooseVariant }: Props & { targets: OrderStatus[]; onReload: () => void; /** opens the items of the order (row 106) */ onChooseVariant: () => void }) {
   const t = useT();
   // "Échec de livraison": `POST /shipments/:id/mark-failed` on the active parcel when its descriptor allows it
   const parcel = order.shipments.find((x) => x.actions.some((a) => a.key === 'mark_failed' && a.enabled)) ?? null;
@@ -199,7 +208,8 @@ export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onRe
   const effectiveAt = localInputToIso(when);
   const dateErr = effectiveDateError(effectiveAt, new Date(), ORDER_BACKDATE_MAX_DAYS);
   const collected = digitsToInt(amount);
-  const needsReason = to === 'delivered' && collected !== null && collected !== order.total;
+  // full-test 15/11 ORDERS-05: the cash taken at delivery, default = what is still due (a deposit is already paid)
+  const needsReason = to === 'delivered' && collected !== null && collected !== order.remaining;
   const s = useDialogSubmit<unknown>((key) =>
     to === 'delivery_failed'
       ? deliveryApi.markFailed(parcel!.id, { reason: failure!, note: reason.trim() || null })
@@ -208,7 +218,7 @@ export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onRe
           {
             to: to as OrderStatus,
             effectiveAt: effectiveAt ?? undefined,
-            amountCollected: to === 'delivered' ? (collected ?? order.total) : undefined,
+            amountCollected: to === 'delivered' ? (collected ?? order.remaining) : undefined,
             note: needsReason || (to === 'returned' && reason.trim()) ? reason.trim() : undefined,
             restoreStock: to === 'returned' ? restock : undefined,
             version: order.version,
@@ -236,7 +246,7 @@ export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onRe
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
       title={t('dialog.changeStatus.title')}
-      description={`#${order.number} · ${t(`enum.Order.status.${order.status}`)} → ?`}
+      description={`${docRef(t, order.number)} · ${t(`enum.Order.status.${order.status}`)} → ?`}
       closeLabel={t('action.close')}
       size="md"
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('action.apply')} disabled={!all.length} note={t('orders.status.rule')} />}
@@ -282,7 +292,17 @@ export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onRe
             <Input id="st-when" type="datetime-local" value={when} max={isoToLocalInput(new Date())} onChange={(e) => setWhen(e.target.value)} className="[color-scheme:dark]" placeholder={t('common.today')} />
           </Field>
         )}
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            {s.code === 'ORDER_LINE_VARIANT_MISSING' ? (
+              <span className="mt-2 block">
+                <ChooseVariantButton onClick={onChooseVariant} />
+              </span>
+            ) : null}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
       <VersionConflict s={s} onReload={onReload} />
     </Dialog>
@@ -297,16 +317,16 @@ export function DeliverDialog({ order, open, onClose, onDone }: Props) {
   const [day, setDay] = useState('');
   const [touched, setTouched] = useState(false);
   useOnOpen(open, () => {
-    setAmount(moneyDigits(order.remaining > 0 ? order.total : order.total));
+    setAmount(moneyDigits(order.remaining));
     setReason('');
     setDay(isoToLocalInput(new Date()));
     setTouched(false);
   });
   const collected = digitsToInt(amount);
-  const differs = collected !== null && collected !== order.total;
+  const differs = collected !== null && collected !== order.remaining;
   const deliveredAt = localInputToIso(day);
   const dateErr = effectiveDateError(deliveredAt, new Date(), ORDER_BACKDATE_MAX_DAYS);
-  const s = useDialogSubmit(() => ordersApi.deliver(order.id, { amountCollected: collected ?? order.total, reason: differs ? reason.trim() : null, deliveredAt: deliveredAt ?? undefined, version: order.version }));
+  const s = useDialogSubmit(() => ordersApi.deliver(order.id, { amountCollected: collected ?? order.remaining, reason: differs ? reason.trim() : null, deliveredAt: deliveredAt ?? undefined, version: order.version }));
   const submit = async () => {
     setTouched(true);
     if (collected === null || (differs && !reason.trim()) || dateErr) return;
@@ -320,8 +340,9 @@ export function DeliverDialog({ order, open, onClose, onDone }: Props) {
     <Dialog
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
-      title={t('dialog.markDelivered.title')}
-      description={t('orders.deliver.context', { number: order.number })}
+      title={t(order.noDelivery ? 'orders.deliver.titleService' : 'dialog.markDelivered.title')}
+      // journey J05r-10: « le transporteur ne remonte pas le statut » only when a courier carries the parcel
+      description={t(order.noDelivery ? 'orders.deliver.contextService' : order.shipments.some((x) => x.provider !== 'manual' && ACTIVE_SHIPMENT_STATUSES.includes(x.status)) ? 'orders.deliver.context' : 'orders.deliver.contextSelf', { number: order.number })}
       closeLabel={t('action.close')}
       size="md"
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('orders.deliver.submit')} />}
@@ -336,8 +357,13 @@ export function DeliverDialog({ order, open, onClose, onDone }: Props) {
         <Field label={t('orders.deliver.date')} htmlFor="dl-day" error={touched && dateErr ? t('orders.status.effectiveError', { days: ORDER_BACKDATE_MAX_DAYS }) : undefined}>
           <Input id="dl-day" type="datetime-local" value={day} max={isoToLocalInput(new Date())} onChange={(e) => setDay(e.target.value)} className="[color-scheme:dark]" />
         </Field>
-        <p className="rounded-card border border-line-edge px-3 py-2 ts-label-micro !normal-case text-text-muted">{t('orders.deliver.effects', { amount: formatMoney(collected ?? order.total) })}</p>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        <p className="rounded-card border border-line-edge px-3 py-2 ts-label-micro !normal-case text-text-muted">{t('orders.deliver.effects', { amount: formatMoney(collected ?? order.remaining), paid: formatMoney(order.total - order.remaining + (collected ?? order.remaining)) })}</p>
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -348,17 +374,19 @@ export function ReturnDialog({ order, open, onClose, onDone }: Props) {
   const t = useT();
   const [reason, setReason] = useState<FailureReason | null>(null);
   const [restock, setRestock] = useState(true);
-  const [fee, setFee] = useState(true);
+  // the courier return fee is ticked only when a courier carried the parcel — never for self-delivery (full-test ORDERS-11)
+  const byCourier = !!order.shipments[0] && order.shipments[0].provider !== 'manual';
+  const [fee, setFee] = useState(byCourier);
   const [note, setNote] = useState('');
   const [touched, setTouched] = useState(false);
   useOnOpen(open, () => {
     setReason(null);
     setRestock(true);
-    setFee(true);
+    setFee(byCourier);
     setNote('');
     setTouched(false);
   });
-  const s = useDialogSubmit(() => ordersApi.returnOrder(order.id, { reason: reason!, restoreStock: restock, returnFee: fee ? undefined : 0, note: note.trim() || null, version: order.version }));
+  const s = useDialogSubmit(() => ordersApi.returnOrder(order.id, { reason: reason!, restoreStock: restock, returnFee: fee && byCourier ? undefined : 0, note: note.trim() || null, version: order.version }));
   const submit = async () => {
     setTouched(true);
     if (!reason) return;
@@ -374,7 +402,7 @@ export function ReturnDialog({ order, open, onClose, onDone }: Props) {
       open={open}
       onOpenChange={(o) => !o && !s.busy && onClose()}
       title={t('dialog.markReturned.title')}
-      description={[`#${order.number}`, order.clientName, courier ? t(`enum.Courier.${courier}`) : null].filter(Boolean).join(' · ')}
+      description={[`${docRef(t, order.number)}`, order.clientName, courier ? t(`enum.Courier.${courier}`) : null].filter(Boolean).join(' · ')}
       closeLabel={t('action.close')}
       size="md"
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('action.markReturned')} note={t('orders.return.note')} />}
@@ -390,17 +418,32 @@ export function ReturnDialog({ order, open, onClose, onDone }: Props) {
             <span className="block ts-label-micro !normal-case text-text-muted">{t('orders.return.restockHint')}</span>
           </span>
         </label>
-        <label className="flex items-start gap-2 text-[13px]">
-          <Checkbox checked={fee} onChange={(e) => setFee(e.target.checked)} className="mt-0.5" />
-          <span>
-            {order.returnFee !== null ? t('orders.return.fee', { amount: formatMoney(order.returnFee) }) : t('orders.return.feeGrid')}
-            <span className="block ts-label-micro !normal-case text-text-muted">{t('orders.return.feeHint')}</span>
-          </span>
-        </label>
+        {/* journey J08r-3: only a courier bills a return (04 §5 D27) — a self-delivered order has no fee box and books nothing */}
+        {byCourier ? (
+          <label className="flex items-start gap-2 text-[13px]">
+            <Checkbox checked={fee} onChange={(e) => setFee(e.target.checked)} className="mt-0.5" />
+            <span>
+              {order.returnFee !== null ? t('orders.return.fee', { amount: formatMoney(order.returnFee) }) : t('orders.return.feeGrid')}
+              <span className="block ts-label-micro !normal-case text-text-muted">{t('orders.return.feeHint')}</span>
+            </span>
+          </label>
+        ) : (
+          <p className="text-[12px] text-text-secondary" data-testid="return-self-no-fee">
+            {t('orders.return.selfNoFee')}
+          </p>
+        )}
+        {order.amountPaid > 0 ? (
+          <FormAlert tone="info">{t('orders.return.paymentsCleared', { amount: formatMoney(order.amountPaid) })}</FormAlert>
+        ) : null}
         <Field label={t('common.noteOptional')} htmlFor="rt-note">
           <Input id="rt-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -412,9 +455,11 @@ export function DeleteOrderDialog({ order, open, onClose, onDone }: Props) {
   const [typed, setTyped] = useState('');
   useOnOpen(open, () => setTyped(''));
   const expected = order.number.replace(/^#/, '');
-  const s = useDialogSubmit(() => ordersApi.remove(order.id, typed.trim()));
+  // the number as displayed (« #CMD-1020 ») is accepted too (full-test ORDERS-12)
+  const entered = typed.trim().replace(/^#\s*/, '');
+  const s = useDialogSubmit(() => ordersApi.remove(order.id, entered));
   const submit = async () => {
-    if (typed.trim() !== expected) return;
+    if (entered !== expected) return;
     const r = await s.submit();
     if (r === undefined) return;
     toast(t('orders.delete.done', { number: order.number }));
@@ -429,16 +474,22 @@ export function DeleteOrderDialog({ order, open, onClose, onDone }: Props) {
       description={t('orders.delete.context')}
       closeLabel={t('action.close')}
       size="md"
-      footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('action.delete')} danger disabled={typed.trim() !== expected} note={t('orders.delete.note')} />}
+      footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('action.delete')} danger disabled={entered !== expected} />}
     >
       <div className="flex flex-col gap-3" data-testid="delete-dialog">
         <Pill tone="danger" className="w-fit !rounded-[4px]">
           {t('common.destructive')}
         </Pill>
-        <Field label={t('common.typeToConfirm')} htmlFor="del-typed" hint={t('common.mustMatch')}>
+        <Field label={t('common.typeToConfirm')} htmlFor="del-typed" hint={t('orders.delete.typeHint', { number: expected })}>
           <CodeInput id="del-typed" value={typed} placeholder={expected} onChange={(e) => setTyped(e.target.value)} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        <p className="ts-label-micro !normal-case text-text-muted">{t('orders.delete.note')}</p>
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -503,7 +554,12 @@ export function PaymentDialog({ order, open, onClose, onDone }: Props) {
         <Field label={t('common.note')} htmlFor="pay-note">
           <Textarea id="pay-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} className="min-h-14" />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -562,7 +618,12 @@ export function AssignDialog({ open, ids, current, onClose, onDone }: { open: bo
           <Checkbox checked={notify} onChange={(e) => setNotify(e.target.checked)} disabled={who === 'none'} />
           {t('orders.assign.notify')}
         </label>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -595,7 +656,12 @@ export function ShipManualDialog({ order, open, onClose, onDone }: Props) {
         <Field label={t('orders.ship.tracking')} htmlFor="ship-tracking" hint={t('orders.ship.hint')}>
           <CodeInput id="ship-tracking" value={tracking} maxLength={80} onChange={(e) => setTracking(e.target.value)} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );

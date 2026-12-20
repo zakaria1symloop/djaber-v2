@@ -2,14 +2,16 @@
 // MerchantShell (02-next-route-map §2.1): guard, sidebar (stock mode + permission filtering), top bar, banners,
 // legal re-acceptance interstitial, language dialog. Frames "ANA-01 — Home — default", "AUTH — States catalogue".
 import { formatDate, isMerchantPermission, type AppLocale } from '@djaber/shared';
-import { Avatar, Button, Checkbox, Dialog, FormAlert, Menu, MenuItem, MenuLabel, MenuSeparator, Spinner, toast } from '@djaber/ui';
+import { Avatar, Button, Checkbox, Dialog, FormAlert, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Spinner, toast } from '@djaber/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RESEND_COOLDOWN_S } from '@/components/auth/forgot-form';
 import { PageSessionExpired, PageSuspended, QueryError } from '@/components/global-states';
+import { tWithLtr } from '@/components/ltr-text';
 import { useAgentEvents } from '@/features/agents/api';
+import { useAnnouncementBanners } from '@/features/announcements/announcements';
 import { authApi } from '@/features/auth/api';
 import { useCatalogEvents } from '@/features/catalog/api';
 import { useShipmentEvents } from '@/features/delivery/api';
@@ -24,17 +26,19 @@ import { planIntentHref, type PlanIntent } from '@/features/public/logic';
 import { clearPlanIntent, readPlanIntent } from '@/lib/plan-intent';
 import { useMessageSound } from '@/features/inbox/sound';
 import { NotificationBell, useUnreadNotifications } from '@/features/notifications/shell';
+import { GlobalSearch } from './global-search';
 import { useQueueCount } from '@/features/queue/shell';
 import { HelpPanelButton } from '@/features/help/help-panel';
 import { MaintenanceGate, useMaintenanceBanner } from '@/features/status/maintenance';
 import { Link, usePathname, useRouter } from '@/i18n/navigation';
 import { routing } from '@/i18n/routing';
+import { setMerchantViewerRole } from '@/lib/actions';
 import { apiSession } from '@/lib/api';
 import type { LegalPending } from '@/lib/contracts';
 import { formatClock, retryAfterSeconds, useCooldown } from '@/lib/countdown';
 import { errorMessage } from '@/lib/forms';
-import { decideApp, loginHref } from '@/lib/guards';
-import { ImpersonationBanner, ImpersonationExpired } from '@/features/admin/impersonation';
+import { CONNECT_RETURN_PATH, decideApp, isTunnelTransit, loginHref, needsOnboarding, onboardingPath } from '@/lib/guards';
+import { ImpersonationBanner, ImpersonationExpired, ImpersonationMessages } from '@/features/admin/impersonation';
 import { useImpersonation } from '@/lib/impersonation';
 import { JobToaster } from '@/lib/jobs';
 import { useWsStatus, WsProvider } from '@/lib/ws';
@@ -43,6 +47,7 @@ import { meKey, useSession } from '@/lib/session';
 import { AppShell } from './app-shell';
 import type { ShellBanner } from './banner-stack';
 import { filterNav, FOOTER_NAV, MAIN_NAV, type NavGroup } from './nav';
+import { Logo } from './sidebar';
 
 export const LOCALE_NAMES: Record<AppLocale, string> = { fr: 'Français', ar: 'العربية', en: 'English' };
 
@@ -54,6 +59,9 @@ export function MerchantShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const search = useSearchParams().toString();
 
+  // journeys 18/11 J10r-3: the refusal sentences name who can, from the reader's role (lib/actions `forbiddenReason`)
+  setMerchantViewerRole(s.impersonating ? null : s.role);
+  useEffect(() => () => setMerchantViewerRole(null), []);
   const decision = decideApp({
     status: s.status,
     pathname,
@@ -62,6 +70,7 @@ export function MerchantShell({ children }: { children: ReactNode }) {
     role: s.role,
     workspace: s.workspace,
     workspaceLoading: s.workspaceLoading,
+    deletionScheduled: !s.impersonating && !!s.me?.deletionScheduledAt,
   });
   const to = decision.kind === 'redirect' ? decision.to : null;
   useEffect(() => {
@@ -78,7 +87,7 @@ export function MerchantShell({ children }: { children: ReactNode }) {
   );
 
   const banners = useShellBanners();
-  const impersonationExpired = useImpersonation().expired;
+  const { expired: impersonationExpired, ended: impersonationEnded } = useImpersonation();
   const can = s.can;
   const stockMode = s.workspace?.stockMode ?? 'simple';
   const groups = useMemo<NavGroup[]>(() => {
@@ -111,18 +120,42 @@ export function MerchantShell({ children }: { children: ReactNode }) {
     );
   }
 
-  // read-only impersonation whose 30 min window is over (ADMIN_IMPERSONATION_EXPIRED): back to the admin
+  // read-only impersonation whose window (`impersonationMinutes`) is over (ADMIN_IMPERSONATION_EXPIRED): back to the admin
   if (s.impersonating && impersonationExpired) return <ImpersonationExpired />;
+  // full-test 15/11 ADMIN-15: a reload ended the session of this tab — say so instead of showing the admin's own shop
+  if (!s.impersonating && impersonationEnded) return <ImpersonationExpired ended={impersonationEnded} />;
   const suspended = decision.kind === 'state' && decision.state === 'suspended';
+  // full-test 15/11 ONBOARDING-03: the agent wizard « in transit » (tunnel step 4, « Partir de zéro ») runs without the app
+  // sidebar / top bar — their links only sent the merchant back to step 4 (12 §17 « links to other app pages hidden »)
+  if (s.workspace && needsOnboarding(s.workspace, s.role) && pathname !== CONNECT_RETURN_PATH && isTunnelTransit(pathname, s.workspace.onboardingStep)) {
+    return (
+      <WsProvider>
+        <div className="flex min-h-dvh flex-col" data-testid="tunnel-transit">
+          <header className="flex h-20 shrink-0 items-center justify-between gap-3 px-4 sm:px-8">
+            <Logo />
+            <Link href={onboardingPath(s.workspace.onboardingStep)} className="ts-label-meta text-text-secondary hover:text-text-primary">
+              {t('onboarding.transit.back')}
+            </Link>
+          </header>
+          <main id="main" className="flex flex-1 flex-col px-4 pb-16 sm:px-8">
+            {children}
+          </main>
+        </div>
+        <JobToaster />
+      </WsProvider>
+    );
+  }
   return (
     <WsProvider>
-      <LiveShell groups={groups} banners={banners} fixedBar={s.impersonating ? <ImpersonationBanner /> : undefined}>
-        {suspended ? (
-          <PageSuspended reason={t(`shell.suspendReason.${s.workspace?.suspendReason ?? 'other'}`)} supportHref={`/${locale}/help/contact`} />
-        ) : (
-          <MaintenanceGate>{children}</MaintenanceGate>
-        )}
-      </LiveShell>
+      <ImpersonationMessages>
+        <LiveShell groups={groups} banners={banners} fixedBar={s.impersonating ? <ImpersonationBanner /> : undefined}>
+          {suspended ? (
+            <PageSuspended reason={t(`shell.suspendReason.${s.workspace?.suspendReason ?? 'other'}`)} supportHref={`/${locale}/help/contact`} />
+          ) : (
+            <MaintenanceGate>{children}</MaintenanceGate>
+          )}
+        </LiveShell>
+      </ImpersonationMessages>
       <JobToaster />
       <LegalInterstitial />
     </WsProvider>
@@ -221,6 +254,8 @@ function useShellBanners(): ShellBanner[] {
 
   // `maintenance` (GET /status every 60 s, or a write refused with 503 MAINTENANCE_MODE)
   const maintenance = useMaintenanceBanner();
+  // platform announcements (banner channel), below every other banner
+  const announcements = useAnnouncementBanners();
   const banners: ShellBanner[] = [...channelBanners, ...creditsBanners, ...planBanners];
   if (s.workspace?.status === 'suspended') banners.push({ id: 'suspended', tone: 'danger', content: t('banner.suspended') });
   if (s.workspace?.status === 'deletion_scheduled') {
@@ -231,15 +266,18 @@ function useShellBanners(): ShellBanner[] {
       action: s.can('workspace.delete') ? { label: t('settings.danger.cancel'), onClick: () => void onCancelDeletion(), disabled: cancelDeletion.isPending } : undefined,
     });
   }
-  if (s.me && !s.me.emailVerifiedAt) {
+  // journey J13v-1: the banner is about the person shown as « me » — the shop owner during a read-only impersonation, with no
+  // « Renvoyer » (a write of the owner's account)
+  if (s.viewer && !s.viewer.emailVerifiedAt) {
     banners.push({
       id: 'emailUnverified',
       tone: 'info',
-      content: t('shell.emailUnverified', { email: s.me.email }),
-      action: cooldown > 0 ? { label: t('action.resendIn', { time: formatClock(cooldown) }), disabled: true } : { label: t('action.resend'), onClick: onResend },
+      content: tWithLtr(t, 'shell.emailUnverified', 'email', s.viewer.email),
+      action: s.impersonating ? undefined : cooldown > 0 ? { label: t('action.resendIn', { time: formatClock(cooldown) }), disabled: true } : { label: t('action.resend'), onClick: onResend },
     });
   }
-  if (s.readOnly) banners.push({ id: 'readOnly', tone: 'warning', content: t('banner.readOnly') });
+  // tester report 22/10 UX-024: an impersonation is read-only by itself — its red banner says so, not the member-limit one
+  if (s.readOnly && !s.impersonating) banners.push({ id: 'readOnly', tone: 'warning', content: t('banner.readOnly') });
   if (offline) banners.push({ id: 'offline', tone: 'warning', content: t('banner.offline') });
   if (maintenance) banners.push(maintenance);
   if (planIntent && s.can('billing.plan') && s.workspace?.status === 'active') {
@@ -258,7 +296,50 @@ function useShellBanners(): ShellBanner[] {
       onDismiss: dropPlanIntent,
     });
   }
+  banners.push(...announcements);
   return banners;
+}
+
+/**
+ * full-test 15/11 MOBILE-A11Y-10: below 768 px the global search is a « Rechercher » icon that opens the same search over
+ * the top bar (it was `display: none` with nothing in its place).
+ */
+function PhoneSearch() {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // a result opened: the row closes with the navigation
+  const pathname = usePathname();
+  useEffect(() => setOpen(false), [pathname]);
+  const close = () => {
+    setOpen(false);
+    window.setTimeout(() => trigger.current?.focus(), 0);
+  };
+  useEffect(() => {
+    if (!open) return;
+    row.current?.querySelector<HTMLInputElement>('input')?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+  return (
+    <>
+      <IconButton ref={trigger} label={t('shell.search.open')} variant="ghost" className="me-auto md:hidden" onClick={() => setOpen(true)} aria-expanded={open} data-testid="phone-search">
+        <Search className="size-5" aria-hidden />
+      </IconButton>
+      {open ? (
+        <div ref={row} className="fixed inset-x-0 top-0 z-40 flex h-16 items-center gap-2 border-b border-line-hairline bg-ink-surface px-3 md:hidden" data-testid="phone-search-row">
+          <div className="min-w-0 flex-1">
+            <GlobalSearch />
+          </div>
+          <IconButton label={t('action.close')} variant="ghost" onClick={close}>
+            <X className="size-5" aria-hidden />
+          </IconButton>
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 /* ---------- Top bar ---------- */
@@ -269,10 +350,15 @@ function TopBar() {
   return (
     <>
       {s.me && s.me.memberships.length > 1 ? (
-        <div className="me-auto min-w-0">
+        <div className="min-w-0">
           <WorkspaceSwitcher />
         </div>
       ) : null}
+      {/* tester report 2026-10-20: one search for pages, orders, clients and products */}
+      <div className="me-auto hidden min-w-0 flex-1 md:block">
+        <GlobalSearch />
+      </div>
+      <PhoneSearch />
       {ws === 'reconnecting' ? (
         <span role="status" data-testid="ws-reconnecting" className="inline-flex h-5 items-center gap-1.5 rounded-full border border-accent-starred/40 px-2 ts-label-meta text-accent-starred">
           <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-accent-starred" />
@@ -329,7 +415,9 @@ export function UserMenu() {
   const router = useRouter();
   const [language, setLanguage] = useState(false);
   if (!s.me) return null;
-  const name = `${s.me.firstName} ${s.me.lastName}`.trim();
+  // journey J13v-1: the person shown as « me » — the shop owner during a read-only impersonation (the account actions below stay the admin's)
+  const who = s.viewer ?? s.me;
+  const name = `${who.firstName} ${who.lastName}`.trim();
   const out = async (all: boolean) => {
     await (all ? s.logoutAll() : s.logout());
     router.replace('/login');
@@ -339,14 +427,14 @@ export function UserMenu() {
       <Menu
         trigger={
           <button type="button" aria-label={t('shell.userMenu.label', { name })} className="rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-inbound">
-            <Avatar name={name} src={s.me.avatarUrl} size={32} />
+            <Avatar name={name} src={who.avatarUrl} size={32} />
           </button>
         }
       >
         <div className="px-2.5 py-2">
           <div className="truncate text-[13px] font-medium">{name}</div>
           <div className="truncate text-[12px] text-text-muted" dir="ltr">
-            {s.me.email}
+            {who.email}
           </div>
         </div>
         <MenuSeparator />
@@ -441,6 +529,7 @@ export function LanguageDialog({ open, onClose }: { open: boolean; onClose: () =
 export function LegalInterstitial() {
   const t = useT();
   const s = useSession();
+  const router = useRouter();
   const qc = useQueryClient();
   const key = ['session', 'legal-pending', s.me?.id] as const;
   const pending = useQuery({ queryKey: key, queryFn: authApi.legalPending, enabled: !!s.me, initialData: s.me?.pendingLegal, staleTime: 60_000 });
@@ -480,7 +569,7 @@ export function LegalInterstitial() {
       hideClose
       footer={
         <>
-          <Button variant="ghost" onClick={() => void s.logout()} disabled={accept.isPending}>
+          <Button variant="ghost" onClick={() => void s.logout().then(() => router.replace('/login'))} disabled={accept.isPending}>
             {t('userMenu.logout')}
           </Button>
           <Button variant="primary" onClick={onAccept} loading={accept.isPending} disabled={!checked}>

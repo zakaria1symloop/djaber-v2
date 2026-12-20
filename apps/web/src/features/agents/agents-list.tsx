@@ -7,6 +7,7 @@ import { ActionsMenu, ActiveFilters, BulkBar, Button, buttonClass, Card, Checkbo
 import { formatNumber } from '@djaber/shared';
 import { Bot } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { SavedViews } from '@/features/saved-views/saved-views';
 import { AppPage } from '@/components/app-page';
 import { insightDetail } from './insight-detail';
 import { ListFilteredEmpty, QueryError } from '@/components/global-states';
@@ -23,8 +24,8 @@ import { agentsApi, useAgents, useAgentsRefresh, useInsights, usePresets } from 
 import type { Agent, AgentInsight } from './contracts';
 import { LANGUAGES } from './contracts';
 import { isAlreadyResolved, ignoreInsight, ResolveInsightDialog } from './insights/resolve-dialog';
-import { cardState, limitReached, stepSlug } from './logic';
-import { AgentStatusPill, ChannelChips, InsightTypePill, ModelBadge } from './ui';
+import { cardState, limitReached, noChannelText, stepSlug } from './logic';
+import { AgentAutonomy, AgentStatusPill, ChannelChips, InsightTypePill, ModelBadge } from './ui';
 import { useAgentActions, type AgentActions } from './use-agent-actions';
 
 /** `GET /agents` parameters (06 §10 "Agents", api-contract §4 `AgentsQuery`). */
@@ -68,7 +69,7 @@ export function AgentsList() {
   const statusOptions = STATUSES.map((v) => ({ value: v, label: t(`agents.filter.status.${v}`) }));
   const channelOptions = (channels.data?.rows ?? []).map((c) => ({ value: c.id, label: c.name }));
   const capOptions = CAPABILITIES.map((v) => ({ value: v, label: t(`agents.filter.capability.${v}`) }));
-  const presetOptions = (presets.data ?? []).map((p) => ({ value: p.key, label: p.name }));
+  const presetOptions = (presets.data ?? []).map((p) => ({ value: p.key, label: p.name || p.key }));
   const activityOptions = [
     { value: '7', label: t('agents.filter.activity.7') },
     { value: '30', label: t('agents.filter.activity.30') },
@@ -209,6 +210,7 @@ export function AgentsList() {
             {t('agents.select')}
           </Button>
         ) : null}
+        <SavedViews page="agents" list={list} spec={AGENTS_SPEC} />
       </div>
       {chips.length ? <ActiveFilters items={chips} label={t('action.filters')} clearLabel={t('action.clearAll')} onClear={list.clear} removeLabel={(l) => t('agents.filter.remove', { label: l })} /> : null}
 
@@ -220,8 +222,9 @@ export function AgentsList() {
           deselectLabel={t('action.deselect')}
           onDeselect={() => setSelected(new Set())}
           actions={[
-            { key: 'pause', label: t('action.pause'), onSelect: () => setBulk('pause') },
-            { key: 'resume', label: t('action.resume'), onSelect: () => setBulk('resume') },
+            // full-test 15/11 AGENTS-12: greyed with the reason when no selected agent is in the right state
+            { key: 'pause', label: t('action.pause'), onSelect: () => setBulk('pause'), disabledReason: picked.some((a) => a.status === 'active') ? undefined : t('agents.bulk.noneActive') },
+            { key: 'resume', label: t('action.resume'), onSelect: () => setBulk('resume'), disabledReason: picked.some((a) => a.status === 'paused') ? undefined : t('agents.bulk.nonePaused') },
             { key: 'delete', label: t('action.delete'), onSelect: () => setBulk('delete'), destructive: true },
           ]}
         />
@@ -307,7 +310,8 @@ function AgentCard({ agent: a, actions, selecting, selected, onToggle }: { agent
           <span className="flex size-10 shrink-0 items-center justify-center rounded-card border border-line-edge bg-ink-raised text-signal-live">
             <Bot className="size-4" aria-hidden />
           </span>
-          <div className="min-w-0 flex-1">
+          {/* full-test 15/11 AGENTS-05: a basis, so on a phone the switch / Tester / Actions row wraps under the name instead of squeezing it to 5 px */}
+          <div className="min-w-0 flex-1 basis-40">
             <Link href={draft ? actions.editHref(a) : `/agents/${a.id}`} className="block truncate ts-display-s hover:underline">
               {a.name}
             </Link>
@@ -354,6 +358,8 @@ function AgentCard({ agent: a, actions, selecting, selected, onToggle }: { agent
           </div>
         </div>
         {a.description ? <p className="text-[13px] text-text-secondary">{a.description}</p> : null}
+        {/* owner 26/11: how much the AI handles alone, and the team's replies it can learn from (a draft never answered anyone) */}
+        {draft ? null : <AgentAutonomy agent={a} />}
         <div className="grid grid-cols-3 gap-2">
           <div className={tile}>
             <div className="ts-numeral-m">
@@ -384,9 +390,7 @@ function AgentCard({ agent: a, actions, selecting, selected, onToggle }: { agent
           <Pill tone="warning" className="!rounded-[4px]">
             {t('agents.card.noChannel.label')}
           </Pill>
-          <span className="min-w-0 flex-1 text-text-secondary">
-            {t('error.AGENT_NO_CHANNEL')} <Ltr>(AGENT_NO_CHANNEL)</Ltr>
-          </span>
+          <span className="min-w-0 flex-1 basis-48 text-text-secondary">{noChannelText(t, a.status)}</span>
           {actions.manage ? (
             <Link href={`/agents/${a.id}/configuration?section=channels`} className={buttonClass({ size: 'sm', variant: 'ghost' })}>
               {t('agents.card.noChannel.link')}

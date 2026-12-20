@@ -1,5 +1,6 @@
 // Notification centre rules (03 §15, 03-events §5.1, REF — Deep-link map). Pure functions.
 import { NOTIFICATION_GROUPS, NotificationTypeValues, type NotificationGroup, type NotificationType } from '@djaber/shared';
+import type { TFunction } from '@/lib/i18n';
 
 /** Family of every `NotificationType` shown in the app (types that are e-mail / push only have none). */
 export const TYPE_GROUP: Partial<Record<NotificationType, NotificationGroup>> = {
@@ -29,6 +30,10 @@ export const TYPE_GROUP: Partial<Record<NotificationType, NotificationGroup>> = 
   credits_80: 'credits_plan',
   credits_exhausted: 'credits_plan',
   credits_pack_purchased: 'credits_plan',
+  credits_granted: 'credits_plan',
+  credits_removed: 'credits_plan',
+  platform_admin: 'platform',
+  subscription_trial_extended: 'credits_plan',
   credits_negative: 'credits_plan',
   invoice_unpaid: 'credits_plan',
   quota_80: 'credits_plan',
@@ -45,6 +50,8 @@ export const TYPE_GROUP: Partial<Record<NotificationType, NotificationGroup>> = 
   product_approved: 'moderation',
   product_rejected: 'moderation',
   product_changes_requested: 'moderation',
+  agent_name_approved: 'moderation',
+  agent_name_rejected: 'moderation',
   moderation_appeal_result: 'moderation',
   report_resolved: 'safety',
   customer_auto_blocked: 'safety',
@@ -69,6 +76,8 @@ export const FAMILY_CHIPS: readonly { group: NotificationGroup; labelKey: string
   { group: 'members', labelKey: 'notification.filter.members' },
   { group: 'integrations', labelKey: 'notification.filter.integrations' },
   { group: 'jobs', labelKey: 'notification.filter.jobs' },
+  // full-test 15/11 HOME-09: the moderation results (products, agent names) have their own chip
+  { group: 'moderation', labelKey: 'notification.filter.moderation' },
 ];
 
 export const isNotificationType = (v: string): v is NotificationType => (NotificationTypeValues as readonly string[]).includes(v);
@@ -80,6 +89,8 @@ export const groupOfType = (type: string): NotificationGroup | null => (isNotifi
 
 /** `order_ai_created` → `order.ai_created` (only the first `_` becomes a dot — 06-i18n-copy-deck §2.10). */
 export const typeSlug = (type: string): string => type.replace('_', '.');
+/** UX-059 (retest 12/11): the type as the merchant reads it (« Rupture de stock »), never `stock.out`. */
+export const typeLabel = (t: TFunction, type: string): string => (t.has(`notifications.type.${type}`) ? t(`notifications.type.${type}`) : t('notifications.type.platform_admin'));
 
 /* ---------- filter ↔ URL (`?group=stock&unread=1&types=stock_low,stock_out`) ---------- */
 export type NotificationFilter = { group: NotificationGroup | null; unread: boolean; types: NotificationType[] };

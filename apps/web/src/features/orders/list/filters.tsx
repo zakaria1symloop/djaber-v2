@@ -16,6 +16,8 @@ import {
   FilterRange,
   SearchInput,
   type FilterOption,
+  onRadioGroupKeyDown,
+  radioTabIndex,
 } from '@djaber/ui';
 import { SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -65,12 +67,19 @@ export function OrdersFilterBar({ list, onOpenPanel }: { list: ListController; o
   const l = useLabels();
   const wilayas = useWilayaOptions(true);
   const period = periodOf(s);
+  // row 104 (client list 29/11): a shop with several pages filters by page from the bar (the panel keeps the same filter)
+  const pages = useChannels().data?.rows ?? [];
   return (
     <div className="flex flex-wrap items-center gap-2">
       <SearchInput value={s.q} onChange={(q) => list.set({ q })} label={t('action.search')} placeholder={t('orders.list.search')} clearLabel={t('list.clearSearch')} className="min-w-56" />
       <FilterDropdown label={t('orders.filter.sourceChip')} count={filterList(s, 'source').length || undefined}>
         <FilterChips label={t('orders.filter.sourceChip')} multiple options={l.source} value={filterList(s, 'source')} onChange={(v) => list.setFilter('source', v)} />
       </FilterDropdown>
+      {pages.length > 1 ? (
+        <FilterDropdown label={t('orders.filter.pageChip')} count={filterList(s, 'channelId').length || undefined}>
+          <FilterCheckList options={pages.map((c) => ({ value: c.id, label: `${c.name} (${t(`orders.source.platform.${c.platform}`)})` }))} value={filterList(s, 'channelId')} onChange={(v) => list.setFilter('channelId', v)} />
+        </FilterDropdown>
+      ) : null}
       <FilterDropdown label={t('orders.filter.confirmationChip')} count={filterList(s, 'confirmationStatus').length || undefined}>
         <FilterCheckList options={l.confirmation} value={filterList(s, 'confirmationStatus')} onChange={(v) => list.setFilter('confirmationStatus', v)} />
       </FilterDropdown>
@@ -95,7 +104,8 @@ export function OrdersFilterBar({ list, onOpenPanel }: { list: ListController; o
 }
 
 /* ---------- chips under the bar ---------- */
-export function OrdersActiveFilters({ list }: { list: ListController }) {
+/** `importFile`: the file name of the import the list is filtered on (from its rows). */
+export function OrdersActiveFilters({ list, importFile }: { list: ListController; importFile?: string | null }) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
   const s = list.state;
@@ -122,6 +132,7 @@ export function OrdersActiveFilters({ list }: { list: ListController }) {
     source: dict(SOURCES, (v) => t('orders.chip.source', { source: t(`orders.filter.source.${v}`) })),
     channel: (names) => t('orders.chip.channel', { names }),
     channelName: (id) => channels.data?.rows.find((c) => c.id === id)?.name ?? '…',
+    importJob: importFile ? t('orders.chip.import', { file: importFile }) : t('orders.filter.source.import'),
     agent: (names) => t('orders.chip.agent', { names }),
     agentName: (id) => agents.data?.rows.find((a) => a.id === id)?.name ?? '…',
     assignee: (name) => t('orders.chip.assignee', { name }),
@@ -196,7 +207,7 @@ export function OrdersFilterPanel({ open, onClose, list, total }: { open: boolea
       open={open}
       onClose={onClose}
       title={t('action.filters')}
-      summary={total === null ? t('orders.filter.summaryLoading', { count: list.activeCount }) : t('orders.filter.summary', { count: list.activeCount, results: formatNumber(total) })}
+      summary={total === null ? t('orders.filter.summaryLoading', { count: list.activeCount }) : t('orders.filter.summary', { count: list.activeCount, n: total, results: formatNumber(total) })}
       resetLabel={t('products.filter.reset')}
       onReset={list.clear}
       applyLabel={total === null ? t('action.apply') : t('orders.filter.show', { count: total })}
@@ -287,7 +298,7 @@ export function OrdersFilterPanel({ open, onClose, list, total }: { open: boolea
       </FilterGroup>
       <FilterGroup label={t('products.filter.sort')} source="sort=…">
         <div role="radiogroup" aria-label={t('products.filter.sort')} className="flex flex-wrap gap-1.5">
-          {ORDER_SORTS.map((k) => {
+          {ORDER_SORTS.map((k, i, all) => {
             const on = sort.key === k;
             return (
               <button
@@ -295,6 +306,9 @@ export function OrdersFilterPanel({ open, onClose, list, total }: { open: boolea
                 type="button"
                 role="radio"
                 aria-checked={on}
+                // journey re-run J14r-4: one Tab stop, the arrows move (Space / Enter choose: a click on the chosen one flips the order)
+                tabIndex={radioTabIndex(i, all.indexOf(sort.key as never))}
+                onKeyDown={(e) => onRadioGroupKeyDown(e, { select: false })}
                 onClick={() => list.set({ sort: formatSort({ key: k, dir: on && sort.dir === 'desc' ? 'asc' : 'desc' }) })}
                 className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2.5 ts-label-meta ${on ? 'border-line-lit bg-ink-raised-high text-text-primary' : 'border-line-edge text-text-secondary hover:text-text-primary'}`}
               >

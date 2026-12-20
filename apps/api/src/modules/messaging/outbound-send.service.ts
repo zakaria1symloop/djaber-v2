@@ -2,22 +2,26 @@
 // caller's transaction together with its `meta-send` job (outbox → queue `outbox`, job id `send:<messageId>`); the job
 // talks to Meta, then the message becomes `sent` or `failed`. Messages the 24 h window forbids are stored
 // `skipped_window` and never sent. The job is safe to run twice (status check + per-part bookkeeping).
+import { bidiSafeNumbers } from './bidi';
 import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import type { Job } from 'bullmq';
-import { formatMessage, formatMoney, getMessages, isAppLocale, PRODUCT_CARDS_MAX, type AppLocale, type MessageCardView } from '@djaber/shared';
+import { formatMessage, getMessages, isAppLocale, PRODUCT_CARDS_MAX, type AppLocale, type MessageCardView } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Conversation, type MessageType, type Tx } from '@djaber/db';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { MetricsService } from '../../core/metrics/metrics.service';
-import { META_SEND_PER_CHANNEL_RPS, takeSlot, throttleJob } from '../../core/queue/throttle';
+import { deferJob, META_SEND_PER_CHANNEL_RPS, takeSlot, throttleJob } from '../../core/queue/throttle';
 import { RedisService } from '../../core/redis/redis.provider';
+import { systemLocale } from '../ai/language';
 import { ChannelService } from '../channels/channel.service';
 import { ChannelTokens } from '../channels/channel.util';
+import { ConfigService } from '../../core/config/config.service';
 import { MetaError, metaErrorCode } from '../meta/meta-errors';
 import { META_GATEWAY, type MetaGateway, type MetaOutgoing } from '../meta/meta.gateway';
 import { previewOf } from './inbound-parser';
+import { cardElement, cardLabels, GALLERY_MAX, productCards } from './product-card';
 import { attachmentsOf, contextOf, conversationHead, messageInclude, presentMessage, type ConversationContext, type MessageRow, type StoredAttachment } from './messaging.presenter';
 import { decideWindow, type SendKind, type WindowDecision } from './window-rules';
 
@@ -43,6 +47,8 @@ const SEND_ATTEMPTS = 5;
 /** FL-01 F-7: "any other error ⇒ retry 3×". */
 const UNKNOWN_ERROR_ATTEMPTS = 3;
 const DAY_MS = 86_400_000;
+/** longest wait of a message for the ones it must follow (`payload.waitFor`) */
+const WAIT_FOR_MAX_MS = 120_000;
 const WORKSPACE_KEYS = new Set(['handoff', 'out_of_hours', 'welcome']);
 
 @Injectable()
@@ -56,8 +62,14 @@ export class OutboundSendService implements OnModuleInit {
     private readonly tokens: ChannelTokens,
     private readonly channels: ChannelService,
     @Inject(META_GATEWAY) private readonly meta: MetaGateway,
+    private readonly config: ConfigService,
     @Optional() private readonly metrics?: MetricsService,
   ) {}
+
+  /** The Meta app may use the HUMAN_AGENT tag (approved in App Review) — `META_HUMAN_AGENT_TAG`. */
+  get humanAgentTag(): boolean {
+    return this.config.get('META_HUMAN_AGENT_TAG') === true;
+  }
 
   onModuleInit() {
     this.registry.register('outbox', 'meta-send', (data: SendJob, job: Job) => this.process(data, job), { concurrency: 16 });
@@ -72,7 +84,7 @@ export class OutboundSendService implements OnModuleInit {
     const now = o.now ?? new Date();
     const conv = await tx.conversation.findFirst({ where: { id: conversationId }, include: { channel: true } });
     if (!conv) throw notFound();
-    const decision = decideWindow({ platform: conv.channel.platform, kind: draft.kind, lastCustomerMessageAt: conv.lastCustomerMessageAt, now });
+    const decision = decideWindow({ platform: conv.channel.platform, kind: draft.kind, lastCustomerMessageAt: conv.lastCustomerMessageAt, now, humanAgent: this.humanAgentTag });
     if (decision.action === 'reject') throw new AppException(decision.code);
     const attachments = draft.attachments ?? [];
     const type: MessageType = draft.type ?? (attachments[0] ? (attachments[0].type as MessageType) : 'text');
@@ -129,7 +141,32 @@ export class OutboundSendService implements OnModuleInit {
   /** Locale of a customer text: the customer's last language, else the workspace locale. */
   private localeOf(conv: Pick<Conversation, 'context'>, workspaceLocale: string): AppLocale {
     const l = contextOf(conv).lastLanguage;
-    return isAppLocale(l) ? l : isAppLocale(workspaceLocale) ? workspaceLocale : 'fr';
+    const fallback: AppLocale = isAppLocale(workspaceLocale) ? workspaceLocale : 'fr';
+    // recette 09/11 (Badro): a customer writing darija in Latin letters (arabizi) or a mix got the shop's text in the
+    // workspace language (English for that shop) — the conversation's language decides, as in the prompt
+    return l ? systemLocale(l, fallback) : fallback;
+  }
+
+  /** The text `sendSystemText` would send for this key (workspace text or catalogue), or null when nothing would go out. */
+  async systemTemplate(tx: Tx, conversationId: string, key: string, lang?: string): Promise<string | null> {
+    const conv = await tx.conversation.findFirst({ where: { id: conversationId } });
+    if (!conv) return null;
+    const ws = await tx.workspace.findUniqueOrThrow({ where: { id: conv.workspaceId }, select: { locale: true, systemMessages: true } });
+    // `lang`: the language of the turn being answered (it becomes the conversation's language when the turn is stored)
+    const at = lang ? { context: { ...contextOf(conv), lastLanguage: lang } as Prisma.JsonValue } : conv;
+    return this.templateOf(key, this.localeOf(at, ws.locale), ws.systemMessages);
+  }
+
+  private templateOf(key: string, locale: AppLocale, systemMessages: unknown): string | null {
+    let template: string | undefined;
+    if (WORKSPACE_KEYS.has(key)) {
+      const custom = (systemMessages as Record<string, Record<string, string>> | null)?.[key];
+      // an empty workspace text means "do not send" (welcome); a missing one falls back to the default
+      if (custom && typeof custom[locale] === 'string') template = custom[locale];
+      else if (custom && typeof custom.fr === 'string') template = custom.fr;
+    }
+    template ??= getMessages(locale)[`customer.${key}`];
+    return template && template.trim() ? template : null;
   }
 
   /**
@@ -141,7 +178,7 @@ export class OutboundSendService implements OnModuleInit {
     conversationId: string,
     key: string,
     params: Record<string, string | number> = {},
-    o: { kind?: SendKind; oncePer24h?: boolean; tx?: Tx; author?: 'system' | 'human'; authorUserId?: string | null; patch?: Prisma.ConversationUncheckedUpdateInput } = {},
+    o: { kind?: SendKind; oncePer24h?: boolean; tx?: Tx; author?: 'system' | 'human'; authorUserId?: string | null; patch?: Prisma.ConversationUncheckedUpdateInput; /** the language of the AI turn being answered (journey 16/11 J04-2) */ lang?: string; /** stored with the text (PV-DJABER-02 D5: quick-reply buttons) */ payload?: Record<string, unknown> } = {},
   ): Promise<MessageRow | null> {
     const run = async (tx: Tx) => {
       const conv = await tx.conversation.findFirst({ where: { id: conversationId } });
@@ -151,46 +188,34 @@ export class OutboundSendService implements OnModuleInit {
       const now = new Date();
       if (o.oncePer24h && last && now.getTime() - Date.parse(last) < DAY_MS) return null;
       const ws = await tx.workspace.findUniqueOrThrow({ where: { id: conv.workspaceId }, select: { name: true, locale: true, systemMessages: true } });
-      const locale = this.localeOf(conv, ws.locale);
-      let template: string | undefined;
-      if (WORKSPACE_KEYS.has(key)) {
-        const custom = (ws.systemMessages as Record<string, Record<string, string>> | null)?.[key];
-        // an empty workspace text means "do not send" (welcome); a missing one falls back to the default
-        if (custom && typeof custom[locale] === 'string') template = custom[locale];
-        else if (custom && typeof custom.fr === 'string') template = custom.fr;
-      }
-      template ??= getMessages(locale)[`customer.${key}`];
-      if (!template || !template.trim()) return null;
-      const text = formatMessage(template, { shop: ws.name, ...params });
+      const locale = this.localeOf(o.lang ? { context: { ...ctx, lastLanguage: o.lang } as Prisma.JsonValue } : conv, ws.locale);
+      const template = this.templateOf(key, locale, ws.systemMessages);
+      if (!template) return null;
+      const text = formatMessage(template, { shop: ws.name, ...params }, locale);
       const patch: Prisma.ConversationUncheckedUpdateInput = { ...(o.patch ?? {}), context: { ...((o.patch?.context as object | undefined) ?? {}), lastSystemTextAt: { ...(ctx.lastSystemTextAt ?? {}), [key]: now.toISOString() } } as Prisma.InputJsonValue };
-      const { message } = await this.store(tx, conversationId, { author: o.author ?? 'system', kind: o.kind ?? 'system', text, payload: { templateKey: key }, authorUserId: o.authorUserId ?? null }, { patch, now });
+      const { message } = await this.store(tx, conversationId, { author: o.author ?? 'system', kind: o.kind ?? 'system', text, payload: { templateKey: key, ...(o.payload ?? {}) }, authorUserId: o.authorUserId ?? null }, { patch, now });
       return message;
     };
     return o.tx ? run(o.tx) : prisma.$transaction((tx) => run(tx as Tx));
   }
 
   /** MSG-07: product cards (image + "name / price DA"), at most 5 per reply; unknown or inactive products are skipped. */
-  async sendCards(conversationId: string, productIds: string[], o: { author?: 'ai' | 'human' | 'system'; kind?: SendKind; aiRunId?: string | null; authorUserId?: string | null; tx?: Tx } = {}): Promise<MessageRow | null> {
+  async sendCards(conversationId: string, productIds: string[], o: { author?: 'ai' | 'human' | 'system'; kind?: SendKind; aiRunId?: string | null; authorUserId?: string | null; tx?: Tx; gallery?: boolean } = {}): Promise<MessageRow | null> {
     const run = async (tx: Tx) => {
-      const wanted = [...new Set(productIds)];
-      const products = await tx.product.findMany({ where: { id: { in: wanted }, deletedAt: null, isActive: true }, select: { id: true, name: true, price: true } });
-      const images = await tx.productImage.findMany({ where: { productId: { in: products.map((p) => p.id) }, isPrimary: true }, select: { productId: true, url: true } });
-      const imageBy = new Map(images.map((i) => [i.productId, i.url]));
-      const byId = new Map(products.map((p) => [p.id, p]));
-      const cards: MessageCardView[] = wanted
-        .map((id) => byId.get(id))
-        .filter((p): p is NonNullable<typeof p> => !!p)
-        .slice(0, PRODUCT_CARDS_MAX)
-        .map((p) => ({ productId: p.id, name: p.name, price: p.price, imageUrl: imageBy.get(p.id) ?? null }));
+      // an AI card shows only what moderation approved (tester report 25/10 UX-006); a member sends the product as it is
+      const cards = await productCards(tx, productIds, { ai: (o.author ?? 'ai') === 'ai', gallery: o.gallery });
       if (!cards.length) return null;
-      const { message } = await this.store(tx, conversationId, { author: o.author ?? 'ai', kind: o.kind ?? 'ai', type: 'product_cards', payload: { cards }, aiRunId: o.aiRunId ?? null, authorUserId: o.authorUserId ?? null });
+      // the buttons speak the conversation's language (PV 09/11)
+      const conv = await tx.conversation.findFirst({ where: { id: conversationId }, select: { context: true } });
+      const locale = systemLocale(contextOf(conv ?? { context: null }).lastLanguage);
+      const { message } = await this.store(tx, conversationId, { author: o.author ?? 'ai', kind: o.kind ?? 'ai', type: 'product_cards', payload: { cards, locale, ...(o.gallery ? { gallery: true } : {}) }, aiRunId: o.aiRunId ?? null, authorUserId: o.authorUserId ?? null });
       return message;
     };
     return o.tx ? run(o.tx) : prisma.$transaction((tx) => run(tx as Tx));
   }
 
   // --- sending (worker) -------------------------------------------------------------------------------------------------
-  /** The Meta calls one stored message turns into, in order: attachments, text, then one image + caption per card. */
+  /** The Meta calls one stored message turns into, in order: attachments, text, then the cards (one generic template). */
   static partsOf(m: Pick<MessageRow, 'text' | 'attachments' | 'payload' | 'type'>): MetaOutgoing[] {
     const parts: MetaOutgoing[] = [];
     for (const a of attachmentsOf(m)) {
@@ -198,11 +223,16 @@ export class OutboundSendService implements OnModuleInit {
       const type = a.type === 'image' || a.type === 'audio' || a.type === 'video' ? a.type : 'file';
       parts.push({ kind: 'attachment', type, url: a.url });
     }
-    if (m.text) parts.push({ kind: 'text', text: m.text });
-    const cards = ((m.payload as { cards?: MessageCardView[] } | null)?.cards ?? []).slice(0, PRODUCT_CARDS_MAX);
-    for (const c of cards) {
-      if (c.imageUrl) parts.push({ kind: 'attachment', type: 'image', url: c.imageUrl });
-      parts.push({ kind: 'text', text: `${c.name}\n${c.variants ? `${c.variants}\n` : ''}${formatMoney(c.price)}` });
+    // UX-109 / PV-DJABER-01 R6: numbers keep their order in an Arabic message (« 2 000 » never « 0002 »)
+    const buttons = ((m.payload ?? null) as { quickReplyButtons?: { title: string; payload: string }[] } | null)?.quickReplyButtons;
+    if (m.text) parts.push({ kind: 'text', text: bidiSafeNumbers(m.text), ...(buttons?.length ? { quickReplies: buttons } : {}) });
+    // PV 09/11: one generic template — picture, name, variants and price, « Commander » / « Plus de photos » buttons —
+    // instead of a picture and a text line per product, without any button
+    const payload = (m.payload ?? null) as { cards?: MessageCardView[]; locale?: 'fr' | 'ar' | 'en'; gallery?: boolean } | null;
+    const cards = (payload?.cards ?? []).slice(0, payload?.gallery ? GALLERY_MAX : PRODUCT_CARDS_MAX);
+    if (cards.length) {
+      const labels = cardLabels(payload?.locale ?? 'fr');
+      parts.push({ kind: 'generic', elements: cards.map((c) => cardElement(c, labels)) });
     }
     return parts;
   }
@@ -217,6 +247,14 @@ export class OutboundSendService implements OnModuleInit {
       const auth = channel.status === 'active' ? this.tokens.auth(channel) : null;
       if (!auth) return this.fail(m, conv, data, channel.status === 'needs_reconnect' ? 'PAGE_TOKEN_EXPIRED' : 'REPLY_CHANNEL_INACTIVE');
 
+      // PV-DJABER-02 D5 (QA 09/12 E4): the review question waits for the messages stored before it (the AI reply it follows), so it
+      // reaches Meta last and keeps its buttons; it never waits more than 2 min (a send stuck in retries). The job is put back in
+      // `delayed` (no attempt used); called outside BullMQ (tests) it is sent at once.
+      const waitFor = ((m.payload ?? null) as { waitFor?: unknown } | null)?.waitFor;
+      if (Array.isArray(waitFor) && waitFor.length && Date.now() - m.createdAt.getTime() < WAIT_FOR_MAX_MS) {
+        const ids = waitFor.filter((id): id is string => typeof id === 'string');
+        if (await prisma.message.count({ where: { id: { in: ids }, deliveryStatus: 'pending' } })) await deferJob(job, 700);
+      }
       const parts = OutboundSendService.partsOf(m);
       const doneKey = `send:${m.id}:parts`;
       let done = Number((await this.redis.client.get(doneKey)) ?? 0);
@@ -237,7 +275,7 @@ export class OutboundSendService implements OnModuleInit {
         const attempt = (job?.attemptsMade ?? 0) + 1;
         const max = Math.min(job?.opts?.attempts ?? SEND_ATTEMPTS, e.kind === 'unknown' ? UNKNOWN_ERROR_ATTEMPTS : SEND_ATTEMPTS);
         if (e.retryable && attempt < max) throw e; // BullMQ backoff (15 s × 2ⁿ)
-        this.log.warn({ messageId: m.id, kind: e.kind, code: e.code, subcode: e.subcode, attempt }, 'meta send failed');
+        this.log.warn({ messageId: m.id, kind: e.kind, code: e.code, subcode: e.subcode, http: e.httpStatus, meta: e.message.slice(0, 300), attempt }, 'meta send failed');
         return this.fail(m, conv, data, metaErrorCode(e), e);
       }
       await prisma.$transaction(async (db) => {
@@ -258,7 +296,11 @@ export class OutboundSendService implements OnModuleInit {
     this.metrics?.metaSendFailures.inc({ code: e?.code !== undefined && e?.code !== null ? String(e.code) : code });
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
-      const r = await tx.message.updateMany({ where: { id: m.id, deliveryStatus: 'pending' }, data: { deliveryStatus: 'failed', error: code } });
+      // `error` keeps the catalogue code; Meta's own answer (code / subcode / text) is kept beside it (`_` keys stay out of the DTO) so a failure the
+      // catalogue does not name (PROVIDER_UNAVAILABLE) can still be explained (tester account 26/10)
+      const sendError = e ? { kind: e.kind, code: e.code, subcode: e.subcode, http: e.httpStatus, message: e.message.slice(0, 300), at: new Date().toISOString() } : undefined;
+      const payload = sendError ? ({ ...((m.payload as Record<string, unknown> | null) ?? {}), _sendError: sendError } as Prisma.InputJsonValue) : undefined;
+      const r = await tx.message.updateMany({ where: { id: m.id, deliveryStatus: 'pending' }, data: { deliveryStatus: 'failed', error: code, ...(payload ? { payload } : {}) } });
       if (!r.count) return;
       await this.emitUpdated(tx, { ...m, deliveryStatus: 'failed', error: code });
       if (e?.kind === 'window' && data.kind !== 'human') {

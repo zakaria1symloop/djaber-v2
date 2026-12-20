@@ -47,13 +47,14 @@ export const MOVEMENT_REASONS = [
   'archive',
   'import',
   'other',
+  'restock',
 ] as const;
 export const MOVEMENT_REF_TYPES = ['order', 'sale', 'purchase', 'inventory', 'import', 'manual', 'variant'] as const;
 export const MODERATION_STATUSES = ['not_required', 'pending', 'approved', 'rejected', 'appealed'] as const;
 export type ModerationStatus = (typeof MODERATION_STATUSES)[number];
 
 /** `GET /moderation/summary` (06 §8.2) — banner "38 produits en attente". */
-export type ModerationSummary = { pending: number; rejected: number; appealed: number; trustLevel: 'new' | 'standard' | 'trusted' | 'watch' };
+export type ModerationSummary = { pending: number; rejected: number; appealed: number; /** active products the AI may offer (J02-8) */ sellable?: number; trustLevel: 'new' | 'standard' | 'trusted' | 'watch' };
 
 /** `GET /stock/overview` (GDS-01). `valueAtCost` / `potentialMargin` are null in simple mode (no cost price). */
 export type StockOverview = {
@@ -68,7 +69,10 @@ export type StockOverview = {
   outOfStockCount: number;
   totalItems: number;
   valueAtCost: number | null;
+  /** units in stock without a cost price, left out of `valueAtCost` (J11-3); null in simple mode */
+  unknownCostUnits?: number | null;
   valueAtRetail: number;
+  /** retail − cost of the lines with a known cost price */
   potentialMargin: number | null;
   recentMovements: StockMovement[];
   /** M7: "ACHATS & FOURNISSEURS" block — advanced mode + `gds.read`, else null (shared `StockPurchasingView`) */

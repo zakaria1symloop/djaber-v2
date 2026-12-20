@@ -2,7 +2,8 @@
 // LIVRAISON block of the order page (Figma "ORD-06 — Order page — new" delivery block variants, 12 §20): NON ENVOYÉE
 // ("Envoyer au transporteur" follows the `send_courier` descriptor, greyed with its reason, e.g. "Disponible une fois la
 // commande confirmée") · envoi… (parcel `pending`; queued while the courier is down) · envoyée + suivi (timeline,
-// Actualiser, bordereau, annuler le colis) · échec + actions · retournée. The parcel menu = `ShipmentView.actions`.
+// Actualiser, bordereau, annuler le colis) · échec + actions · échec réglé (UX-064: the order was delivered by hand /
+// cancelled / returned meanwhile — no send button) · retournée. The parcel menu = `ShipmentView.actions`.
 import { formatDate, formatMoney, type AppLocale } from '@djaber/shared';
 import { ActionsMenu, Button, DetailRows, FormAlert, Ltr, OrderBlock, Pill, StatusPill, TrackingTimeline, type TrackingStep } from '@djaber/ui';
 import { Loader2 } from 'lucide-react';
@@ -10,12 +11,17 @@ import type { Order } from '@/features/orders/contracts';
 import { ORDER_ACTION } from '@/features/orders/action-keys';
 import { newestFirst, shortName } from '@/features/orders/logic';
 import { DeliveryPill } from '@/features/orders/ui';
+import { Link } from '@/i18n/navigation';
 import { actionState } from '@/lib/actions';
+import { useCountdown } from '@/lib/countdown';
 import { useLocaleCode, useT } from '@/lib/i18n';
+import { useSession } from '@/lib/session';
 import { relativeTime } from '@/lib/time';
 import { SHIPMENT_ACTION } from './action-keys';
-import { algiersClock, shipmentTone, waitLabel } from './logic';
+import { algiersClock, courierRefusalText, deliveryBlockState, shipmentStatusKey, shipmentTone, timelineOrder, waitLabel, withCourierSetup } from './logic';
+import { timelineMeta } from './tracking-panel';
 import { parcelOfShipment, type useParcelActions } from './use-parcel-actions';
+import { docRef } from '@/lib/format-message';
 
 const MAX_ATTEMPTS = 3;
 
@@ -25,7 +31,8 @@ export const currentShipment = (o: Pick<Order, 'shipments'>) => newestFirst(o.sh
 export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: Order; onSend: () => void; onShip: () => void; parcels: ReturnType<typeof useParcelActions> }) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
-  const send = actionState(order.actions, ORDER_ACTION.sendToCourier, t);
+  const { can } = useSession();
+  const send = actionState(withCourierSetup(order.actions, can('delivery.manage')), ORDER_ACTION.sendToCourier, t);
   const ship = actionState(order.actions, ORDER_ACTION.shipManual, t);
   const s = currentShipment(order);
   const margin = order.courierCost !== null ? order.total - order.courierCost : null;
@@ -33,37 +40,47 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
   const sending = active?.status === 'pending';
   const queued = sending && active?.lastError === 'COURIER_UNAVAILABLE';
   const parcel = active ? parcelOfShipment(active, order.total) : null;
-  const menu = active ? parcels.menu({ orderId: order.id, parcel, actions: active.actions, phone: order.clientPhone, error: active.error, portalUrl: active.portalUrl }) : [];
-  const label = active ? actionState(active.actions, SHIPMENT_ACTION.label, t) : null;
-  const sync = active ? actionState(active.actions, SHIPMENT_ACTION.sync, t) : null;
+  const subject = active ? { orderId: order.id, parcel, actions: active.actions, phone: order.clientPhone, error: active.error, portalUrl: active.portalUrl, syncAvailableAt: active.syncAvailableAt ?? null } : null;
+  // UX-056 leftovers: « Actualiser » follows the live wait here too (re-render each second while it lasts)
+  const until = subject ? parcels.syncUntil(subject) : null;
+  useCountdown(until && until > Date.now() ? until : null);
+  const live = subject ? parcels.liveActions(subject) : [];
+  const menu = subject ? parcels.menu(subject) : [];
+  const label = active ? actionState(live, SHIPMENT_ACTION.label, t) : null;
+  const sync = active ? actionState(live, SHIPMENT_ACTION.sync, t) : null;
   const events: TrackingStep[] = active
-    ? newestFirst(active.events, (e) => e.at).map((e, i) => ({
+    ? timelineOrder(active.events).map((e, i) => ({
         key: `${e.at}-${i}`,
         title: [e.mappedStatus ? t(`tracking.event.${e.mappedStatus}`) : e.rawStatus, e.location].filter(Boolean).join(' · '),
-        meta: `${formatDate(e.at, locale).replace(/ \d{4}$/, '')} ${algiersClock(e.at)} · ${e.source === 'manual' || e.source === 'system' ? [t('tracking.source.djaber'), e.actor ? shortName(e.actor) : null].filter(Boolean).join(' · ') : (active.courierAccount?.displayName ?? t(`couriers.provider.${active.provider}`))}`.toUpperCase(),
+        // journey J14v-4: only the date is set in capitals (CSS); the member's / courier account's name keeps its case (« QA J14v P. »)
+        meta: timelineMeta(`${formatDate(e.at, locale).replace(/ \d{4}$/, '')} ${algiersClock(e.at)}`, e.source === 'manual' || e.source === 'system' ? [t('tracking.source.djaber'), e.actor ? shortName(e.actor) : null].filter(Boolean).join(' · ') : (active.courierAccount?.displayName ?? t(`couriers.provider.${active.provider}`))),
         tone: i === 0 ? shipmentTone(e.mappedStatus) : undefined,
       }))
     : [];
-  const fixable = active && active.status === 'failed' && !active.trackingNumber;
+  const { handled, openFailure, fixable, showSend } = deliveryBlockState(order.status, active);
 
   return (
     <OrderBlock
       label={t('orders.page.deliveryBlock')}
       end={
         <div className="flex items-center gap-2">
-          {active ? (
+          {handled ? (
+            <Pill tone="neutral" className="!rounded-[4px]">
+              {t(`parcel.handled.pill.${handled}`)}
+            </Pill>
+          ) : active ? (
             <StatusPill enumKey="Shipment.status" value={active.status} className="!rounded-[4px]">
-              {t(`enum.Shipment.status.${active.status}`)}
+              {t(shipmentStatusKey(active))}
             </StatusPill>
           ) : (
             <DeliveryPill row={order} />
           )}
-          {menu.length ? <ActionsMenu label={t('action.actions')} heading={[`#${order.number}`, active?.trackingNumber].filter(Boolean).join(' · ')} actions={menu} /> : null}
+          {menu.length ? <ActionsMenu label={t('action.actions')} heading={[`${docRef(t, order.number)}`, active?.trackingNumber].filter(Boolean).join(' · ')} actions={menu} /> : null}
         </div>
       }
       bodyClassName="flex flex-col gap-3 p-4"
       data-testid="delivery-block"
-      data-parcel={active ? (queued ? 'queued' : active.status) : 'none'}
+      data-parcel={active ? (queued ? 'queued' : handled ? 'handled' : active.status) : 'none'}
     >
       <DetailRows
         rows={[
@@ -86,7 +103,7 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
               t('orders.page.noParcel')
             ),
           },
-          { key: 'fee', label: t('orders.page.clientFee'), value: <span><Ltr className="!inline">{formatMoney(order.deliveryFee)}</Ltr>{order.feeExplanation ? <span className="text-text-muted"> ({order.feeExplanation})</span> : null}</span> },
+          { key: 'fee', label: t('orders.page.clientFee'), value: !order.address?.wilayaId && order.deliveryFee === 0 ? <span className="text-text-muted">{t('orders.confirm.feeUnknown')}</span> : <span><Ltr className="!inline">{formatMoney(order.deliveryFee)}</Ltr>{order.feeExplanation ? <span className="text-text-muted"> ({order.feeExplanation})</span> : null}</span> },
           ...(order.courierCost !== null ? [{ key: 'cost', label: t('orders.page.courierCost'), value: <span><Ltr className="!inline">{formatMoney(order.courierCost)}</Ltr> · {t('orders.page.margin', { amount: formatMoney(margin ?? 0) })}</span> }] : []),
           ...(order.returnFee ? [{ key: 'returnFee', label: t('orders.page.returnFee'), value: <Ltr className="!inline">{formatMoney(order.returnFee)}</Ltr> }] : []),
           ...(active ? [{ key: 'cod', label: t('tracking.panel.cod'), value: <Ltr className="!inline">{formatMoney(active.codAmount)}</Ltr> }] : []),
@@ -96,11 +113,17 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
       {sending ? (
         <p role="status" className="flex items-center gap-2 text-[13px] text-text-secondary" data-testid="parcel-sending">
           {queued ? null : <Loader2 className="size-3.5 animate-spin" aria-hidden />}
-          {queued ? `${t('send.queued', { courier: active?.courierAccount?.displayName ?? '' })} (COURIER_UNAVAILABLE)` : t('send.pending', { courier: active?.courierAccount?.displayName ?? '' })}
+          {queued ? t('send.queued', { courier: active?.courierAccount?.displayName ?? '' }) : t('send.pending', { courier: active?.courierAccount?.displayName ?? '' })}
         </p>
       ) : null}
 
-      {active?.status === 'failed' ? (
+      {handled ? (
+        <div className="flex flex-col gap-1 rounded-card border border-line-hairline p-3" data-testid="parcel-handled">
+          <p className="text-[13px] text-text-secondary">{t(`parcel.handled.${handled}`)}</p>
+          {active?.error ? <p className="ts-label-micro !normal-case text-text-muted">{courierRefusalText(t, active.error).short}</p> : null}
+        </div>
+      ) : null}
+      {openFailure && active ? (
         <div className="flex flex-col gap-1.5 rounded-card border border-accent-alert/40 p-3" data-testid="parcel-failed">
           <div className="flex flex-wrap items-center gap-2">
             {active.failureReason ? (
@@ -114,7 +137,7 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
             )}
             {active.deliveryAttempts > 0 ? <span className="ts-label-micro text-text-muted">{t('delivery.row.attempt', { n: active.deliveryAttempts, max: MAX_ATTEMPTS })}</span> : null}
           </div>
-          {active.error ? <p className="text-[13px] text-accent-alert">{`${active.error.message ?? t(`error.${active.error.code}`, { message: '' })} (${active.error.code})`}</p> : null}
+          {active.error ? <p className="text-[13px] text-accent-alert">{courierRefusalText(t, active.error).block}</p> : null}
           {fixable ? <p className="ts-label-micro !normal-case text-text-muted">{t('parcel.nothingCreated')}</p> : null}
           {active.deliveryAttempts >= MAX_ATTEMPTS ? <p className="ts-label-micro !normal-case text-accent-starred">{t('tracking.panel.proposeReturn', { max: MAX_ATTEMPTS })}</p> : null}
         </div>
@@ -123,7 +146,7 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
       {active?.status === 'delivered' ? <p className="text-[13px] text-accent-money">{t('tracking.panel.delivered', { amount: formatMoney(active.codAmount) })}</p> : null}
 
       {/* NON ENVOYÉE (or failed creation): send / self-delivery, greyed with the reason of the descriptor */}
-      {(!active || fixable) && (send.present || ship.present) ? (
+      {showSend && (send.present || ship.present) ? (
         <div className="flex flex-col gap-2">
           {send.present ? (
             <Button className="w-full" variant={send.enabled ? 'primary' : 'secondary'} onClick={fixable && active ? () => parcels.orders.openOn('send', order.id, { error: active.error }) : onSend} disabled={!send.enabled} title={send.reason} data-testid="send-to-courier">
@@ -143,6 +166,18 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
         </div>
       ) : null}
 
+      {/* row 107 (client list 29/11): a self-delivered parcel says so, and the parcel is one click away in « Livraison & suivi » */}
+      {active && active.provider === 'manual' && !['returned', 'delivered', 'failed'].includes(active.status) ? (
+        <p className="text-[13px] text-text-secondary" data-testid="self-delivery-note">
+          {t('orders.page.selfDelivery')}
+        </p>
+      ) : null}
+      {active && can('delivery.send') ? (
+        <Link href={`/delivery?tab=all&ids=${order.id}`} className="text-[13px] text-accent-inbound hover:underline" data-testid="open-in-delivery">
+          {t('orders.page.openDelivery')}
+        </Link>
+      ) : null}
+
       {/* sent: tracking line + quick buttons */}
       {active && active.trackingNumber && !['returned', 'cancelled'].includes(active.status) ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -156,10 +191,13 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
               {t('parcel.menu.label')}
             </Button>
           ) : null}
-          <span className="ts-label-micro text-text-muted">
-            {active.lastSyncedAt ? t('tracking.sync.last', { ago: relativeTime(active.lastSyncedAt, locale) }) : t('tracking.sync.never')}
-            {active.syncAvailableAt && Date.parse(active.syncAvailableAt) > Date.now() ? ` · ${t('tracking.sync.next', { wait: waitLabel(Math.ceil((Date.parse(active.syncAvailableAt) - Date.now()) / 1000)) })}` : ''}
-          </span>
+          {/* a self-delivered parcel is never synced with a courier: no « Jamais synchronisé » line (full-test ORDERS-23) */}
+          {active.provider !== 'manual' ? (
+            <span className="ts-label-micro text-text-muted">
+              {active.lastSyncedAt ? t('tracking.sync.last', { ago: relativeTime(active.lastSyncedAt, locale) }) : t('tracking.sync.never')}
+              {active.syncAvailableAt && Date.parse(active.syncAvailableAt) > Date.now() ? ` · ${t('tracking.sync.next', { wait: waitLabel(Math.ceil((Date.parse(active.syncAvailableAt) - Date.now()) / 1000)) })}` : ''}
+            </span>
+          ) : null}
         </div>
       ) : null}
 

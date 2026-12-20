@@ -32,7 +32,7 @@ export const USERS_LIST: ListSpec = {
 };
 
 export const SUBSCRIPTIONS_LIST: ListSpec = {
-  filters: { planSlug: 'list', status: 'list', cycle: 'list', method: 'list', renewal: 'text', kind: 'list', from: 'date', to: 'date', provider: 'list', channel: 'list' },
+  filters: { planSlug: 'list', status: 'list', cycle: 'list', method: 'list', renewal: 'text', kind: 'list', from: 'date', to: 'date', provider: 'list', channel: 'list', workspaceId: 'text' },
   sorts: ['currentPeriodEnd', 'createdAt', 'date', 'paidAt'],
   defaultSort: 'currentPeriodEnd',
   tabs: ['invoices', 'payments', 'packs'],
@@ -54,5 +54,7 @@ export const AUDIT_LIST: ListSpec = {
 };
 
 export const DELETION_LIST: ListSpec = { filters: { status: 'list' }, sorts: ['requestedAt'], defaultSort: '-requestedAt' };
+/** ADM-16 / MSG-08 — end-customer data deletions, second list of `/admin/team`: its URL keys carry `dd.` (`?dd.status=pending`) */
+export const DATA_DELETION_LIST: ListSpec = { prefix: 'dd.', filters: { status: 'list', source: 'text' }, sorts: ['requestedAt'], defaultSort: '-requestedAt' };
 
 export const VIEWER_PRODUCTS_LIST: ListSpec = { filters: { workspaceId: 'text', moderationStatus: 'list' }, sorts: ['name', 'updatedAt'], defaultSort: 'name' };

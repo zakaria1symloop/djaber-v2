@@ -4,7 +4,7 @@ import { asAdmin, asOperator, asOwner, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { RedisService } from '../../src/core/redis/redis.provider';
 import { createProduct } from '../support/m2';
-import { connect, connectedPage, forbidNetwork, newSender, receive } from '../support/m3';
+import { connect, connectedPage, forbidNetwork, newSender, receive, wsOf } from '../support/m3';
 import { answer, closeOutbox, db, fakeAi, linkedAgent, textRoute, withLimits } from '../support/m4';
 
 let app: TestApp;
@@ -56,6 +56,8 @@ describe('presets and wizard', () => {
       expect(a.preset).toMatchObject({ key: p.key, version: p.version, updateAvailable: null });
       expect(a.model).toEqual({ id: route.primaryModelId, label: route.primaryModel.displayName, provider: 'OpenAI' });
       expect(a.wizard.capabilities).toMatchObject({ imageRecognition: p.imageRecognition, voiceTranscription: p.voiceTranscription, takeOrders: true });
+      // journey 16/11 J01-3: a one-click preset draft carries the wizard's starting style (tone from the preset's personality)
+      expect(a.wizard).toMatchObject({ languages: ['darija', 'arabizi', 'fr', 'ar'], defaultLanguage: 'darija', tone: { friendly: 'warm', professional: 'professional', technical: 'professional', casual: 'casual' }[p.personality as string], formality: 'follow_customer', emojiLevel: 'moderate' });
     }
     // Arabic for an Arabic-speaking member; from scratch; an unknown preset
     expect((await owner.get('/agents/presets').set('Accept-Language', 'ar').expect(200)).body.data[0].name).toBe('البائع المحترف');
@@ -118,9 +120,8 @@ describe('presets and wizard', () => {
     const versions = (await owner.get(`/agents/${a.id}/versions`).expect(200)).body.data;
     expect(versions.map((v: any) => v.version)).toEqual([5, 4, 3, 2, 1]);
     expect(versions[0]).toMatchObject({ isCurrent: true, source: 'wizard', createdBy: { id: owner.userId } });
-    const ws = (await db.outbox.findMany({ where: { topic: 'ws' } })).map((r) => r.payload as any).filter((p) => p.room === `ws:${owner.workspaceId}`);
-    expect(ws.filter((p) => p.event === 'agent.version_created').map((p) => p.payload.version).sort()).toEqual([1, 2, 3, 4, 5]);
-    expect(ws.filter((p) => p.event === 'agent.updated').at(-1)!.payload.agent).toMatchObject({ id: a.id, status: 'draft', pendingInsights: 0 });
+    expect((await wsOf(`ws:${owner.workspaceId}`, 'agent.version_created')).map((p) => p.payload.version).sort()).toEqual([1, 2, 3, 4, 5]);
+    expect((await wsOf(`ws:${owner.workspaceId}`, 'agent.updated')).at(-1)!.payload.agent).toMatchObject({ id: a.id, status: 'draft', pendingInsights: 0 });
   });
 
   it('AGT-03 versions: detail, diff and restore (the restored configuration is a new version)', async () => {
@@ -212,7 +213,11 @@ describe('activation, plan limit, pause, delete', () => {
     // a paused agent does not answer
     const silent = await receive(app, p1!, newSender(), { text: 'Bonjour' });
     expect(await answer(app, owner.workspaceId, silent.conversation.id)).toBeNull();
+    // client 25/11 (« agent actif, page connectée, il ne répond pas »): the thread handed to the team by the pause comes back with the resume
+    const handed = await db.conversation.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'needs_human' } });
+    expect(handed).toMatchObject({ aiPaused: true });
     expect((await owner.post(`/agents/${a.id}/resume`).expect(200)).body.data).toMatchObject({ status: 'active', pausedReason: null });
+    expect(await db.conversation.findUniqueOrThrow({ where: { id: handed.id } })).toMatchObject({ status: 'active', aiPaused: false });
 
     await owner.post(`/agents/${a.id}/faq`, { question: 'Livrez-vous à Oran ?', answer: 'Oui, en 3 jours.' }).expect(201);
     const copy = (await owner.post(`/agents/${a.id}/duplicate`).expect(201)).body.data;
@@ -289,11 +294,12 @@ describe('knowledge: FAQ and insights', () => {
     await answer(app, owner.workspaceId, conversation.id);
     expect(fakeAi(app).callsOf('reply')[0]!.system).toContain('FAQ\nQ: Vous livrez à Tamanrasset ?\nA: Oui, sous 5 jours.');
     // import of a text file
-    const file = Buffer.from('Q: Quels sont vos horaires ?\nR: De 9h à 18h, du samedi au jeudi.\n\nPeut-on payer par CCP ?\nOui, avant expédition.\n\nQ: Vous livrez à Tamanrasset ?\nA: doublon ignoré', 'utf8');
+    const file = Buffer.from('Q: Quels sont vos horaires ?\nR: De 9h à 18h, du samedi au jeudi.\n\nPeut-on payer par CCP ?\nOui, avant expédition.\n\nQ: Vous livrez à Tamanrasset ?\nA: doublon ignoré\n\nQ: quels sont vos horaires\nR: doublon du même fichier (journey J03-4)', 'utf8');
     const { upload } = await import('../support/m2');
     const imported = (await upload(owner, app, `/agents/${agent.id}/faq/import`, 'file', [{ buffer: file, name: 'faq.txt', type: 'text/plain' }]).expect(201)).body.data;
     expect(imported.created.map((x: any) => [x.question, x.source])).toEqual([['Quels sont vos horaires ?', 'file_import'], ['Peut-on payer par CCP ?', 'file_import']]);
-    expect(imported.skipped).toBe(1);
+    // journey 16/11 J03-4: the same question twice in the file is imported once
+    expect(imported.skipped).toBe(2);
     expect((await upload(owner, app, `/agents/${agent.id}/faq/import`, 'file', [{ buffer: Buffer.from('%PDF-1.4'), name: 'faq.pdf', type: 'application/pdf' }]).expect(415)).body.error.code).toBe('UPLOAD_TYPE_INVALID');
     // limits
     await db.agentFaq.createMany({ data: Array.from({ length: 47 }, (_, i) => ({ workspaceId: owner.workspaceId, agentId: agent.id, question: `Q${i} ?`, answer: 'R', sortOrder: 10 + i })) });
@@ -344,7 +350,7 @@ describe('knowledge: FAQ and insights', () => {
     expect((await owner.post(`/agent-insights/${unknown.id}/resolve`, { action: 'ignored_30d' }).expect(422)).body.error.code).toBe('INSIGHT_ALREADY_RESOLVED');
     // the next turn of the agent carries the instruction
     await ask('Bonjour');
-    expect(fakeAi(app).callsOf('reply').at(-1)!.system).toContain('SPECIAL INSTRUCTIONS\nToujours saluer.\n- Nous ne vendons pas de voitures.');
+    expect(fakeAi(app).callsOf('reply').at(-1)!.system).toContain('follow them in every reply, e.g. emoji use, tone, length)\nToujours saluer.\n- Nous ne vendons pas de voitures.');
 
     // create an FAQ from an insight
     const handoff = (await owner.get('/agent-insights?type=handoff&status=pending').expect(200)).body.data[0];
@@ -369,7 +375,8 @@ describe('knowledge: FAQ and insights', () => {
     const page = await connectedPage(owner, app);
     const agent = await linkedAgent(owner.workspaceId, [page.id]);
     await createProduct(owner, { name: 'Robe satin bordeaux', price: 4500 });
-    expect((await get(owner, agent.id)).lastActiveAt).toBeNull();
+    const before = await get(owner, agent.id);
+    expect(before.lastActiveAt).toBeNull();
     const a = newSender();
     for (const [sender, text] of [[a, 'Bonjour, la robe satin ?'], [a, 'bonsoir'], [newSender(), 'Je veux un remboursement']] as const) {
       const { conversation } = await receive(app, page, sender, { text });
@@ -393,7 +400,10 @@ describe('knowledge: FAQ and insights', () => {
     await new Promise((r) => setTimeout(r, 5));
     const { conversation } = await receive(app, page, newSender(), { text: 'Bonjour' });
     await answer(app, owner.workspaceId, conversation.id);
-    expect(Date.parse((await get(owner, agent.id)).lastActiveAt)).toBeGreaterThan(Date.parse(first));
+    const after = await get(owner, agent.id);
+    expect(Date.parse(after.lastActiveAt)).toBeGreaterThan(Date.parse(first));
+    // UX-143: replies are no edit — « edited … ago » and the version stay where the last settings change left them
+    expect({ updatedAt: after.updatedAt, version: after.version }).toEqual({ updatedAt: before.updatedAt, version: before.version });
   });
 
   it('readiness checklist, export, preset update', async () => {
@@ -420,6 +430,9 @@ describe('knowledge: FAQ and insights', () => {
     await db.agentPresetVersion.create({ data: { presetId: preset.id, version: next, status: 'published', publishedAt: new Date(), config: { tone: 'professional', temperature: 0.3, maxTokens: 900 }, locales: {} } });
     await db.agentPreset.update({ where: { id: preset.id }, data: { currentVersion: next } });
     try {
+      // (a draft has no « Apply », QA 10/12: its update shows once it is activated)
+      expect((await get(owner, a.id)).preset.updateAvailable).toBeNull();
+      await owner.post(`/agents/${a.id}/activate`, {}).expect(200);
       expect((await get(owner, a.id)).preset.updateAvailable).toBe(next);
       const updated = (await owner.post(`/agents/${a.id}/apply-preset-update`, { presetVersion: next }).expect(200)).body.data;
       expect(updated).toMatchObject({ personality: 'professional', temperature: 0.3, maxTokens: 900, customInstructions: a.customInstructions });

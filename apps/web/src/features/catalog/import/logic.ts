@@ -30,6 +30,9 @@ export type ImportMapping = Partial<Record<ImportField, string | null>>;
 const ALIASES: Record<ImportField, readonly string[]> = {
   sku: ['sku', 'ref', 'reference', 'code', 'codeproduit', 'refproduit', 'productcode'],
   name: ['name', 'nom', 'designation', 'produit', 'product', 'nomproduit', 'productname', 'titre', 'title', 'libelle'],
+  // client list L77 / L78: the columns of the products export (variants under the product SKU, stock flags)
+  variant: ['variant', 'variante', 'declinaison', 'variantname', 'nomvariante'],
+  variantSku: ['variantsku', 'skuvariante', 'skudelavariante', 'referencevariante'],
   description: ['description', 'desc', 'details'],
   category: ['category', 'categorie', 'famille', 'rayon'],
   unit: ['unit', 'unite'],
@@ -38,8 +41,10 @@ const ALIASES: Record<ImportField, readonly string[]> = {
   costPrice: ['costprice', 'cost', 'cout', 'prixdachat', 'prixachat', 'pa', 'purchaseprice'],
   stock: ['stock', 'qte', 'quantite', 'quantity', 'qty', 'enstock'],
   minStock: ['minstock', 'stockmin', 'stockminimum', 'seuil', 'seuilalerte', 'alerte', 'threshold'],
-  weightGrams: ['weightgrams', 'weight', 'poids', 'poidsg', 'poidsgrammes'],
+  weightGrams: ['weightgrams', 'weight', 'weightg', 'poids', 'poidsg', 'poidsgrammes'],
   keywords: ['keywords', 'motscles', 'tags', 'etiquettes'],
+  trackStock: ['trackstock', 'suividustock', 'suivistock', 'stocksuivi'],
+  sellOutOfStock: ['selloutofstock', 'venteenrupture', 'accepterlescommandesenrupture', 'commandesenrupture', 'backorder'],
   isActive: ['isactive', 'active', 'actif', 'visible', 'statut', 'status'],
 };
 
@@ -147,10 +152,22 @@ export function newCategoryNames(rows: readonly ImportPreviewRow[], existing: re
 
 /** Rows that will be written. Rows over the plan limit are already reported as errors (`PLAN_LIMIT`), so not in `valid`. */
 export const importableCount = (totals: Pick<ImportPreviewResult['totals'], 'valid'>): number => Math.max(0, totals.valid ?? 0);
+/**
+ * Products the import will write — the button's count. A file with variants has more valid rows than products (Houssem live 24/11, L78:
+ * « Import 51 products » for 32 products); `create` / `update` count products, older previews only have `valid`.
+ */
+export const importProductCount = (totals: Pick<ImportPreviewResult['totals'], 'valid'> & Partial<Pick<ImportPreviewResult['totals'], 'create' | 'update'>>): number => {
+  const products = (totals.create ?? 0) + (totals.update ?? 0);
+  return products > 0 ? products : importableCount(totals);
+};
+
+/** Row 23 (client list 29/11): « 1 produit et 3 variantes » — the text key and its counts, for the button and for the result. */
+export const importCountText = (where: 'commit' | 'done', products: number, variants: number | undefined): { key: string; params: Record<string, number> } =>
+  variants ? { key: `import.${where}.productsVariants`, params: { count: products, variants } } : { key: where === 'commit' ? 'import.commit' : 'import.done.products', params: { count: products } };
 
 /* ---------- error report (client side) ---------- */
-const BOM = String.fromCharCode(0xfeff);
-const csvCell = (v: unknown): string => {
+export const BOM = String.fromCharCode(0xfeff);
+export const csvCell = (v: unknown): string => {
   let s = v === null || v === undefined ? '' : String(v);
   // a cell starting with = + - @ would be run as a formula by spreadsheet software
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
@@ -158,16 +175,52 @@ const csvCell = (v: unknown): string => {
 };
 
 /**
- * CSV of the rows in error (`;` separator, CRLF, BOM: opens directly in Excel FR): line number, the imported values,
- * then one "CODE — text" per error.
+ * CSV of the rows in error (`;` separator, CRLF, BOM: opens directly in Excel FR): line number, the imported values (a
+ * value that is not a number stays as typed, « abc »), the readable reasons, then the codes in a last column for support
+ * (retest 11/11 UX-054: the code no longer comes before the reason).
  */
 export function buildErrorsCsv(
   rows: readonly ImportPreviewRow[],
-  o: { fields: readonly ImportField[]; headers: { row: string; errors: string; field: (f: ImportField) => string }; describe: (e: ImportPreviewRow['errors'][number]) => string },
+  o: { fields: readonly ImportField[]; headers: { row: string; errors: string; code: string; field: (f: ImportField) => string }; describe: (e: ImportPreviewRow['errors'][number]) => string },
 ): string {
-  const lines = [[o.headers.row, ...o.fields.map(o.headers.field), o.headers.errors].map(csvCell).join(';')];
+  const lines = [[o.headers.row, ...o.fields.map(o.headers.field), o.headers.errors, o.headers.code].map(csvCell).join(';')];
   for (const r of invalidRows(rows)) {
-    lines.push([r.row, ...o.fields.map((f) => r.values[f] ?? ''), r.errors.map(o.describe).join(' | ')].map(csvCell).join(';'));
+    lines.push([r.row, ...o.fields.map((f) => r.values[f] ?? ''), r.errors.map(o.describe).join(' | '), r.errors.map((e) => e.code).join(' | ')].map(csvCell).join(';'));
   }
   return `${BOM}${lines.join('\r\n')}\r\n`;
 }
+
+/* ---------- example file (tester report 2026-10-20: "a CSV example so the client knows the columns") ---------- */
+/** Column headers of the example file, in the interface language — each one is a header alias the import recognises. */
+const TEMPLATE_HEADERS: Record<'fr' | 'ar' | 'en', Record<ImportField, string>> = {
+  fr: { sku: 'SKU', name: 'Nom', description: 'Description', category: 'Catégorie', unit: 'Unité', price: 'Prix', oldPrice: 'Ancien prix', costPrice: 'Coût', stock: 'Stock', minStock: 'Seuil', weightGrams: 'Poids', keywords: 'Mots-clés', trackStock: 'Suivi du stock', sellOutOfStock: 'Vente en rupture', isActive: 'Actif', variant: 'Variante', variantSku: 'SKU variante' },
+  en: { sku: 'SKU', name: 'Name', description: 'Description', category: 'Category', unit: 'Unit', price: 'Price', oldPrice: 'Old price', costPrice: 'Cost price', stock: 'Stock', minStock: 'Min stock', weightGrams: 'Weight', keywords: 'Keywords', trackStock: 'Track stock', sellOutOfStock: 'Sell out of stock', isActive: 'Active', variant: 'Variant', variantSku: 'Variant SKU' },
+  ar: { sku: 'الرمز', name: 'الاسم', description: 'الوصف', category: 'الفئة', unit: 'الوحدة', price: 'السعر', oldPrice: 'السعر القديم', costPrice: 'التكلفة', stock: 'المخزون', minStock: 'الحد الادنى', weightGrams: 'الوزن', keywords: 'الكلمات المفتاحية', trackStock: 'تتبع المخزون', sellOutOfStock: 'البيع عند نفاد المخزون', isActive: 'نشط', variant: 'المتغيّر', variantSku: 'SKU المتغيّر' },
+};
+const TEMPLATE_ROWS: Record<'fr' | 'ar' | 'en', Partial<Record<ImportField, string>>[]> = {
+  fr: [
+    { sku: 'ROBE-001', name: 'Robe kabyle brodée', description: 'Robe traditionnelle brodée main, tailles S à XL', category: 'Robes', unit: 'pc', price: '6500', oldPrice: '7500', costPrice: '3500', stock: '12', minStock: '3', weightGrams: '800', keywords: 'robe, kabyle, fête', isActive: 'oui' },
+    { sku: 'ARGAN-100', name: "Huile d'argan 100 ml", description: 'Huile pure pressée à froid', category: 'Cosmétiques', unit: 'pc', price: '1800', costPrice: '900', stock: '40', minStock: '10', weightGrams: '150', keywords: 'argan, soin', isActive: 'oui' },
+  ],
+  en: [
+    { sku: 'DRESS-001', name: 'Embroidered Kabyle dress', description: 'Hand-embroidered traditional dress, sizes S to XL', category: 'Dresses', unit: 'pc', price: '6500', oldPrice: '7500', costPrice: '3500', stock: '12', minStock: '3', weightGrams: '800', keywords: 'dress, kabyle, party', isActive: 'yes' },
+    { sku: 'ARGAN-100', name: 'Argan oil 100 ml', description: 'Pure cold-pressed oil', category: 'Cosmetics', unit: 'pc', price: '1800', costPrice: '900', stock: '40', minStock: '10', weightGrams: '150', keywords: 'argan, care', isActive: 'yes' },
+  ],
+  ar: [
+    { sku: 'ROBE-001', name: 'فستان قبائلي مطرز', description: 'فستان تقليدي مطرز يدويًا، المقاسات من S إلى XL', category: 'فساتين', unit: 'pc', price: '6500', oldPrice: '7500', costPrice: '3500', stock: '12', minStock: '3', weightGrams: '800', keywords: 'فستان, قبائلي, حفلة', isActive: 'نعم' },
+    { sku: 'ARGAN-100', name: 'زيت الأرغان 100 مل', description: 'زيت نقي معصور على البارد', category: 'مستحضرات التجميل', unit: 'pc', price: '1800', costPrice: '900', stock: '40', minStock: '10', weightGrams: '150', keywords: 'أرغان, عناية', isActive: 'نعم' },
+  ],
+};
+
+/**
+ * Example CSV of the import (every column, two filled rows), `;`-separated with a UTF-8 BOM so Excel opens it with its
+ * accents and Arabic intact. Prices in whole dinars, weight in grams, unit = an abbreviation of the shop's units.
+ */
+export function importTemplateCsv(locale: string): string {
+  const l = locale === 'ar' || locale === 'en' ? locale : 'fr';
+  const lines = [IMPORT_FIELDS.map((f) => csvCell(TEMPLATE_HEADERS[l][f])).join(';'), ...TEMPLATE_ROWS[l].map((r) => IMPORT_FIELDS.map((f) => csvCell(r[f] ?? '')).join(';'))];
+  return `${BOM}${lines.join('\r\n')}\r\n`;
+}
+
+/** Rows refused only because their SKU is already in the catalogue (client list L78: the shop's own export imported back). */
+export const skuAlreadyThere = (rows: readonly { errors: readonly { code: string }[] }[]): number => rows.filter((r) => r.errors.some((e) => e.code === 'PRODUCT_SKU_ALREADY_EXISTS')).length;

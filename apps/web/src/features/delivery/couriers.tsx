@@ -4,7 +4,7 @@
 // default / active, test: en cours ≤ 10 s / OK latency + wilayas / refusé COURIER_CREDENTIALS_INVALID / injoignable
 // COURIER_UNAVAILABLE — save allowed) and "Supprimer le transporteur" (blocked COURIER_HAS_ACTIVE_SHIPMENTS → Désactiver).
 // States: skeleton · [E] no account (provider cards with "+ Ajouter") · cards · 403 without `delivery.manage`.
-import { formatNumber, formatPhoneDz, type AppLocale } from '@djaber/shared';
+import { formatNumber, formatPhoneDz, type AppLocale, type CourierPlatform, type YalidinePlatform } from '@djaber/shared';
 import { Button, Card, Checkbox, ConfirmDialog, CourierCard, CourierTestResult, Dialog, EmptyState, Field, FormAlert, Input, Ltr, PhoneInput, SegmentedControl, Skeleton, Switch, toast, type CourierTestState, type Tone } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Truck } from 'lucide-react';
@@ -27,7 +27,7 @@ import { COURIER_ACTION } from './action-keys';
 import { deliveryApi, deliveryKeys, useCourierProviders, useCouriers, useGeoWilayas } from './api';
 import type { CourierAccount, CourierInput, CourierPatch, CourierProvider, CourierProviderInfo, CourierTestResult as TestResult } from './contracts';
 import { WilayaCombobox, wilayaLabel } from './geo';
-import { credentialErrors } from './logic';
+import { courierName, credentialErrors, otherHostHint } from './logic';
 import { formatPhoneOnBlur, phonePreviewLine } from '@/lib/phone';
 
 type ProviderKey = CourierProvider | 'manual';
@@ -41,18 +41,52 @@ function courierState(c: CourierAccount, t: TFunction): { label: string; tone: T
   return c.lastTest.error === 'COURIER_UNAVAILABLE' ? { label: t('couriers.state.unreachable'), tone: 'warning' } : { label: t('couriers.state.invalid'), tone: 'danger' };
 }
 /** "OK · 420 MS · 58 WILAYAS" / "REFUSÉ" / "INJOIGNABLE" from a test answer. */
-export function testView(r: Pick<TestResult, 'ok' | 'latencyMs' | 'error' | 'message' | 'accountName' | 'wilayasServed'>, t: TFunction): { state: CourierTestState; label: string; detail: string } {
+/**
+ * Result line of a connection test. Full-test DELIVERY-05: the merchant reads a sentence (« Identifiants transporteur
+ * refusés · vérifiez clé API + ID tenant »), never the code, and the hint names the credentials of THIS account.
+ */
+export function testView(
+  r: Pick<TestResult, 'ok' | 'latencyMs' | 'error' | 'message' | 'accountName' | 'wilayasServed'> & Partial<Pick<TestResult, 'hostSwitched'>>,
+  t: TFunction,
+  credentials?: string,
+): { state: CourierTestState; label: string; detail: string } {
   if (r.ok)
     return {
       state: 'ok',
       label: t('couriers.test.ok', { ms: r.latencyMs ?? '—' }),
-      detail: [r.accountName ? t('couriers.test.account', { name: r.accountName }) : null, r.wilayasServed ? t('couriers.test.wilayas', { count: r.wilayasServed }) : null].filter(Boolean).join(' · '),
+      // 03/12: Yalidine keys refused on the account's host and accepted on the other one — the account moved there
+      detail: [
+        r.hostSwitched ? t('couriers.test.hostSwitched', { name: t(`couriers.platform.${r.hostSwitched}.name`) }) : null,
+        r.accountName ? t('couriers.test.account', { name: r.accountName }) : null,
+        r.wilayasServed ? t('couriers.test.wilayas', { count: r.wilayasServed }) : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
     };
-  if (r.error === 'COURIER_UNAVAILABLE') return { state: 'unreachable', label: t('couriers.test.unreachable'), detail: `COURIER_UNAVAILABLE · ${t('couriers.test.unreachableHint')}` };
-  return { state: 'rejected', label: t('couriers.test.rejected'), detail: `${r.error ?? 'COURIER_CREDENTIALS_INVALID'} · ${r.message ?? t('couriers.test.rejectedHint')}` };
+  if (r.error === 'COURIER_UNAVAILABLE') return { state: 'unreachable', label: t('couriers.test.unreachable'), detail: `${t('error.COURIER_UNAVAILABLE', { message: '' })} · ${t('couriers.test.unreachableHint')}` };
+  const hint = r.message ?? (credentials ? t('couriers.test.rejectedHintFor', { credentials: credentials.toLowerCase() }) : t('couriers.test.rejectedHint'));
+  return { state: 'rejected', label: t('couriers.test.rejected'), detail: `${t('error.COURIER_CREDENTIALS_INVALID', { message: '' })} · ${hint}` };
+}
+
+/** The stored last test of an account (edit dialog, card), shown until a new test runs (full-test DELIVERY-16). */
+export function lastTestView(c: Pick<CourierAccount, 'lastTest' | 'provider' | 'platform'>, t: TFunction, locale: string): { state: CourierTestState; label: string; detail: string } | null {
+  const lt = c.lastTest;
+  if (!lt) return null;
+  const ago = t('couriers.testedAgo', { ago: relativeTime(lt.at, locale as AppLocale) });
+  if (lt.ok) return { state: 'ok', label: lt.latencyMs !== null ? t('couriers.test.ok', { ms: lt.latencyMs }) : t('couriers.state.connected'), detail: ago };
+  const v = testView({ ok: false, latencyMs: null, error: lt.error, message: null, accountName: null, wilayasServed: null }, t, credentialsLabel(c.provider, c.platform, t));
+  return { ...v, detail: `${v.detail} · ${ago}` };
 }
 
 const yes = (v: boolean) => (v ? '✓' : '✗');
+/** Platform the dialog starts on: ZR Express' new platform, Yalidine's own host. */
+const defaultPlatform = (provider: ProviderKey): CourierPlatform => (provider === 'yalidine' ? 'yalidine' : 'app');
+const withHostHint = (v: { state: CourierTestState; label: string; detail: string }, c: Pick<CourierAccount, 'provider' | 'platform'>, r: Pick<TestResult, 'ok' | 'error'>, t: TFunction) => {
+  const hint = !r.ok && r.error === 'COURIER_CREDENTIALS_INVALID' ? otherHostHint(c, t) : null;
+  return hint ? { ...v, detail: `${v.detail} · ${hint}` } : v;
+};
+/** Card meta "TOKEN + KEY" — per platform for ZR Express. */
+const credentialsLabel = (provider: string, platform: CourierPlatform | null | undefined, t: TFunction) => t(provider === 'zrexpress' && platform !== 'procolis' ? 'couriers.credentials.zrexpress_app' : `couriers.credentials.${provider}`);
 
 export function CouriersPage() {
   const t = useT();
@@ -87,7 +121,7 @@ export function CouriersPage() {
     setTests((m) => ({ ...m, [c.id]: { state: 'testing', label: t('couriers.test.testing'), detail: t('couriers.test.testingHint') } }));
     try {
       const r = await deliveryApi.testCourier(c.id);
-      setTests((m) => ({ ...m, [c.id]: testView(r, t) }));
+      setTests((m) => ({ ...m, [c.id]: withHostHint(testView(r, t, credentialsLabel(c.provider, c.platform, t)), c, r, t) }));
       if (r.account) write(r.account);
     } catch (e) {
       setTests((m) => ({ ...m, [c.id]: { state: 'unreachable', label: t('couriers.test.unreachable'), detail: refusal(e, t) } }));
@@ -118,7 +152,12 @@ export function CouriersPage() {
   return (
     <AppPage permission="delivery.manage" title={t('delivery.title.couriers')} bare>
       <div className="flex flex-col gap-5" data-testid="couriers-page">
-        <AutoSendCard />
+        {infos.some((p) => p.simulated) ? (
+          <FormAlert tone="warning">
+            <span data-testid="couriers-simulated">{t('couriers.simulated')}</span>
+          </FormAlert>
+        ) : null}
+        <AutoSendCard hasCourier={list.some((c) => c.isActive)} loading={couriers.isPending} />
         <div className="flex flex-wrap items-center gap-3">
           <p className="min-w-0 flex-1 ts-label-meta text-text-muted">{t('couriers.intro')}</p>
           <Button variant="primary" onClick={() => setEdit({ account: null, provider: (missing[0]?.provider as ProviderKey) ?? 'zrexpress' })} data-testid="add-courier">
@@ -151,10 +190,10 @@ export function CouriersPage() {
                     key={c.id}
                     data-courier={c.provider}
                     data-testid="courier-card"
-                    name={c.displayName}
+                    name={courierName(t, c)}
                     status={st}
                     muted={!c.isActive}
-                    meta={[c.isDefault ? t('couriers.default') : null, t(`couriers.credentials.${c.provider}`), c.lastTest ? t('couriers.testedAgo', { ago: relativeTime(c.lastTest.at, locale) }) : t('couriers.neverTested')].filter(Boolean).join(' · ').toUpperCase()}
+                    meta={[c.isDefault ? t('couriers.default') : null, credentialsLabel(c.provider, c.platform, t), c.lastTest ? t('couriers.testedAgo', { ago: relativeTime(c.lastTest.at, locale) }) : t('couriers.neverTested')].filter(Boolean).join(' · ').toUpperCase()}
                     actions={
                       <>
                         <Button onClick={() => void test(c)} loading={tr?.state === 'testing'} data-testid="courier-test-btn">
@@ -185,27 +224,32 @@ export function CouriersPage() {
                     {sender ? <p>{t('couriers.sender', { sender })}</p> : null}
                     <p>{t('couriers.capabilities', { parcel: yes(caps.parcel), tracking: yes(caps.tracking), rates: yes(caps.rates), label: yes(caps.label) }) + (caps.label ? '' : ` ${t('couriers.djaberLabel')}`)}</p>
                     <p>{t('couriers.stats', { sent: c.stats.sent, failed: c.stats.failed30d, active: formatNumber(c.stats.activeShipments) })}</p>
-                    {tr ? <CourierTestResult state={tr.state} label={tr.label} detail={tr.detail} /> : c.lastTest && !c.lastTest.ok ? <CourierTestResult {...testView({ ok: false, latencyMs: null, error: c.lastTest.error, message: null, accountName: null, wilayasServed: null }, t)} /> : null}
+                    {tr ? <CourierTestResult state={tr.state} label={tr.label} detail={tr.detail} /> : c.lastTest && !c.lastTest.ok ? <CourierTestResult {...testView({ ok: false, latencyMs: null, error: c.lastTest.error, message: null, accountName: null, wilayasServed: null }, t, credentialsLabel(c.provider, c.platform, t))} /> : null}
                   </CourierCard>
                 );
               })}
-              {missing.map((p) => (
+              {missing.map((p) => {
+                // journey J08r-7 #1: the card names the credentials of the default platform (ZR Express: zrexpress.app) — its
+                // capabilities are that platform's too, not the legacy Procolis ones of the provider entry
+                const caps = p.platforms?.[0]?.capabilities ?? p.capabilities;
+                return (
                 <CourierCard
                   key={p.provider}
                   data-courier={p.provider}
                   data-testid="courier-provider-card"
                   name={p.name}
                   status={{ label: t('couriers.state.notConfigured'), tone: 'neutral' }}
-                  meta={t(`couriers.credentials.${p.provider}`).toUpperCase()}
+                  meta={credentialsLabel(p.provider, p.platforms?.[0]?.key, t).toUpperCase()}
                   actions={
                     <Button variant="primary" onClick={() => setEdit({ account: null, provider: p.provider as ProviderKey })}>
                       {t('couriers.addProvider', { name: p.name })}
                     </Button>
                   }
                 >
-                  <p>{t('couriers.capabilities', { parcel: yes(p.capabilities.parcel), tracking: yes(p.capabilities.tracking), rates: yes(p.capabilities.rates), label: yes(p.capabilities.label) }) + (p.capabilities.stopdesk ? ` · ${t('couriers.stopdeskCap')}` : '')}</p>
+                  <p>{t('couriers.capabilities', { parcel: yes(caps.parcel), tracking: yes(caps.tracking), rates: yes(caps.rates), label: yes(caps.label) }) + (caps.stopdesk ? ` · ${t('couriers.stopdeskCap')}` : '')}</p>
                 </CourierCard>
-              ))}
+                );
+              })}
               {manual ? (
                 <CourierCard key="manual" data-courier="manual" name={t('couriers.provider.manual')} status={{ label: t('couriers.state.always'), tone: 'success' }} meta={t('couriers.credentials.manual').toUpperCase()}>
                   <p>{t('couriers.manual.description')}</p>
@@ -275,8 +319,11 @@ const formOf = (c: CourierAccount | null, existing: CourierAccount[]): Form => (
 /** Add / edit a courier account; also opened in place from the send dialog when no courier is configured. */
 export function CourierDialog({ open, account, provider: initial, providers, existing, onClose, onSaved }: { open: boolean; account: CourierAccount | null; provider: ProviderKey; providers: CourierProviderInfo[]; existing: CourierAccount[]; onClose: () => void; onSaved: (c: CourierAccount) => void }) {
   const t = useT();
+  const locale = useLocaleCode();
   const typed = useTypedFlag(open);
   const [provider, setProvider] = useState<ProviderKey>(initial);
+  // ZR Express: new platform (API key + tenant id) or Procolis (token + key)
+  const [platform, setPlatform] = useState<CourierPlatform>(account?.platform ?? defaultPlatform(initial));
   const [f, setF] = useState<Form>(() => formOf(account, existing));
   const [current, setCurrent] = useState<CourierAccount | null>(account);
   const [touched, setTouched] = useState(false);
@@ -286,6 +333,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
   const [test, setTest] = useState<{ state: CourierTestState; label: string; detail?: string } | null>(null);
   useOnOpen(open, () => {
     setProvider(account?.provider ?? initial);
+    setPlatform(account?.platform ?? defaultPlatform(account?.provider ?? initial));
     setF(formOf(account, existing));
     setCurrent(account);
     setTouched(false);
@@ -295,12 +343,15 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
     setTest(null);
   });
   const info = providers.find((p) => p.provider === provider);
-  const fields = info?.fields ?? [];
+  const plat = info?.platforms?.find((p) => p.key === platform) ?? null;
+  const fields = plat?.fields ?? info?.fields ?? [];
   const editing = !!current;
   const credErr = provider === 'manual' ? {} : credentialErrors(fields.map((x) => ({ name: x.key, secret: x.type === 'secret', url: x.type === 'url' })), f.creds, editing);
   const err = (k: string) => (touched ? (credErr[k] ? t(credErr[k]!) : undefined) : undefined) ?? (serverFields[k] ? (t.has(serverFields[k]!) ? t(serverFields[k]!, { max: '', min: '' }) : serverFields[k]) : undefined);
   const set = (p: Partial<Form>) => setF((x) => ({ ...x, ...p }));
-  const taken = !current && provider !== 'manual' && existing.some((c) => c.provider === provider) && provider !== 'ecotrack';
+  // Yalidine ⇄ Guepex on an existing account: the saved keys move to the other host (sent with the next save / test)
+  const hostChanged = !!current && current.provider === 'yalidine' && !!current.platform && platform !== current.platform;
+  const taken = !current && provider !== 'manual' && provider !== 'ecotrack' && existing.some((c) => c.provider === provider && (!plat || (c.platform ?? 'procolis') === platform));
 
   const save = async (): Promise<CourierAccount | null> => {
     setTouched(true);
@@ -312,8 +363,8 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
     const sender = { name: f.senderName.trim() || null, phone: f.senderPhone.trim() || null, address: f.senderAddress.trim() || null, wilayaId: f.senderWilayaId };
     try {
       const saved = current
-        ? await deliveryApi.updateCourier(current.id, { displayName: f.displayName.trim() || null, sender, isDefault: f.isDefault, isActive: f.isActive, ...(anyCred ? { credentials: creds as CourierPatch['credentials'] } : {}) })
-        : await deliveryApi.createCourier({ provider, credentials: creds, displayName: f.displayName.trim() || null, sender, isDefault: f.isDefault, isActive: f.isActive } as CourierInput);
+        ? await deliveryApi.updateCourier(current.id, { displayName: f.displayName.trim() || null, sender, isDefault: f.isDefault, isActive: f.isActive, ...(anyCred ? { credentials: creds as CourierPatch['credentials'] } : {}), ...(hostChanged ? { platform: platform as YalidinePlatform } : {}) })
+        : await deliveryApi.createCourier({ provider, credentials: creds, displayName: f.displayName.trim() || null, sender, isDefault: f.isDefault, isActive: f.isActive, ...(provider === 'yalidine' ? { platform: platform as YalidinePlatform } : {}) } as CourierInput);
       setCurrent(saved);
       set({ creds: {} });
       setTouched(false);
@@ -334,8 +385,15 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
     setTest({ state: 'testing', label: t('couriers.test.testing'), detail: t('couriers.test.testingHint') });
     try {
       const r = await deliveryApi.testCourier(c.id);
-      setTest(testView(r, t));
+      setTest(withHostHint(testView(r, t, credentialsLabel(c.provider, c.platform, t)), r.account ?? c, r, t));
       if (r.account) onSaved(r.account);
+      // the test moved the account to the other host: the dialog follows (else the next save would move it back)
+      if (r.hostSwitched && r.account) {
+        const moved = r.account;
+        setPlatform(r.hostSwitched);
+        setCurrent(moved);
+        setF((x) => (x.displayName.trim() === c.displayName ? { ...x, displayName: moved.displayName } : x));
+      }
       return r.ok;
     } catch (e) {
       setTest({ state: 'unreachable', label: t('couriers.test.unreachable'), detail: refusal(e, t) });
@@ -344,7 +402,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
   };
   const onTest = async () => {
     setBusy('test');
-    const c = Object.values(f.creds).some((v) => v.trim()) || !current ? await save() : current;
+    const c = Object.values(f.creds).some((v) => v.trim()) || !current || hostChanged ? await save() : current;
     if (c) await runTest(c);
     setBusy(null);
   };
@@ -399,6 +457,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
             value={provider}
             onChange={(p) => {
               setProvider(p);
+              setPlatform(defaultPlatform(p));
               set({ creds: {} });
               setTouched(false);
               setTest(null);
@@ -412,7 +471,30 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
           <FormAlert tone="info">{t('couriers.manual.dialog')}</FormAlert>
         ) : (
           <>
-            {taken ? <FormAlert tone="warning">{t('couriers.taken', { name: t(`couriers.provider.${provider}`) })}</FormAlert> : null}
+            {info?.platforms?.length ? (
+              // ZR Express keeps its platform (other fields); a Yalidine account may move to Guepex and back (same keys)
+              current && provider !== 'yalidine' ? (
+                <p className="ts-label-micro !normal-case text-text-muted">{t('couriers.platform.current', { name: t(`couriers.platform.${platform}`) })}</p>
+              ) : (
+                <SegmentedControl<CourierPlatform>
+                  label={t(provider === 'yalidine' ? 'couriers.platform.yalidineLabel' : 'couriers.platform')}
+                  value={platform}
+                  onChange={(p) => {
+                    setPlatform(p);
+                    if (!current) {
+                      set({ creds: {} });
+                      setTouched(false);
+                    }
+                    setTest(null);
+                    setServerFields({});
+                    setError(null);
+                  }}
+                  options={info.platforms.map((p) => ({ value: p.key, label: t(`couriers.platform.${p.key}`) }))}
+                />
+              )
+            ) : null}
+            {plat ? <FormAlert tone="info">{t(`couriers.platform.${plat.key}.hint`)}</FormAlert> : null}
+            {taken ? <FormAlert tone="warning">{t('couriers.taken', { name: plat ? t(`couriers.platform.${platform}`) : t(`couriers.provider.${provider}`) })}</FormAlert> : null}
             <p className="ts-label-micro !normal-case text-text-muted">{t('couriers.fieldsHint')}</p>
             <div className="grid gap-3 sm:grid-cols-2">
               {fields.map((x) => (
@@ -457,7 +539,13 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
             </label>
             <div className="flex flex-col gap-1.5">
               <span className="ts-label-micro text-text-muted">{t('couriers.test.section')}</span>
-              {test ? <CourierTestResult state={test.state} label={test.label} detail={test.detail} /> : <span className="ts-label-micro !normal-case text-text-muted">{t('couriers.test.none')}</span>}
+              {test ? (
+                <CourierTestResult state={test.state} label={test.label} detail={test.detail} />
+              ) : current && lastTestView(current, t, locale) ? (
+                <CourierTestResult {...lastTestView(current, t, locale)!} />
+              ) : (
+                <span className="ts-label-micro !normal-case text-text-muted">{t('couriers.test.none')}</span>
+              )}
             </div>
             {error ? <FormAlert>{error}</FormAlert> : null}
           </>
@@ -514,7 +602,7 @@ function DeleteCourierDialog({ account, onClose, onDeactivate, onDeleted }: { ac
                 {t('couriers.deactivate')}
               </Button>
             ) : null}
-            <Button variant="danger" disabled disabledReason={`${t('error.COURIER_HAS_ACTIVE_SHIPMENTS', { count: blocked })} (COURIER_HAS_ACTIVE_SHIPMENTS)`}>
+            <Button variant="danger" disabled disabledReason={t('error.COURIER_HAS_ACTIVE_SHIPMENTS', { count: blocked })}>
               {t('action.delete')}
             </Button>
           </>
@@ -526,7 +614,8 @@ function DeleteCourierDialog({ account, onClose, onDeactivate, onDeleted }: { ac
       <div className="flex flex-col gap-3" data-testid="delete-courier-dialog" data-blocked={blocked !== null}>
         {blocked !== null ? (
           <FormAlert tone="danger">
-            <span data-testid="courier-delete-blocked">{t('couriers.delete.blocked', { count: blocked })}</span>
+            {/* full-test DELIVERY-16: « Désactivez-le » only when it is still active */}
+            <span data-testid="courier-delete-blocked">{t(account.isActive ? 'couriers.delete.blocked' : 'couriers.delete.blockedInactive', { count: blocked })}</span>
           </FormAlert>
         ) : (
           <p className="text-[13px] text-text-secondary">{t('couriers.delete.confirm')}</p>
@@ -538,13 +627,15 @@ function DeleteCourierDialog({ account, onClose, onDeactivate, onDeleted }: { ac
 }
 
 /* ---------- Envoi automatique (D9, DLV-05): a confirmed order is sent to the default courier ---------- */
-function AutoSendCard() {
+function AutoSendCard({ hasCourier, loading }: { hasCourier: boolean; loading: boolean }) {
   const t = useT();
   const { workspace, can } = useSession();
   const patch = usePatchWorkspace();
   const write = useWorkspaceCache();
   const [error, setError] = useState<string | null>(null);
   if (!workspace) return null;
+  // journey J08-11: no active courier ⇒ nothing to send to — the switch is greyed with its reason (it can still be turned off)
+  const noCourier = !loading && !hasCourier;
   const set = async (v: boolean, version = workspace.version) => {
     setError(null);
     try {
@@ -562,10 +653,15 @@ function AutoSendCard() {
   return (
     <Card className="flex flex-col gap-2 p-4" data-testid="auto-send">
       <div className="flex flex-wrap items-center gap-3">
-        <Switch checked={workspace.autoSendToCourier} onCheckedChange={(v) => void set(v)} label={t('couriers.autoSend.label')} disabled={patch.isPending || !can('workspace.settings')} />
+        <Switch checked={workspace.autoSendToCourier} onCheckedChange={(v) => void set(v)} label={t('couriers.autoSend.label')} disabled={patch.isPending || !can('workspace.settings') || (noCourier && !workspace.autoSendToCourier)} />
         <span className="text-[14px] font-medium">{t('couriers.autoSend.label')}</span>
         <span className="ts-label-meta text-text-muted">{t('couriers.autoSend.hint')}</span>
       </div>
+      {noCourier ? (
+        <p className="ts-label-meta text-accent-starred" data-testid="auto-send-no-courier">
+          {t('couriers.autoSend.noCourier')}
+        </p>
+      ) : null}
       {error ? <FormAlert>{error}</FormAlert> : null}
     </Card>
   );

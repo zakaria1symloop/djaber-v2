@@ -68,6 +68,10 @@ describe('sales (GDS-07)', () => {
     // the same phone is found, not duplicated
     const again = await sale(owner, { client: { name: 'Amina B.', phone: '0555123456' }, items: [{ productId: p.id, quantity: 1 }], amountPaid: 5000 });
     expect(again.client.id).toBe(s.client.id);
+    // journey J06r-5b: the amount handed over is kept (the ticket prints it and the change); what is paid stays the total
+    const change = await sale(owner, { items: [{ productId: p.id, quantity: 1 }], amountPaid: 7000 });
+    expect(change).toMatchObject({ total: 5000, amountPaid: 5000, amountReceived: 7000, paymentStatus: 'paid' });
+    expect(s.amountReceived).toBe(3000);
   });
 
   it('AT-GDS-12 finishing a draft with a new client typed in the sheet (PATCH `client { name, phone }`) ⇒ client found or created, partial accepted', async () => {
@@ -190,6 +194,7 @@ describe('AT-CLI-05 / AT-ORD-10 aggregates and revenue', () => {
     expect(pending.body.data.total).toBe(500);
     const home = (await owner.get('/dashboard/home').expect(200)).body.data;
     expect(home.kpis.revenue30d.value).toBe(3000);
+    expect(home.kpis.revenueSources30d).toEqual({ deliveredOrders: 1, sales: 1 }); // UX-063: the pending order is not in the amount
     expect(home.kpis.pipeline).toBe(500);
     expect(home.kpis.aiRevenue30d.value).toBe(0);
     expect((await owner.get('/sales/stats').expect(200)).body.data.revenue).toBe(1000);

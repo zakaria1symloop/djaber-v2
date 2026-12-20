@@ -5,8 +5,9 @@
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown, X } from 'lucide-react';
 import * as React from 'react';
-import { NumberInput } from './inputs';
+import { DateInput, NumberInput } from './inputs';
 import { Button, Checkbox, cn, Input } from './primitives';
+import { onRadioGroupKeyDown, radioTabIndex } from './radio-keys';
 import { SideSheet } from './sheet';
 
 export type FilterOption = { value: string; label: string; count?: number };
@@ -126,26 +127,46 @@ export function FilterRange({
   max: string;
   onChange: (next: { min: string; max: string }) => void;
   unit?: string;
-  labels: { min: string; max: string };
+  /** `invalid`: the inline message when min > max (full-test CLIENTS-08); the range is then not applied. */
+  labels: { min: string; max: string; invalid?: string };
 }) {
   const [draft, setDraft] = React.useState({ min, max });
   // each bound follows its own prop: committing "min" (blur) must not wipe a "max" already being typed
   React.useEffect(() => setDraft((d) => ({ ...d, min })), [min]);
   React.useEffect(() => setDraft((d) => ({ ...d, max })), [max]);
+  const bad = !!labels.invalid && draft.min !== '' && draft.max !== '' && Number(draft.min) > Number(draft.max);
   const commit = () => {
+    if (bad) return;
     if (draft.min !== min || draft.max !== max) onChange(draft);
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') commit();
   };
+  // journey J09-7: a typed bound is applied after a short pause too (the panel's count follows a single « Min »), not
+  // only on blur / Enter; an unfinished value (« - ») waits
+  const latest = React.useRef(onChange);
+  latest.current = onChange;
+  React.useEffect(() => {
+    const ready = (v: string) => v === '' || Number.isFinite(Number(v));
+    if (bad || (draft.min === min && draft.max === max) || !ready(draft.min) || !ready(draft.max)) return;
+    const id = window.setTimeout(() => latest.current(draft), 700);
+    return () => window.clearTimeout(id);
+  }, [draft, min, max, bad]);
   return (
+    <div className="flex flex-col gap-1.5">
     <div className="flex items-center gap-2" dir="ltr">
       <NumberInput aria-label={labels.min} placeholder={labels.min} value={draft.min} onValueChange={(v) => setDraft((d) => ({ ...d, min: v }))} onBlur={commit} onKeyDown={onKey} className="!h-9 text-[13px]" />
       <span aria-hidden className="text-text-muted">
         —
       </span>
-      <NumberInput aria-label={labels.max} placeholder={labels.max} value={draft.max} onValueChange={(v) => setDraft((d) => ({ ...d, max: v }))} onBlur={commit} onKeyDown={onKey} className="!h-9 text-[13px]" />
+      <NumberInput aria-label={labels.max} placeholder={labels.max} value={draft.max} aria-invalid={bad || undefined} onValueChange={(v) => setDraft((d) => ({ ...d, max: v }))} onBlur={commit} onKeyDown={onKey} className="!h-9 text-[13px]" />
       {unit ? <span className="ts-label-micro w-8 shrink-0 text-text-muted">{unit}</span> : null}
+    </div>
+    {bad ? (
+      <p role="alert" className="ts-label-meta text-accent-alert" data-testid="filter-range-invalid">
+        {labels.invalid}
+      </p>
+    ) : null}
     </div>
   );
 }
@@ -166,26 +187,56 @@ export function FilterDateRange({
   presets?: FilterOption[];
   activePreset?: string | null;
   onPreset?: (value: string) => void;
-  labels: { from: string; to: string; presets: string };
+  /** `invalid`: the inline message when « du » is after « au » (INVALID_DATE_RANGE); the range is then not applied. */
+  labels: { from: string; to: string; presets: string; invalid?: string };
 }) {
+  // full-test 15/11 SETTINGS-07: a « du » after « au » was dropped without a word — the typed pair is kept here, refused
+  // inline, and applied only once it is in order
+  const [draft, setDraft] = React.useState({ from, to });
+  // journey J12-3: the URL catching up with our own last change (it lands after the next keystroke) must not wipe the
+  // date typed since — « du 20/11 » then « au 01/11 » lost the « au » date and its message when `from` arrived
+  const sent = React.useRef<{ from: string; to: string } | null>(null);
+  React.useEffect(() => {
+    if (sent.current && sent.current.from === from && sent.current.to === to) return;
+    sent.current = null;
+    setDraft({ from, to });
+  }, [from, to]);
+  const bad = !!labels.invalid && !!draft.from && !!draft.to && draft.from > draft.to;
+  const commit = (next: { from: string; to: string }) => {
+    setDraft(next);
+    if (labels.invalid && next.from && next.to && next.from > next.to) return;
+    sent.current = next;
+    onChange(next);
+  };
   return (
     <div className="flex flex-col gap-2">
       {presets?.length ? (
         <div role="radiogroup" aria-label={labels.presets} className="flex flex-wrap gap-1.5">
-          {presets.map((p) => (
-            <button key={p.value} type="button" role="radio" aria-checked={activePreset === p.value} onClick={() => onPreset?.(p.value)} className={chipClass(activePreset === p.value)}>
+          {presets.map((p, i) => (
+            // journey J14-8 c: one Tab stop, the arrows move (Space / Enter choose: each choice reloads the data)
+            <button key={p.value} type="button" role="radio" aria-checked={activePreset === p.value} tabIndex={radioTabIndex(i, presets.findIndex((x) => x.value === activePreset))} onKeyDown={(e) => onRadioGroupKeyDown(e, { select: false })} onClick={() => onPreset?.(p.value)} className={chipClass(activePreset === p.value)}>
               {p.label}
             </button>
           ))}
         </div>
       ) : null}
-      <div className="flex items-center gap-2">
-        <Input type="date" aria-label={labels.from} value={from} max={to || undefined} onChange={(e) => onChange({ from: e.target.value, to })} className="!h-9 text-[13px] [color-scheme:dark]" />
-        <span aria-hidden className="text-text-muted">
-          →
+      {/* one field under the other (tester report 25/10, PV 26/10 F2): side by side they did not fit the 16 rem popover and
+          the « au » date was cut behind a horizontal scroll bar */}
+      <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5" data-testid="filter-date-range">
+        <span aria-hidden className="ts-label-micro text-text-muted">
+          {labels.from}
         </span>
-        <Input type="date" aria-label={labels.to} value={to} min={from || undefined} onChange={(e) => onChange({ from, to: e.target.value })} className="!h-9 text-[13px] [color-scheme:dark]" />
+        <DateInput aria-label={labels.from} value={draft.from} max={labels.invalid ? undefined : to || undefined} aria-invalid={bad || undefined} onValueChange={(v) => commit({ from: v, to: draft.to })} className="!h-9 w-full min-w-0 text-[13px]" />
+        <span aria-hidden className="ts-label-micro text-text-muted">
+          {labels.to}
+        </span>
+        <DateInput aria-label={labels.to} value={draft.to} min={labels.invalid ? undefined : from || undefined} aria-invalid={bad || undefined} onValueChange={(v) => commit({ from: draft.from, to: v })} className="!h-9 w-full min-w-0 text-[13px]" />
       </div>
+      {bad ? (
+        <p role="alert" className="ts-label-meta text-accent-alert" data-testid="filter-date-range-invalid">
+          {labels.invalid}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -200,7 +251,7 @@ export function ActiveFilters({ items, clearLabel, onClear, removeLabel, label }
         <li key={f.key} className="inline-flex h-6 items-center gap-1.5 rounded-[4px] border border-line-edge bg-ink-surface px-2 ts-label-meta uppercase text-text-primary">
           <span>{f.label}</span>
           {f.onRemove ? (
-            <button type="button" aria-label={removeLabel(f.label)} onClick={f.onRemove} className="text-text-muted hover:text-text-primary">
+            <button type="button" aria-label={removeLabel(f.label)} onClick={f.onRemove} className="-me-2 flex size-6 shrink-0 items-center justify-center rounded-[4px] text-text-muted hover:text-text-primary">
               <X className="size-3" aria-hidden />
             </button>
           ) : null}

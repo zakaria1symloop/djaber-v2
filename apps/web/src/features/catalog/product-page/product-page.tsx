@@ -16,10 +16,10 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { catalogApi, useCatalogRefresh, useProduct } from '../api';
 import type { Product } from '../contracts';
-import { AiPill, ModerationPill, ProductStatePill } from '../ui';
-import { AgentsBlock, GalleryBlock, MovementsBlock, PricingBlock, StockBlock } from './blocks';
+import { AiPill, aiExclusion, ModerationPill, ProductStatePill } from '../ui';
+import { AgentsBlock, DetailsBlock, GalleryBlock, MovementsBlock, PricingBlock, StockBlock } from './blocks';
 import { moderationView } from './logic';
-import { AppealDialog, RejectedBanner, ValidationBlock } from './moderation';
+import { AppealDialog, ChangesRequestedBanner, RejectedBanner, ValidationBlock } from './moderation';
 import { useProductActions } from './use-product-actions';
 import { VariantsBlock } from './variants-block';
 
@@ -150,17 +150,25 @@ export function ProductPage({ id }: { id: string }) {
         <span className="flex flex-wrap items-center gap-1.5" data-testid="product-pills">
           <ProductStatePill product={product} />
           <ModerationPill status={view.kind === 'none' ? null : view.kind} long />
-          {live ? <AiPill state={product.aiState} long /> : null}
+          {live ? <AiPill state={product.aiState} long reason={aiExclusion(product)} /> : null}
         </span>
       }
       description={
+        // journey J02-11 (STOCK-07 family): each part is isolated, so in Arabic a Latin category name never takes the number of
+        // « 6 متغيرات » into its run
         <span data-testid="product-sub">
-          {t('products.page.variants.sku')} <Ltr>{product.sku}</Ltr>
-          {product.category ? ` · ${product.category.name}` : ''}
-          {variantCount ? ` · ${t('products.page.variantsCount', { count: variantCount })}` : ''}
-          {!product.trackStock ? ` · ${t('enum.Product.state.service')}` : ''}
-          {` · ${t('products.page.sub.created', { date: formatDate(product.createdAt, locale) })}`}
-          {` · ${t('products.page.sub.updated', { date: formatDate(product.updatedAt, locale) })}`}
+          {[
+            <bdi key="sku">
+              {t('products.page.variants.sku')} <Ltr>{product.sku}</Ltr>
+            </bdi>,
+            product.category ? <bdi key="cat">{product.category.name}</bdi> : null,
+            variantCount ? <bdi key="variants">{t('products.page.variantsCount', { count: variantCount })}</bdi> : null,
+            !product.trackStock ? <bdi key="service">{t('enum.Product.state.service')}</bdi> : null,
+            <bdi key="created">{t('products.page.sub.created', { date: formatDate(product.createdAt, locale) })}</bdi>,
+            <bdi key="updated">{t('products.page.sub.updated', { date: formatDate(product.updatedAt, locale) })}</bdi>,
+          ]
+            .filter(Boolean)
+            .flatMap((part, i) => (i ? [' · ', part] : [part]))}
         </span>
       }
       actions={
@@ -193,16 +201,20 @@ export function ProductPage({ id }: { id: string }) {
         </Banner>
       ) : null}
       {view.kind === 'rejected' && live ? <RejectedBanner product={product} view={view} canWrite={canWrite} onAppeal={() => setAppealOpen(true)} /> : null}
+      {view.kind === 'changes_requested' && live ? <ChangesRequestedBanner product={product} view={view} canWrite={canWrite} /> : null}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" data-mode={advanced ? 'advanced' : 'simple'} data-testid="product-blocks">
         <div className="flex min-w-0 flex-col gap-4">
           <GalleryBlock product={product} canEdit={live && canWrite} />
-          {advanced && product.hasVariants ? (
+          {/* journeys 16/11 J07-8: a product that has variants shows them in both modes (its stock is per variant; the page,
+              the form and the stock dashboard agree) — the simple mode only hides the cost column */}
+          {product.hasVariants ? (
             <VariantsBlock product={product} advanced={advanced} canWrite={live && canWrite} onAdjust={canAdjust ? (variantId) => actions.adjust(product, variantId) : undefined} />
           ) : null}
           {advanced && product.trackStock && can('stock.read') ? <MovementsBlock productId={product.id} /> : null}
         </div>
         <div className="flex min-w-0 flex-col gap-4">
+          <DetailsBlock product={product} />
           <PricingBlock product={product} advanced={advanced} canEdit={live && canWrite} />
           <StockBlock product={product} advanced={advanced} />
           <AgentsBlock product={product} onAdd={live && canWrite && can('agents.read') ? () => actions.addToAgent(product) : undefined} />

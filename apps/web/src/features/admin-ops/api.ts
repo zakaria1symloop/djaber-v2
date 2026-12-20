@@ -86,7 +86,7 @@ export const opsApi = {
   health: () => api<HealthDto>('/admin/health'),
   queueAction: (name: string, action: 'pause' | 'resume' | 'drain-failed' | 'replay-failed' | 'run-now', cron?: string) =>
     api<unknown>(`/admin/queues/${enc(name)}/${action}`, { method: 'POST', body: cron ? { cron } : {} }),
-  failedJobs: (queue: string) => api<FailedJobDto[]>(`/admin/queues/${enc(queue)}/failed`, { query: { page: 1 } }),
+  failedJobs: (queue: string) => api<FailedJobDto[]>(`/admin/queues/${enc(queue)}/failed`, { query: { page: 1, pageSize: 100 } }),
   failedJob: (jobId: string, queue: string) => api<FailedJobDto>(`/admin/queues/failed/${enc(jobId)}`, { query: { queue } }),
   replayJob: (jobId: string, queue: string) => api<{ jobId: string }>(`/admin/queues/failed/${enc(jobId)}/replay`, { method: 'POST', body: {}, query: { queue } }),
   incidents: (q: ApiQuery = {}) => page<IncidentDto>('/admin/incidents', q),
@@ -118,14 +118,14 @@ export const useAdminSettings = () => useQuery({ queryKey: opsKeys.settings, que
 export const useMetaApp = () => useQuery({ queryKey: opsKeys.metaApp, queryFn: opsApi.metaApp });
 /** ADM-14 refreshes every 30 s (and on WS `health.updated` from the admin room). */
 export const useHealth = () => useQuery({ queryKey: opsKeys.health, queryFn: opsApi.health, refetchInterval: 30_000 });
-/** "Échecs récents (DLQ)": failed jobs of every queue that has failures (no cross-queue endpoint), newest first, 10 rows. */
+/** "Échecs récents (DLQ)": failed jobs of every queue that has failures (no cross-queue endpoint), newest first (the last 100 of each queue). */
 export const useFailedJobs = (queues: string[]) =>
   useQuery({
     queryKey: [...opsKeys.failed(), queues.join(',')],
     queryFn: async () => {
       const lists = await Promise.all(queues.map((q) => opsApi.failedJobs(q)));
       const at = (j: FailedJobDto) => Date.parse(j.finishedOn ?? j.timestamp) || 0;
-      return lists.flat().sort((a, b) => at(b) - at(a)).slice(0, 10);
+      return lists.flat().sort((a, b) => at(b) - at(a));
     },
     refetchInterval: 30_000,
   });

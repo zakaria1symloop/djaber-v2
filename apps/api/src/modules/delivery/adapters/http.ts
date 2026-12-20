@@ -37,9 +37,21 @@ export const fetchTransport =
     }
   };
 
-/** Common status handling: 401/403 ⇒ auth, 429/5xx ⇒ unavailable. Returns the response for the caller to read. */
-export const checkStatus = (res: HttpResponse, opts: { notFound?: boolean } = {}): HttpResponse => {
-  if (res.status === 401 || res.status === 403) throw new CourierError('auth', `HTTP ${res.status}`);
+/** The courier's own sentence in a JSON error (`{ error: { message } }`, `{ message }`, `{ detail }`), else null. */
+export const courierSaid = (json: unknown): string | null => {
+  const j = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
+  const e = (j.error && typeof j.error === 'object' ? j.error : {}) as Record<string, unknown>;
+  const said = [e.message, j.message, j.detail].find((v): v is string => typeof v === 'string' && v.trim() !== '');
+  return said ? said.trim().slice(0, 300) : null;
+};
+
+/**
+ * Common status handling: 401/403 ⇒ auth, 429/5xx ⇒ unavailable. Returns the response for the caller to read.
+ * `said`: a refused account keeps the courier's sentence (03/12 Guepex: « Your account is disabled and cannot create new
+ * parcels » — the keys are right, the account is not), else `HTTP 401`.
+ */
+export const checkStatus = (res: HttpResponse, opts: { notFound?: boolean; said?: boolean } = {}): HttpResponse => {
+  if (res.status === 401 || res.status === 403) throw new CourierError('auth', (opts.said ? courierSaid(res.json) : null) ?? `HTTP ${res.status}`);
   if (res.status === 429 || res.status >= 500) throw new CourierError('unavailable', `HTTP ${res.status}`);
   if (opts.notFound && res.status === 404) throw new CourierError('not_found', 'HTTP 404');
   return res;

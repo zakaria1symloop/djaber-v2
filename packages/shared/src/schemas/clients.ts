@@ -19,6 +19,24 @@ export const CLIENT_LAST_ORDER_FILTERS = ['lt30', '30_90', 'gt90', 'never'] as c
 /** Pills of the clients list `[FIG REF Component sheet]`: FIABLE · INCONNU · RISQUE · BLOQUÉ · PLACEHOLDER. */
 export const CLIENT_PILLS = ['reliable', 'unknown', 'risk', 'blocked', 'placeholder'] as const;
 export type ClientPill = (typeof CLIENT_PILLS)[number];
+/** FIABLE (journey J09-9): at least one delivered order and no return. One rule for every screen and export (journey J05v-2). */
+export const isReliableClient = (c: { deliveredCount: number; returnCount: number }): boolean => c.deliveredCount >= 1 && c.returnCount === 0;
+/** Clients list / card pill: blocked > risk > placeholder > reliable > unknown (no order) > none. */
+export const clientPillOf = (c: { blocked: boolean; riskLevel: string; isPlaceholder: boolean; orderCount: number; returnCount: number; deliveredCount: number }): ClientPill | null => {
+  if (c.blocked) return 'blocked';
+  if (c.riskLevel === 'high') return 'risk';
+  if (c.isPlaceholder) return 'placeholder';
+  if (isReliableClient(c)) return 'reliable';
+  if (c.orderCount === 0) return 'unknown';
+  return null;
+};
+/**
+ * RISQUE column of the order rows (orders list `RiskPill`, order page, orders export — journey J05v-2: the export wrote the
+ * raw « normal » as « FIABLE » for every client): blocked > high (the order's snapshot or the client's current level) >
+ * reliable > none (« — »).
+ */
+export const orderRiskPill = (o: { blocked: boolean; orderRisk: string; clientRisk: string; reliable: boolean }): 'blocked' | 'risk' | 'reliable' | null =>
+  o.blocked ? 'blocked' : o.orderRisk === 'high' || o.clientRisk === 'high' ? 'risk' : o.reliable ? 'reliable' : null;
 
 // --- primitives -------------------------------------------------------------------------------------------------------
 const id = z.string({ required_error: 'validation.required', invalid_type_error: 'validation.id' }).uuid('validation.id');
@@ -127,7 +145,11 @@ export const ClientsQuerySchema = z
     minOrders: int.optional(),
     maxOrders: int.optional(),
     neverOrdered: flag.optional(),
+    /** « À relancer » (PV 22/10): buying intent (an order still new or cancelled, or a conversation) but no confirmed order and no completed sale; blocked clients left out */
+    unconfirmed: flag.optional(),
     returned: flag.optional(),
+    /** journey J09-8: the archived cards (archived with their history — never a merged one), to find and restore them */
+    archived: flag.optional(),
     minSpent: int.optional(),
     maxSpent: int.optional(),
     lastOrder: z.enum(CLIENT_LAST_ORDER_FILTERS).optional(),
@@ -153,7 +175,8 @@ export type ClientTagsQuery = z.infer<typeof ClientTagsQuerySchema>;
 export type ClientTagCount = { tag: string; count: number };
 
 // --- read models (api-contract §2 ClientRef, §3.6) ----------------------------------------------------------------------
-export type ClientRefView = { id: string; name: string; phone: string | null; riskLevel: 'normal' | 'high'; isPlaceholder: boolean; blocked: boolean; orderCount: number };
+/** `reliable` (order screens, journey J09-9): the FIABLE rule of the client list — ≥ 1 delivered order and no return. */
+export type ClientRefView = { id: string; name: string; phone: string | null; riskLevel: 'normal' | 'high'; isPlaceholder: boolean; blocked: boolean; orderCount: number; reliable?: boolean };
 export type ClientQuality = 'placeholder' | 'no_phone' | 'no_address' | 'duplicate';
 export type ClientListItemView = ClientRefView & {
   phone2: string | null;
@@ -173,7 +196,13 @@ export type ClientListItemView = ClientRefView & {
   actions: ActionDescriptor[];
 };
 export type ClientAddressView = AddressView & { id: string; isDefault: boolean };
-export type ClientMetricsView = { orders: number; delivered: number; spent: number; returns: number; returnPct: number; cancels: number; conversations: number; lastOrderAt: string | null };
+/**
+ * `spent` = `ordersSpent` (Σ delivered orders) + `salesSpent` (Σ completed counter sales, `sales` of them) — CLI-04;
+ * `salesDue` = what the client still owes on those sales (Σ total − amountPaid, journeys 16/11 J06-5).
+ */
+export type ClientMetricsView = { orders: number; delivered: number; spent: number; ordersSpent: number; sales: number; salesSpent: number; salesDue: number; returns: number; returnPct: number; cancels: number; conversations: number; lastOrderAt: string | null };
+/** Counter sale of a client (drafts left out), latest first. */
+export type ClientSaleItemView = { id: string; number: string; soldAt: string; total: number; status: 'completed' | 'cancelled'; paymentStatus: 'unpaid' | 'partial' | 'paid' };
 export type ClientView = ClientListItemView & {
   email: string | null;
   notes: string | null;
@@ -183,6 +212,7 @@ export type ClientView = ClientListItemView & {
   metrics: ClientMetricsView;
   mergedFrom: { id: string; name: string; at: string }[];
   recentOrders: OrderListItemView[];
+  recentSales: ClientSaleItemView[];
   conversations: ConversationListItemView[];
   block: { id: string; source: 'manual' | 'auto_rule' | 'platform'; reason: string | null; blockedAt: string; unblockable: boolean } | null;
 };

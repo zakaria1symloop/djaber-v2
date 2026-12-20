@@ -8,6 +8,104 @@ import { ChevronDown, MoreHorizontal, X } from 'lucide-react';
 import * as React from 'react';
 import { Button, cn, toneDot, type Tone } from './primitives';
 
+/**
+ * full-test 15/11 MOBILE-A11Y-03: a dialog / sheet opened from controlled state (menu item, icon button) has no Radix
+ * `Trigger`, so on close the focus fell to `<body>`. The element focused when it opened gets it back — for a menu item,
+ * the menu's trigger (« Actions ⌄ »).
+ */
+export function useReturnFocus(open: boolean) {
+  const opener = React.useRef<HTMLElement | null>(null);
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    let el = document.activeElement as HTMLElement | null;
+    if (el?.closest('[role="menu"]')) el = document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"], [aria-haspopup="menu"][data-state="open"]') ?? el;
+    opener.current = el && el !== document.body ? el : null;
+  }, [open]);
+  return React.useCallback((e: Event) => {
+    const el = opener.current;
+    opener.current = null;
+    e.preventDefault();
+    returnFocusTo(el);
+  }, []);
+}
+
+const TABBABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const canFocus = (el: Element | null): boolean =>
+  el instanceof HTMLElement && el.isConnected && !el.matches(':disabled') && !el.closest('[inert], [aria-hidden="true"]') && el.getClientRects().length > 0;
+const keyOf = (el: HTMLElement) => (el.id ? `#${CSS.escape(el.id)}` : el.dataset.testid ? `[data-testid="${CSS.escape(el.dataset.testid)}"]` : null);
+/** The opener; else the element now in its place (same id / test id); else the next control after it; else the page's main region. */
+const focusTarget = (el: HTMLElement | null, key: string | null): HTMLElement | null => {
+  if (canFocus(el)) return el;
+  const same = key ? document.querySelector(key) : null;
+  if (canFocus(same)) return same as HTMLElement;
+  if (el?.isConnected) {
+    const all = [...document.querySelectorAll(TABBABLE)];
+    const next = all.find((x) => el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING && canFocus(x));
+    if (next) return next as HTMLElement;
+  }
+  return document.getElementById('main');
+};
+/**
+ * journey J14-3: after a dialog saved, its opener was often gone or disabled (« Enregistrer un paiement » once the order is
+ * paid, the list behind a sheet after a navigation) and the focus fell to `<body>`. The focus goes to the opener or what
+ * stands in its place, and is checked again while the page re-renders after the save (2 s).
+ */
+export function returnFocusTo(el: HTMLElement | null) {
+  const key = el ? keyOf(el) : null;
+  let last: HTMLElement | null = null;
+  const apply = () => {
+    last = focusTarget(el, key);
+    // journey re-run J14r-5 (18/11): a control standing in for the opener is scrolled into view (« استرداد » after « تسجيل دفعة » was focused
+    // at y 860 of an 844 px screen); only the page's main region keeps the scroll where it is
+    const main = !!last && last.id === 'main';
+    last?.focus({ preventScroll: true });
+    if (last && !main) last.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
+  apply();
+  let n = 0;
+  const timer = window.setInterval(() => {
+    n += 1;
+    const now = document.activeElement;
+    if (!now || now === document.body) apply();
+    // the member moved on, or 2 s passed: stop watching
+    if (n >= 13 || (now && now !== document.body && now !== last)) window.clearInterval(timer);
+  }, 150);
+}
+
+const FIELD = 'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])';
+/**
+ * journey re-run J14r-1 (18/11, Major): a dialog / sheet opened while a popover or a menu closes (« Enregistrer la vue courante… »,
+ * « Renommer… » of the « Vues » panel) lost the focus to the popover's trigger behind the overlay — typed letters went nowhere and Tab
+ * walked the page behind the modal. While it opens (0.5 s), a focus outside the box is brought back to its first field (else its first
+ * control); a focus already inside (the ✕, an autoFocus field) is left as it is. Radix's trap then keeps it inside.
+ * A list opened from the box within that half second (a picker, rendered in a portal) counts as inside: it closed at once.
+ */
+export function useFocusInside<T extends HTMLElement>(open: boolean) {
+  const ref = React.useRef<T | null>(null);
+  React.useEffect(() => {
+    if (!open) return;
+    const fix = () => {
+      const box = ref.current;
+      if (!box || !box.isConnected || box.contains(document.activeElement)) return;
+      if (box.querySelector('[aria-expanded="true"]') && document.activeElement?.closest('[data-radix-popper-content-wrapper]')) return;
+      const target = [...box.querySelectorAll<HTMLElement>(FIELD)].find(canFocus) ?? [...box.querySelectorAll<HTMLElement>(TABBABLE)].find(canFocus) ?? box;
+      target.focus({ preventScroll: true });
+    };
+    const timers = [0, 60, 200, 500].map((ms) => window.setTimeout(fix, ms));
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [open]);
+  return ref;
+}
+
+/**
+ * Esc pressed in an open combobox closes its list, never the dialog / sheet around it (journey J14-2: Esc in the product
+ * search opened « Quitter sans enregistrer ? »). Radix reads Esc on the document before the field sees it.
+ */
+export const isInnerEscape = (e: KeyboardEvent) => {
+  const el = (e.target ?? document.activeElement) as Element | null;
+  return !!el?.closest?.('[role="combobox"][aria-expanded="true"]');
+};
+
 /* ---------- Dialog ---------- */
 export function Dialog({
   open,
@@ -31,12 +129,16 @@ export function Dialog({
   /** blocking dialogs (legal re-acceptance): no ✕, Esc and outside clicks are ignored */
   hideClose?: boolean;
 }) {
+  const returnFocus = useReturnFocus(open);
+  const box = useFocusInside<HTMLDivElement>(open);
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/70" />
         <DialogPrimitive.Content
-          onEscapeKeyDown={hideClose ? (e) => e.preventDefault() : undefined}
+          ref={box}
+          onCloseAutoFocus={returnFocus}
+          onEscapeKeyDown={(e) => (hideClose || isInnerEscape(e)) && e.preventDefault()}
           onInteractOutside={hideClose ? (e) => e.preventDefault() : undefined}
           // the title and the footer stay put; only the body scrolls when the dialog is taller than the screen (90 dvh:
           // the visible height on phones, under the browser bars)
@@ -49,8 +151,9 @@ export function Dialog({
           <div className="flex shrink-0 items-start justify-between gap-4">
             <DialogPrimitive.Title className="ts-title">{title}</DialogPrimitive.Title>
             {hideClose ? null : (
-              <DialogPrimitive.Close aria-label={closeLabel} className="text-text-muted hover:text-text-primary">
-                <X className="size-4" />
+              // MOBILE-A11Y-09: a 32 px target around the 16 px icon (it was 16 × 16 on phones)
+              <DialogPrimitive.Close aria-label={closeLabel} className="-me-2 -mt-1.5 flex size-8 shrink-0 items-center justify-center rounded-card text-text-muted hover:text-text-primary">
+                <X className="size-4" aria-hidden />
               </DialogPrimitive.Close>
             )}
           </div>
@@ -131,6 +234,14 @@ export type MenuAction = {
   hint?: string;
   /** draws a separator above the item */
   separated?: boolean;
+  /** one-letter keyboard shortcut (C, R, E, A…): fires the action from the open menu or from the focused trigger */
+  shortcut?: string;
+};
+/** The enabled action of a one-letter shortcut key (no modifier), if any. */
+export const shortcutAction = (actions: readonly MenuAction[], e: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): MenuAction | null => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return null;
+  const k = e.key.toUpperCase();
+  return actions.find((a) => a.shortcut && a.shortcut.toUpperCase() === k && !a.disabledReason && a.onSelect) ?? null;
 };
 export function ActionsMenu({
   label,
@@ -152,16 +263,30 @@ export function ActionsMenu({
   iconOnly?: boolean;
 }) {
   const disabled = actions.filter((a) => a.disabledReason);
+  const [open, setOpen] = React.useState(false);
+  // full-test 15/11 MOBILE-A11Y-06 (09-code-conventions: « shortcut key fires onSelect without opening »): the letters shown
+  // in the menu work — from the open menu (instead of the type-ahead) and from the focused « Actions » button
+  const onShortcut = (e: React.KeyboardEvent) => {
+    const a = shortcutAction(actions, e);
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setOpen(false);
+    a.onSelect?.();
+  };
   if (!actions.length) return null;
+  // « Envoyer : raison » in French (space before the colon), « Send: reason » in English / Arabic (full-test ORDERS-24);
+  // the menu content renders on the client only (portal, when opened), so reading the page language is safe
+  const sep = typeof document !== 'undefined' && !document.documentElement.lang.startsWith('fr') ? ': ' : ' : ';
   return (
-    <Dropdown.Root>
+    <Dropdown.Root open={open} onOpenChange={setOpen}>
       <Dropdown.Trigger asChild>
         {iconOnly ? (
-          <Button size={size} variant={variant} aria-label={label} title={label} className="w-8 !px-0" onClick={(e) => e.stopPropagation()}>
+          <Button size={size} variant={variant} aria-label={label} title={label} className="w-8 !px-0" onClick={(e) => e.stopPropagation()} onKeyDown={onShortcut}>
             <MoreHorizontal className="size-4" aria-hidden />
           </Button>
         ) : (
-          <Button size={size} variant={variant} onClick={(e) => e.stopPropagation()}>
+          <Button size={size} variant={variant} onClick={(e) => e.stopPropagation()} onKeyDown={onShortcut}>
             {label}
             <ChevronDown className="size-3.5" aria-hidden />
           </Button>
@@ -175,6 +300,7 @@ export function ActionsMenu({
           // long state menus (orders: up to 18 items) scroll inside the space left on screen instead of overflowing it
           className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-48 max-w-80 overflow-y-auto rounded-card border border-line-edge bg-ink-raised p-1 shadow-xl"
           onClick={(e) => e.stopPropagation()}
+          onKeyDown={onShortcut}
         >
           {heading ? <Dropdown.Label className="truncate px-2.5 py-1.5 ts-label-micro text-text-muted">{heading}</Dropdown.Label> : null}
           {actions.map((a) => (
@@ -199,7 +325,9 @@ export function ActionsMenu({
             <div className="mt-1 border-t border-line-hairline px-2.5 py-2 ts-label-meta text-text-muted">
               {disabled.map((a) => (
                 <div key={a.key}>
-                  {a.label} : {a.disabledReason}
+                  {a.label}
+                  {sep}
+                  {a.disabledReason}
                 </div>
               ))}
             </div>
@@ -328,7 +456,9 @@ export function ToastRegion({ label, closeLabel }: { label: string; closeLabel: 
   return (
     <div role="region" aria-label={label} aria-live="polite" className="pointer-events-none fixed bottom-4 end-4 z-[60] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2">
       {items.map((t) => (
-        <div key={t.id} data-toast={t.tone ?? 'success'} className="pointer-events-auto relative flex items-center gap-3 overflow-hidden rounded-card border border-line-edge bg-ink-raised px-3 py-2.5 text-[13px] shadow-xl">
+        // journey J13v (J12r-1 retest): each toast is its own status, so a reader looking for the page's status messages finds
+        // it (the region alone was not found); danger toasts too — the inline alerts of the forms keep role=alert
+        <div key={t.id} role="status" data-toast={t.tone ?? 'success'} className="pointer-events-auto relative flex items-center gap-3 overflow-hidden rounded-card border border-line-edge bg-ink-raised px-3 py-2.5 text-[13px] shadow-xl">
           <span className={cn('size-2 shrink-0 rounded-full', toneDot[t.tone ?? 'success'])} />
           <span className="min-w-0 flex-1">{t.message}</span>
           {t.progress !== undefined ? (
@@ -339,7 +469,8 @@ export function ToastRegion({ label, closeLabel }: { label: string; closeLabel: 
           {t.action ? (
             <button
               type="button"
-              className="ts-label-meta text-accent-inbound hover:underline"
+              // MOBILE-A11Y-09: at least 32 px high to tap on a phone (it was 12 px)
+              className="-my-1.5 inline-flex min-h-8 items-center px-1 ts-label-meta text-accent-inbound hover:underline"
               onClick={() => {
                 t.action!.onClick();
                 dismissToast(t.id);
@@ -348,8 +479,8 @@ export function ToastRegion({ label, closeLabel }: { label: string; closeLabel: 
               {t.action.label}
             </button>
           ) : null}
-          <button type="button" aria-label={closeLabel} className="text-text-muted hover:text-text-primary" onClick={() => dismissToast(t.id)}>
-            <X className="size-3.5" />
+          <button type="button" aria-label={closeLabel} className="-my-1.5 -me-1.5 flex size-8 shrink-0 items-center justify-center rounded-card text-text-muted hover:text-text-primary" onClick={() => dismissToast(t.id)}>
+            <X className="size-3.5" aria-hidden />
           </button>
         </div>
       ))}

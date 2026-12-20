@@ -24,7 +24,7 @@ import { AppException, conflict, notFound } from '../../core/errors/app.exceptio
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { act, auditActor, iso, planAllowance, withinLimit } from './integrations.util';
 import { WebhookDispatchService, deliverySummary, maxAttemptsOf } from './webhook-dispatch.service';
-import { newWebhookSecret, secretHint, webhookUrlAllowed } from './webhook-signing';
+import { isPrivateHttps, newWebhookSecret, secretHint, webhookUrlAllowed } from './webhook-signing';
 
 @Injectable()
 export class WebhooksService {
@@ -64,7 +64,8 @@ export class WebhooksService {
         act('test', e.isActive, 'WEBHOOK_ENDPOINT_DISABLED'),
         act('edit', true),
         act('rotate_secret', true),
-        act('enable', disabled, 'CONFLICT', disabled),
+        // journey J12-5: greyed reasons in words (they were the generic CONFLICT « Modifié entre-temps, rechargez. »)
+        act('enable', disabled, 'WEBHOOK_ENDPOINT_ACTIVE', disabled),
         act('deliveries', true),
         act('delete', true),
       ],
@@ -89,7 +90,7 @@ export class WebhooksService {
       replayOfId: d.replayOfId,
       createdAt: d.createdAt.toISOString(),
       payload: d.payload,
-      actions: [act('replay', d.endpoint.isActive && d.status !== 'pending', d.endpoint.isActive ? 'CONFLICT' : 'WEBHOOK_ENDPOINT_DISABLED')],
+      actions: [act('replay', d.endpoint.isActive && d.status !== 'pending', d.endpoint.isActive ? 'WEBHOOK_DELIVERY_PENDING' : 'WEBHOOK_ENDPOINT_DISABLED')],
     };
   }
 
@@ -114,7 +115,11 @@ export class WebhooksService {
   }
 
   private assertUrl(url: string) {
-    if (!webhookUrlAllowed(url, this.config.isProd)) throw new AppException('WEBHOOK_URL_INVALID', {}, { url: 'validation.url_https' });
+    if (!webhookUrlAllowed(url, this.config.isProd)) {
+      // full-test 15/11 SETTINGS-12: an https URL on a private / local host is refused for that reason, not « HTTPS obligatoire »
+      if (this.config.isProd && isPrivateHttps(url)) throw new AppException('WEBHOOK_URL_PRIVATE', {}, { url: 'validation.url_private' });
+      throw new AppException('WEBHOOK_URL_INVALID', {}, { url: 'validation.url_https' });
+    }
   }
 
   async byId(id: string): Promise<WebhookEndpoint> {

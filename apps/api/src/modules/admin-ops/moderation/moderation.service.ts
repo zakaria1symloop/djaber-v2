@@ -1,6 +1,8 @@
 // ADM-10 — moderation queue, decisions, appeals, rules, stats (03 §23 MOD-06…10, 04 §12, D36; 06 §8.11).
 // Decisions run across workspaces (platform route); each product write is scoped to its workspace by `workspaceId` filters.
 import { Injectable } from '@nestjs/common';
+import { viewerLocale } from '../../../core/i18n/viewer-locale';
+import { autoRejectedIn } from '../../catalog/moderation-message';
 import { createHash } from 'node:crypto';
 import { prisma, Prisma, TenantContext, type ModerationItem, type Tx } from '@djaber/db';
 import {
@@ -26,13 +28,25 @@ import { ModerationHookService } from '../../catalog/moderation-hook.service';
 import { NotificationProducer } from '../../notifications/notification.producer';
 import { auditAdmin, iso, sys, sysTx, toUserRef, userRefSelect, type PlatformActor } from '../admin-ops.util';
 import { TrustLevelService } from './trust-level.service';
+import { AdminNotifier } from '../../notifications/admin-notifier.service';
 
 export type DecisionKind = 'approve' | 'reject' | 'request_changes';
 const OPEN: ModerationItem['status'][] = ['pending'];
+/**
+ * Client row 71: a product, or a change of a validated one, that went live without a moderator can be removed afterwards (« Auto-approuvés »)
+ * — only its current version: refusing an older one would hide content nobody judged.
+ */
+const removable = (item: Pick<ModerationItem, 'id' | 'status' | 'type'>, currentItemId: string | null | undefined) => item.status === 'auto_approved' && item.type === 'product' && currentItemId === item.id;
+/**
+ * AuditLog.reason of a decision (journeys 16/11 J13-5): the moderator's message to the merchant, else the motif of a refusal /
+ * change request; an approval without a message has none (« — ») — never the action slug « approve ».
+ */
+export const decisionReason = (item: Pick<ModerationItem, 'merchantMessage' | 'reasonTemplateKey'>, kind: DecisionKind): string | null =>
+  item.merchantMessage?.trim() || (kind === 'approve' ? null : item.reasonTemplateKey) || null;
 
 const include = {
   workspace: { select: { id: true, name: true, trustLevel: true } },
-  product: { select: { id: true, name: true, price: true, description: true, category: { select: { name: true } }, images: { orderBy: { sortOrder: 'asc' }, select: { url: true, moderationFlag: true } }, _count: { select: { variants: { where: { deletedAt: null } } } }, approvedSnapshot: true } },
+  product: { select: { id: true, name: true, price: true, description: true, category: { select: { name: true } }, images: { orderBy: { sortOrder: 'asc' }, select: { url: true, moderationFlag: true } }, _count: { select: { variants: { where: { deletedAt: null } } } }, variants: { where: { deletedAt: null, isActive: true }, select: { price: true } }, approvedSnapshot: true, moderationItemId: true } },
   agent: { select: { id: true, name: true, customInstructions: true } },
   category: { select: { id: true, name: true } },
   assignee: userRefSelect,
@@ -53,6 +67,7 @@ export class ModerationService {
     private readonly outbox: OutboxService,
     private readonly audit: AuditService,
     private readonly i18n: I18nService,
+    private readonly admins: AdminNotifier,
   ) {}
 
   // --- presentation ------------------------------------------------------------------------------------------------------
@@ -75,12 +90,13 @@ export class ModerationService {
     return out;
   }
 
-  private actions(r: Pick<ModerationItem, 'status'>, canWrite: boolean): ModerationItemDto['actions'] {
+  private actions(r: Pick<Row, 'id' | 'status' | 'type' | 'product'>, canWrite: boolean): ModerationItemDto['actions'] {
     const open = r.status === 'pending';
+    const canReject = canWrite && (open || removable(r, r.product?.moderationItemId));
     const reason = !canWrite ? 'FORBIDDEN' : open ? undefined : 'MODERATION_ITEM_ALREADY_DECIDED';
     return [
       { key: 'approve', enabled: canWrite && open, primary: true, shortcut: 'A', ...(reason ? { reasonCode: reason } : {}) },
-      { key: 'reject', enabled: canWrite && open, shortcut: 'R', ...(reason ? { reasonCode: reason } : {}) },
+      { key: 'reject', enabled: canReject, shortcut: 'R', ...(reason && !canReject ? { reasonCode: reason } : {}) },
       { key: 'request_changes', enabled: canWrite && open, shortcut: 'C', ...(reason ? { reasonCode: reason } : {}) },
       { key: 'assign', enabled: canWrite && open, ...(reason ? { reasonCode: reason } : {}) },
     ];
@@ -99,7 +115,11 @@ export class ModerationService {
         ? {
             id: r.product.id,
             name: typeof snap.title === 'string' ? snap.title : r.product.name,
-            price: typeof snap.price === 'number' ? snap.price : r.product.price,
+            // journey J13r-3: the moderator judges what customers see — the live price / variant range, and the submitted
+            // price beside it when it changed since (a price edit does not create a new item)
+            price: r.product.price,
+            priceRange: r.product.variants.length ? { min: Math.min(...r.product.variants.map((v) => v.price)), max: Math.max(...r.product.variants.map((v) => v.price)) } : null,
+            submittedPrice: typeof snap.price === 'number' && snap.price !== r.product.price ? snap.price : null,
             marketReference: typeof snap.marketReference === 'number' ? snap.marketReference : null,
             category: r.product.category?.name ?? null,
             variants: r.product._count.variants,
@@ -107,7 +127,12 @@ export class ModerationService {
             description: typeof snap.description === 'string' ? snap.description : r.product.description,
           }
         : null,
-      agent: r.agent ? { id: r.agent.id, name: r.agent.name, excerpt: (typeof snap.excerpt === 'string' ? snap.excerpt : r.agent.customInstructions).slice(0, 400) } : null,
+      agent: r.agent
+        ? r.type === 'agent_name'
+          ? // owner request 11/11: the names to approve, and the ones customers read today
+            { id: r.agent.id, name: typeof snap.name === 'string' ? snap.name : r.agent.name, excerpt: '', displayName: typeof snap.displayName === 'string' ? snap.displayName : null, approvedName: typeof snap.approvedName === 'string' ? snap.approvedName : null, approvedDisplayName: typeof snap.approvedDisplayName === 'string' ? snap.approvedDisplayName : null }
+          : { id: r.agent.id, name: r.agent.name, excerpt: (typeof snap.excerpt === 'string' ? snap.excerpt : r.agent.customInstructions).slice(0, 400) }
+        : null,
       category: r.category ? { id: r.category.id, name: r.category.name } : null,
       aiScore: r.aiScore === null ? null : Number(r.aiScore),
       aiFlags: Array.isArray(r.aiFlags) ? (r.aiFlags as ModerationItemDto['aiFlags']) : [],
@@ -120,7 +145,8 @@ export class ModerationService {
       reviewer: toUserRef(r.reviewer),
       decision: r.decision,
       reasonTemplateKey: r.reasonTemplateKey,
-      merchantMessage: r.merchantMessage,
+      // UX-099: the system's own refusal sentence in the moderator's language (a moderator's message stays as written)
+      merchantMessage: r.reviewerId ? r.merchantMessage : autoRejectedIn(r.merchantMessage, viewerLocale()),
       rejectedFields: r.rejectedFields,
       submittedAt: r.submittedAt.toISOString(),
       decidedAt: iso(r.decidedAt),
@@ -197,9 +223,10 @@ export class ModerationService {
     this.validate(kind, input);
     const item = await sysTx(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "ModerationItem" WHERE "id" = ${id}::uuid FOR UPDATE`;
-      const it = await tx.moderationItem.findUnique({ where: { id } });
+      const it = await tx.moderationItem.findUnique({ where: { id }, include: { product: { select: { moderationItemId: true } } } });
       if (!it) throw notFound();
-      if (!OPEN.includes(it.status)) throw new AppException('MODERATION_ITEM_ALREADY_DECIDED');
+      const removal = kind === 'reject' && removable(it, it.product?.moderationItemId);
+      if (!OPEN.includes(it.status) && !removal) throw new AppException('MODERATION_ITEM_ALREADY_DECIDED');
       const status = kind === 'approve' ? 'approved' : kind === 'reject' ? 'rejected' : 'changes_requested';
       const updated = await tx.moderationItem.update({
         where: { id },
@@ -213,11 +240,13 @@ export class ModerationService {
           rejectedFields: input.rejectedFields ?? [],
         },
       });
+      // the version removed was the one on sale: nothing is left to sell until a moderator approves the next one
+      if (removal) await tx.product.update({ where: { id: it.productId! }, data: { approvedSnapshot: Prisma.DbNull } });
       await TenantContext.runAs(it.workspaceId, () => this.applyEffects(tx, updated, kind));
       await this.hook.emitQueue(tx);
       return updated;
     });
-    await auditAdmin(this.audit, actor, { action: `moderation.${kind}`, entity: 'ModerationItem', entityId: id, workspaceId: item.workspaceId, after: { status: item.status, decision: item.decision, rejectedFields: item.rejectedFields }, reason: item.merchantMessage ?? kind });
+    await auditAdmin(this.audit, actor, { action: `moderation.${kind}`, entity: 'ModerationItem', entityId: id, workspaceId: item.workspaceId, after: { status: item.status, decision: item.decision, rejectedFields: item.rejectedFields }, reason: decisionReason(item, kind) });
     // R-L: approval may promote new → standard; a counterfeit rejection may demote to watch
     if (kind === 'approve') await this.trust.evaluatePromotion(item.workspaceId);
     if (kind === 'reject') await this.trust.evaluateWatch(item.workspaceId);
@@ -227,6 +256,24 @@ export class ModerationService {
   /** Product / agent / category effects of a decision + merchant notifications (04 §12 "Merchant notifications"). */
   private async applyEffects(tx: Tx, item: ModerationItem, kind: DecisionKind) {
     const ws = item.workspaceId;
+    if (item.type === 'agent_name' && item.agentId) {
+      // owner request 11/11: approved ⇒ the names customers read; refused / changes asked ⇒ the AI keeps the last approved
+      // names (or none) and the merchant is told why
+      const snap = (item.snapshot ?? {}) as { name?: string; displayName?: string | null };
+      const agent = await tx.agent.findFirst({ where: { id: item.agentId, workspaceId: ws }, select: { id: true, name: true, displayName: true } });
+      if (!agent) return;
+      const shown = (snap.displayName ?? '').trim() || snap.name || agent.name;
+      if (kind === 'approve') {
+        await tx.agent.update({ where: { id: agent.id }, data: { approvedName: snap.name ?? agent.name, approvedDisplayName: snap.displayName ?? null, nameStatus: 'approved', nameRejectReason: null } });
+        await this.notifications.emit(tx, { type: 'agent_name_approved', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `agent_name_approved:${item.id}`, data: { agentId: agent.id, name: shown } });
+      } else {
+        const reason = item.merchantMessage?.trim() || null;
+        await tx.agent.update({ where: { id: agent.id }, data: { nameStatus: 'rejected', nameRejectReason: reason } });
+        await this.notifications.emit(tx, { type: 'agent_name_rejected', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `agent_name_rejected:${item.id}`, data: { agentId: agent.id, name: shown, reason: reason ?? '' } });
+      }
+      await this.outbox.ws(tx, `ws:${ws}`, 'agent.updated', { id: agent.id, agent: { id: agent.id } });
+      return;
+    }
     if (item.type === 'agent_prompt' && item.agentId) {
       if (kind === 'reject') {
         await tx.agent.update({ where: { id: item.agentId }, data: { status: 'paused', pausedReason: 'moderation' } });
@@ -248,12 +295,12 @@ export class ModerationService {
         await tx.product.update({ where: { id: product.id }, data: { moderationStatus: 'rejected' } });
         await this.hook.emitProduct(tx, ws, product.id, 'rejected');
       }
-      await this.notifications.emit(tx, { type: 'product_rejected', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `product_rejected:${item.id}`, data: { productId: product.id, name: product.name, decision: item.decision, rejectedFields: item.rejectedFields } });
+      await this.notifications.emit(tx, { type: 'product_rejected', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `product_rejected:${item.id}`, data: { productId: product.id, name: product.name, decision: item.decision, rejectedFields: item.rejectedFields, ...(item.merchantMessage ? { message: item.merchantMessage } : {}) } });
       return;
     }
     // changes requested: the previous state stays (last approved snapshot keeps selling, a new product stays hidden)
     if (current) await this.hook.emitProduct(tx, ws, product.id, 'pending');
-    await this.notifications.emit(tx, { type: 'product_changes_requested', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `product_changes_requested:${item.id}`, data: { productId: product.id, name: product.name } });
+    await this.notifications.emit(tx, { type: 'product_changes_requested', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `product_changes_requested:${item.id}`, data: { productId: product.id, name: product.name, ...(item.merchantMessage ? { message: item.merchantMessage } : {}), ...(item.rejectedFields.length ? { rejectedFields: item.rejectedFields } : {}) } });
   }
 
   async decide(id: string, kind: DecisionKind, input: ModerationDecisionInput, actor: PlatformActor, canWrite = true) {
@@ -305,7 +352,9 @@ export class ModerationService {
 
   private presentAppeal(a: Prisma.ModerationAppealGetPayload<{ include: ModerationService['appealInclude'] }>, actor: PlatformActor, canWrite: boolean): ModerationAppealDto {
     const sameReviewer = a.item.reviewer?.id === actor.userId;
-    const reasonCode = !canWrite ? 'FORBIDDEN' : a.decision ? 'MODERATION_ITEM_ALREADY_DECIDED' : sameReviewer ? 'FORBIDDEN' : undefined;
+    // journey J13v-3: the moderator who took the first decision reads the real reason (« Un autre modérateur doit décider de
+    // cet appel. »), never « Vous n'avez pas la permission. » (a super admin holds every permission)
+    const reasonCode = !canWrite ? 'FORBIDDEN' : a.decision ? 'MODERATION_ITEM_ALREADY_DECIDED' : sameReviewer ? 'MODERATION_APPEAL_SAME_REVIEWER' : undefined;
     return {
       id: a.id,
       item: { id: a.item.id, type: a.item.type, productId: a.item.productId, productName: a.item.product?.name ?? null, decision: a.item.decision, merchantMessage: a.item.merchantMessage, reviewer: toUserRef(a.item.reviewer), decidedAt: iso(a.item.decidedAt) },
@@ -346,7 +395,7 @@ export class ModerationService {
       const a = await tx.moderationAppeal.findUnique({ where: { id }, include: { item: true } });
       if (!a) throw notFound();
       if (a.decision) throw new AppException('MODERATION_ITEM_ALREADY_DECIDED');
-      if (a.item.reviewerId === actor.userId) throw new AppException('FORBIDDEN');
+      if (a.item.reviewerId === actor.userId) throw new AppException('MODERATION_APPEAL_SAME_REVIEWER');
       const now = new Date();
       await tx.moderationAppeal.update({ where: { id }, data: { decision: input.decision, decisionNote: input.note, reviewerId: actor.userId, decidedAt: now } });
       const overturned = input.decision === 'overturned';
@@ -423,7 +472,7 @@ export class ModerationService {
         prisma.moderationItem.count({ where: { status: { in: ['rejected', 'appealed', 'appeal_rejected'] }, decidedAt: { gte: since7 } } }),
         prisma.moderationItem.groupBy({ by: ['decision'], where: { decision: { not: null }, decidedAt: { gte: from, lte: to } }, _count: { _all: true } }),
         prisma.moderationItem.groupBy({ by: ['status'], where: { decidedAt: { gte: from, lte: to }, reviewerId: { not: null } }, _count: { _all: true } }),
-        prisma.moderationItem.count({ where: { status: 'pending', type: 'agent_prompt' } }),
+        prisma.moderationItem.count({ where: { status: 'pending', type: { in: ['agent_prompt', 'agent_name'] } } }),
         prisma.$queryRaw<{ median: number | null }[]>`SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ("decidedAt" - "submittedAt")) / 60)::float AS median FROM "ModerationItem" WHERE "reviewerId" IS NOT NULL AND "decidedAt" BETWEEN ${from} AND ${to}`,
       ]);
       const total = decided.reduce((n, g) => n + g._count._all, 0);
@@ -445,12 +494,14 @@ export class ModerationService {
     });
   }
 
-  /** "Auto-approuvés (échantillon)": the deterministic 5 % of the auto-approved items of the last 7 days. */
+  /**
+   * « Auto-approuvés »: every auto-approved item of the last 7 days (the KPI tile), newest first — PV 09/11 (« ne s'affichent pas dans le
+   * dashboard super admin »): a 5 % sample hid almost every product the pre-screen let through.
+   */
   async sample(q: { page: number; pageSize: number }, actor: PlatformActor, canWrite: boolean): Promise<Page<ModerationItemDto>> {
     return sys(async () => {
       const ids = await prisma.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "ModerationItem" WHERE "status" = 'auto_approved' AND "decidedAt" >= now() - interval '7 days'
-          AND ('x' || substr(encode(sha256(('sample:' || "id"::text)::bytea), 'hex'), 1, 4))::bit(16)::int % 100 < ${MODERATION_SAMPLE_PCT}
         ORDER BY "decidedAt" DESC, "id" DESC`;
       const slice = ids.slice((q.page - 1) * q.pageSize, q.page * q.pageSize).map((r) => r.id);
       const rows = slice.length ? await prisma.moderationItem.findMany({ where: { id: { in: slice } }, include }) : [];
@@ -482,6 +533,7 @@ export class ModerationService {
         const tx = db as Tx;
         await tx.moderationItem.updateMany({ where: { id: { in: late.map((l) => l.id) } }, data: { priority: 'urgent' } });
         await this.outbox.ws(tx, 'admin:platform', 'platform.alert', { kind: 'sla_breach', payload: { area: 'moderation', count: late.length } }, `platform.alert:sla:moderation:${now.toISOString().slice(0, 16)}`);
+        await this.admins.notify(tx, { kind: 'alert_sla', key: `alert_sla:moderation:${now.toISOString().slice(0, 16)}`, params: { area: 'moderation', count: late.length } });
         await this.hook.emitQueue(tx);
       });
       return { urgent: late.length };

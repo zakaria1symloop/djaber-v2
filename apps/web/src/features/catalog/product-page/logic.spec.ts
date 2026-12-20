@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Product } from '../contracts';
-import { appealExpired, moderationView, rejectedField, stockSummary, timelineTone, variantPatch } from './logic';
+import { appealExpired, moderationView, qtyText, rejectedField, stockSummary, timelineTone, variantPatch, moderationRuleLabels } from './logic';
 
 const detail = (o: Partial<NonNullable<Product['moderationDetail']>> = {}): NonNullable<Product['moderationDetail']> => ({
   status: 'rejected',
+  changesRequested: false,
   submittedAt: '2026-10-05T09:12:00.000Z',
   decidedAt: '2026-10-05T10:30:00.000Z',
   decision: 'counterfeit',
@@ -104,5 +105,23 @@ describe('variantPatch', () => {
   it('price and threshold are required', () => {
     expect(variantPatch(current, { price: '', costPrice: '1500', minStock: '' }, true).errors).toEqual({ price: 'validation.price', minStock: 'validation.quantity' });
     expect(variantPatch(current, { price: '0', costPrice: '1500', minStock: '0' }, true)).toEqual({ patch: { minStock: 0 }, errors: { price: 'validation.price' } });
+  });
+});
+
+describe('UX-050 quantities in the product unit', () => {
+  const generic = (count: string) => `${count} u`;
+  it('uses the unit abbreviation, the generic « u » only without a unit', () => {
+    expect(qtyText('10', { abbreviation: 'pc' }, generic)).toBe('10 pc');
+    expect(qtyText('10', { abbreviation: 'قطعة' }, generic)).toBe('10 قطعة');
+    expect(qtyText('10', null, generic)).toBe('10 u');
+    expect(qtyText('3', { abbreviation: '  ' }, generic)).toBe('3 u');
+  });
+});
+
+describe('moderation rules in words (UX-059)', () => {
+  it('a rule code gets its label, a typed reference stays, an unknown code is left out', () => {
+    const L: Record<string, string> = { 'products.moderation.rule.auto_banned_word': 'mot interdit dans la fiche' };
+    const t = Object.assign((k: string) => L[k] ?? k, { has: (k: string) => k in L });
+    expect(moderationRuleLabels(['auto_banned_word', '2.1', 'some_rule_code'], t)).toEqual(['mot interdit dans la fiche', '2.1']);
   });
 });

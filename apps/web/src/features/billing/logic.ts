@@ -31,6 +31,15 @@ export const yearlyDiscountPct = (p: PlanLike): number => {
   return full > 0 && p.priceYearly < full ? Math.round(((full - p.priceYearly) * 100) / full) : 0;
 };
 
+/**
+ * The yearly toggle's « −17 % »: the best yearly saving among the paid plans (0 ⇒ no figure). One label on Tarifs and on
+ * Plan & facturation (journey 16/11 J01-11: « Annuel −17 % » vs « Annuel · −2 mois »).
+ */
+export const bestYearlyDiscount = (plans: readonly PlanLike[]): number => plans.reduce((best, p) => Math.max(best, p.priceMonthly > 0 ? yearlyDiscountPct(p) : 0), 0);
+
+/** QA 13/12 (D4): the paid plans do not all save the same — the toggle says « jusqu'à −31 % », true for every card. */
+export const yearlyDiscountVaries = (plans: readonly PlanLike[]): boolean => new Set(plans.filter((p) => p.priceMonthly > 0).map(yearlyDiscountPct)).size > 1;
+
 /** The subscription is a paid plan that renews (not the free plan, not a trial). */
 export const isPaidSubscription = (s: SubscriptionLike): boolean => s.status !== 'trial' && !isFreePlan(s.plan) && s.billingCycle !== 'none';
 
@@ -78,6 +87,14 @@ export function planCta(plan: PlanLike, sub: SubscriptionLike | null | undefined
   const perMonth = (n: number, c: Cycle) => (c === 'yearly' ? n / 12 : n);
   return { kind: 'change', direction: perMonth(here, cycle) >= perMonth(mine, sub.billingCycle === 'yearly' ? 'yearly' : 'monthly') ? 'upgrade' : 'downgrade' };
 }
+
+/**
+ * Journey J12r-1: what a `?change=<slug>` deep link (public Tarifs « Choisir ce plan », e-mails) does — the same as the card:
+ * `dialog` = the change-plan dialog (upgrade / downgrade / subscribe / renew), `cancel` = the cancel dialog (free card on a
+ * paid plan), `refuse` = nothing to open (the card is greyed: current plan, free plan during a trial, renewal not open yet,
+ * a scheduled change to undo on the card) — the page says the card's reason instead of a payment dialog for 0 DA.
+ */
+export const deepLinkAction = (cta: PlanCta): 'dialog' | 'cancel' | 'refuse' => (cta.kind === 'change' || cta.kind === 'renew' ? 'dialog' : cta.kind === 'cancel' ? 'cancel' : 'refuse');
 
 /* ---------- plan banners (shell + billing page) ---------- */
 export type PlanBannerId = 'planExpired' | 'dunning' | 'planExpiring';

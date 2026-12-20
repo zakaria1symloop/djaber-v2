@@ -73,6 +73,7 @@ export class MeService {
           logoUrl: m.workspace.logoUrl,
           role: m.role,
           readOnly: m.readOnly,
+          hiddenSections: m.role === 'owner' ? [] : m.hiddenSections,
         })),
         pendingLegal,
         deletionScheduledAt: deletion?.scheduledAt ? deletion.scheduledAt.toISOString() : null,
@@ -120,6 +121,18 @@ export class MeService {
 
   async setAvatar(userId: string, url: string) {
     await TenantContext.runSystem(() => prisma.user.update({ where: { id: userId }, data: { avatarUrl: url } }));
+  }
+
+  /**
+   * journey J13v-1 — `GET /me/viewer`: the person the merchant screens show as « me » (greeting, user menu, Profil,
+   * Sécurité). The signed-in user, or during a read-only impersonation the shop owner — read only (every write of the
+   * session is refused by the tenant guard), never the TOTP secret, the password or the recovery codes.
+   */
+  async viewer(userId: string) {
+    const user = await TenantContext.runSystem(() => prisma.user.findFirst({ where: { id: userId, deletedAt: null } }));
+    if (!user) throw new AppException('UNAUTHORIZED');
+    const { id, email, firstName, lastName, phone, locale, avatarUrl, emailVerifiedAt, totpEnabled, platformRole } = this.profile(user);
+    return { id, email, firstName, lastName, phone, locale, avatarUrl, emailVerifiedAt, totpEnabled, platformRole };
   }
 
   async getPrefs(userId: string) {

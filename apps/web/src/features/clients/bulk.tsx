@@ -10,6 +10,7 @@ import { useSession } from '@/lib/session';
 import { clientsApi, useClientsExport, useClientsRefresh, type BulkResponse } from './api';
 import type { ClientListItem } from './contracts';
 import { TagsDialog } from './dialogs';
+import { forbiddenReason } from '@/lib/actions';
 
 type Outcome = { title: string; response: BulkResponse; retry: (ids: string[]) => Promise<BulkResponse> };
 
@@ -24,8 +25,8 @@ export function ClientsBulkBar({ rows, selected, total, knownTags, onSelectAllPa
   // names of every row seen on screen: a deleted client leaves the list before the result dialog opens
   const seen = useRef<Record<string, string>>({});
   for (const r of rows) seen.current[r.id] = r.name;
-  const writeReason = can('clients.write') ? undefined : t('toast.forbidden');
-  const deleteReason = can('clients.delete') ? undefined : t('toast.forbidden');
+  const writeReason = can('clients.write') ? undefined : forbiddenReason(t);
+  const deleteReason = can('clients.delete') ? undefined : forbiddenReason(t);
 
   const done = async (title: string, response: BulkResponse, retry: Outcome['retry']) => {
     setDialog(null);
@@ -107,10 +108,21 @@ function BulkDeleteDialog({ open, ids, onClose, onDone }: { open: boolean; ids: 
   );
 }
 
+/**
+ * journey J09r-4: a row refused by a rule fails the same way when retried (« Ce client a des commandes (2) : archivez-le plutôt. »,
+ * a card gone, a forbidden action, a bad value) — only the other errors (network, server, conflict) get « Réessayer ».
+ */
+const FINAL_BULK_CODES = new Set(['CUSTOMER_HAS_ORDERS', 'NOT_FOUND', 'FORBIDDEN', 'VALIDATION_ERROR', 'CUSTOMER_MERGE_IRREVERSIBLE']);
+const rowError = (t: ReturnType<typeof useT>, e: { code: string; message: string; params?: Record<string, unknown>; fields?: Record<string, string> }) => {
+  const key = Object.values(e.fields ?? {})[0];
+  return e.code === 'VALIDATION_ERROR' && key && t.has(key) ? t(key, (e.params ?? {}) as Record<string, string | number>) : e.message;
+};
+export const retryableRows = <R extends { ok: boolean; error?: { code: string } }>(rows: readonly R[]): R[] => rows.filter((r) => !r.ok && !(r.error && FINAL_BULK_CODES.has(r.error.code)));
+
 function BulkResultDialog({ outcome, names, onClose, onRetried }: { outcome: Outcome | null; names: Record<string, string>; onClose: () => void; onRetried: (r: BulkResponse) => Promise<void> }) {
   const t = useT();
   const [error, setError] = useState<string | null>(null);
-  const failed = outcome?.response.results.filter((r) => !r.ok) ?? [];
+  const failed = retryableRows(outcome?.response.results ?? []);
   const retry = useMutation({ mutationFn: (ids: string[]) => outcome!.retry(ids) });
   const again = async () => {
     setError(null);
@@ -151,7 +163,8 @@ function BulkResultDialog({ outcome, names, onClose, onRetried }: { outcome: Out
               {r.ok ? t('clients.bulk.result.ok') : t('clients.bulk.result.error')}
             </Pill>
             <span className="min-w-0 flex-1 truncate">{names[r.id] ?? r.id}</span>
-            {r.error ? <span className="max-w-[55%] text-end ts-label-meta text-accent-alert">{`${r.error.message} (${r.error.code})`}</span> : null}
+            {/* a refused value says which rule (« 20 étiquettes au maximum… »), not the generic form message */}
+            {r.error ? <span className="max-w-[55%] text-end ts-label-meta text-accent-alert">{rowError(t, r.error)}</span> : null}
           </li>
         ))}
       </ul>

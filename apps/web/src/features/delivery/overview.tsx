@@ -7,7 +7,6 @@
 // tracking side panel `?sheet=<shipmentId>`; no-courier card (CTA + Livraison propre); all of it in the URL.
 import { formatDate, formatNumber, formatPhoneDz, type AppLocale } from '@djaber/shared';
 import {
-  ActionsMenu,
   ActiveFilters,
   BulkBar,
   Button,
@@ -36,14 +35,15 @@ import {
 import { PackageCheck, SlidersHorizontal, Truck } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SavedViews } from '@/features/saved-views/saved-views';
 import { ListFilteredEmpty, ListLoading, OfflineBanner, QueryError } from '@/components/global-states';
 import { ListPagination } from '@/features/catalog/ui';
 import { useOffline } from '@/features/orders/offline';
-import { algiersTime } from '@/features/orders/logic';
+import { algiersTime, decimalLabel } from '@/features/orders/logic';
 import { Link, useRouter } from '@/i18n/navigation';
-import { actionState, reasonText } from '@/lib/actions';
+import { actionState, reasonText, forbiddenReason } from '@/lib/actions';
 import { useLocaleCode, useT } from '@/lib/i18n';
-import { downloadUrl, trackJob } from '@/lib/jobs';
+import { downloadUrl, jobFileName, trackJob, useJob } from '@/lib/jobs';
 import { filterList, filterText, listQueryString, patchListState } from '@/lib/list-state';
 import { useSession } from '@/lib/session';
 import { relativeTime } from '@/lib/time';
@@ -58,10 +58,11 @@ import { BulkSendDialog, BulkSendResults, type SendTarget } from './bulk-send';
 import { COURIER_PROVIDERS, FAILURE_REASONS, type DeliveryRow } from './contracts';
 import { wilayaLabel } from './geo';
 import { PrintLabelsDialog } from './labels';
-import { daysSince } from './logic';
+import { courierRefusalText, daysSince, shipmentStatusKey, withCourierSetup } from './logic';
 import { currentTab, DELIVERY_LIST, DELIVERY_TAB_LIST, deliveryChips, LAST_ERRORS, LAST_EVENTS, panelFilterCount, SHIPMENT_FILTER_STATUSES, shipmentsQuery } from './overview-spec';
 import { TrackingPanel } from './tracking-panel';
-import { parcelOfRow, useParcelActions } from './use-parcel-actions';
+import { ParcelActionsMenu, parcelOfRow, useParcelActions } from './use-parcel-actions';
+import { docRef } from '@/lib/format-message';
 
 const MAX_ATTEMPTS = 3;
 /** Clears the search and the panel filters; the tab stays (it is the screen, not a filter). */
@@ -77,6 +78,10 @@ export function DeliveryOverviewPage() {
   // `?job=<id>`: the "envoi groupé terminé" notification (Job bulk_send) opens its per-order results here
   const params = useSearchParams();
   const bulkJob = params.get('job');
+  // 12 §20 « Delivery deep links » (full-test DELIVERY-12): a bulk-send job ⇒ its results dialog; any other job — or one
+  // that is gone — ⇒ the job banner only, never both surfaces at once (same cached `GET /jobs/:id`)
+  const jobQ = useJob(bulkJob);
+  const isBulkSend = jobQ.data?.kind === 'bulk_send';
   const withoutJob = (next = s) => {
     const qs = listQueryString(DELIVERY_LIST, next, [...params.entries()].filter(([key]) => key !== 'job'));
     router.replace(qs ? `/delivery?${qs}` : '/delivery', { scroll: false });
@@ -91,10 +96,11 @@ export function DeliveryOverviewPage() {
     const qs = listQueryString(DELIVERY_LIST, patchListState(s, { filters: { ids: [orderLink] } }), [...params.entries()].filter(([key]) => key !== 'order'));
     router.replace(`/delivery?${qs}`, { scroll: false });
   }, [orderLink]); // eslint-disable-line react-hooks/exhaustive-deps
-  const tab = currentTab(s);
-  const query = useMemo(() => shipmentsQuery(list.apiQuery(), tab), [list, tab]);
-  const rowsQ = useShipments(query);
   const overview = useDeliveryOverview();
+  // the first tab depends on the counts: the list waits for them (no flash of an empty « Échecs »)
+  const tab = currentTab(s, overview.data?.tabs);
+  const query = useMemo(() => shipmentsQuery(list.apiQuery(), tab), [list, tab]);
+  const rowsQ = useShipments(query, !!s.tab || !overview.isPending);
   const couriers = useCouriers();
   const offline = useOffline();
   const refresh = useDeliveryRefresh();
@@ -118,6 +124,7 @@ export function DeliveryOverviewPage() {
   const k = overview.data?.kpis;
   const tabs = overview.data?.tabs;
   const noCourier = overview.data ? overview.data.couriers.active === 0 : couriers.data ? couriers.data.filter((c) => c.isActive).length === 0 : false;
+  const inactiveOnly = noCourier && !!couriers.data?.length && couriers.data.every((c) => !c.isActive);
   const canSend = can('delivery.send');
 
   const lastEvent = (r: DeliveryRow) => {
@@ -126,10 +133,11 @@ export function DeliveryOverviewPage() {
     const at = sh.lastEventAt ?? sh.createdAt;
     const days = daysSince(at);
     const when = days !== null && days >= 2 ? `${formatDate(at, locale).replace(/ \d{4}$/, '')} · ${t('delivery.row.days', { count: days })}` : `${relativeTime(at, locale)} · ${algiersTime(at)}`;
-    return { title: t(`tracking.event.${sh.status}`), meta: [when, sh.courierAccount ? t('delivery.row.byCourier') : t('tracking.source.djaber')].join(' · ') };
+    return { title: t(`tracking.event.${sh.status}`), meta: [when, sh.lastEventSource === 'courier' ? t('delivery.row.byCourier') : t('tracking.source.djaber')].join(' · ') };
   };
-  const subject = (r: DeliveryRow) => ({ orderId: r.orderId, parcel: parcelOfRow(r), actions: r.actions, phone: r.client.phone, error: r.shipment?.error ?? null });
-  const menu = (r: DeliveryRow) => <ActionsMenu label={t('action.actions')} heading={[`#${r.orderNumber}`, r.shipment ? t(`enum.Shipment.status.${r.shipment.status}`) : t('delivery.row.notSentPill'), r.wilaya?.name].filter(Boolean).join(' · ')} actions={parcels.menu(subject(r))} />;
+  const subject = (r: DeliveryRow) => ({ orderId: r.orderId, parcel: parcelOfRow(r), actions: withCourierSetup(r.actions, can('delivery.manage')), phone: r.client.phone, error: r.shipment?.error ?? null, syncAvailableAt: r.shipment?.syncAvailableAt ?? null });
+  // UX-056 leftovers: « Actualiser le suivi » is greyed with the live wait here too (same `syncAvailableAt` as the panel)
+  const menu = (r: DeliveryRow) => <ParcelActionsMenu parcels={parcels} subject={subject(r)} label={t('action.actions')} heading={[`${docRef(t, r.orderNumber)}`, r.shipment ? t(shipmentStatusKey(r.shipment)) : t('delivery.row.notSentPill'), r.wilaya?.name].filter(Boolean).join(' · ')} />;
 
   const columns: Column<DeliveryRow>[] = [
     {
@@ -140,7 +148,7 @@ export function DeliveryOverviewPage() {
       cell: (r) => (
         <div className="min-w-0 whitespace-nowrap">
           <OrderNumber number={r.orderNumber} className="text-[14px] font-medium" />
-          <div className="ts-label-micro truncate text-text-muted">{[r.client.name, r.wilaya?.name].filter(Boolean).join(' · ')}</div>
+          <div className="ts-label-micro truncate !normal-case text-text-muted">{/* J14-8 e: a name keeps its case */}{[r.client.name, r.wilaya?.name].filter(Boolean).join(' · ')}</div>
         </div>
       ),
     },
@@ -151,7 +159,7 @@ export function DeliveryOverviewPage() {
       cell: (r) => (
         <div className="whitespace-nowrap">
           {r.client.phone ? <Ltr className="text-[14px]">{formatPhoneDz(r.client.phone)}</Ltr> : <span className="text-text-muted">—</span>}
-          <div className="ts-label-micro text-text-muted">{r.shipment && r.shipment.deliveryAttempts > 0 ? t('delivery.row.attempt', { n: r.shipment.deliveryAttempts, max: MAX_ATTEMPTS }) : r.isStopdesk ? t('common.stopdesk') : t('common.home')}</div>
+          <div className="ts-label-micro text-text-muted">{r.shipment && r.shipment.deliveryAttempts > 0 && !['delivered', 'returned', 'cancelled'].includes(r.shipment.status) ? t('delivery.row.attempt', { n: r.shipment.deliveryAttempts, max: MAX_ATTEMPTS }) : r.isStopdesk ? t('common.stopdesk') : t('common.home')}</div>
         </div>
       ),
     },
@@ -162,7 +170,8 @@ export function DeliveryOverviewPage() {
         r.shipment ? (
           <div className="whitespace-nowrap">
             <div className="text-[14px]">{r.shipment.courierAccount?.displayName ?? t(`couriers.provider.${r.shipment.provider}`)}</div>
-            <Ltr className="ts-label-micro text-text-muted">{r.shipment.trackingNumber ?? '—'}</Ltr>
+            {/* journey J08r-7 #7: a tracking number is shown as typed (a free-text self-delivery reference was put in capitals) */}
+            <Ltr className="ts-label-micro !normal-case text-text-muted">{r.shipment.trackingNumber ?? '—'}</Ltr>
           </div>
         ) : (
           <span className="text-text-muted">—</span>
@@ -179,6 +188,13 @@ export function DeliveryOverviewPage() {
               {t('delivery.row.notSentPill')}
             </StatusPill>
           );
+        // UX-064: failed parcel of an order delivered by hand / cancelled / returned meanwhile — not a failure to handle
+        if (sh.status === 'failed' && sh.failureHandled)
+          return (
+            <Pill tone="neutral" className="!rounded-[4px]">
+              {t(`parcel.handled.pill.${sh.failureHandled}`)}
+            </Pill>
+          );
         if (sh.status === 'failed') {
           const code = sh.error?.code ?? (sh.failureReason ? null : sh.lastError);
           return (
@@ -192,14 +208,14 @@ export function DeliveryOverviewPage() {
                   {t('enum.Shipment.status.failed')}
                 </Pill>
               )}
-              {code ? <span className="ts-label-micro !normal-case text-accent-alert">{sh.error?.message ? `${sh.error.message} (${code})` : reasonText(t, code)}</span> : null}
+              {code ? <span className="ts-label-micro !normal-case text-accent-alert">{sh.error?.message ? courierRefusalText(t, sh.error).short : reasonText(t, code)}</span> : null}
             </div>
           );
         }
         return (
           <div className="flex flex-col items-start gap-1">
-            <StatusPill enumKey="Shipment.status" value={sh.status} className="!rounded-[4px]">
-              {t(`enum.Shipment.status.${sh.status}`)}
+            <StatusPill enumKey="Shipment.status" value={sh.status} className="!rounded-[4px] whitespace-nowrap">
+              {t(shipmentStatusKey(sh))}
             </StatusPill>
             {sh.noMovement ? <span className="ts-label-micro text-accent-starred">{t('delivery.row.noMovement')}</span> : null}
           </div>
@@ -209,7 +225,7 @@ export function DeliveryOverviewPage() {
     {
       key: 'event',
       header: t('delivery.col.lastEvent'),
-      sortKey: 'lastSyncedAt',
+      sortKey: 'lastEventAt',
       hideBelow: 'lg',
       className: 'max-w-[260px]',
       cell: (r) => {
@@ -217,7 +233,8 @@ export function DeliveryOverviewPage() {
         return (
           <div className="min-w-0">
             <div className="truncate text-[14px]">{e.title}</div>
-            <div className="ts-label-micro truncate text-text-muted">{e.meta}</div>
+            {/* full-test DELIVERY-18: the meta line wraps instead of cutting « شركة التوصيل » */}
+            <div className="ts-label-micro text-text-muted">{e.meta}</div>
           </div>
         );
       },
@@ -233,10 +250,10 @@ export function DeliveryOverviewPage() {
   const chosen = rows.filter((r) => selected.has(r.id));
   const sendTargets: SendTarget[] = chosen.map((r) => {
     const a = actionState(r.actions, SHIPMENT_ACTION.send, t);
-    return { id: r.orderId, number: r.orderNumber, label: `#${r.orderNumber} · ${r.client.name}`, blocked: a.present && a.enabled ? null : (a.reason ?? (r.shipment ? `${t('error.DELIVERY_ORDER_ALREADY_SENT')} (DELIVERY_ORDER_ALREADY_SENT)` : t('error.FORBIDDEN'))) };
+    return { id: r.orderId, number: r.orderNumber, label: `${docRef(t, r.orderNumber)} · ${r.client.name}`, blocked: a.present && a.enabled ? null : (a.reason ?? (r.shipment ? t('error.DELIVERY_ORDER_ALREADY_SENT') : forbiddenReason(t))) };
   });
   const syncIds = chosen.filter((r) => r.shipment && actionState(r.actions, SHIPMENT_ACTION.sync, t).enabled).map((r) => r.shipment!.id);
-  const forbidden = !canSend ? t('toast.forbidden') : offline ? t('banner.offline') : undefined;
+  const forbidden = !canSend ? forbiddenReason(t) : offline ? t('banner.offline') : undefined;
   const manualIds = chosen.filter((r) => actionState(r.actions, SHIPMENT_ACTION.shipManual, t).enabled).map((r) => r.orderId);
   const bulkActions: BulkAction[] = [
     { key: 'send', label: t('action.sendToCourier'), onSelect: () => setDialog('send'), disabledReason: forbidden ?? (sendTargets.every((x) => x.blocked) ? t('delivery.bulk.noneSendable') : undefined) },
@@ -253,7 +270,7 @@ export function DeliveryOverviewPage() {
             started: t('delivery.bulk.syncStarted', { count: syncIds.length }),
             progress: (j) => t('delivery.bulk.syncProgress', { pct: j.progress }),
             done: () => ({ message: t('delivery.bulk.syncDone') }),
-            failed: (j, e) => (j?.error ? `${j.error.message} (${j.error.code})` : refusal(e, t)),
+            failed: (j, e) => (j?.error ? j.error.message : refusal(e, t)),
           });
           setSelected(new Set());
           void refresh();
@@ -272,10 +289,11 @@ export function DeliveryOverviewPage() {
           const { jobId } = await deliveryApi.exportShipments({ ...filters, ids: chosen.map((x) => x.id), format: 'csv' });
           trackJob({
             jobId,
+            download: true,
             started: t('toast.jobStarted'),
             progress: (j) => t('toast.export.progress', { entity: t('delivery.export.entity'), pct: j.progress, rows: formatNumber(j.total ?? 0) }),
-            done: (j) => ({ message: t('toast.export.done', { file: t('delivery.export.file') }), action: j.resultUrl ? { label: t('action.download'), onClick: () => downloadUrl(j.resultUrl!) } : undefined }),
-            failed: (j, e) => (j?.error ? `${j.error.message} (${j.error.code})` : refusal(e, t)),
+            done: (j) => ({ message: t('toast.export.done', { file: t('delivery.export.file') }), action: j.resultUrl ? { label: t('action.download'), onClick: () => downloadUrl(j.resultUrl!, jobFileName(j)) } : undefined }),
+            failed: (j, e) => (j?.error ? j.error.message : refusal(e, t)),
           });
         } catch (e) {
           toast({ tone: 'danger', message: refusal(e, t) });
@@ -306,7 +324,10 @@ export function DeliveryOverviewPage() {
   return (
     <div className="flex flex-col gap-5">
       {offline ? <OfflineBanner since={since} onRetry={() => void rowsQ.refetch()} /> : null}
-      <JobParamBanner />
+      {/* journey J08r-7 #2 (DELIVERY-12): the banner stays mounted while the job loads (its own « loading » state) and only a
+          bulk send hides it for its dialog — hiding it while pending made a loop: each remount refetched the 404 job, which put
+          the query back to pending, so an unknown `?job=` showed nothing and 14 × 404 */}
+      {bulkJob && isBulkSend ? null : <JobParamBanner />}
 
       <section aria-label={t('delivery.kpi.label')} className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6" data-testid="delivery-kpis">
         {k ? (
@@ -315,8 +336,8 @@ export function DeliveryOverviewPage() {
             <KpiTile value={formatNumber(k.pendingPickup)} label={t('delivery.kpi.created')} meta={t('delivery.kpi.pendingPickup')} data-kpi="pendingPickup" />
             <KpiTile value={formatNumber(k.inTransit)} label={t('delivery.kpi.inTransit')} meta={t('delivery.kpi.stale', { count: k.staleOver5d })} tone={k.staleOver5d ? 'warning' : undefined} data-kpi="inTransit" />
             <KpiTile value={formatNumber(k.failedToday)} label={t('delivery.kpi.failed')} meta={t('delivery.kpi.failedMeta')} tone={k.failedToday ? 'danger' : undefined} data-kpi="failed" />
-            <KpiTile value={formatNumber(k.delivered30d)} label={t('delivery.kpi.delivered')} meta={`${k.deliveredPct30d} %`} data-kpi="delivered" />
-            <KpiTile value={formatNumber(k.returned30d)} label={t('delivery.kpi.returned')} meta={`${k.returnedPct30d} %`} data-kpi="returned" />
+            <KpiTile value={formatNumber(k.delivered30d)} label={t('delivery.kpi.delivered')} meta={t('delivery.kpi.deliveredPct', { pct: decimalLabel(k.deliveredPct30d, locale) })} data-kpi="delivered" />
+            <KpiTile value={formatNumber(k.returned30d)} label={t('delivery.kpi.returned')} meta={t('delivery.kpi.returnedPct', { pct: decimalLabel(k.returnedPct30d, locale) })} data-kpi="returned" />
           </>
         ) : overview.isError ? null : (
           Array.from({ length: 6 }).map((_, i) => <KpiTileSkeleton key={i} />)
@@ -327,12 +348,13 @@ export function DeliveryOverviewPage() {
         <Card className="flex flex-col gap-3 p-5 md:flex-row md:items-center" data-testid="delivery-no-courier">
           <Truck className="size-5 shrink-0 text-text-secondary" aria-hidden />
           <div className="min-w-0 flex-1">
-            <h2 className="ts-title">{t('delivery.noCourier.title')}</h2>
-            <p className="ts-label-meta mt-1 text-text-muted">{t('delivery.noCourier.description')}</p>
+            {/* full-test DELIVERY-04: couriers configured but all deactivated ⇒ « aucun transporteur actif », not « configuré » */}
+            <h2 className="ts-title">{inactiveOnly ? t('delivery.noCourier.inactiveTitle') : t('delivery.noCourier.title')}</h2>
+            <p className="ts-label-meta mt-1 text-text-muted">{inactiveOnly ? t('delivery.noCourier.inactiveDescription', { count: couriers.data!.length }) : t('delivery.noCourier.description')}</p>
           </div>
           {can('delivery.manage') ? (
-            <Link href="/delivery/couriers?add=1" className={buttonClass({ variant: 'primary' })} data-testid="no-courier-cta">
-              {t('delivery.noCourier.cta')}
+            <Link href={inactiveOnly ? '/delivery/couriers' : '/delivery/couriers?add=1'} className={buttonClass({ variant: 'primary' })} data-testid="no-courier-cta">
+              {inactiveOnly ? t('delivery.noCourier.manage') : t('delivery.noCourier.cta')}
             </Link>
           ) : null}
           <Link href="/delivery?tab=to_send" className={buttonClass({ variant: 'ghost' })} title={t('delivery.noCourier.manualHint')}>
@@ -344,14 +366,14 @@ export function DeliveryOverviewPage() {
       <nav aria-label={t('delivery.tab.label')} className="flex gap-1.5 overflow-x-auto">
         {DELIVERY_TAB_LIST.map((key) => {
           const on = tab === key;
-          const n = key === 'all' ? undefined : tabCount(key);
+          const n = tabCount(key);
           return (
             <button
               key={key}
               type="button"
               aria-current={on ? 'page' : undefined}
               data-tab={key}
-              onClick={() => list.set({ tab: key === 'failed' ? null : key })}
+              onClick={() => list.set({ tab: key })}
               className={cn('inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-card border px-3 text-[13px]', on ? 'border-white bg-white font-medium text-black' : 'border-line-edge bg-ink-surface text-text-secondary hover:text-text-primary')}
             >
               {t(`delivery.tab.${key}`)}
@@ -367,6 +389,7 @@ export function DeliveryOverviewPage() {
           <SlidersHorizontal className="size-4" aria-hidden />
           {panelFiltered ? t('action.filtersCount', { count: panelFilterCount(s) }) : t('action.filters')}
         </Button>
+        <SavedViews page="delivery" list={list} spec={DELIVERY_LIST} columnKeys={columns.map((c) => c.key)} />
       </div>
       <DeliveryActiveFilters list={list} />
 
@@ -389,7 +412,7 @@ export function DeliveryOverviewPage() {
       ) : rowsQ.isError && !rowsQ.data ? (
         <QueryError error={rowsQ.error} onRetry={() => rowsQ.refetch()} />
       ) : empty && panelFiltered ? (
-        <ListFilteredEmpty entity={t('delivery.entity')} filters={t('delivery.currentFilters')} onClear={() => clearPanel(list)} />
+        <ListFilteredEmpty entity={t('delivery.entity')} filters={s.q} onClear={() => clearPanel(list)} />
       ) : empty ? (
         <Card className="flex flex-col items-center gap-3 px-6 py-12 text-center" data-testid="delivery-empty" data-tab={tab}>
           <PackageCheck className="size-5 text-text-secondary" aria-hidden />
@@ -397,6 +420,11 @@ export function DeliveryOverviewPage() {
           <p className="ts-label-meta max-w-md text-text-muted">{t(`delivery.empty.${tab}.description`)}</p>
           {tab !== 'to_send' && tab !== 'all' && (tabs?.to_send ?? 0) > 0 ? (
             <Button onClick={() => list.set({ tab: 'to_send' })}>{t('delivery.empty.toSendCta', { count: tabs?.to_send ?? 0 })}</Button>
+          ) : null}
+          {tab !== 'all' && (tabs?.all ?? 0) > 0 ? (
+            <Button variant="ghost" onClick={() => list.set({ tab: 'all' })} data-testid="delivery-see-all">
+              {t('delivery.empty.allCta', { count: tabs?.all ?? 0 })}
+            </Button>
           ) : null}
         </Card>
       ) : (
@@ -409,7 +437,7 @@ export function DeliveryOverviewPage() {
           sort={list.sort}
           onSortChange={list.setSort}
           sortLabel={(header) => t('list.sortBy', { column: header })}
-          selection={canSend ? { selected, onChange: setSelected, allLabel: t('list.selectAll'), rowLabel: (r) => t('list.selectRow', { name: `#${r.orderNumber}` }) } : undefined}
+          selection={canSend ? { selected, onChange: setSelected, allLabel: t('list.selectAll'), rowLabel: (r) => t('list.selectRow', { name: `${docRef(t, r.orderNumber)}` }) } : undefined}
           density={list.density}
           onRowClick={(r) => (r.shipment ? list.openSheet(r.shipment.id) : router.push(`/orders/${r.orderId}`))}
           actionsLabel={t('action.actions')}
@@ -423,8 +451,8 @@ export function DeliveryOverviewPage() {
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   {r.shipment ? (
-                    <StatusPill enumKey="Shipment.status" value={r.shipment.status} className="!rounded-[4px]">
-                      {t(`enum.Shipment.status.${r.shipment.status}`)}
+                    <StatusPill enumKey="Shipment.status" value={r.shipment.status} className="!rounded-[4px] whitespace-nowrap">
+                      {t(shipmentStatusKey(r.shipment))}
                     </StatusPill>
                   ) : (
                     <StatusPill enumKey="Order.deliveryStatus" value="not_sent" className="!rounded-[4px]">
@@ -437,7 +465,7 @@ export function DeliveryOverviewPage() {
               {menu(r)}
             </div>
           )}
-          footer={<ListPagination page={s.page} pageSize={s.pageSize} total={total} onChange={(p) => list.set(p)} note={t('delivery.sortNote')} />}
+          footer={<ListPagination page={s.page} pageSize={s.pageSize} total={total} onChange={(p) => list.set(p)} note={t('delivery.sortNoteEvent', { dir: list.sort.dir === 'asc' ? '↑' : '↓' })} />}
         />
       )}
 
@@ -472,7 +500,7 @@ export function DeliveryOverviewPage() {
       />
       <BulkSendResults
         jobId={bulkJob}
-        open={!!bulkJob}
+        open={!!bulkJob && isBulkSend}
         title={t('send.bulk.resultTitle')}
         names={{}}
         courierName={null}
@@ -480,7 +508,7 @@ export function DeliveryOverviewPage() {
         onRetry={(ids) => withoutJob(patchListState(s, { tab: 'to_send', filters: { ids } }))}
         onClose={() => withoutJob()}
       />
-      <PrintLabelsDialog open={dialog === 'labels'} orders={chosen.map((r) => ({ id: r.orderId, label: `#${r.orderNumber} · ${r.client.name}`, sent: !!r.shipment?.trackingNumber && r.shipment.status !== 'cancelled' }))} onClose={() => setDialog(null)} />
+      <PrintLabelsDialog open={dialog === 'labels'} orders={chosen.map((r) => ({ id: r.orderId, label: `${docRef(t, r.orderNumber)} · ${r.client.name}`, sent: !!r.shipment?.trackingNumber && r.shipment.status !== 'cancelled' }))} onClose={() => setDialog(null)} />
       {parcels.element}
     </div>
   );
@@ -548,7 +576,8 @@ function DeliveryFilterPanel({ open, onClose, list, total }: { open: boolean; on
       open={open}
       onClose={onClose}
       title={t('action.filters')}
-      summary={total === null ? t('orders.filter.summaryLoading', { count }) : t('orders.filter.summary', { count, results: formatNumber(total) })}
+      // full-test DELIVERY-08: the delivery tiles are the shop's indicators (GET /delivery/overview) — the panel does not claim they follow it
+      summary={total === null ? t('delivery.filter.summaryLoading', { count }) : t('delivery.filter.summary', { count, n: total, results: formatNumber(total) })}
       resetLabel={t('products.filter.reset')}
       onReset={() => clearPanel(list)}
       applyLabel={total === null ? t('action.apply') : t('orders.filter.show', { count: total })}

@@ -1,6 +1,6 @@
 // 04 §1.2 (+ D14, §21) status machine, §1.3 call outcomes, §1.4 payment / COD, §3 side-effect plan — pure functions,
 // no database. `OrderEffects` executes the plans; the unit tests (`order-rules.spec.ts`) cover every pair of the matrix.
-import { canTransition, derivePaymentStatus, ORDER_ADDRESS_REQUIRED_FOR, ORDER_BACKDATE_MAX_DAYS, ORDER_TERMINAL_STATUSES, type CallResultName, type CancelReasonName, type OrderStatusName } from '@djaber/shared';
+import { canTransition, derivePaymentStatus, formatMoney, ORDER_ADDRESS_REQUIRED_FOR, ORDER_BACKDATE_MAX_DAYS, ORDER_TERMINAL_STATUSES, orderRemaining, parseStoredText, sendClosedCode, storedText, type CallResultName, type CancelReasonName, type OrderStatusName } from '@djaber/shared';
 import type { ErrorCode } from '@djaber/shared';
 
 export type Role = 'owner' | 'admin' | 'operator' | undefined;
@@ -13,6 +13,8 @@ export type OrderState = {
   /** an active shipment created at a courier (provider ≠ manual) */
   courierParcel: boolean;
   hasAddress: boolean;
+  /** `Order.confirmationStatus` — journey J05v-1: a `new` order the customer was not reached for cannot skip its confirmation */
+  confirmationStatus?: string;
 };
 
 const DAY = 86_400_000;
@@ -20,10 +22,23 @@ export const isTerminal = (s: OrderStatusName) => (ORDER_TERMINAL_STATUSES as re
 const ADMIN_UP: Role[] = ['owner', 'admin'];
 
 /**
+ * journey J05v-1 (04 §1.2): the confirmation states where the shop called and did not reach the customer (`no_answer`) or
+ * waits to call them back (`callback`). From them, a `new` order cannot jump to preparing / shipped / delivered — the
+ * merchant confirms it first (an answered call, or « Confirmer », logged in the history). A never-called order (`pending`)
+ * keeps the direct path of the matrix (the customer confirmed outside the call log), logged as a confirmation.
+ */
+export const UNREACHED_CONFIRMATION: readonly string[] = ['no_answer', 'callback'];
+const SKIPS_CONFIRMATION: readonly OrderStatusName[] = ['preparing', 'shipped', 'delivered'];
+
+/**
  * Can `actor` move the order to `to`? `null` = allowed. `system` = courier sync / AI (no role check).
- * Order of the checks: terminal → matrix → pickup guard → role → address.
+ * Order of the checks: shipping a closed order → terminal → matrix → pickup guard → unconfirmed guard → role → address.
+ * UX-064: `→ shipped` (« Marquer expédiée (livraison propre) ») on a delivered / cancelled / returned order is refused with
+ * the readable `DELIVERY_ORDER_<STATUS>` (same reason as the courier send), never « Passage delivered → shipped ».
  */
 export const checkTransition = (o: OrderState, to: OrderStatusName, actor: { role: Role; system?: boolean }): Refusal | null => {
+  const closed = to === 'shipped' ? sendClosedCode(o.status) : null;
+  if (closed) return { code: closed };
   if (isTerminal(o.status)) return { code: 'ORDER_TERMINAL' };
   if (o.status === to) return { code: 'ORDER_INVALID_TRANSITION', params: { from: o.status, to } };
   // cancelling with a live courier parcel: cancel the parcel first or mark returned (04 §9, 06 §8.5)
@@ -33,11 +48,25 @@ export const checkTransition = (o: OrderState, to: OrderStatusName, actor: { rol
   if (o.status === 'shipped' && to === 'confirmed' && o.shipmentStatus && !['pending', 'sent'].includes(o.shipmentStatus)) {
     return { code: 'ORDER_INVALID_TRANSITION', params: { from: o.status, to } };
   }
+  if (o.status === 'new' && SKIPS_CONFIRMATION.includes(to) && !actor.system && UNREACHED_CONFIRMATION.includes(o.confirmationStatus ?? '')) return { code: 'ORDER_CONFIRMATION_REQUIRED' };
   // `delivered → returned` is Admin+ (06 §9; courier sync may do it too)
   if (o.status === 'delivered' && to === 'returned' && !actor.system && !ADMIN_UP.includes(actor.role)) return { code: 'FORBIDDEN' };
   if ((ORDER_ADDRESS_REQUIRED_FOR as readonly string[]).includes(to) && !o.hasAddress) return { code: 'ORDER_ADDRESS_REQUIRED' };
   return null;
 };
+
+/**
+ * 04 §1.4 money actions (UX-060, retest 12/11): why a payment, a payment link or a refund is refused — `null` = allowed.
+ * `ORDER_PAYMENT_LOCKED` is the closed-order reason only; nothing paid yet ⇒ `ORDER_NOTHING_TO_REFUND`, fully paid ⇒
+ * `ORDER_ALREADY_PAID`, refunded ⇒ `ORDER_ALREADY_REFUNDED`. Shared by the action descriptors and the services.
+ */
+type MoneyState = { status: OrderStatusName; paymentStatus: string; total: number; amountPaid: number };
+export const recordPaymentRefusal = (o: MoneyState): Refusal | null =>
+  isTerminal(o.status) ? { code: 'ORDER_PAYMENT_LOCKED' } : o.paymentStatus === 'paid' || o.total - o.amountPaid <= 0 ? { code: 'ORDER_ALREADY_PAID' } : null;
+export const paymentLinkRefusal = (o: MoneyState): Refusal | null =>
+  isTerminal(o.status) ? { code: 'ORDER_PAYMENT_LOCKED' } : o.paymentStatus === 'refunded' ? { code: 'ORDER_ALREADY_REFUNDED' } : o.total - o.amountPaid <= 0 ? { code: 'ORDER_ALREADY_PAID' } : null;
+export const refundRefusal = (o: MoneyState): Refusal | null =>
+  o.paymentStatus === 'refunded' ? { code: 'ORDER_ALREADY_REFUNDED' } : o.amountPaid <= 0 ? { code: 'ORDER_NOTHING_TO_REFUND' } : null;
 
 /** Targets offered in the "Changer le statut" dialog / row menu for this actor (feeds `actions`). */
 export const allowedTargets = (o: OrderState, role: Role): OrderStatusName[] =>
@@ -46,7 +75,8 @@ export const allowedTargets = (o: OrderState, role: Role): OrderStatusName[] =>
     return !r;
   });
 
-export type StockPlan = 'restore_cancel' | 'restore_return' | 'loss_trail' | null;
+/** `commit`: a `new` order leaves `new` — its reserved quantities become `out` movements (owner decision 2026-10-21). */
+export type StockPlan = 'commit' | 'restore_cancel' | 'restore_return' | 'loss_trail' | null;
 export type CashPlan = 'cod' | 'clear' | 'clear_and_return_fee' | null;
 export type ShipmentPlan = 'create_manual' | 'mark_delivered' | 'mark_returned' | 'cancel_manual' | null;
 export type TransitionPlan = {
@@ -66,7 +96,8 @@ export type TransitionPlan = {
 };
 
 /**
- * 04 §3 — what a status change does. Stock is decremented at creation, so only cancel / return give it back
+ * 04 §3 — what a status change does. A `new` order only reserves its stock: leaving `new` for a live status takes it
+ * (`commit`); cancel / return give back what was taken
  * (`restoreStock=false` on a return writes the loss trail instead). Cash: COD on delivery, auto rows removed on
  * cancel, removed + return fee (D27) on return.
  */
@@ -86,7 +117,6 @@ export const transitionPlan = (from: OrderStatusName, to: OrderStatusName, o: { 
       break;
     case 'preparing':
       plan.stamps.push('confirmedAt');
-      plan.confirmationStatus = from === 'new' ? 'confirmed' : null;
       plan.clearCallback = true;
       break;
     case 'shipped':
@@ -117,6 +147,7 @@ export const transitionPlan = (from: OrderStatusName, to: OrderStatusName, o: { 
       plan.aggregates = true;
       break;
     case 'returned':
+      plan.clearCallback = true;
       plan.deliveryStatus = 'returned';
       plan.shipment = 'mark_returned';
       plan.stock = o.restoreStock === false ? 'loss_trail' : 'restore_return';
@@ -126,6 +157,12 @@ export const transitionPlan = (from: OrderStatusName, to: OrderStatusName, o: { 
       break;
     default:
       break;
+  }
+  // a new order confirmed (or prepared / shipped / delivered straight away) takes its reserved stock now; journey J05v-3: the
+  // direct path is the merchant's confirmation too — a shipped / delivered order kept « À APPELER » (only preparing set it)
+  if (from === 'new' && (to === 'confirmed' || to === 'preparing' || to === 'shipped' || to === 'delivered')) {
+    plan.stock = 'commit';
+    plan.confirmationStatus = 'confirmed';
   }
   return plan;
 };
@@ -140,15 +177,17 @@ export const checkEffectiveAt = (effectiveAt: Date | null | undefined, now: Date
 };
 
 /**
- * 04 §1.4 / §21 / §23 COD rule. `amountCollected` = what the courier / the merchant cashed in total (default = total);
- * the new payment entry brings `amountPaid` up to it; a different amount needs a reason.
+ * 04 §1.4 / §21 / §23 COD rule. `amountCollected` = the cash the courier / the merchant took AT DELIVERY (default = what
+ * was still due, total − amountPaid); it is ADDED to what was already paid (a deposit) — full-test 15/11 ORDERS-05: it was
+ * read as the new total paid, so a deposit of 1 200 + 4 200 cashed gave « payé 4 200 / reste 1 200 » and a 3 000 DA cash row.
+ * More than what is due is refused; a different amount needs a reason.
  */
 export const codPlan = (o: { total: number; amountPaid: number }, amountCollected: number | undefined, reason: string | null | undefined): { entry: number; finalPaid: number } | Refusal => {
-  const collected = amountCollected ?? o.total;
-  if (collected > o.total) return { code: 'VALIDATION_ERROR', fields: { amountCollected: 'validation.range' } };
-  if (collected !== o.total && !(reason ?? '').trim()) return { code: 'VALIDATION_ERROR', fields: { reason: 'validation.required' } };
-  const finalPaid = Math.max(collected, o.amountPaid);
-  return { entry: finalPaid - o.amountPaid, finalPaid };
+  const due = Math.max(0, o.total - o.amountPaid);
+  const collected = amountCollected ?? due;
+  if (collected < 0 || collected > due) return { code: 'VALIDATION_ERROR', fields: { amountCollected: 'validation.range' } };
+  if (collected !== due && !(reason ?? '').trim()) return { code: 'VALIDATION_ERROR', fields: { reason: 'validation.required' } };
+  return { entry: collected, finalPaid: o.amountPaid + collected };
 };
 
 export type CallPlan = {
@@ -189,6 +228,52 @@ export const callPlan = (o: { status: OrderStatusName; deliveryStatus: string },
       return base;
   }
 };
+
+/**
+ * journey 16/11 J05-5: the « Articles » history line says what changed — the lines whose quantity, price or discount moved,
+ * before → after (« Robe kabyle ×2 → Robe kabyle ×3 »; a new line reads « ×0 → ×1 », a removed one « ×1 → ×0 »; the unit
+ * price is shown when it changed). Null when the lines are the same.
+ */
+export type ItemSnapshot = { productId: string; variantId: string | null; productName: string; variantName: string | null; unitPrice: number; quantity: number; discount?: number };
+export const itemsChange = (before: ItemSnapshot[], after: ItemSnapshot[]): { from: string; to: string } | null => {
+  const group = (lines: ItemSnapshot[]) => {
+    const m = new Map<string, ItemSnapshot>();
+    for (const l of lines) {
+      const k = `${l.productId}:${l.variantId ?? ''}`;
+      const x = m.get(k);
+      m.set(k, x ? { ...x, quantity: x.quantity + l.quantity, discount: (x.discount ?? 0) + (l.discount ?? 0) } : { ...l, discount: l.discount ?? 0 });
+    }
+    return m;
+  };
+  const b = group(before);
+  const a = group(after);
+  const from: string[] = [];
+  const to: string[] = [];
+  for (const k of new Set([...b.keys(), ...a.keys()])) {
+    const x = b.get(k);
+    const y = a.get(k);
+    if (x && y && x.quantity === y.quantity && x.unitPrice === y.unitPrice && x.discount === y.discount) continue;
+    const priced = !!x && !!y && x.unitPrice !== y.unitPrice;
+    const show = (l: ItemSnapshot, qty: number) => `${l.variantName ? `${l.productName} (${l.variantName})` : l.productName} ×${qty}${priced ? ` · ${formatMoney(l.unitPrice)}` : ''}`;
+    from.push(x ? show(x, x.quantity) : show(y!, 0));
+    to.push(y ? show(y, y.quantity) : show(x!, 0));
+  }
+  return from.length ? { from: from.join(', '), to: to.join(', ') } : null;
+};
+
+/**
+ * journey J05v-3: the readable form of a stored « Articles » value — a line that left the order is stored « Foulard ×0 » on
+ * the `to` side (« Foulard ×1 → Foulard ×0 »), a new one « ×0 » on the `from` side; they read « Foulard (retiré) » /
+ * « Foulard (ajouté) » in the reader's language (`word`). Rows already stored are read the same way.
+ */
+export const itemsHistoryText = (v: string | null, side: 'from' | 'to', word: (side: 'from' | 'to', name: string) => string): string | null =>
+  v ? v.replace(/(^|, )([^,]+?) ×0(?=, |$)/g, (_m, sep: string, name: string) => `${sep}${word(side, name)}`) : v;
+
+/**
+ * 04 §21: what is left to collect — nothing on a cancelled / returned order (full-test ORDERS-11, journey 16/11 J05-10).
+ * journey J08v-4: the shared `orderRemaining` (one rule for every screen, export and the AI).
+ */
+export const remainingOf = orderRemaining;
 
 /** 04 §4: `lineTotal = unitPrice × qty − lineDiscount`, `subtotal = Σ`, `total = subtotal − discount + tax + deliveryFee`. */
 export const orderTotals = (lines: { unitPrice: number; quantity: number; discount?: number }[], o: { discount?: number; tax?: number; deliveryFee: number }) => {
@@ -237,4 +322,15 @@ export const stockDeltas = (target: StockLine[], current: Map<string, number>): 
     if (delta !== 0) out.push({ productId: w?.productId ?? productId, variantId: w ? w.variantId : variantId || null, delta });
   }
   return out;
+};
+
+/**
+ * Note of an order the AI cancelled (04 §5 "AI cancel"), stored as a key + values and rendered in the reader's language
+ * (UX-056 leftovers, 14/11: « IA : demande du client » stayed French in the Arabic history). The model's own words (if
+ * any) travel as a value; a note already stored as a key (« remplacée par #CMD-1010 », A9) is kept as it is.
+ */
+export const aiCancelNote = (reason: string | null | undefined): string => {
+  const r = reason?.trim();
+  if (!r) return storedText('stored.order.aiCustomerRequest');
+  return parseStoredText(r) ? r : storedText('stored.order.aiNote', { note: r });
 };

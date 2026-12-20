@@ -8,13 +8,20 @@ import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { StorageService } from '../../core/storage/storage.service';
 import { money, renderGdsDocument } from '../gds/gds-document.pdf';
 import { JobService } from './job.service';
+import { exportDateTime } from './export-cells';
+import { localFileName } from './export-file-name';
 import { writeTable, type TableColumn, type TableFormat } from './table-file';
+import { isDateCell, type Cell } from './xlsx';
+import { logoBytes } from '../uploads/logo-bytes';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 
 export type ExportTable<T = any> = {
   sheetName: string;
   fileName: string;
   columns: TableColumn<T>[];
   rows: T[];
+  /** XLSX only: totals rows after the data (one cell per column, bold) — journeys 18/11 J11r-2 */
+  footer?: Cell[][];
   /** PDF only: title, meta lines and totals of the printed table */
   pdf?: { title: string; subtitle?: string; meta?: { label: string; value: string }[]; totals?: { label: string; value: string; bold?: boolean }[]; landscape?: boolean };
 };
@@ -30,7 +37,8 @@ const EXPORT_TTL_MS = 7 * 24 * 3600 * 1000;
 const pdfCell = (v: unknown, kind?: TableColumn<unknown>['kind']) => {
   if (v === null || v === undefined || v === '') return '';
   if (typeof v === 'number') return kind === 'money' ? money(v) : v.toLocaleString('fr-FR').replace(/\s/g, ' ');
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (isDateCell(v)) return v.text;
+  if (v instanceof Date) return exportDateTime(v)?.text ?? '';
   return String(v);
 };
 
@@ -54,11 +62,11 @@ export class ExportService implements OnModuleInit {
 
   /** `202 { jobId }` — the file is produced by the worker. `label` = initial `Job.result` (kept on retry). */
   async request(kind: ExportKind, filters: Record<string, unknown>, format: ExportFormat = 'xlsx', label?: Record<string, unknown>) {
-    const t = TenantContext.get();
     const job = await this.jobs.create({
       kind: 'export',
       name: 'export',
-      payload: { kind, filters, format, locale: t.locale, ...(label ? { label } : {}) },
+      // the file is read by the member who asked for it: their page language (weak-points audit 12/11, language source)
+      payload: { kind, filters, format, locale: viewerLocale(), ...(label ? { label } : {}) },
       expiresAt: new Date(Date.now() + EXPORT_TTL_MS),
       ...(label ? { result: label } : {}),
     });
@@ -67,7 +75,7 @@ export class ExportService implements OnModuleInit {
 
   /** Renders a table into a file (also used for immediate CSV / PDF answers and the scheduled report e-mails). */
   async render(table: ExportTable, format: ExportFormat, locale: 'fr' | 'ar' | 'en'): Promise<ExportFile> {
-    if (format !== 'pdf') return writeTable(format, table.sheetName, table.columns, table.rows);
+    if (format !== 'pdf') return writeTable(format, table.sheetName, table.columns, table.rows, table.footer);
     const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: TenantContext.workspaceId() }, select: { name: true, logoUrl: true } });
     const body = await renderGdsDocument({
       lang: locale,
@@ -85,11 +93,9 @@ export class ExportService implements OnModuleInit {
   }
 
   /** The shop logo bytes for PDF headers (null when absent or not stored by us). */
-  private async logo(url: string | null): Promise<Buffer | null> {
-    if (!url) return null;
-    const upload = await prisma.upload.findFirst({ where: { url, workspaceId: TenantContext.workspaceId() }, select: { storageKey: true, mime: true } });
-    if (!upload || !/png|jpe?g/i.test(upload.mime)) return null;
-    return (await this.storage.get(upload.storageKey).catch(() => null))?.body ?? null;
+  private logo(url: string | null): Promise<Buffer | null> {
+    // a WebP / GIF logo is converted to PNG (pdfkit draws PNG / JPEG only)
+    return logoBytes(this.storage, url);
   }
 
   /** Job handler. A second run of a finished job is a no-op (JobService.run). */
@@ -100,7 +106,7 @@ export class ExportService implements OnModuleInit {
       if (!source) throw new AppException('REPORT_EXPORT_FAILED');
       const t = TenantContext.get();
       const format: ExportFormat = p.format === 'csv' || p.format === 'pdf' ? p.format : 'xlsx';
-      const locale = p.locale ?? t.locale;
+      const locale = p.locale ?? viewerLocale();
       const table = await source(p.filters ?? {}, { locale, jobId, format });
       if (await this.jobs.isCancelled(jobId)) return;
       const file = await this.render(table, format, locale);
@@ -109,7 +115,7 @@ export class ExportService implements OnModuleInit {
       const upload = await prisma.upload.create({
         data: { workspaceId: t.workspaceId, storageKey: key, url: key, mime: file.mime, size: file.body.length, kind: 'export', createdById: job.createdById! },
       });
-      return { resultUploadId: upload.id, result: { ...(p.label ?? {}), kind: p.kind, rows: table.rows.length, format: file.ext, fileName: `${table.fileName}.${file.ext}`, size: file.body.length } };
+      return { resultUploadId: upload.id, result: { ...(p.label ?? {}), kind: p.kind, rows: table.rows.length, format: file.ext, fileName: `${localFileName(table.fileName, locale)}.${file.ext}`, size: file.body.length } };
     });
   }
 }

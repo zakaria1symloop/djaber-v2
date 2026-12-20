@@ -15,7 +15,7 @@ import { useAgents } from '@/features/agents/api';
 import { ListPagination } from '@/features/catalog/ui';
 import { Section, SettingsPage } from '@/features/settings/common';
 import { Link } from '@/i18n/navigation';
-import { useLocaleCode, useT } from '@/lib/i18n';
+import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
 import { filterList, filterText, type ApiQuery, type ListSpec } from '@/lib/list-state';
 import { useSession } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
@@ -26,7 +26,8 @@ import { useCredits, useLedger } from './api';
 import { BuyPackDialog } from './buy-pack-dialog';
 import { CalculatorDialog } from './calculator-dialog';
 import { BUCKETS, FILTER_ACTIONS, type Credits, type LedgerRow } from './contracts';
-import { actionLabelKey, burnRate, creditsTone, isBookkeeping, levelOf, orderedRange, packsShown, pricePerCredit, signedCredits } from './logic';
+import { burnRate, creditsTone, isBookkeeping, levelOf, orderedRange, packsShown, pricePerCredit, rowLabelKey, signedCredits } from './logic';
+import { rangeArrow } from '@/lib/format-message';
 
 /** `GET /credits/ledger` parameters (api-contract §4 `LedgerQuery`). */
 export const LEDGER_SPEC: ListSpec = { filters: { from: 'date', to: 'date', action: 'list', agentId: 'text', bucket: 'text' }, sorts: ['at'], defaultSort: '-at' };
@@ -131,7 +132,8 @@ function Balance({ credits: c }: { credits: Credits }) {
           data-testid="tile-plan"
           value={formatNumber(c.plan.remaining)}
           label={t('credits.tile.plan')}
-          meta={t('credits.tile.plan.meta', { limit: formatNumber(c.plan.limit), date: formatDate(c.plan.periodEnd, locale) })}
+          // journey J12-1: trial credits are not « renewed » — they last until the trial ends, then the free plan applies
+          meta={t(c.plan.trial ? 'credits.tile.plan.metaTrial' : 'credits.tile.plan.meta', { limit: formatNumber(c.plan.limit), date: formatDate(c.plan.periodEnd, locale) })}
           tone={level === 'exhausted' ? 'danger' : level === 'warning' ? 'warning' : undefined}
         />
         {/* a store refund can leave the balance below zero (AT-PCK-03): the API keeps `packs.remaining` at 0 and the debt in `total` */}
@@ -139,8 +141,9 @@ function Balance({ credits: c }: { credits: Credits }) {
         <KpiTile data-testid="tile-used" value={formatNumber(c.plan.used)} label={t('credits.tile.used')} meta={usedMeta} />
         <KpiTile
           data-testid="tile-price"
-          value={pricePerCredit(c.pricePerCreditDzd, locale)}
-          label={workspace?.plan?.name ? t('credits.tile.price.plan', { plan: workspace.plan.name }) : t('credits.tile.price')}
+          // journey J12-4: « (plan Pro) » only on the plan's own price per credit; a free / unlimited plan shows the platform price
+          value={pricePerCredit(c.planPricePerCreditDzd ?? c.pricePerCreditDzd, locale)}
+          label={c.planPricePerCreditDzd !== null && c.planPricePerCreditDzd !== undefined && workspace?.plan?.name ? t('credits.tile.price.plan', { plan: workspace.plan.name }) : t('credits.tile.price')}
           meta={c.packPricePerCreditDzd !== null ? t('credits.tile.price.meta', { price: pricePerCredit(c.packPricePerCreditDzd, locale) }) : undefined}
         />
       </div>
@@ -195,7 +198,7 @@ function Ledger() {
   const agentName = agentOptions.find((a) => a.value === agentId)?.label ?? '…';
 
   const chips: ActiveFilter[] = [];
-  if (from || to) chips.push({ key: 'period', label: `${t('credits.filter.period')} : ${from ? day(from) : '…'} → ${to ? day(to) : '…'}`, onRemove: () => list.setFilters({ from: null, to: null }) });
+  if (from || to) chips.push({ key: 'period', label: `${t('credits.filter.period')} : ${from ? day(from) : '…'} ${rangeArrow(locale)} ${to ? day(to) : '…'}`, onRemove: () => list.setFilters({ from: null, to: null }) });
   if (actions.length) chips.push({ key: 'action', label: `${t('credits.filter.action')} : ${actions.map((a) => actionOptions.find((o) => o.value === a)?.label ?? a).join(', ')}`, onRemove: () => list.setFilter('action', null) });
   if (agentId) chips.push({ key: 'agentId', label: `${t('credits.filter.agent')} : ${agentName}`, onRemove: () => list.setFilter('agentId', null) });
   if (bucket) chips.push({ key: 'bucket', label: `${t('credits.filter.bucket')} : ${t(`credits.bucket.${bucket === 'pack' ? 'pack' : 'plan'}`)}`, onRemove: () => list.setFilter('bucket', null) });
@@ -208,6 +211,7 @@ function Ledger() {
       const r = await billingApi.exportLedger({ ...rest, ...(actions.length ? { action: actions } : {}) });
       trackJob({
         jobId: r.jobId,
+        download: true,
         started: t('credits.export.started'),
         progress: (j) => t('toast.export.progress', { entity: t('credits.export.entity'), pct: j.progress, rows: j.total ?? 0 }),
         done: (j) => {
@@ -227,8 +231,8 @@ function Ledger() {
     <Section title={t('credits.ledger.title')}>
       <div className="flex flex-col gap-3" data-testid="credits-ledger">
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('action.filters')}>
-          <FilterDropdown label={from || to ? `${from ? day(from) : '…'} → ${to ? day(to) : '…'}` : t('credits.filter.period')} count={from || to ? 1 : undefined}>
-            <FilterDateRange from={from} to={to} onChange={(r) => list.setFilters({ from: r.from || null, to: r.to || null })} labels={{ from: t('common.from'), to: t('common.to'), presets: t('credits.filter.period') }} />
+          <FilterDropdown label={from || to ? `${from ? day(from) : '…'} ${rangeArrow(locale)} ${to ? day(to) : '…'}` : t('credits.filter.period')} count={from || to ? 1 : undefined}>
+            <FilterDateRange from={from} to={to} onChange={(r) => list.setFilters({ from: r.from || null, to: r.to || null })} labels={{ from: t('common.from'), to: t('common.to'), presets: t('credits.filter.period'), invalid: t('error.INVALID_DATE_RANGE') }} />
           </FilterDropdown>
           <FilterDropdown label={t('credits.filter.action')} count={actions.length || undefined}>
             <FilterChips multiple label={t('credits.filter.action')} options={actionOptions} value={actions} onChange={(next) => list.setFilter('action', next.length ? next : null)} />
@@ -284,17 +288,47 @@ function Ledger() {
   );
 }
 
-const CREDIT_REASONS = ['trial', 'renewal', 'dev'] as const;
+const CREDIT_REASONS = ['trial', 'renewal', 'planStart', 'dev'] as const;
+
+/**
+ * full-test 15/11 SETTINGS-06: reasons the server writes as `prefix:value` codes (`pack:pack-500`, `upgrade:pro`,
+ * `promo:CODE`, `referral:CODE`, `store_refund:…`, `admin:<type>:<text>`) read as merchant sentences, never as slugs.
+ */
+function codedReason(raw: string, credits: number, t: TFunction): string {
+  const m = /^([a-z_]+):(.*)$/.exec(raw);
+  if (!m) return raw;
+  const [, prefix, rest] = m as unknown as [string, string, string];
+  switch (prefix) {
+    case 'pack':
+      return t('credits.reason.pack', { credits: formatNumber(Math.abs(credits)), creditsN: Math.abs(credits) });
+    case 'store_refund':
+      return t('credits.reason.storeRefund');
+    case 'upgrade':
+      return t('credits.reason.upgrade');
+    case 'plan_change':
+      return t('credits.reason.planChange');
+    case 'promo':
+      return t('credits.reason.promo', { code: rest });
+    case 'referral':
+      return t('credits.reason.referral', { code: rest });
+    case 'admin': {
+      const note = rest.replace(/^[a-z_]+:/, '').trim();
+      return note ? `${t('credits.reason.admin')} · ${note}` : t('credits.reason.admin');
+    }
+    default:
+      return raw;
+  }
+}
 
 function LedgerLine({ row: r, locale }: { row: LedgerRow; locale: AppLocale }) {
   const t = useT();
   const { can } = useSession();
-  const key = actionLabelKey(r.action);
+  const key = rowLabelKey(r);
   const muted = isBookkeeping(r);
   // the API falls back to the action code when a row has no reason (`detail = reason ?? action`): the pill already says it
   const raw = r.detail && r.detail !== r.action ? r.detail : '';
   // reasons written by the server as codes (trial grant, plan renewal, dev adjustment) get their label
-  const detail = raw && (CREDIT_REASONS as readonly string[]).includes(raw) ? t(`credits.reason.${raw as (typeof CREDIT_REASONS)[number]}`) : raw;
+  const detail = raw && (CREDIT_REASONS as readonly string[]).includes(raw) ? t(`credits.reason.${raw as (typeof CREDIT_REASONS)[number]}`) : codedReason(raw, r.credits, t);
   return (
     <Tr data-testid="ledger-row" data-action={r.action} data-bucket={r.bucket} className={cn(muted && 'text-text-muted')}>
       <Td className="whitespace-nowrap">
@@ -305,16 +339,20 @@ function LedgerLine({ row: r, locale }: { row: LedgerRow; locale: AppLocale }) {
           <StatusPill enumKey="Credit.action" value={r.action} className="!rounded-[4px]">
             {key ? t(key) : r.action}
           </StatusPill>
-          {r.bucket === 'pack' ? <span className="ts-label-micro text-text-muted">{t('enum.Credits.pack')}</span> : null}
+          {/* SETTINGS-06: the pill of a pack purchase / refund already says PACK */}
+          {r.bucket === 'pack' && r.action !== 'pack_purchase' && r.action !== 'store_refund' ? <span className="ts-label-micro text-text-muted">{t('enum.Credits.pack')}</span> : null}
         </span>
       </Td>
       <Td className="max-w-[28rem]">
         <span dir="auto" className="break-words">
-          {r.agent ? `${r.agent.name}${detail ? ' · ' : ''}` : ''}
+          {r.agent ? <bdi>{r.agent.name}</bdi> : null}
+          {r.agent && detail ? ' · ' : ''}
           {detail || (r.agent ? '' : '—')}
         </span>
+        {/* SETTINGS-06: a space (and a bidi isolate) between the agent name and the link — « pedro 2CONVERSATION › » */}
+        {r.conversationId && can('inbox.read') ? ' ' : null}
         {r.conversationId && can('inbox.read') ? (
-          <Link href={`/inbox/${r.conversationId}`} className="ms-2 ts-label-meta uppercase text-accent-inbound hover:underline">
+          <Link href={`/inbox/${r.conversationId}`} className="ms-1 inline-block ts-label-meta uppercase text-accent-inbound hover:underline">
             {t('credits.ledger.conversation')}
           </Link>
         ) : null}

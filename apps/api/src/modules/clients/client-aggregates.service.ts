@@ -2,7 +2,7 @@
 // workspace auto-block rule (`autoBlockAfterUncollected`, OFF by default). Called by OrderEffects inside the order's
 // transaction, by the merge, and nightly by `sched-risk-recompute`.
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { autoBlockThreshold, completeSafetyRules, type SafetyRules } from '@djaber/shared';
+import { autoBlockThreshold, completeSafetyRules, storedText, type SafetyRules } from '@djaber/shared';
 import { prisma, TenantContext, type Tx } from '@djaber/db';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
@@ -102,7 +102,7 @@ export class ClientAggregatesService implements OnModuleInit {
     const previous = await tx.customerBlock.findMany({ where: { OR: [{ clientId: client.id }, ...(client.phone ? [{ phone: client.phone }] : [])] }, select: { unblockedAt: true, source: true } });
     // already blocked, or an automatic block a person lifted (their decision stands)
     if (previous.some((b) => !b.unblockedAt || b.source === 'auto_rule')) return;
-    const block = await tx.customerBlock.create({ data: { workspaceId: ws, clientId: client.id, phone: client.phone, reason: 'uncollected', source: 'auto_rule', note: `${uncollected} colis non récupérés` } });
+    const block = await tx.customerBlock.create({ data: { workspaceId: ws, clientId: client.id, phone: client.phone, reason: 'uncollected', source: 'auto_rule', note: storedText('stored.block.uncollected', { count: uncollected }) } });
     const conversations = await tx.conversation.findMany({ where: { clientId: client.id, deletedAt: null }, select: { id: true, status: true, aiPaused: true, assigneeId: true, unreadCount: true, clientId: true, lastMessageAt: true, lastMessagePreview: true, version: true } });
     for (const c of conversations) {
       await this.outbox.ws(tx, `ws:${ws}`, 'conversation.updated', { id: c.id, conversation: conversationHead(c, true) });
@@ -117,13 +117,13 @@ export class ClientAggregatesService implements OnModuleInit {
     });
   }
 
-  /** `sched-risk-recompute`: every client with at least one order, workspace by workspace. */
+  /** `sched-risk-recompute`: every client with at least one order (cancelled ones too: their risk expires), workspace by workspace. */
   async recomputeAll() {
     const workspaces = await TenantContext.runSystem(() => prisma.order.findMany({ distinct: ['workspaceId'], select: { workspaceId: true } }));
     let n = 0;
     for (const { workspaceId } of workspaces) {
       await TenantContext.runAs(workspaceId, async () => {
-        const clients = await prisma.client.findMany({ where: { deletedAt: null, orderCount: { gt: 0 } }, select: { id: true } });
+        const clients = await prisma.client.findMany({ where: { deletedAt: null, OR: [{ orders: { some: {} } }, { orderCount: { gt: 0 } }, { riskLevel: 'high', riskSetManually: false }] }, select: { id: true } });
         for (const c of clients) {
           try {
             await prisma.$transaction((tx) => this.recompute(tx as Tx, c.id));

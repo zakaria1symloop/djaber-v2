@@ -157,7 +157,7 @@ export class PlatformSettingsService implements OnModuleInit {
     return this.presentMaintenance((row?.value ?? null) as MaintenanceValue | null);
   }
   async setMaintenance(input: MaintenanceInput, actor: PlatformActor): Promise<MaintenanceDto> {
-    if (input.scheduledFrom && input.scheduledTo && new Date(input.scheduledTo) <= new Date(input.scheduledFrom)) throw validationError({ scheduledTo: 'validation.range' });
+    if (input.scheduledFrom && input.scheduledTo && new Date(input.scheduledTo) <= new Date(input.scheduledFrom)) throw validationError({ scheduledTo: 'validation.end_before_start' });
     const value: MaintenanceValue = { enabled: input.enabled, from: input.scheduledFrom ?? (input.enabled ? new Date().toISOString() : null), to: input.scheduledTo ?? null, scope: input.scope, text: input.text ?? null };
     const { before } = await sysTx((tx) => this.writeSetting(tx, 'maintenance', value, actor, input.reason ?? null));
     resetMaintenanceCache();
@@ -358,7 +358,10 @@ export class PlatformSettingsService implements OnModuleInit {
   async publishLegal(key: LegalDocKey, input: LegalPublishInput, actor: PlatformActor): Promise<LegalDocumentDto> {
     const doc = await sysTx(async (tx) => {
       const entry = await tx.cmsEntry.findUnique({ where: { id: input.cmsEntryId } });
-      if (!entry || entry.type !== 'legal') throw validationError({ cmsEntryId: 'validation.invalid' });
+      // users are sent to `/legal/<key>` to accept: the page of that very key must be online (else they land on a 404)
+      const now = new Date();
+      const online = entry?.status === 'published' && (!entry.startsAt || entry.startsAt <= now) && (!entry.endsAt || entry.endsAt > now);
+      if (!entry || entry.type !== 'legal' || entry.key !== key || !online) throw validationError({ cmsEntryId: 'validation.invalid' });
       const last = await tx.legalDocument.findFirst({ where: { key }, orderBy: { version: 'desc' } });
       if (last && input.version <= last.version) throw conflict({ currentVersion: last.version });
       const requiresReacceptance = input.isMajor && key !== 'account_deletion';

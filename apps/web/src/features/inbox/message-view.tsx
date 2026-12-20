@@ -11,10 +11,12 @@ import {
   FileAttachment,
   HandoffNote,
   ImageAttachment,
+  isolateNumbers,
   LocationAttachment,
   MessageBubble,
   PostbackBubble,
   ProductCards,
+  ProductGallery,
   StickerAttachment,
   StoryContext,
   SystemEvent,
@@ -26,8 +28,8 @@ import { ThumbsDown, ThumbsUp } from 'lucide-react';
 import { memo, type ReactNode } from 'react';
 import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
 import type { Attachment, Message } from './contracts';
-import { clockOf, durationOf, fileSize, isOptimistic } from './logic';
-import { shortUserName } from './ui';
+import { clockOf, durationOf, fileSize, galleryPhotos, isOptimistic } from './logic';
+import { isolate, shortUserName } from './ui';
 
 const param = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 
@@ -37,9 +39,12 @@ export const systemText = (m: Message, t: TFunction): { text: string; handoff: b
   const time = clockOf(m.sentAt);
   if (!sys) return { text: m.text ? `${m.text} · ${time}` : time, handoff: false, warning: false };
   const key = `inbox.system.${sys.kind}`;
-  const params = Object.fromEntries(Object.entries(sys.params ?? {}).map(([k, v]) => [k, param(v)]));
+  const params: Record<string, string> = Object.fromEntries(Object.entries(sys.params ?? {}).map(([k, v]) => [k, param(v)]));
+  // UX-059 (retest 12/11): a code carried by the event is shown in words (the cancel reason)
+  if (sys.kind === 'order_cancelled') params.reason = params.reason && t.has(`enum.Order.cancelReason.${params.reason}`) ? t(`enum.Order.cancelReason.${params.reason}`) : t('orders.history.reason.other');
   const base = { name: '', number: '', reason: '', rule: '', agent: '', ...params, time };
-  const text = t.has(key) ? t(key, base) : m.text ? `${m.text} · ${time}` : `${sys.kind} · ${time}`;
+  // an event this screen does not know yet: a plain sentence, never its kind (`order_address_updated`)
+  const text = t.has(key) ? t(key, base) : m.text ? `${m.text} · ${time}` : t('inbox.system.event', { time });
   return { text, handoff: sys.kind === 'handoff', warning: sys.kind === 'skipped_window' };
 };
 
@@ -95,7 +100,9 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
     const s = systemText(m, t);
     return (
       <div className="mt-3 flex justify-center" data-message-id={m.id}>
-        {s.handoff ? <HandoffNote>{s.text}</HandoffNote> : <SystemEvent tone={s.warning ? 'warning' : undefined}>{s.text}</SystemEvent>}
+        {/* R112-1 (07/12): an Arabic system line (« … في الطريق · رقم التتبع 19-181CVMIYI8-ZR — https://… ») split the tracking number and the
+            link as the AI bubbles did before UX-112: the same LTR islands */}
+        {s.handoff ? <HandoffNote>{isolateNumbers(s.text)}</HandoffNote> : <SystemEvent tone={s.warning ? 'warning' : undefined}>{isolateNumbers(s.text)}</SystemEvent>}
       </div>
     );
   }
@@ -114,8 +121,8 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
   const inspect = author === 'ai' && !!onInspect && !!m.aiRunId && !isOptimistic(m);
   const parts: string[] = [];
   if (author === 'customer') parts.push(time, t('inbox.meta.customer'));
-  else if (author === 'ai') parts.push(time, ...(m.agent?.name ? [m.agent.name] : []), ...(inspect ? [] : [t('enum.Conversation.author.ai')]));
-  else parts.push(shortUserName(m.authorUser) || t('inbox.meta.team'), time);
+  else if (author === 'ai') parts.push(time, ...(m.agent?.name ? [isolate(m.agent.name)] : []), ...(inspect ? [] : [t('enum.Conversation.author.ai')]));
+  else parts.push(isolate(shortUserName(m.authorUser)) || t('inbox.meta.team'), time);
   if (m.payload?.templateKey) parts.push(t('inbox.meta.template'));
   if (m.payload?.external) parts.push(t('inbox.meta.external'));
   if (unread) parts.push(t('inbox.meta.unread'));
@@ -155,12 +162,12 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
     footer = (
       <DeliveryFailure retryLabel={onRetry ? t('action.retry') : undefined} onRetry={onRetry ? () => onRetry(m) : undefined} retrying={retrying}>
         {code === 'REPLY_OUTSIDE_WINDOW' ? t('customer.outsideWindowSkipped') : t('inbox.delivery.failedReason', { reason })}
-        {code ? <span className="sr-only"> ({code})</span> : null}
       </DeliveryFailure>
     );
   }
 
   const cards = m.payload?.cards ?? [];
+  const photos = galleryPhotos(m.payload);
   const location = m.payload?.location;
   const hasText = !!m.text?.trim();
   const mediaOnly = !hasText && m.type !== 'postback' && (m.attachments.length > 0 || cards.length > 0) && m.type !== 'audio' && m.type !== 'file' && m.type !== 'location';
@@ -174,10 +181,20 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
     <MessageBubble id={m.id} author={author} grouped={grouped} bare={mediaOnly} pending={pending} flagged={m.containsBlockedWord || m.flags?.includes('blocked_word')} meta={meta} footer={footer} menu={menu}>
       <div className="flex flex-col gap-2">
         {m.payload?.story ? <StoryContext label={t(`inbox.story.${m.payload.story.kind}`)} thumbnailUrl={m.payload.story.url} /> : null}
-        {cards.length ? (
+        {photos.length && cards[0] ? (
+          // row 29 (client list 29/11): every picture the customer got as a carousel (one card per picture of the same product)
+          <ProductGallery
+            name={cards[0].name}
+            price={cards[0].priceMax && cards[0].priceMax !== cards[0].price ? `${formatMoney(cards[0].price)} – ${formatMoney(cards[0].priceMax)}` : formatMoney(cards[0].price)}
+            photos={photos}
+            label={t('inbox.gallery.label', { count: photos.length, name: cards[0].name })}
+            photoLabel={(n) => t('inbox.gallery.photo', { n, total: photos.length, name: cards[0]!.name })}
+            onOpen={onOpenImage}
+          />
+        ) : cards.length ? (
           <ProductCards
             label={t('inbox.cards.label')}
-            cards={cards.map((c) => ({ id: c.productId, name: c.name, price: formatMoney(c.price), imageUrl: c.imageUrl, variants: c.variants }))}
+            cards={cards.map((c) => ({ id: c.productId, name: c.name, price: c.priceMax && c.priceMax !== c.price ? `${formatMoney(c.price)} – ${formatMoney(c.priceMax)}` : formatMoney(c.price), imageUrl: c.imageUrl, variants: c.variants }))}
           />
         ) : null}
         {m.attachments.map((a, i) => (
@@ -187,7 +204,9 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
           <LocationAttachment href={mapsHref(location.lat, location.lng)} label={location.label ?? t('inbox.media.location')} openLabel={t('inbox.media.openMap')} />
         ) : null}
         {m.type === 'postback' ? (
-          <PostbackBubble label={t('inbox.postback')} value={m.payload?.postback ?? m.payload?.quickReply ?? m.text ?? ''} />
+          // UX-138 (03/12): the button the customer pressed and its product (« اطلب الان · Robe »), stored as the text — the raw
+          // payload (`ORDER:<uuid>`) only when there is no text
+          <PostbackBubble label={t('inbox.postback')} value={m.text || m.payload?.quickReply || m.payload?.postback || ''} />
         ) : hasText ? (
           <BubbleText>{m.text}</BubbleText>
         ) : m.payload?.unsupported ? (

@@ -2,16 +2,18 @@
 // ADM-08 entry editor "{type} — « {title} »": one card per locale (FR · AR RTL Changa · EN) with its status pill and
 // "Traduire avec l'IA depuis FR" (job), then CIBLE · CANAUX · DÉBUT · FIN · LIEN. Publish / schedule blocked by
 // CMS_LOCALE_MISSING unless "replier sur FR"; preview link 24 h; versions. Leave guard while dirty.
-import type { CmsEntryAdminDto, CmsPreviewLinkDto, CmsVersionDto } from '@djaber/shared';
-import { Button, Card, Checkbox, Dialog, Field, FormAlert, FrameNote, Input, MonoChip, Select, Textarea, toast } from '@djaber/ui';
+import { isAnnouncementLink, type CmsEntryAdminDto, type CmsPreviewLinkDto, type CmsVersionDto } from '@djaber/shared';
+import { Button, Card, Checkbox, Combobox, Dialog, Field, FormAlert, FrameNote, Input, Select, Textarea, toast } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { useConfirmAction } from '@/components/confirm-action';
 import { ApiError, api } from '@/lib/api';
 import { errorMessage, useLeaveGuard } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { adminWrite, useAdminGet, useAdminInvalidate, useAdminJobToast } from '../api';
 import { AdminPill, useFormats } from '../ui';
+import { AnnouncementPreviewDialog, announcementTextOf } from './announcement-preview';
+import { announcementLinkOptions, EXTERNAL_LINK } from './link-options';
+import { ReasonConfirmDialog, UnpublishCmsDialog, type ReasonConfirm } from '../reason-confirm';
 
 type Loc = 'fr' | 'ar' | 'en';
 const LOCALES: Loc[] = ['fr', 'ar', 'en'];
@@ -34,7 +36,6 @@ const draftOf = (e: CmsEntryAdminDto): Draft => ({
 });
 
 export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDto; canWrite: boolean; onClose: () => void }) {
-  const confirm = useConfirmAction();
   const t = useT();
   const f = useFormats();
   const invalidate = useAdminInvalidate();
@@ -46,8 +47,22 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
   const [error, setError] = useState<string | null>(null);
   const [versions, setVersions] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [unpublishing, setUnpublishing] = useState(false);
+  // journey J13r (J13-4): « Publier » asks a reason (logged); a scheduled publication keeps the direct call
+  const [publishing, setPublishing] = useState<ReasonConfirm | null>(null);
+  // tester log 26/10 UX-036: « Lien » = a page picked by name, or « Adresse externe » for an https:// address
+  const linkOptions = useMemo(() => [...announcementLinkOptions(t), { value: EXTERNAL_LINK, label: t('admin.cms.link.external'), hint: 'https://…' }], [t]);
+  const [external, setExternal] = useState(() => !!base.link && !linkOptions.some((o) => o.value === base.link));
   useEffect(() => setD(base), [base]);
   const dirty = JSON.stringify(d) !== JSON.stringify(base);
+  // tester report 22/10 UX-026: a link to a page that does not exist is refused before it is published
+  const linkBad = !!d.link.trim() && !isAnnouncementLink(d.link);
+  // QA 15/12 UX-000…002: target, channels and link only send an announcement — on a help page, an e-mail template or a plan text they did
+  // nothing, so they are not shown there (the dates still say when a public page is online)
+  const ann = entry.type === 'announcement';
+  // tester log 26/10 UX-037: the end comes after the start (the server refuses it too: endsAt validation.end_before_start)
+  const endBad = !!d.startsAt && !!d.endsAt && d.endsAt <= d.startsAt;
+  const blocked = linkBad ? t('validation.announcementLink') : endBad ? t('admin.cms.field.endBeforeStart') : undefined;
   const { guard } = useLeaveGuard(dirty, entry.key);
   const m = useMutation({ mutationFn: (fn: () => Promise<unknown>) => fn() });
   const status = (l: Loc) => entry.locales.find((x) => x.locale === l)?.status ?? 'missing';
@@ -73,12 +88,32 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
     }
   };
   const future = d.startsAt && new Date(fromLocal(d.startsAt)!).getTime() > Date.now();
-  const publish = () =>
-    act(async () => {
-      if (dirty) await save();
-      if (future) await adminWrite(`/admin/cms/${entry.id}/schedule`, 'POST', { startsAt: fromLocal(d.startsAt), endsAt: fromLocal(d.endsAt), fallbackToFr: fallback });
-      else await adminWrite(`/admin/cms/${entry.id}/publish`, 'POST', { fallbackToFr: fallback });
-    }, future ? t('admin.cms.scheduled', { date: f.dateTime(fromLocal(d.startsAt)) }) : t('admin.cms.publishedToast'));
+  const publish = () => {
+    if (future)
+      return act(async () => {
+        if (dirty) await save();
+        await adminWrite(`/admin/cms/${entry.id}/schedule`, 'POST', { startsAt: fromLocal(d.startsAt), endsAt: fromLocal(d.endsAt), fallbackToFr: fallback });
+      }, t('admin.cms.scheduled', { date: f.dateTime(fromLocal(d.startsAt)) }));
+    setError(null);
+    setMissing(null);
+    setPublishing({
+      title: t('admin.cms.publishConfirm.title', { key: entry.key }),
+      context: t('admin.cms.publishConfirm.description'),
+      submitLabel: t('admin.cms.editor.publish'),
+      run: async (reason) => {
+        if (dirty) await save();
+        await adminWrite(`/admin/cms/${entry.id}/publish`, 'POST', { fallbackToFr: fallback, reason });
+      },
+      // the missing locales are shown in the editor with « replier sur FR »
+      onError: (e) => {
+        if (!(e instanceof ApiError && e.code === 'CMS_LOCALE_MISSING')) return false;
+        setMissing(String(e.body.params.locales ?? '').toUpperCase());
+        return true;
+      },
+      done: t('admin.cms.publishedToast'),
+      invalidate: '/admin/cms',
+    });
+  };
   const openPreview = async () => {
     try {
       const r = await api<CmsPreviewLinkDto>(`/admin/cms/${entry.id}/preview-link`);
@@ -130,8 +165,9 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
           </div>
         ))}
       </fieldset>
-      <fieldset disabled={!canWrite || m.isPending} className="grid gap-3 md:grid-cols-5">
-        <Field label={t('admin.cms.field.target')} htmlFor="cm-target">
+      <fieldset disabled={!canWrite || m.isPending} className={`grid gap-3 ${ann ? 'md:grid-cols-5' : 'md:grid-cols-2'}`}>
+        {ann ? (
+          <Field label={t('admin.cms.field.target')} htmlFor="cm-target">
           <Select id="cm-target" value={d.target} onChange={(e) => setD((x) => ({ ...x, target: e.target.value }))}>
             {['all', 'paid', 'free', 'trial'].map((v) => (
               <option key={v} value={v}>
@@ -140,6 +176,8 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
             ))}
           </Select>
         </Field>
+        ) : null}
+        {ann ? (
         <Field label={t('admin.cms.field.channels')} htmlFor="cm-channels">
           <div id="cm-channels" className="flex min-h-10 flex-wrap items-center gap-2 rounded-card border border-line-edge px-2 py-1.5">
             {CHANNELS.map((c) => (
@@ -150,16 +188,38 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
             ))}
           </div>
         </Field>
+        ) : null}
         <Field label={t('admin.cms.field.start')} htmlFor="cm-start">
           <Input id="cm-start" type="datetime-local" value={d.startsAt} onChange={(e) => setD((x) => ({ ...x, startsAt: e.target.value }))} className="[color-scheme:dark]" />
         </Field>
-        <Field label={t('admin.cms.field.end')} htmlFor="cm-end">
-          <Input id="cm-end" type="datetime-local" value={d.endsAt} onChange={(e) => setD((x) => ({ ...x, endsAt: e.target.value }))} className="[color-scheme:dark]" />
+        <Field label={t('admin.cms.field.end')} htmlFor="cm-end" error={endBad ? t('admin.cms.field.endBeforeStart') : undefined}>
+          <Input id="cm-end" type="datetime-local" min={d.startsAt || undefined} value={d.endsAt} onChange={(e) => setD((x) => ({ ...x, endsAt: e.target.value }))} className="[color-scheme:dark]" />
         </Field>
-        <Field label={t('admin.cms.field.link')} htmlFor="cm-link">
-          <Input id="cm-link" dir="ltr" inputMode="url" autoComplete="off" spellCheck={false} autoCapitalize="none" value={d.link} onChange={(e) => setD((x) => ({ ...x, link: e.target.value }))} />
+        {ann ? (
+        <Field label={t('admin.cms.field.link')} htmlFor="cm-link" hint={t('admin.cms.field.linkHint')} error={linkBad ? t('validation.announcementLink') : undefined}>
+          <div className="flex flex-col gap-2" data-testid="cms-link">
+            <Combobox
+              id="cm-link"
+              value={external ? EXTERNAL_LINK : d.link || null}
+              options={linkOptions}
+              placeholder={t('admin.cms.link.none')}
+              searchPlaceholder={t('admin.cms.link.search')}
+              emptyLabel={t('admin.cms.link.empty')}
+              clearLabel={t('admin.cms.link.none')}
+              invalid={linkBad}
+              onChange={(v) => {
+                setExternal(v === EXTERNAL_LINK);
+                setD((x) => ({ ...x, link: v === EXTERNAL_LINK ? (/^https?:/i.test(x.link) ? x.link : '') : (v ?? '') }));
+              }}
+            />
+            {external ? (
+              <Input aria-label={t('admin.cms.link.external')} dir="ltr" inputMode="url" autoComplete="off" spellCheck={false} autoCapitalize="none" placeholder="https://…" value={d.link} onChange={(e) => setD((x) => ({ ...x, link: e.target.value }))} data-testid="cms-link-external" />
+            ) : null}
+          </div>
         </Field>
+        ) : null}
       </fieldset>
+      {entry.type === 'announcement' ? <p className="ts-label-micro !normal-case text-text-muted" data-testid="cms-channels-hint">{t('admin.cms.channelsHint')}</p> : null}
       {missing !== null ? (
         <FormAlert tone="warning">
           <span data-testid="cms-locale-missing">{t('admin.cms.localeMissing', { locales: missing })}</span>
@@ -173,49 +233,40 @@ export function CmsEditor({ entry, canWrite, onClose }: { entry: CmsEntryAdminDt
       <div className="flex flex-wrap items-center gap-2">
         <FrameNote className="me-auto max-w-xl">{t('admin.cms.editor.note', { count: entry.versions.length })}</FrameNote>
         {entry.type === 'announcement' ? (
-          <Button variant="ghost" onClick={() => setPreview(true)}>
-            {t('admin.cms.editor.previewBanner')}
+          <Button variant="ghost" onClick={() => setPreview(true)} data-testid="cms-preview-announcement">
+            {t('admin.cms.editor.preview')}
           </Button>
-        ) : (
+        ) : entry.type === 'legal' || entry.type === 'help' || entry.type === 'page' ? (
           <Button variant="ghost" onClick={() => void openPreview()}>
             {t('admin.cms.editor.preview')}
           </Button>
-        )}
+        ) : null}
         {canWrite ? (
           <>
-            <Button onClick={() => void act(save, t('admin.cms.saved'))} disabled={!dirty} loading={m.isPending} data-testid="cms-save">
+            <Button onClick={() => void act(save, t('admin.cms.saved'))} disabled={!dirty} disabledReason={blocked} loading={m.isPending} data-testid="cms-save">
               {t('admin.cms.editor.saveDraft')}
             </Button>
             {entry.status === 'published' ? (
               <Button
                 variant="danger"
-                onClick={() => confirm.ask({ title: t('admin.cms.unpublishConfirm.title', { key: entry.key }), description: t('admin.cms.unpublishConfirm.description'), confirmLabel: t('admin.cms.action.unpublish'), destructive: true, run: () => act(() => adminWrite(`/admin/cms/${entry.id}/unpublish`, 'POST', {}), t('admin.cms.unpublished')) })}
+                onClick={() => setUnpublishing(true)}
                 loading={m.isPending}
               >
                 {t('admin.cms.action.unpublish')}
               </Button>
             ) : null}
-            <Button variant="primary" onClick={() => void publish()} loading={m.isPending} data-testid="cms-publish">
+            <Button variant="primary" onClick={() => void publish()} disabledReason={blocked} loading={m.isPending} data-testid="cms-publish">
               {future ? t('admin.cms.editor.schedule') : t('admin.cms.editor.publish')}
             </Button>
           </>
         ) : null}
       </div>
       {guard}
-      {confirm.element}
+      <UnpublishCmsDialog entry={unpublishing ? entry : null} onClose={() => setUnpublishing(false)} />
+      <ReasonConfirmDialog req={publishing} onClose={() => setPublishing(null)} testId="dlg-cms-publish" />
       <VersionsDialog id={entry.id} open={versions} onClose={() => setVersions(false)} />
-      <Dialog open={preview} onOpenChange={setPreview} title={t('admin.cms.editor.previewBanner')} closeLabel={t('action.close')} size="lg">
-        <div className="flex flex-col gap-2">
-          {LOCALES.map((l) => (
-            <div key={l} lang={l} dir={l === 'ar' ? 'rtl' : 'ltr'} className="flex items-center gap-3 border-s-[3px] border-accent-inbound bg-ink-raised px-4 py-2.5 text-[13px]">
-              <MonoChip className="shrink-0">{l.toUpperCase()}</MonoChip>
-              <span className="min-w-0 flex-1">
-                <strong>{d.locales[l].title || (fallback ? d.locales.fr.title : '—')}</strong> {d.locales[l].body || (fallback ? d.locales.fr.body : '')}
-              </span>
-            </div>
-          ))}
-        </div>
-      </Dialog>
+      {/* UX-035: the draft as the clients will see it (banner, notification, public site) */}
+      {preview ? <AnnouncementPreviewDialog open onClose={() => setPreview(false)} text={announcementTextOf(d.locales, fallback)} channels={d.channels} link={d.link.trim() || null} /> : null}
     </Card>
   );
 }

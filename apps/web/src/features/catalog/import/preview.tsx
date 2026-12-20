@@ -7,19 +7,25 @@ import { Check } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
 import { Money, Num } from '../ui';
-import { fileExtension, formatFileSize, IMPORT_PAGE_SIZE, IMPORT_TABS, invalidRows, newCategoryNames, windowRows, type ImportTab } from './logic';
+import { fileExtension, formatFileSize, IMPORT_PAGE_SIZE, IMPORT_TABS, invalidRows, newCategoryNames, windowRows, type ImportTab, skuAlreadyThere } from './logic';
 
-/** "PRODUCT_SKU_ALREADY_EXISTS — SKU déjà utilisé." (`error.<CODE>` or a `validation.*` key, with the row params). */
+/**
+ * "SKU déjà utilisé." (`error.<CODE>` or a `validation.*` key, with the row params). Retest 11/11 UX-054: the reason
+ * only — the code stays in `data-code` and in the last column of the error file.
+ */
 export const describeRowError = (t: TFunction, e: ImportPreviewRow['errors'][number]): string => {
   const key = e.code.startsWith('validation.') ? e.code : `error.${e.code}`;
   const text = t.has(key) ? t(key, { min: '', max: '', row: '', count: '', ...e.params }).replace(/\s+/g, ' ').trim() : '';
-  return text ? `${e.code} — ${text}` : e.code;
+  return text || e.code;
 };
 
 export function FileCard({ result, size, onChangeFile, onEditMapping, busy }: { result: ImportPreviewResult; size: number | null; onChangeFile: () => void; onEditMapping?: () => void; busy?: boolean }) {
   const t = useT();
   const locale = useLocaleCode();
   const mapped = IMPORT_FIELDS.filter((f) => !!result.mapping?.[f]);
+  // client list L78 (Houssem live 24/11): the shop's own exported file came back « 0 valid · 51 in error — SKU already used »; the way
+  // out (« update the existing products ») was only in « Modifier le mappage ». The preview says it, with the button.
+  const existing = result.updateExisting ? 0 : skuAlreadyThere(result.rows);
   return (
     <Card className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3" data-testid="import-file">
       <span className="rounded-[4px] border border-line-edge px-2 py-1 ts-label-meta uppercase text-text-secondary">{fileExtension(result.fileName) || 'csv'}</span>
@@ -48,6 +54,14 @@ export function FileCard({ result, size, onChangeFile, onEditMapping, busy }: { 
           </Button>
         ) : null}
       </div>
+      {existing > 0 && onEditMapping ? (
+        <p className="basis-full text-[13px] text-accent-starred" data-testid="import-existing-hint">
+          {t('import.existing.hint', { count: existing })}{' '}
+          <button type="button" className="underline underline-offset-2 hover:text-text-primary" onClick={onEditMapping} disabled={busy}>
+            {t('import.file.editMapping')}
+          </button>
+        </p>
+      ) : null}
     </Card>
   );
 }
@@ -80,7 +94,7 @@ export function PreviewTiles({ totals, plan }: { totals: ImportPreviewResult['to
       >
         {over ? (
           <p className="mt-1.5 text-[12px] text-accent-alert" role="alert">
-            {t('import.plan.over', { count: totals.overPlanLimit, plan: plan?.name ?? '' })} (PLAN_LIMIT)
+            {t('import.plan.over', { count: totals.overPlanLimit, plan: plan?.name ?? '' })}
           </p>
         ) : null}
       </Tile>
@@ -112,7 +126,8 @@ export function PreviewRows({
 
   const columns: Column<ImportPreviewRow>[] = [
     { key: 'row', header: t('import.col.row'), ltr: true, hideable: false, className: 'w-14 tabular-nums text-text-muted', cell: (r) => r.row },
-    { key: 'name', header: t('common.name'), cell: (r) => <span className="font-medium">{text(r.values.name)}</span> },
+    // client list L78: a variant row reads « Robe · M » (its product is the row above with the same SKU)
+    { key: 'name', header: t('common.name'), cell: (r) => <span className="font-medium">{text(r.values.name)}{r.values.variant ? <span className="text-text-muted"> · {String(r.values.variant)}</span> : null}</span> },
     { key: 'sku', header: t('import.col.sku'), ltr: true, cell: (r) => text(r.values.sku) },
     { key: 'price', header: t('common.price'), align: 'end', cell: (r) => (numeric(r.values.price) !== null ? <Money value={numeric(r.values.price)} /> : text(r.values.price)) },
     { key: 'stock', header: t('import.col.stock'), align: 'end', cell: (r) => (numeric(r.values.stock) !== null ? <Num value={numeric(r.values.stock)} /> : text(r.values.stock)) },

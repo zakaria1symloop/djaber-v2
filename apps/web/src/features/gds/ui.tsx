@@ -9,6 +9,7 @@ import type { ReactNode } from 'react';
 import { AppPage } from '@/components/app-page';
 import { withoutYear } from '@/features/catalog/stock/logic';
 import { Link } from '@/i18n/navigation';
+import { iso, rangeArrow } from '@/lib/format-message';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { filterText } from '@/lib/list-state';
 import { useSession } from '@/lib/session';
@@ -32,7 +33,7 @@ export function PaymentPill({ status, kind = 'purchase', remaining }: { status: 
   return (
     <StatusPill enumKey="Gds.paymentStatus" value={status} className={PILL}>
       {t(`enum.${kind === 'sale' ? 'Sale' : 'Purchase'}.paymentStatus.${status}`)}
-      {remaining && remaining > 0 && status !== 'paid' ? <Ltr>{` · ${t('gds.remainingShort', { amount: formatMoney(remaining) })}`}</Ltr> : null}
+      {remaining && remaining > 0 && status !== 'paid' ? ` · ${t('gds.remainingShort', { amount: iso(formatMoney(remaining)) })}` : null}
     </StatusPill>
   );
 }
@@ -59,6 +60,14 @@ export const useDayLabel = () => {
   const locale = useLocaleCode() as AppLocale;
   return (day: string) => withoutYear(formatDate(`${day}T12:00:00Z`, locale));
 };
+/**
+ * journey J06v-2: the day of a `CASH_DAY_CLOSED` refusal with its year (« Journée du 19 nov. 2026 clôturée. »), as the
+ * server's refusal reads in every other dialog — the period labels keep the short form.
+ */
+export const useClosedDayLabel = () => {
+  const locale = useLocaleCode() as AppLocale;
+  return (day: string) => formatDate(`${day}T12:00:00Z`, locale);
+};
 
 /**
  * "Période : 30 j ⌄" — the API `period` key (today · 7 d · 30 d · this month · last month · 90 d · year) or a custom
@@ -72,7 +81,7 @@ export function PeriodDropdown({ list, defaultKey, keys = GDS_PERIOD_KEYS, align
   const from = filterText(s, 'from');
   const to = filterText(s, 'to');
   const custom = !!(from || to);
-  const label = custom ? `${from ? day(from) : '…'} → ${to ? day(to) : '…'}` : period ? t(`gds.period.${period}`) : defaultKey ? t(`gds.period.${defaultKey}`) : null;
+  const label = custom ? `${from ? day(from) : '…'} ${rangeArrow(t.locale)} ${to ? day(to) : '…'}` : period ? t(`gds.period.${period}`) : defaultKey ? t(`gds.period.${defaultKey}`) : null;
   return (
     <FilterDropdown label={label ? t('common.period', { label }) : t('gds.period.label')} align={align}>
       <div className="flex flex-col gap-3" data-testid="period-dropdown">
@@ -82,7 +91,7 @@ export function PeriodDropdown({ list, defaultKey, keys = GDS_PERIOD_KEYS, align
           value={!custom && period ? [period] : !custom && defaultKey ? [defaultKey] : []}
           onChange={(v) => list.setFilters({ period: v[0] && v[0] !== defaultKey ? v[0] : null, from: null, to: null })}
         />
-        <FilterDateRange from={from} to={to} onChange={(r) => list.setFilters({ from: r.from || null, to: r.to || null, period: null })} labels={{ from: t('common.from'), to: t('common.to'), presets: t('gds.period.custom') }} />
+        <FilterDateRange from={from} to={to} onChange={(r) => list.setFilters({ from: r.from || null, to: r.to || null, period: null })} labels={{ from: t('common.from'), to: t('common.to'), presets: t('gds.period.custom'), invalid: t('error.INVALID_DATE_RANGE') }} />
       </div>
     </FilterDropdown>
   );
@@ -119,4 +128,5 @@ export function KpiSkeleton({ count = 4, className }: { count?: number; classNam
 }
 
 /** Person name of a `UserRef` ("Nadia F."). */
-export const shortName = (u: { firstName: string; lastName: string } | null | undefined): string | null => (u ? `${u.firstName} ${u.lastName ? `${u.lastName[0]}.` : ''}`.trim() : null);
+/** « Karim P. », isolated: inside an Arabic line its full stop stays after the initial (« .Karim P » — STOCK-07 / SALES-CASH-23). */
+export const shortName = (u: { firstName: string; lastName: string } | null | undefined): string | null => (u ? iso(`${u.firstName} ${u.lastName ? `${u.lastName[0]}.` : ''}`.trim()) : null);

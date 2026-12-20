@@ -55,6 +55,13 @@ describe('credit packs (PCK-01 / PCK-02)', () => {
     const f = (await owner.post('/credits/packs/checkout', { packId: web[0].id }).set(idem()).expect(200)).body.data;
     await payFake(app, f.checkoutUrl, 'failed');
     expect((await db.creditPackPurchase.findUniqueOrThrow({ where: { id: f.purchaseId } })).status).toBe('failed');
+    // super admin bug hunt 01/12: the audit log tells who started each payment and its outcome — once, even when the return page
+    // and the webhook bring the same verdict
+    await owner.get(`/billing/checkout/return?ref=${r.ref}`).expect(200);
+    const lines = async (ref: string) => (await db.auditLog.findMany({ where: { workspaceId: owner.workspaceId, entity: 'BillingPayment', entityId: ref }, orderBy: { at: 'asc' } })).map((x) => [x.action, x.actorType, x.actorId]);
+    expect(await lines(r.ref)).toEqual([['payment.checkout', 'user', owner.userId], ['payment.paid', 'system', null]]);
+    expect(await lines(f.ref)).toEqual([['payment.checkout', 'user', owner.userId], ['payment.failed', 'system', null]]);
+    expect((await db.auditLog.findFirstOrThrow({ where: { entityId: r.ref, action: 'payment.paid' } })).after).toMatchObject({ kind: 'pack', amount: 1500, status: 'paid', invoiceId: expect.any(String) });
   });
 
   it('AT-PCK-01 Google Play: valid receipt ⇒ +500 once, Invoice(credit_pack, google_play, net 30 %); same receipt ⇒ 409 IAP_RECEIPT_ALREADY_USED; tampered ⇒ 422; web-only product ⇒ 404; store down ⇒ 503 then polled', async () => {
@@ -114,7 +121,7 @@ describe('credit packs (PCK-01 / PCK-02)', () => {
     expect((await db.creditLedger.findFirstOrThrow({ where: { idempotencyKey: `run:${run.id}:reserve` } })).bucket).toBe('pack');
     await inTenant(app, owner.workspaceId, () => credits.settle(run, 'image_recognition'));
     expect((await balanceOf(app, owner.workspaceId)).pack).toBe(495);
-    expect((await owner.get('/credits').expect(200)).body.data).toMatchObject({ plan: { remaining: 0 }, packs: { remaining: 495 }, exhausted: false });
+    expect((await owner.get('/credits').expect(200)).body.data).toMatchObject({ plan: { remaining: 0 }, packs: { remaining: 495, total: 500 }, exhausted: false }); // retest 11/11: packs count up « 5 / 500 »
     // next month: a new plan period opens, the pack part is untouched
     const sub = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'active' } });
     await db.subscription.update({ where: { id: sub.id }, data: { currentPeriodStart: new Date(sub.currentPeriodStart.getTime() - 32 * DAY) } });
@@ -184,7 +191,7 @@ describe('promo codes (PRM-01 / PRM-02)', () => {
     await db.promoRedemption.create({ data: { promoCodeId: used.id, workspaceId: someone.workspaceId, userId: someone.userId } });
     expect((await v(used.code).expect(410)).body.error.code).toBe('PROMO_LIMIT_REACHED');
     const starterOnly = await mk({ planSlugs: ['starter'] });
-    expect((await v(starterOnly.code, pro).expect(422)).body.error).toMatchObject({ code: 'PROMO_PLAN_MISMATCH', params: { plans: 'starter' } });
+    expect((await v(starterOnly.code, pro).expect(422)).body.error).toMatchObject({ code: 'PROMO_PLAN_MISMATCH', params: { plans: 'Starter' } });
     const twenty = await mk({ value: 20, planSlugs: ['pro'] });
     expect((await v(twenty.code.toLowerCase(), pro).expect(200)).body.data).toMatchObject({ code: twenty.code, kind: 'percent_discount', value: 20, referral: false });
     // applied at checkout: 4 900 − 20 % = 3 920
@@ -194,7 +201,30 @@ describe('promo codes (PRM-01 / PRM-02)', () => {
     expect(await db.promoRedemption.count({ where: { promoCodeId: twenty.code ? twenty.id : '', workspaceId: owner.workspaceId } })).toBe(1);
     expect((await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'active' } })).discountPct).toBe(20);
     expect((await v(twenty.code, pro).expect(409)).body.error.code).toBe('PROMO_ALREADY_USED');
+    // UX-132 (owner 02/12): the code covered one payment, it is over ⇒ another code is accepted; a discount with periods left ⇒ refused
+    expect((await v((await mk({ kind: 'fixed_discount', value: 500, planSlugs: ['pro'] })).code, pro).expect(200)).body.data.value).toBe(500);
+    await db.promoCode.update({ where: { id: twenty.id }, data: { periods: 3 } });
     expect((await v((await mk({ kind: 'fixed_discount', value: 500 })).code, pro).expect(409)).body.error.code).toBe('PROMO_NOT_STACKABLE');
+    await db.promoCode.update({ where: { id: twenty.id }, data: { periods: null } });
+    // the next code is used by the renewal: its own redemption and percentage replace the finished one
+    const ten = await mk({ value: 10 });
+    const soon = async () => {
+      const c = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'active' } });
+      await db.subscription.update({ where: { id: c.id }, data: { currentPeriodEnd: new Date(Date.now() + 3 * DAY) } });
+    };
+    await soon(); // inside the renewal window (J−7)
+    const ren = (await owner.post('/billing/checkout', { planId: pro, cycle: 'monthly', promoCode: ten.code }).set(idem()).expect(200)).body.data;
+    expect(ren.preview).toMatchObject({ amountNow: 4410, promo: { code: ten.code, value: 10 } });
+    await payFake(app, ren.checkoutUrl, 'paid');
+    const after = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'active' } });
+    expect(after.discountPct).toBe(10);
+    expect(await db.promoRedemption.count({ where: { id: after.promoRedemptionId!, promoCodeId: ten.id } })).toBe(1);
+    // a renewal without any code clears the finished discount
+    await soon();
+    const plain = (await owner.post('/billing/checkout', { planId: pro, cycle: 'monthly' }).set(idem()).expect(200)).body.data;
+    expect(plain.preview.amountNow).toBe(4900);
+    await payFake(app, plain.checkoutUrl, 'paid');
+    expect(await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: 'active' } })).toMatchObject({ discountPct: null, promoRedemptionId: null });
     // credits code: granted at once (plan bucket), recorded, single use
     const cr = await mk({ kind: 'credits', value: 250 });
     const red = (await owner.post('/billing/promo/redeem', { code: cr.code }).expect(200)).body.data;
@@ -210,8 +240,11 @@ describe('promo codes (PRM-01 / PRM-02)', () => {
     const before = (await db.subscription.findFirstOrThrow({ where: { workspaceId: trialOwner.workspaceId, status: 'trial' } })).trialEndsAt!;
     const ext = (await trialOwner.post('/billing/promo/redeem', { code: (await mk({ kind: 'trial_extension', value: 7 })).code }).expect(200)).body.data;
     expect(new Date(ext.trialEndsAt).getTime() - before.getTime()).toBe(7 * DAY);
-    // roles: Admin may validate / redeem (billing.write), Operator may not
-    await (await asAdmin(app, owner.workspaceId)).post('/billing/promo/validate', { code: 'NOPE' }).expect(422);
+    // roles: the Owner alone validates / redeems, pays and buys packs (billing.write, client row 97); an Admin reads
+    await owner.post('/billing/promo/validate', { code: 'NOPE' }).expect(422);
+    const reader = await asAdmin(app, owner.workspaceId);
+    await reader.post('/billing/promo/validate', { code: 'NOPE' }).expect(403);
+    await reader.get('/credits/packs/purchases').expect(200);
     await (await asOperator(app, owner.workspaceId)).post('/billing/promo/validate', { code: 'NOPE' }).expect(403);
   });
 
@@ -228,7 +261,9 @@ describe('promo codes (PRM-01 / PRM-02)', () => {
     await payFake(app, r.checkoutUrl, 'paid');
     expect(await db.creditLedger.count({ where: { workspaceId: referee.workspaceId, reason: `referral:${code.code}`, credits: 300 } })).toBe(1);
     expect(await db.creditLedger.count({ where: { workspaceId: sponsor.workspaceId, reason: `referral:${code.code}`, credits: 300 } })).toBe(1);
-    // a second paid invoice pays nothing more
+    // a second paid invoice pays nothing more — the renewal of the same plan, inside its J−7 window (full-test 15/11
+    // SETTINGS-04: earlier, the same plan + cycle is refused with RENEWAL_NOT_OPEN)
+    await db.subscription.updateMany({ where: { workspaceId: referee.workspaceId, status: 'active' }, data: { currentPeriodEnd: new Date(Date.now() + 3 * DAY) } });
     const r2 = (await referee.post('/billing/checkout', { planId: await planId('starter'), cycle: 'monthly' }).set(idem()).expect(200)).body.data;
     await payFake(app, r2.checkoutUrl, 'paid');
     expect(await db.creditLedger.count({ where: { reason: `referral:${code.code}` } })).toBe(2);
@@ -255,6 +290,43 @@ describe('admin credit grants (PRM-03) & ledger export', () => {
     const ownerEmail = (await db.user.findUniqueOrThrow({ where: { id: owner.userId } })).email;
     expect((await mailsTo(app, ownerEmail, 'billing/credits-granted')).length).toBe(2);
     await finance.post('/admin/workspaces/00000000-0000-4000-8000-000000000000/credits', body).expect(404);
+    // tester report 22/10 UX-021: the Owner also gets an in-app notification (the e-mail stays its own flow)
+    expect(await db.outbox.count({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: `credits_granted:${ok.ledgerEntryId}` } })).toBe(1);
+  });
+
+  it('tester report 22/10 UX-019: finance / super admin remove plan credits granted by mistake (adjustment debit, at most what is left, audited); support and read roles 403', async () => {
+    const owner = await asOwner(app);
+    const finance = await asPlatform(app, 'finance');
+    const support = await asPlatform(app, 'support');
+    const reader = await asPlatform(app, 'read');
+    const before = (await finance.post(`/admin/workspaces/${owner.workspaceId}/credits`, { credits: 100000, reason: 'Geste commercial (erreur de saisie)' }).expect(200)).body.data.balance.total;
+    const body = { credits: 99000, reason: 'Erreur de saisie : 100 000 au lieu de 1 000' };
+    await support.post(`/admin/workspaces/${owner.workspaceId}/credits/remove`, body).expect(403);
+    await reader.post(`/admin/workspaces/${owner.workspaceId}/credits/remove`, body).expect(403);
+    await owner.post(`/admin/workspaces/${owner.workspaceId}/credits/remove`, body).expect(403);
+    expect((await finance.post(`/admin/workspaces/${owner.workspaceId}/credits/remove`, { ...body, reason: 'court' }).expect(422)).body.error.code).toBe('ADMIN_REASON_REQUIRED');
+    const tooMuch = (await finance.post(`/admin/workspaces/${owner.workspaceId}/credits/remove`, { ...body, credits: before + 1 }).expect(422)).body.error;
+    expect(tooMuch).toMatchObject({ code: 'VALIDATION_ERROR', fields: { credits: 'validation.range' }, details: { max: before } });
+    const planBefore = (await owner.get('/credits').expect(200)).body.data.plan;
+    const ok = (await finance.post(`/admin/workspaces/${owner.workspaceId}/credits/remove`, body).expect(200)).body.data;
+    expect(ok.balance.total).toBe(before - 99000);
+    // retest 11/11 M-31: taken-back credits lower the limit, they are not « used »
+    expect((await owner.get('/credits').expect(200)).body.data.plan).toMatchObject({ used: planBefore.used, limit: planBefore.limit - 99000 });
+    // journey J13r-5: nor consumed — no burn rate « ≈ / J », no plan usage, nothing in the platform « crédits consommés »
+    expect((await owner.get('/credits').expect(200)).body.data.burnRatePerDay).toBe(0);
+    expect((await owner.get('/billing/subscription').expect(200)).body.data.usage.creditsUsed).toBe(0);
+    expect((await finance.get('/admin/workspaces?pageSize=100').expect(200)).body.data.find((w: any) => w.id === owner.workspaceId).credits).toMatchObject({ used: planBefore.used, limit: planBefore.limit - 99000 });
+    expect(await db.creditLedger.findUniqueOrThrow({ where: { id: ok.ledgerEntryId } })).toMatchObject({ action: 'adjustment', kind: 'debit', bucket: 'plan', credits: -99000, grantedById: expect.any(String) });
+    expect(await eventually(() => db.auditLog.count({ where: { action: 'credits.remove', entityId: owner.workspaceId, reason: body.reason } }))).toBe(1);
+    // tester log 26/10 UX-040: the Owner is told — e-mail with the reason and the link to the credits history, in-app notification
+    const ownerEmail = (await db.user.findUniqueOrThrow({ where: { id: owner.userId } })).email;
+    expect((await mailsTo(app, ownerEmail, 'billing/credits-removed')).length).toBe(1);
+    expect(await db.outbox.findFirst({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: `credits_removed:${ok.ledgerEntryId}` } })).toMatchObject({ payload: expect.objectContaining({ type: 'credits_removed' }) });
+    await finance.post('/admin/workspaces/00000000-0000-4000-8000-000000000000/credits/remove', body).expect(404);
+    // the row action is offered to finance, refused (FORBIDDEN) to support
+    const row = (r: any) => r.body.data.find((w: any) => w.id === owner.workspaceId).actions.find((x: any) => x.key === 'remove_credits');
+    expect(row(await finance.get('/admin/workspaces?pageSize=100').expect(200))).toMatchObject({ enabled: true });
+    expect(row(await support.get('/admin/workspaces?pageSize=100').expect(200))).toMatchObject({ enabled: false, reasonCode: 'FORBIDDEN' });
   });
 
   it('GET /credits/ledger/export ⇒ 202 job; the CSV lists credits and debits (Admin+, Operator 403)', async () => {

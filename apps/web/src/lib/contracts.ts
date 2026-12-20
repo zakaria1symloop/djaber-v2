@@ -6,7 +6,8 @@ export type Locale = AppLocale;
 export type LocalizedText = { fr: string; ar?: string; en?: string };
 export type LegalDocKey = 'terms' | 'privacy' | 'account_deletion' | 'content_rules';
 
-export type Membership = { workspaceId: string; name: string; logoUrl: string | null; role: MemberRole; readOnly: boolean };
+/** `hiddenSections`: sections the Owner hid from this member (`MEMBER_SECTIONS`) — `can()` refuses their keys */
+export type Membership = { workspaceId: string; name: string; logoUrl: string | null; role: MemberRole; readOnly: boolean; hiddenSections?: string[] };
 export type LegalPending = { key: LegalDocKey; version: number; url: string };
 export type UserPrefs = { listDensity: 'compact' | 'comfortable'; soundOnMessage: boolean; dismissedAnnouncementIds: string[]; reportFavorites: string[] };
 
@@ -28,6 +29,12 @@ export type MeDto = {
   pendingLegal: LegalPending[];
   deletionScheduledAt: string | null;
 };
+
+/**
+ * journey J13v-1 — `GET /me/viewer`: the person the merchant shell shows as « me » (greeting, user menu, Profil,
+ * Sécurité). The signed-in user, or during a read-only impersonation the shop owner.
+ */
+export type ViewerDto = Pick<MeDto, 'id' | 'email' | 'firstName' | 'lastName' | 'phone' | 'locale' | 'avatarUrl' | 'emailVerifiedAt' | 'totpEnabled' | 'platformRole'>;
 
 export type AuthTokens = { accessToken: string; expiresIn: number; user: MeDto };
 export type LoginResult = AuthTokens | { mfaToken: string };
@@ -72,12 +79,12 @@ export type WorkspaceDto = {
   suspendReason: 'fraud' | 'unpaid' | 'content' | 'owner_request' | 'other' | null;
   deletionScheduledAt: string | null;
   trustLevel: 'new' | 'standard' | 'trusted' | 'watch';
-  plan: { slug: string; name: string; limits: PlanLimits; usage: PlanUsage; periodEnd: string; status: string } | null;
+  plan: { slug: string; name: string; limits: PlanLimits; usage: PlanUsage; periodEnd: string; status: string; trialEndsAt?: string | null } | null;
   version: number;
 };
 
 export type UserRef = { id: string; firstName: string; lastName: string; avatarUrl: string | null };
-export type MemberDto = { id: string; user: UserRef & { email: string }; role: MemberRole; readOnly: boolean; joinedAt: string; lastSeenAt: string | null };
+export type MemberDto = { id: string; user: UserRef & { email: string }; role: MemberRole; readOnly: boolean; hiddenSections: string[]; joinedAt: string; lastSeenAt: string | null };
 export type InvitationDto = { id: string; email: string; role: MemberRole; sentAt: string; expiresAt: string; resendAvailableAt: string };
 
 /** `GET /invitations/:token` (public) — 06 §8.1. */
@@ -88,6 +95,8 @@ export type InvitationPreview = {
   email: string;
   role: MemberRole;
   expiresAt: string;
+  /** an account already uses the invited e-mail: sign in, then accept (no sign-up form) */
+  accountExists?: boolean;
 };
 
 export type SessionDto = {

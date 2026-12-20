@@ -33,11 +33,21 @@ export type PromptContext = {
   faqs: PromptFaq[];
   catalogue: CatalogueSlice;
   lang: AiLanguage;
+  /** journey 16/11 J04-3: the customer's message is formal Arabic (MSA), not darija */
+  formalArabic?: boolean;
+  /** owner 26/11: the customer writes a language the shop did not tick — `lang` is the shop's language, not theirs */
+  forcedLanguage?: boolean;
   locale: AppLocale;
   now: Date;
   outOfHours: boolean;
   unclearStreak: number;
+  /** no AI / team message yet in the conversation: the shop's welcome goes out right before this reply */
+  firstReply?: boolean;
   /** catalogue descriptions cut to this many characters (token budget step 3) */
   descriptionMax: number;
+  /** A4: what is already known of the customer (client record + details given in the conversation) */
+  customer?: { name?: string; phone?: string; phone2?: string; wilaya?: string; commune?: string; address?: string } | null;
+  /** full-test 15/11 AI-CHAT-05: what the customer chose for the order being taken (CURRENT ORDER line) */
+  chosen?: { productId: string; variantId: string | null; quantity: number | null }[] | null;
 };
 export type PromptSection = { key: string; text: string };

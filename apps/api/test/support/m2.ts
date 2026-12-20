@@ -82,7 +82,7 @@ export const testAgent = async (workspaceId: string, name = 'Vendeur') => {
     create: { providerId: provider.id, modelId: 'test-model', displayName: 'Test model', capabilities: ['text'], inputPricePerM: 1, outputPricePerM: 1 },
     update: {},
   });
-  return db.agent.create({ data: { workspaceId, name, modelId: model.id, status: 'active' } });
+  return db.agent.create({ data: { workspaceId, name, modelId: model.id, status: 'active', approvedName: name, nameStatus: 'approved' } });
 };
 
 /** An order with one line on a product (orders arrive in M5): enough for "has orders" / reserved / sales figures. */
@@ -101,6 +101,8 @@ export const testOrder = async (workspaceId: string, product: { id: string; name
       subtotal: quantity * unitPrice,
       total: quantity * unitPrice,
       status: (o.status ?? 'confirmed') as never,
+      // a delivered order is a sale from its delivery (04 §4 named figures, journey J14-10)
+      deliveredAt: o.status === 'delivered' ? new Date() : null,
     },
   });
   await db.orderItem.create({ data: { orderId: order.id, productId: product.id, productName: product.name, unitPrice, quantity, total: quantity * unitPrice } });

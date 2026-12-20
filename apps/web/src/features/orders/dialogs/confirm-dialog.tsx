@@ -3,19 +3,21 @@
 // 1 · VÉRIFIER (contact, region, items, totals, last calls; address missing ⇒ blocked ORDER_ADDRESS_REQUIRED) →
 // 2 · APPEL (CallResult + note; `picked_up` confirms the order server-side) → 3 · RÉSULTAT (status result, Préparer,
 // Envoyer au transporteur enabled only with a courier — server descriptor — , Fermer). Also "Résultat de l'appel".
-import { formatMoney, formatPhoneDz } from '@djaber/shared';
+import { formatMoney, formatPhoneDz, isWilayaSeat } from '@djaber/shared';
 import { Button, ChecksNote, Dialog, FormAlert, Ltr, StepChips, toast, Tooltip, type StepChip } from '@djaber/ui';
 import { Phone } from 'lucide-react';
 import { useState } from 'react';
 import { actionState } from '@/lib/actions';
 import { useT } from '@/lib/i18n';
+import { useSession } from '@/lib/session';
 import { ORDER_ACTION } from '../action-keys';
 import { ordersApi } from '../api';
 import { ORDER_NO_ANSWER_PROPOSAL_AT, type Order } from '../contracts';
-import { addressMissing, algiersTime, confirmChecks, newestFirst, unansweredCalls } from '../logic';
+import { addressMissing, algiersTime, confirmChecks, linesWithoutVariant, newestFirst, shortStockNames, unansweredCalls } from '../logic';
 import { CallResultPill } from '../ui';
-import { useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
+import { ChooseVariantButton, useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
 import { emptyOutcome, OutcomeFields, outcomeErrors, type OutcomeValue } from './outcome';
+import { docRef } from '@/lib/format-message';
 
 type Step = 'review' | 'call' | 'result';
 
@@ -24,7 +26,7 @@ function ContactCard({ order }: { order: Order }) {
   const t = useT();
   const misses = unansweredCalls(order);
   const a = order.address;
-  const region = a ? [`${a.wilayaName}`, a.communeText, a.isStopdesk ? (a.stopdeskName ?? t('common.stopdesk')) : a.address].filter(Boolean).join(' · ') : t('orders.confirm.noAddress');
+  const region = a ? [a.wilayaName, isWilayaSeat(a.communeText, a.wilayaName) ? null : a.communeText, a.isStopdesk ? (a.stopdeskName ?? t('common.stopdesk')) : a.address].filter(Boolean).join(' · ') : t('orders.confirm.noAddress');
   return (
     <div className="flex flex-wrap items-start justify-between gap-3 rounded-card bg-ink-raised px-4 py-3" data-testid="confirm-contact">
       <div className="min-w-0">
@@ -39,7 +41,7 @@ function ContactCard({ order }: { order: Order }) {
       <div className="text-end">
         <Ltr className="ts-numeral-l">{formatMoney(order.total)}</Ltr>
         <div className="ts-label-micro text-text-muted">
-          {[t('orders.confirm.items', { count: order.itemCount }), order.deliveryFee === 0 ? t('orders.confirm.freeDelivery') : t('orders.confirm.delivery', { amount: formatMoney(order.deliveryFee) }), t(`enum.Order.paymentMethod.${order.paymentMethod}`)].join(' · ')}
+          {[t('orders.confirm.items', { count: order.itemCount }), !order.address?.wilayaId ? t('orders.confirm.feeUnknown') : order.deliveryFee === 0 ? t('orders.confirm.freeDelivery') : t('orders.confirm.delivery', { amount: formatMoney(order.deliveryFee) }), t(`enum.Order.paymentMethod.${order.paymentMethod}`)].join(' · ')}
         </div>
         {misses ? <div className="ts-label-micro text-accent-starred">{t('orders.confirm.previousMisses', { count: misses })}</div> : null}
       </div>
@@ -47,20 +49,27 @@ function ContactCard({ order }: { order: Order }) {
   );
 }
 
-export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, onPrepare, onSendToCourier, mode = 'confirm' }: DialogBaseProps & { open: boolean; onAddress: () => void; onPrepare: (o: Order) => void; onSendToCourier: (o: Order) => void; mode?: 'confirm' | 'log' }) {
+export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, onPrepare, onSendToCourier, onChooseVariant, mode = 'confirm' }: DialogBaseProps & { open: boolean; onAddress: () => void; /** opens the items of the order (row 106) */ onChooseVariant: () => void; onPrepare: (o: Order) => void; onSendToCourier: (o: Order) => void; mode?: 'confirm' | 'log' }) {
   const t = useT();
   const [step, setStep] = useState<Step>(mode === 'log' ? 'call' : 'review');
   const [outcome, setOutcome] = useState<OutcomeValue>(emptyOutcome());
   const [touched, setTouched] = useState(false);
   const [fresh, setFresh] = useState<Order | null>(null);
+  const [statusAtOpen, setStatusAtOpen] = useState(order.status);
   useOnOpen(open, () => {
     setStep(mode === 'log' ? 'call' : 'review');
     setOutcome(mode === 'confirm' ? { ...emptyOutcome(), result: 'picked_up' } : emptyOutcome());
     setTouched(false);
     setFresh(null);
+    setStatusAtOpen(order.status);
   });
   const missing = addressMissing(order);
   const checks = confirmChecks(order);
+  // client list L95 (Houssem live 24/11): « la commande peut être confirmée. Le stock est déjà réservé. » above the refusal « Stock
+  // insuffisant pour … » — a line the stock no longer covers is said before the confirmation, with the way out
+  const short = order.status === 'new' ? shortStockNames(order.items) : [];
+  // row 106 (client list 29/11): a line without variant of a product that now has some — said before the call, with the way out
+  const noVariant = order.status === 'new' ? linesWithoutVariant(order.items) : [];
   const errors = touched ? outcomeErrors(outcome) : {};
   const s = useDialogSubmit(async () => {
     await ordersApi.logCall(order.id, { result: outcome.result!, callbackAt: outcome.callbackAt ?? undefined, notes: outcome.notes.trim() || undefined });
@@ -72,7 +81,7 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
   const logCall = async () => {
     setTouched(true);
     if (Object.keys(outcomeErrors(outcome)).length) return;
-    if (outcome.result === 'picked_up' && missing) return s.setError(`${t('error.ORDER_ADDRESS_REQUIRED')} (ORDER_ADDRESS_REQUIRED)`);
+    if (outcome.result === 'picked_up' && missing) return s.setError(t('error.ORDER_ADDRESS_REQUIRED'));
     const next = await s.submit();
     if (!next) return;
     setFresh(next);
@@ -86,11 +95,15 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
   const title = mode === 'log' ? t('dialog.callResult.title') : t('orders.confirm.title', { number: order.number });
   const stepIndex = step === 'review' ? 1 : step === 'call' ? 2 : 3;
   const chips: StepChip[] = (['review', 'call', 'result'] as Step[]).map((k, i) => ({ key: k, label: t(`orders.confirm.step.${k}`), state: i + 1 < stepIndex ? 'done' : i + 1 === stepIndex ? 'active' : 'upcoming' }));
-  const description = mode === 'log' ? `#${order.number} · ${order.clientName} · ${t('orders.call.attempt', { count: order.callAttempts + 1 })}` : t('orders.confirm.stepOf', { step: stepIndex, label: t(`orders.confirm.stepTitle.${step}`) });
+  const description = mode === 'log' ? `${docRef(t, order.number)} · ${order.clientName} · ${t('orders.call.attempt', { count: order.callAttempts + 1 })}` : t('orders.confirm.stepOf', { step: stepIndex, label: t(`orders.confirm.stepTitle.${step}`) });
 
   const result = fresh ?? order;
   const prepare = actionState(result.actions, ORDER_ACTION.prepare, t);
   const send = actionState(result.actions, ORDER_ACTION.sendToCourier, t);
+  // full-test 15/11 ORDERS-06: with « envoi automatique au transporteur » on, confirming queues the parcel — said here, and no
+  // second manual send is offered
+  const { workspace } = useSession();
+  const autoSent = !!workspace?.autoSendToCourier && fresh?.status === 'confirmed' && statusAtOpen === 'new';
   const resultText = (() => {
     if (!fresh) return '';
     if (fresh.status === 'cancelled') return t('orders.confirm.result.cancelled', { number: fresh.number });
@@ -133,7 +146,7 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
             {t('action.prepare')}
           </Button>
         ) : null}
-        {send.present ? (
+        {send.present && !autoSent ? (
           <Tooltip content={send.reason ?? t('action.sendToCourier')}>
             <span>
               <Button onClick={() => onSendToCourier(result)} disabled={!send.enabled} data-testid="confirm-send">
@@ -158,10 +171,18 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
             {missing ? (
               <FormAlert>
                 <span className="flex flex-wrap items-center justify-between gap-2">
-                  <span>{`${t('orders.confirm.addressMissing')} (ORDER_ADDRESS_REQUIRED)`}</span>
+                  <span>{t('orders.confirm.addressMissing')}</span>
                   <Button size="sm" onClick={onAddress} data-testid="confirm-address">
                     {t('orders.confirm.completeAddress')}
                   </Button>
+                </span>
+              </FormAlert>
+            ) : null}
+            {noVariant.length ? (
+              <FormAlert>
+                <span className="flex flex-wrap items-center justify-between gap-2" data-testid="confirm-variant-missing">
+                  <span>{t('error.ORDER_LINE_VARIANT_MISSING', { product: noVariant.map((i) => i.productName).join(', ') })}</span>
+                  <ChooseVariantButton onClick={onChooseVariant} />
                 </span>
               </FormAlert>
             ) : null}
@@ -169,9 +190,20 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
               {order.items.map((i) => (
                 <li key={i.id} className="flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
                   <span className="min-w-0 truncate">
-                    {i.productName}
-                    {i.variantName ? <span className="text-text-muted"> · {i.variantName}</span> : null}
-                    <span className="text-text-muted"> ×{i.quantity}</span>
+                    {/* journey J06r-4: name and quantity isolated apart (a mixed Latin / Arabic name swallowed « ×2 ») */}
+                    <bdi>{i.productName}</bdi>
+                    {i.variantName ? (
+                      <span className="text-text-muted">
+                        {' · '}
+                        <bdi>{i.variantName}</bdi>
+                      </span>
+                    ) : null}{' '}
+                    <Ltr className="text-text-muted">{`×${i.quantity}`}</Ltr>
+                    {i.stockWarning === 'insufficient' && i.stock ? (
+                      <span className="block text-[12px] text-accent-alert" data-testid="confirm-stock-figures">
+                        {t('orders.stock.figures', i.stock)}
+                      </span>
+                    ) : null}
                   </span>
                   <Ltr className="tabular-nums">{formatMoney(i.total)}</Ltr>
                 </li>
@@ -201,24 +233,43 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
             <OutcomeFields value={outcome} onChange={setOutcome} disabled={s.busy} errors={{ result: errors.result && t(errors.result), callbackAt: errors.callbackAt && t(errors.callbackAt, { min: '', max: '' }) }} />
             {outcome.result === 'picked_up' ? (
               <ChecksNote
-                tone={missing ? 'danger' : 'success'}
+                tone={missing || short.length || noVariant.length ? 'danger' : 'success'}
                 items={[
                   { label: t('orders.confirm.check.address'), ok: checks.address },
                   { label: t('orders.confirm.check.wilaya'), ok: checks.wilaya },
                   { label: t('orders.confirm.check.phone'), ok: checks.phone },
+                  { label: t('orders.confirm.check.stock'), ok: short.length === 0 },
+                  ...(noVariant.length ? [{ label: t('orders.confirm.check.variant'), ok: false }] : []),
                 ]}
-                text={missing ? t('orders.confirm.checksMissing') : t('orders.confirm.checksOk')}
+                text={missing ? t('orders.confirm.checksMissing') : noVariant.length ? t('error.ORDER_LINE_VARIANT_MISSING', { product: noVariant.map((i) => i.productName).join(', ') }) : short.length ? t('orders.confirm.checksStock', { products: short.join(', ') }) : t('orders.confirm.checksOk')}
               />
             ) : null}
             {outcome.result === 'no_answer' && order.callAttempts + 1 >= ORDER_NO_ANSWER_PROPOSAL_AT ? <FormAlert tone="warning">{t('orders.call.thirdNoAnswer')}</FormAlert> : null}
-            {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+            {s.error ? (
+              <FormAlert>
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{s.error}</span>
+                  {s.code === 'ORDER_LINE_VARIANT_MISSING' ? <ChooseVariantButton onClick={onChooseVariant} /> : null}
+                </span>
+              </FormAlert>
+            ) : noVariant.length && outcome.result === 'picked_up' ? (
+              <div>
+                <ChooseVariantButton onClick={onChooseVariant} />
+              </div>
+            ) : null}
           </>
         ) : null}
         {step === 'result' ? (
           <div className="flex flex-col gap-2" data-testid="confirm-result">
             <p className="text-[14px] font-medium">{resultText}</p>
-            {fresh?.status === 'confirmed' ? <p className="ts-label-meta text-text-muted">{t('orders.confirm.result.next')}</p> : null}
-            {send.present && !send.enabled && send.reason ? <p className="ts-label-micro !normal-case text-text-muted">{t('action.sendToCourier')} : {send.reason}</p> : null}
+            {fresh?.status === 'confirmed' ? <p className="ts-label-meta text-text-muted" data-testid="confirm-next-step">{t(autoSent ? 'orders.confirm.result.autoSend' : 'orders.confirm.result.next')}</p> : null}
+            {/* journey J05v-1: after « Sans réponse » the order is still to confirm — « Préparer » is greyed and says why */}
+            {prepare.present && !prepare.enabled && prepare.reason ? (
+              <p className="ts-label-micro !normal-case text-text-muted" data-testid="confirm-prepare-reason">
+                {t('action.prepare')} : {prepare.reason}
+              </p>
+            ) : null}
+            {send.present && !autoSent && !send.enabled && send.reason ? <p className="ts-label-micro !normal-case text-text-muted">{t('action.sendToCourier')} : {send.reason}</p> : null}
             {fresh?.confirmationStatus === 'no_answer' && fresh.callAttempts >= ORDER_NO_ANSWER_PROPOSAL_AT ? <p className="ts-label-meta text-accent-starred">{t('orders.call.thirdNoAnswer')}</p> : null}
           </div>
         ) : null}

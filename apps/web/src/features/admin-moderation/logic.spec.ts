@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { toAssignees } from './api';
-import { decisionState, flaggedFields, formatDelay, formatScore, formatWaiting, normaliseField, priceGapPct, refusableFields, rejectReady, scoreBucketOf, scoreTone, tabCount, tabOf, tabQuery } from './logic';
+import { decisionState, flaggedFields, formatDelay, formatScore, formatWaiting, normaliseField, priceGapPct, queueQuery, refusableFields, rejectReady, scoreBucketOf, scoreTone, tabCount, tabOf, tabQuery, typeOptions } from './logic';
 import { ruleKey } from './rules-logic';
 
 const stats = { pending: 23, overSla: 6, urgent: 2, appealsPending: 3, autoApproved7d: 412, rejected7d: 31, rejectedByReason: [], rejectionRatePct: 4.2, medianDelayMinutes: 38, agentPrompts: 1, suspensionProposed: [] };
@@ -14,14 +14,23 @@ describe('ADM-10 tabs', () => {
   it('gives each tab its API preset', () => {
     expect(tabQuery('todo')).toEqual({ status: ['pending'] });
     expect(tabQuery('urgent')).toMatchObject({ status: ['pending'], priority: 'urgent' });
-    expect(tabQuery('prompts')).toEqual({ type: ['agent_prompt'] });
+    expect(tabQuery('prompts')).toEqual({ type: ['agent_prompt', 'agent_name'] }); // owner request 11/11: agent names too
     expect(tabQuery('rejected')).toMatchObject({ status: ['rejected', 'appeal_rejected'], sort: '-submittedAt' });
   });
-  it('reads the tab counts from the KPIs (none for the sample)', () => {
+  it('retest 12/11: the « Type » filter tells products from agent names; « Agents IA » narrows to the agent types', () => {
+    expect(typeOptions('todo')).toEqual(['product', 'product_image', 'category', 'agent_name', 'agent_prompt']);
+    expect(typeOptions('prompts')).toEqual(['agent_name', 'agent_prompt']);
+    expect(queueQuery('todo', { q: 'robe', type: ['agent_name'] })).toEqual({ q: 'robe', type: ['agent_name'], status: ['pending'] });
+    expect(queueQuery('urgent', { type: ['product'] })).toMatchObject({ type: ['product'], status: ['pending'], priority: 'urgent' });
+    expect(queueQuery('prompts', { type: ['agent_name'] })).toEqual({ type: ['agent_name'] });
+    expect(queueQuery('prompts', { type: ['product'] })).toEqual({ type: ['agent_prompt', 'agent_name'] });
+    expect(queueQuery('prompts', {})).toEqual({ type: ['agent_prompt', 'agent_name'] });
+  });
+  it('reads the tab counts from the KPIs (« Auto-approuvés » = the 7-day KPI, PV 09/11)', () => {
     expect(tabCount('todo', stats)).toBe(23);
     expect(tabCount('appeals', stats)).toBe(3);
     expect(tabCount('rejected', stats)).toBe(31);
-    expect(tabCount('sample', stats)).toBeNull();
+    expect(tabCount('sample', stats)).toBe(stats.autoApproved7d);
     expect(tabCount('todo', undefined)).toBeNull();
   });
 });
@@ -43,6 +52,9 @@ describe('ADM-10 formatting', () => {
     expect(formatDelay(38)).toBe('38 min');
     expect(formatDelay(65)).toBe('1 h 05');
     expect(formatDelay(null)).toBe('—');
+    // journeys 16/11 J13-12: the units of the viewer's language
+    expect(formatDelay(32, { min: 'د', h: 'سا' })).toBe('32 د');
+    expect(formatWaiting(65, { min: 'د', h: 'سا' })).toBe('1 سا 05');
   });
   it('computes the gap with the market reference', () => {
     expect(priceGapPct(1800, 14000)).toBe(-87);

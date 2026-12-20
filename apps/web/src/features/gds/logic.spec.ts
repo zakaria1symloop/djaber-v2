@@ -2,7 +2,21 @@
 // rule (> 10 % ⇒ note), expense margin preview, cash selection (pills ↔ table ↔ KPIs use the same parameters).
 import { describe, expect, it } from 'vitest';
 import { orderImportPhase } from '@/features/orders/import/order-import';
-import { cashSelection, cashSelectionQuery, closingGap, daysList, defaultReceiveQty, int, inventoryTotals, lineVariants, marginPreview, periodDays, priceEdited, purchaseTotals, receiveSummary, saleClientBody, saleSheetSnapshot, saleTotals, selectionDay, unitsLabel, variance } from './logic';
+import { cashDateIso, cashSelection, cashSelectionQuery, closingGap, daysList, defaultReceiveQty, int, inventoryTotals, lineVariants, marginPreview, partialCancelOwed, periodDays, priceEdited, purchaseTotals, receiveSummary, saleClientBody, saleSheetSnapshot, saleTotals, selectionDay, supplierTermsLine, unitsLabel, variance } from './logic';
+
+describe('journeys 16/11 J07-5 / J07-11 purchase and supplier texts', () => {
+  it('cancel dialog of a partly received purchase: the received units stay owed, never below what was paid', () => {
+    const items = [{ receivedQty: 3, unitCost: 1100 }, { receivedQty: 0, unitCost: 4000 }];
+    expect(partialCancelOwed({ items, tax: 0, shippingCost: 0, amountPaid: 2000 })).toEqual({ value: 3300, remaining: 1300 });
+    expect(partialCancelOwed({ items, tax: 0, shippingCost: 500, amountPaid: 5000 })).toEqual({ value: 5000, remaining: 0 });
+  });
+  it('supplier terms repeating the payment days are said once', () => {
+    expect(supplierTermsLine('Paiement à 30 j', 'paiement à  30 j')).toBe('Paiement à 30 j');
+    expect(supplierTermsLine('Paiement à 30 j', 'Chèque à la livraison')).toBe('Paiement à 30 j · Chèque à la livraison');
+    expect(supplierTermsLine(null, 'Chèque')).toBe('Chèque');
+    expect(supplierTermsLine(null, null)).toBe('');
+  });
+});
 
 describe('money input', () => {
   it('reads digits only, never NaN', () => {
@@ -57,6 +71,11 @@ describe('new sale totals (GDS-08)', () => {
   it('caps a discount at the subtotal and a percent at 100', () => {
     expect(saleTotals(lines, { discount: '99 999', discountMode: 'amount', received: '0' }).total).toBe(0);
     expect(saleTotals(lines, { discount: '250', discountMode: 'percent', received: '0' }).total).toBe(0);
+    // full-test 15/11 SALES-CASH-09: the sheet says so (and blocks) instead of saving a silent 0 DA
+    expect(saleTotals(lines, { discount: '250', discountMode: 'percent', received: '0' }).discountOver).toBe(true);
+    expect(saleTotals(lines, { discount: '99 999', discountMode: 'amount', received: '0' }).discountOver).toBe(true);
+    expect(saleTotals(lines, { discount: '100', discountMode: 'percent', received: '0' }).discountOver).toBe(false);
+    expect(saleTotals(lines, { discount: '5', discountMode: 'percent', received: '0' }).discountOver).toBe(false);
   });
   it('marks an edited price ("PRIX MODIFIÉ 4 500 → 4 200")', () => {
     expect(priceEdited(lines[2]!)).toBe(true);
@@ -146,6 +165,10 @@ describe('cash selection — pills, table and KPIs share the same parameters (09
   it('closing gap (counted − theoretical) and the unclosed days line', () => {
     expect(closingGap(76350, '76 000')).toBe(-350);
     expect(closingGap(76350, '')).toBeNull();
+    // journey J06r-2: the sign is read once, a lone « - » is no number
+    expect(closingGap(-17050, '-1000')).toBe(16050);
+    expect(closingGap(-17050, '-')).toBeNull();
+    expect(closingGap(-17050, '1 000')).toBe(18050);
     expect(daysList(['2026-10-02', '2026-10-03', '2026-10-04'], () => 'oct.')).toBe('02, 03, 04 oct.');
     expect(daysList(['2026-09-30', '2026-10-01'], (d) => (d.slice(5, 7) === '09' ? 'sept.' : 'oct.'))).toBe('30 sept., 01 oct.');
   });
@@ -191,5 +214,16 @@ describe('new sale sheet: client body, leave guard snapshot, variants of an edit
     expect(lineVariants(saved, undefined)).toEqual(saved);
     expect(lineVariants(saved, [{ id: 'v-old', name: 'M (fresh)' }, { id: 'v2', name: 'L' }])).toEqual([{ id: 'v-old', name: 'M (fresh)' }, { id: 'v2', name: 'L' }]);
     expect(lineVariants(saved, [{ id: 'v2', name: 'L' }])).toEqual([{ id: 'v2', name: 'L' }, { id: 'v-old', name: 'M' }]);
+  });
+});
+
+describe('cash row date (tester report 2026-10-20: the time of an edited row)', () => {
+  it('day + time of the dialog are Africa/Algiers wall-clock (UTC+1)', () => {
+    expect(cashDateIso('2026-10-19', '09:45')).toBe('2026-10-19T08:45:00.000Z');
+    expect(cashDateIso('2026-10-20', '00:30')).toBe('2026-10-19T23:30:00.000Z');
+  });
+  it('an empty or partial time means noon', () => {
+    expect(cashDateIso('2026-10-19', '')).toBe('2026-10-19T11:00:00.000Z');
+    expect(cashDateIso('2026-10-19', '9:5')).toBe('2026-10-19T11:00:00.000Z');
   });
 });

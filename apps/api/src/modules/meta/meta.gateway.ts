@@ -9,6 +9,11 @@ export type MetaChannelAuth = { platform: MetaPlatform; externalId: string; toke
 export type MetaPage = {
   id: string;
   name: string;
+  /**
+   * client 25/11: the page was ticked in the Facebook window but Meta left it out of `/me/accounts` (a page held through a
+   * business portfolio) — it was found through the token's granted pages and read one by one.
+   */
+  via?: 'grant';
   accessToken: string | null;
   tasks: string[];
   pictureUrl: string | null;
@@ -21,10 +26,11 @@ export type MetaInstagramToken = { accessToken: string; expiresInSec: number | n
 export type MetaMessagingType = 'RESPONSE' | 'MESSAGE_TAG';
 export type MetaTag = 'HUMAN_AGENT' | 'POST_PURCHASE_UPDATE';
 export type MetaOutgoing =
-  | { kind: 'text'; text: string }
+  /** PV-DJABER-02 D5: quick-reply buttons under the text (Messenger and Instagram, at most 13; the tap comes back as `quick_reply.payload`) */
+  | { kind: 'text'; text: string; quickReplies?: { title: string; payload: string }[] }
   | { kind: 'attachment'; type: 'image' | 'audio' | 'video' | 'file'; url: string }
-  /** P2 Facebook generic template (flag `fb_generic_template`) */
-  | { kind: 'generic'; elements: { title: string; subtitle?: string; imageUrl?: string; productId: string }[] };
+  /** MSG-07 product cards: generic template, one element per product / picture, postback buttons (PV 09/11) */
+  | { kind: 'generic'; elements: { title: string; subtitle?: string; imageUrl?: string; buttons: { title: string; payload: string }[] }[] };
 export type MetaSendInput = { recipientId: string; message: MetaOutgoing; messagingType: MetaMessagingType; tag?: MetaTag };
 export type MetaSendResult = { messageId: string; recipientId: string | null };
 
@@ -44,6 +50,8 @@ export type MetaDownload = { body: Buffer; mime: string };
 /** A page post / Instagram media read by the page analysis (CHN-08, FL-15). */
 export type MetaPost = { id: string; text: string | null; imageUrl: string | null; createdAt: string };
 export type MetaPostsPage = { posts: MetaPost[]; nextCursor: string | null };
+/** One page-scoped id (PSID) of a person, for a page of the business that owns the app (`/<asid>/ids_for_pages`). */
+export type MetaPageScopedId = { pageId: string; psid: string };
 
 export interface MetaGateway {
   readonly driver: 'fake' | 'graph';
@@ -82,6 +90,14 @@ export interface MetaGateway {
 
   /** Downloads an inbound attachment from Meta's CDN (only called by the `media` job). */
   download(url: string): Promise<MetaDownload>;
+
+  // --- data deletion (MSG-08) -------------------------------------------------------------------------------------------
+  /**
+   * App-scoped user id (the `user_id` of a data-deletion signed_request) → the page-scoped ids the same person has on the
+   * pages of the business that owns the app (`GET /<asid>/ids_for_pages`, app access token). An id Meta does not know
+   * answers `[]`. Only called by the `meta-data-deletion` job, never from an HTTP handler (rule 4).
+   */
+  idsForPages(appScopedUserId: string): Promise<MetaPageScopedId[]>;
 }
 
 export const FACEBOOK_SCOPES = [

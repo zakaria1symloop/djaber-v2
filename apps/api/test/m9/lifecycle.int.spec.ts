@@ -29,7 +29,12 @@ describe('02 §5 single rule', () => {
     const [trial] = await subsOf(owner.workspaceId);
     expect(trial).toMatchObject({ status: 'trial', billingCycle: 'none', provider: 'none', plan: { slug: 'pro' } });
     expect(Math.round((trial!.trialEndsAt!.getTime() - Date.now()) / DAY)).toBe(14);
-    expect((await owner.get('/credits').expect(200)).body.data.plan.limit).toBe(300);
+    const credits = (await owner.get('/credits').expect(200)).body.data;
+    expect(credits.plan.limit).toBe(300);
+    // journey 16/11 J12-1: the trial credits last until the trial ends (« renouvelés le » +1 month was shown)
+    expect(credits.plan).toMatchObject({ trial: true, periodEnd: trial!.trialEndsAt!.toISOString() });
+    // J12-4: the plan's own price per credit (Pro 4 900 / 5 000), the mean of the packs on sale
+    expect(credits.planPricePerCreditDzd).toBe(0.98);
     await runExpiry(app, new Date(Date.now() + 8 * DAY));
     await runExpiry(app, new Date(Date.now() + 9 * DAY));
     expect(await outboxNotifications(owner.workspaceId, 'subscription_expiring')).toHaveLength(1);
@@ -89,6 +94,28 @@ describe('02 §5 single rule', () => {
 });
 
 describe('dunning R-J (D49)', () => {
+  it('Houssem live 24/11 (H-07, trial over ⇒ Free): the agent slot goes to the agent that answers on the page still connected — not to an older agent on no page, nor to one the shop paused itself', async () => {
+    const owner = await asOwner(app);
+    await makePaid(app, owner.workspaceId, 'pro', 'monthly');
+    const [page1, page2] = await channels(owner.workspaceId, 2);
+    const [oldest, byHand, seller] = await agents(owner.workspaceId, 3);
+    // the oldest agent is active on no page; the 2nd was paused by the shop; the newest answers on Page 1
+    await db.agent.update({ where: { id: byHand!.id }, data: { status: 'paused', pausedReason: 'manual' } });
+    await db.agentChannel.create({ data: { agentId: seller!.id, channelId: page1!.id } });
+    await owner.post('/billing/cancel', {}).expect(200);
+    await setPeriod(app, owner.workspaceId, new Date(Date.now() - 60_000));
+    await runExpiry(app);
+    expect((await currentSubOf(owner.workspaceId)).plan.slug).toBe('free');
+    const state = async (id: string) => {
+      const a = await db.agent.findUniqueOrThrow({ where: { id } });
+      return [a.status, a.pausedReason];
+    };
+    expect(await db.channel.findUniqueOrThrow({ where: { id: page1!.id } })).toMatchObject({ status: 'active' });
+    expect(await db.channel.findUniqueOrThrow({ where: { id: page2!.id } })).toMatchObject({ status: 'paused', pausedReason: 'plan' });
+    expect(await state(seller!.id)).toEqual(['active', null]);
+    expect(await state(oldest!.id)).toEqual(['paused', 'plan']);
+    expect(await state(byHand!.id)).toEqual(['paused', 'manual']);
+  });
   it('AT-BIL-10 J−7 upcoming invoice + subscription.expiring → J0 dunning + invoice.unpaid (paid limits kept) → J+3 → J+7 expired ⇒ free (never suspended, nothing deleted); paying the unpaid invoice ⇒ active, new period, pauses lifted', async () => {
     const owner = await asOwner(app);
     const end = new Date(Date.now() + 6 * DAY);
@@ -99,7 +126,7 @@ describe('dunning R-J (D49)', () => {
     expect(sub).toMatchObject({ status: 'active', dunningStage: 'd_minus_7' });
     const upcoming = await db.invoice.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, subscriptionId: sub.id } });
     expect(upcoming).toMatchObject({ kind: 'subscription', status: 'upcoming', amount: 1900, dunningStage: 'd_minus_7' });
-    expect((await owner.get('/billing/invoices').expect(200)).body.data[0]).toMatchObject({ status: 'upcoming', pdfUrl: null, dueAt: end.toISOString() });
+    expect((await owner.get('/billing/invoices').expect(200)).body.data[0]).toMatchObject({ status: 'upcoming', pdfUrl: expect.stringMatching(/\/billing\/invoices\/.+\/pdf$/), dueAt: end.toISOString() }); // retest 11/11 M-20
     expect(await outboxNotifications(owner.workspaceId, 'subscription_expiring')).toHaveLength(1);
     expect(await runDunning(app)).toBe(0); // idempotent per stage
 

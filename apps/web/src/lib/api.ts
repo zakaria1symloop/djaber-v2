@@ -5,6 +5,31 @@ import { uuid } from './uuid';
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4010';
 
+/**
+ * Client row 3 (Safari): `/auth/*` goes through the web's own origin (app/api/v1/auth/[...path]) so the refresh cookie is first-party.
+ * A browser that still holds only the old cookie (on the API's site) keeps its session: see `refreshSession`.
+ */
+const baseOf = (path: string) => (typeof window !== 'undefined' && path.startsWith('/auth/') ? '' : API_URL);
+const FIRST_PARTY_KEY = 'djaber.auth.firstParty';
+const firstParty = {
+  get: () => {
+    try {
+      return window.localStorage.getItem(FIRST_PARTY_KEY) === '1';
+    } catch {
+      return true;
+    }
+  },
+  set: () => {
+    try {
+      window.localStorage.setItem(FIRST_PARTY_KEY, '1');
+    } catch {
+      /* private window: the cookie itself is enough */
+    }
+  },
+};
+/** Sign-in routes whose answer carries the refresh cookie: from then on the old cookie is never used again. */
+const SIGN_IN = /^\/auth\/(login|register|2fa\/verify|reset-password)$/;
+
 export type ApiErrorBody = {
   code: string;
   message: string;
@@ -43,6 +68,7 @@ const listeners = new Set<(event: ApiEvent) => void>();
 export const apiSession = {
   set(patch: Partial<Session>) {
     Object.assign(session, patch);
+    if (patch.accessToken) refreshAhead(patch.accessToken);
   },
   get: () => session,
   on(fn: (event: ApiEvent) => void) {
@@ -67,6 +93,13 @@ const authHeaders = (asAdmin?: boolean): Record<string, string> => {
   return headers;
 };
 
+/** Sign-out of a session opened before the first-party cookie (client row 3): its cookie on the API's site is ended too. */
+export const endOldCookie = async () => {
+  if (firstParty.get()) return;
+  firstParty.set();
+  await fetch(`${API_URL}/api/v1/auth/logout`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => undefined);
+};
+
 let lastWriteAt = 0;
 /** Called for every non-GET request of this tab (uploads included). */
 export const markOwnWrite = () => {
@@ -76,27 +109,87 @@ export const markOwnWrite = () => {
 export const msSinceOwnWrite = () => Date.now() - lastWriteAt;
 
 let refreshing: Promise<boolean> | null = null;
+/**
+ * PV 28/10 « fermeture de session »: the tabs of one browser share the refresh cookie, so they take turns (Web Locks) —
+ * a tab that waited presents the cookie its neighbour just received instead of the rotated one. The API also accepts a
+ * token rotated seconds ago (REFRESH_REUSE_GRACE_S) for browsers without Web Locks and for lost responses.
+ */
+const oneTabAtATime = <T>(fn: () => Promise<T>): Promise<T> => {
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
+  return locks ? (locks.request('djaber-auth-refresh', fn) as Promise<T>) : fn();
+};
 /** Exchanges the refresh cookie for a new access token. Shared by concurrent 401s. */
 export const refreshSession = (): Promise<boolean> => {
-  refreshing ??= fetch(`${API_URL}/api/v1/auth/refresh`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', 'Accept-Language': session.locale },
-    body: '{}',
+  const exchange = (base: string) =>
+    fetch(`${base}/api/v1/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'Accept-Language': session.locale },
+      body: '{}',
+    });
+  refreshing ??= oneTabAtATime(async () => {
+    const own = await exchange(baseOf('/auth/refresh'));
+    if (own.ok && own.status !== 204) firstParty.set();
+    // a session opened before this change holds its cookie on the API's site: it is used until the next sign-in or sign-out
+    const none = own.status === 204 || own.status === 401;
+    return none && !firstParty.get() ? exchange(API_URL) : own;
   })
     .then(async (r) => {
-      if (!r.ok) return false;
+      lastRefreshStatus = r.status;
+      // 204: this browser holds no session (journey J12 PUBLIC-12 — it was a 401 in a visitor's console)
+      if (!r.ok || r.status === 204) return false;
       const json = (await r.json()) as Envelope<{ accessToken: string }>;
       if (!json?.data?.accessToken) return false;
       session.accessToken = json.data.accessToken;
+      refreshAhead(json.data.accessToken);
       return true;
     })
-    .catch(() => false)
+    .catch(() => {
+      lastRefreshStatus = 0;
+      return false;
+    })
     .finally(() => {
       refreshing = null;
     });
   return refreshing;
 };
+/**
+ * client list L03 (Boutique de Lalla 22/11, « Session expirée » every 5–15 min): the access token (15 min) was only renewed after a
+ * 401, and any failed renewal — a network blip, an API restart, a 429 — logged the merchant out. Now the token is renewed one
+ * minute before it ends (and when the tab comes back to the front), and only a refusal of the refresh cookie ends the session.
+ */
+let aheadTimer: ReturnType<typeof setTimeout> | null = null;
+const tokenExpiry = (token: string): number | null => {
+  try {
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const json = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='))) as { exp?: number };
+    return typeof json.exp === 'number' ? json.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+};
+const refreshAhead = (token: string) => {
+  if (typeof window === 'undefined') return;
+  const exp = tokenExpiry(token);
+  if (aheadTimer) clearTimeout(aheadTimer);
+  aheadTimer = null;
+  if (!exp) return;
+  aheadTimer = setTimeout(() => {
+    if (session.accessToken === token) void refreshSession();
+  }, Math.max(5_000, exp - Date.now() - 60_000));
+};
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !session.accessToken) return;
+    const exp = tokenExpiry(session.accessToken);
+    if (exp && exp - Date.now() < 90_000) void refreshSession();
+  });
+}
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** HTTP status of the last refresh (0 = network failure): only a refusal (401) means « no session in this browser ». */
+let lastRefreshStatus = 0;
+export const refreshRefused = () => lastRefreshStatus === 204 || lastRefreshStatus === 401 || lastRefreshStatus === 403;
 
 export type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -125,6 +218,16 @@ const toQuery = (q: RequestOptions['query']) => {
   return s ? `?${s}` : '';
 };
 
+/**
+ * A 401 about something else than the session — a key refused by an AI provider or a courier, a revoked Google account — is the answer
+ * itself: renewing the session and sending the request again ran every refused key test twice (QA 10/12).
+ */
+const OTHER_401 = new Set(['AI_PROVIDER_KEY_REJECTED', 'COURIER_CREDENTIALS_INVALID', 'SHEETS_TOKEN_REVOKED', 'PAGE_TOKEN_EXPIRED', 'PAGE_SYNC_TOKEN_EXPIRED', 'AUTH_2FA_INVALID']);
+const sessionEnded = async (res: Response): Promise<boolean> => {
+  const body = (await res.clone().json().catch(() => null)) as { error?: { code?: string } } | null;
+  return !OTHER_401.has(body?.error?.code ?? '');
+};
+
 export async function apiRaw<T>(path: string, o: RequestOptions = {}): Promise<Envelope<T>> {
   const headers = authHeaders(o.asAdmin);
   const impersonating = !o.asAdmin && !!impersonation.get();
@@ -141,7 +244,7 @@ export async function apiRaw<T>(path: string, o: RequestOptions = {}): Promise<E
   const stamp = lastWriteAt;
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/api/v1${path}${toQuery(o.query)}`, {
+    res = await fetch(`${baseOf(path)}/api/v1${path}${toQuery(o.query)}`, {
       method: o.method ?? 'GET',
       headers,
       body,
@@ -149,16 +252,23 @@ export async function apiRaw<T>(path: string, o: RequestOptions = {}): Promise<E
       signal: o.signal,
     });
     emit('online');
+    if (res.ok && SIGN_IN.test(path)) firstParty.set();
   } catch (e) {
     if ((e as Error).name !== 'AbortError') emit('offline');
     throw e;
   }
   // an impersonation token is never refreshed: 401 = the 30 min window is over (ADMIN_IMPERSONATION_EXPIRED)
   if (res.status === 401 && impersonating) impersonation.markExpired();
-  else if (res.status === 401 && !o.noRefresh) {
+  else if (res.status === 401 && !o.noRefresh && (await sessionEnded(res))) {
     if (await refreshSession()) return apiRaw<T>(path, { ...o, noRefresh: true });
-    // only a session that existed can expire (anonymous 401s are handled by the caller)
-    if (session.accessToken) {
+    // client list L03: a refresh that failed without being refused (network, 5xx, 429) is tried again before anything ends
+    for (const wait of [1_500, 4_000]) {
+      if (refreshRefused() || !session.accessToken) break;
+      await pause(wait);
+      if (await refreshSession()) return apiRaw<T>(path, { ...o, noRefresh: true });
+    }
+    // only a session that existed can expire (anonymous 401s are handled by the caller), and only when the refresh is refused
+    if (session.accessToken && refreshRefused()) {
       session.accessToken = null;
       emit('session-expired');
     }

@@ -2,6 +2,8 @@
 // platform side (ADM-12, `/admin/support/*`). Tickets are platform rows with an optional `workspaceId` (not a tenant model):
 // every merchant query filters on the request's workspace explicitly. Side effects (WS, `support.reply`) go through the outbox.
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { keyOfUrl, StorageService } from '../../../core/storage/storage.service';
+import { attachmentName } from '../../uploads/image-upload.service';
 import { prisma, Prisma, TenantContext, type SupportTicket, type TicketStatus, type Tx } from '@djaber/db';
 import {
   TICKET_AUTO_CLOSE_DAYS,
@@ -31,6 +33,8 @@ import { periodRange, type PeriodKey } from '../../../core/time/period';
 import { moderationSlaDueAt } from '../../catalog/moderation-hook.service';
 import { NotificationProducer } from '../../notifications/notification.producer';
 import { auditAdmin, iso, pick, sys, sysTx, toUserRef, userRefSelect, type PlatformActor } from '../admin-ops.util';
+import { AdminNotifier } from '../../notifications/admin-notifier.service';
+import { viewerUserId } from '../../../core/privacy/mask';
 
 /** One business day of 09:00–18:00 = 540 business minutes. */
 const BUSINESS_DAY_MIN = 9 * 60;
@@ -61,6 +65,18 @@ const contextText = (ctx: Record<string, string>) =>
     .map(([k, v]) => `${k}: ${v}`)
     .join('\n');
 
+/**
+ * The subject of a ticket opened without one: the first line of the message, ≤ 80 characters, cut at a word boundary
+ * (full-test 15/11 HELP-13: « … merci de ne pas traiter. Te… » was cut inside a word).
+ */
+export const ticketSubject = (message: string): string => {
+  const first = message.trim().split(/\r?\n/)[0]!.replace(/\s+/g, ' ').trim();
+  if (first.length <= 80) return first;
+  const cut = first.slice(0, 79);
+  const space = cut.lastIndexOf(' ');
+  return `${(space >= 40 ? cut.slice(0, space) : cut).replace(/[\s,;:.!?·—-]+$/u, '')}…`;
+};
+
 @Injectable()
 export class SupportTicketService implements OnModuleInit {
   constructor(
@@ -68,7 +84,15 @@ export class SupportTicketService implements OnModuleInit {
     private readonly notifications: NotificationProducer,
     private readonly audit: AuditService,
     private readonly registry: ProcessorRegistry,
+    private readonly admins: AdminNotifier,
+    private readonly storage: StorageService,
   ) {}
+
+  /** full-test 15/11 HELP-05: an attachment is shown through a signed link valid 1 hour, never its stored public URL. */
+  private signed(url: string): string {
+    const key = keyOfUrl(url);
+    return key ? this.storage.signedUrl(key, 3600) : url;
+  }
 
   onModuleInit() {
     // HELP-05: resolved tickets are closed 30 d after `resolvedAt`
@@ -99,7 +123,7 @@ export class SupportTicketService implements OnModuleInit {
     const where: Prisma.UploadWhereInput = { id: { in: ids }, kind: 'ticket_attachment', ...('workspaceId' in owner ? { workspaceId: owner.workspaceId } : { createdById: owner.userId, workspaceId: null }) };
     const rows = await TenantContext.runSystem(() => db.upload.findMany({ where }));
     if (rows.length !== new Set(ids).size) throw validationError({ attachments: 'validation.invalid' });
-    return rows.map((u) => ({ uploadId: u.id, name: u.storageKey.split('/').pop() ?? u.id, url: u.url, size: u.size, mime: u.mime }));
+    return rows.map((u) => ({ uploadId: u.id, name: attachmentName(u.storageKey), url: u.url, size: u.size, mime: u.mime }));
   }
 
   private presentMessage(m: MessageRow, withInternal: boolean): TicketMessageView {
@@ -109,7 +133,7 @@ export class SupportTicketService implements OnModuleInit {
       authorKind: m.authorKind,
       author: toUserRef(m.author),
       body: m.body,
-      attachments: atts.map((a) => ({ name: a.name, url: a.url, size: a.size })),
+      attachments: atts.map((a) => ({ name: a.name, url: this.signed(a.url), size: a.size })),
       at: m.at.toISOString(),
       ...(withInternal ? { isInternal: m.isInternal, cannedReplyKey: m.cannedReplyKey } : {}),
     };
@@ -131,9 +155,10 @@ export class SupportTicketService implements OnModuleInit {
     await this.outbox.ws(tx, 'admin:platform', 'tickets.queue', { open, overSla, count: open }, `tickets.queue:${now.getTime()}:${Math.random().toString(36).slice(2, 8)}`);
   }
 
-  private async notifyReply(tx: Tx, t: Pick<SupportTicket, 'id' | 'number' | 'workspaceId' | 'userId'>, key: string) {
+  /** `status` = the ticket's new status when the notification is a status change (resolved ⇒ « résolue — donnez votre avis »). */
+  private async notifyReply(tx: Tx, t: Pick<SupportTicket, 'id' | 'number' | 'workspaceId' | 'userId'>, key: string, status?: TicketStatus) {
     if (!t.workspaceId) return;
-    await this.notifications.emit(tx, { type: 'support_reply', workspaceId: t.workspaceId, userIds: [t.userId], key: `support_reply:${t.id}:${key}`, data: { ticketId: t.id, ticket: t.number } });
+    await this.notifications.emit(tx, { type: 'support_reply', workspaceId: t.workspaceId, userIds: [t.userId], key: `support_reply:${t.id}:${key}`, data: { ticketId: t.id, ticket: t.number, ...(status ? { status } : {}) } });
   }
 
   // --- merchant ----------------------------------------------------------------------------------------------------------
@@ -176,7 +201,7 @@ export class SupportTicketService implements OnModuleInit {
     const atts = await this.attachments(prisma, input.attachments, { workspaceId: t.workspaceId });
     const now = new Date();
     const slaHours = slaHoursOf(await this.planSlug(prisma, t.workspaceId));
-    const subject = input.subject ?? (input.message.length > 80 ? `${input.message.slice(0, 77).trimEnd()}…` : input.message);
+    const subject = input.subject ?? ticketSubject(input.message);
     const ticket = await sysTx(async (tx) => {
       const number = await this.nextNumber(tx);
       const created = await tx.supportTicket.create({
@@ -198,6 +223,9 @@ export class SupportTicketService implements OnModuleInit {
       if (ctx) await tx.supportMessage.create({ data: { ticketId: created.id, authorKind: 'system', body: ctx, at: now } });
       await tx.supportMessage.create({ data: { ticketId: created.id, authorKind: 'user', authorId: t.userId!, body: input.message, attachments: atts as unknown as Prisma.InputJsonValue, at: new Date(now.getTime() + 1) } });
       await this.emit(tx, created, now);
+      // owner request 09/11: the support team is told of every new ticket
+      const shop = await tx.workspace.findUnique({ where: { id: t.workspaceId }, select: { name: true } });
+      await this.admins.notify(tx, { kind: 'ticket_opened', key: `ticket_opened:${created.id}`, params: { workspace: shop?.name ?? '—', number: created.number, subject }, ids: { workspaceId: t.workspaceId, ticketId: created.id } });
       return created;
     });
     await this.audit.write({ workspaceId: t.workspaceId, actorType: 'user', actorId: t.userId, actorRole: t.role, action: 'support.ticket_create', entity: 'SupportTicket', entityId: ticket.id, after: { number: ticket.number, category: ticket.category, priority: ticket.priority } });
@@ -207,7 +235,7 @@ export class SupportTicketService implements OnModuleInit {
   async list(q: TicketsQuery): Promise<Page<SupportTicketDto>> {
     const t = TenantContext.get();
     if (q.scope === 'workspace' && !can(t.role, 'support.read_all')) throw forbidden();
-    const where: Prisma.SupportTicketWhereInput = { workspaceId: t.workspaceId, ...(q.scope === 'mine' ? { userId: t.userId } : {}), ...(q.status?.length ? { status: { in: q.status } } : {}) };
+    const where: Prisma.SupportTicketWhereInput = { workspaceId: t.workspaceId, ...(q.scope === 'mine' ? { userId: viewerUserId() } : {}), ...(q.status?.length ? { status: { in: q.status } } : {}) };
     return TenantContext.runSystem(async () => {
       const [rows, total] = await Promise.all([prisma.supportTicket.findMany({ where, include: ticketInclude, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) }), prisma.supportTicket.count({ where })]);
       return page(rows.map((r) => this.presentMerchant(r)), total, q);
@@ -229,6 +257,8 @@ export class SupportTicketService implements OnModuleInit {
       await tx.supportMessage.create({ data: { ticketId: id, authorKind: 'user', authorId: t.userId!, body: input.body, attachments: atts as unknown as Prisma.InputJsonValue, at: now } });
       const updated = await tx.supportTicket.update({ where: { id }, data: { status: 'open', resolvedAt: null, slaDueAt: ticketSlaDueAt(now, row.slaHours) } });
       await this.emit(tx, updated, now);
+      const shop = await tx.workspace.findUnique({ where: { id: t.workspaceId }, select: { name: true } });
+      await this.admins.notify(tx, { kind: 'ticket_reply', key: `ticket_reply:${id}:${now.getTime()}`, params: { workspace: shop?.name ?? '—', number: updated.number, subject: updated.subject }, ids: { workspaceId: t.workspaceId, ticketId: id } });
     });
     return this.get(id);
   }
@@ -237,11 +267,13 @@ export class SupportTicketService implements OnModuleInit {
   async rate(id: string, input: TicketRateInput) {
     const t = TenantContext.get();
     const row = await this.mine(id);
-    if (row.status === 'closed') throw new AppException('TICKET_CLOSED');
-    if (row.status !== 'resolved') throw new AppException('CONFLICT', {}, {}, { status: row.status });
+    // full-test 15/11 HELP-09: « satisfaction note 1–5 at close » — a resolved ticket, or one closed (by the merchant or the
+    // 30-day job) and not rated yet; a rated ticket stays closed
+    if (row.status === 'closed' && row.satisfaction !== null) throw new AppException('TICKET_CLOSED');
+    if (row.status !== 'resolved' && row.status !== 'closed') throw new AppException('CONFLICT', {}, {}, { status: row.status });
     const now = new Date();
     await sysTx(async (tx) => {
-      const updated = await tx.supportTicket.update({ where: { id }, data: { satisfaction: input.score, satisfactionNote: input.note ?? null, status: 'closed', closedAt: now } });
+      const updated = await tx.supportTicket.update({ where: { id }, data: { satisfaction: input.score, satisfactionNote: input.note ?? null, status: 'closed', closedAt: row.closedAt ?? now } });
       await this.emit(tx, updated, now);
     });
     await this.audit.write({ workspaceId: t.workspaceId, actorType: 'user', actorId: t.userId, actorRole: t.role, action: 'support.ticket_rate', entity: 'SupportTicket', entityId: id, after: { satisfaction: input.score } });
@@ -272,7 +304,8 @@ export class SupportTicketService implements OnModuleInit {
       item('assign', !closed, 'TICKET_CLOSED'),
       item('escalate', !closed, 'TICKET_CLOSED'),
       item('link_incident', !closed, 'TICKET_CLOSED'),
-    ];
+      // full-test 15/11 ADMIN-05 (UX-060): a status change the ticket's state refuses is not offered (no generic CONFLICT reason)
+    ].filter((d) => d.enabled || d.reasonCode !== 'CONFLICT');
   }
 
   private async adminFacts(rows: TicketRow[]) {
@@ -423,7 +456,7 @@ export class SupportTicketService implements OnModuleInit {
       if (!data) return row;
       return sysTx(async (tx) => {
         const updated = await tx.supportTicket.update({ where: { id }, data });
-        if (o.notify && updated.status !== row.status) await this.notifyReply(tx, updated, `${updated.status}:${now.getTime()}`);
+        if (o.notify && updated.status !== row.status) await this.notifyReply(tx, updated, `${updated.status}:${now.getTime()}`, updated.status);
         await this.emit(tx, updated, now);
         return updated;
       });
@@ -586,7 +619,10 @@ export class SupportTicketService implements OnModuleInit {
       const breached = await prisma.supportTicket.count({ where: { status: 'open', slaDueAt: { lt: now, gte: new Date(now.getTime() - 15 * 60_000) } } });
       await prisma.$transaction(async (db) => {
         const tx = db as Tx;
-        if (breached) await this.outbox.ws(tx, 'admin:platform', 'platform.alert', { kind: 'sla_breach', payload: { area: 'support', count: breached } }, `platform.alert:sla:support:${now.toISOString().slice(0, 16)}`);
+        if (breached) {
+          await this.outbox.ws(tx, 'admin:platform', 'platform.alert', { kind: 'sla_breach', payload: { area: 'support', count: breached } }, `platform.alert:sla:support:${now.toISOString().slice(0, 16)}`);
+          await this.admins.notify(tx, { kind: 'alert_sla', key: `alert_sla:support:${now.toISOString().slice(0, 16)}`, params: { area: 'support', count: breached }, area: 'admin.support.write' });
+        }
         await this.emitQueue(tx);
       });
       return { breached };

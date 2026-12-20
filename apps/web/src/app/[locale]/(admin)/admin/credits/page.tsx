@@ -1,7 +1,7 @@
 'use client';
 // /admin/credits — Figma "ADM-15 — Platform admin — credit packs & promo codes (incl. store in-app purchases)": KPIs,
 // packs table (store ids read-only, store price tiers, MASQUÉ MOBILE), rules note, promo codes table (UTILISÉ / EXPIRÉ,
-// ✎), inline new / edit code form, "Historique des grilles" (CreditPricing versions).
+// ✎), new / edit code dialog (like the pack one, UX-006), "Historique des grilles" (CreditPricing versions).
 import type { AdminPacksKpis, CreditPackAdminDto, PromoCodeDto } from '@djaber/shared';
 import { ActionsMenu, Button, DataTable, EmptyState, FrameNote, ListSkeleton, MonoChip, OpsKpiStrip, OpsKpiTile, OpsPanel, toast, type Column } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
@@ -10,7 +10,7 @@ import { useConfirmAction } from '@/components/confirm-action';
 import { ListPagination } from '@/features/catalog/ui';
 import { AdminPage, AdminQueryError } from '@/features/admin/admin-page';
 import { adminWrite, useAdminInvalidate, useAdminList } from '@/features/admin/api';
-import { PackDialog, PricingHistoryDialog, PromoForm, RedemptionsDialog } from '@/features/admin/credits/parts';
+import { PackDialog, PricingHistoryDialog, PromoDialog, RedemptionsDialog } from '@/features/admin/credits/parts';
 import { usePlatform } from '@/features/admin/platform';
 import { PROMO_LIST } from '@/features/admin/specs';
 import { AdminPill, Num, shortName, useFormats } from '@/features/admin/ui';
@@ -34,6 +34,9 @@ export default function AdminCreditsPage() {
   const [redemptions, setRedemptions] = useState<PromoCodeDto | null>(null);
   const [history, setHistory] = useState(false);
   const deactivate = useMutation({ mutationFn: (id: string) => adminWrite(`/admin/promo-codes/${id}/deactivate`, 'POST', {}) });
+  const removePack = useMutation({ mutationFn: (id: string) => adminWrite(`/admin/credit-packs/${id}`, 'DELETE') });
+  // UX-116 (08/12): a bought pack is turned off from its menu, next to the greyed « Delete » (it was only in « Edit the pack »)
+  const togglePack = useMutation({ mutationFn: (p: CreditPackAdminDto) => adminWrite(`/admin/credit-packs/${p.id}`, 'PATCH', { isActive: !p.isActive }) });
   const k = packs.data?.meta?.kpis;
 
   const packState = (p: CreditPackAdminDto) =>
@@ -54,8 +57,64 @@ export default function AdminCreditsPage() {
     { key: 'sales', header: t('admin.credits.col.sales'), cell: (p) => <Num value={p.sales30d} /> },
     { key: 'state', header: t('admin.credits.col.state'), cell: packState },
   ];
+  // delete: only a pack never bought (server descriptor; once bought ⇒ greyed, deactivate instead — UX-010)
+  const packMenu = (p: CreditPackAdminDto) => {
+    const del = p.actions?.find((a) => a.key === 'delete');
+    return (
+      <ActionsMenu
+        label={t('action.actions')}
+        heading={p.name}
+        actions={[
+          { key: 'edit', label: t('admin.credits.pack.edit'), onSelect: () => setPack({ pack: p }) },
+          {
+            key: 'toggle',
+            label: t(p.isActive ? 'admin.credits.pack.deactivate' : 'admin.credits.pack.activate'),
+            onSelect: () =>
+              confirm.ask({
+                title: t(p.isActive ? 'admin.credits.pack.deactivateConfirm' : 'admin.credits.pack.activateConfirm', { name: p.name }),
+                description: t(p.isActive ? 'admin.credits.pack.deactivateNote' : 'admin.credits.pack.activateNote'),
+                confirmLabel: t(p.isActive ? 'admin.credits.pack.deactivate' : 'admin.credits.pack.activate'),
+                run: () =>
+                  togglePack
+                    .mutateAsync(p)
+                    .then(() => {
+                      void invalidate('/admin/credit-packs');
+                      toast(t(p.isActive ? 'admin.credits.pack.deactivated' : 'admin.credits.pack.activated', { name: p.name }));
+                    })
+                    .catch((e) => toast({ tone: 'danger', message: errorMessage(e, t) })),
+              }),
+          },
+          ...(del
+            ? [
+                {
+                  key: 'delete',
+                  label: t('admin.credits.pack.delete'),
+                  destructive: true,
+                  separated: true,
+                  disabledReason: del.enabled ? undefined : t(`error.${del.reasonCode}`, { count: p.purchases }),
+                  onSelect: () =>
+                    confirm.ask({
+                      title: t('admin.credits.pack.deleteConfirm', { name: p.name }),
+                      confirmLabel: t('action.delete'),
+                      destructive: true,
+                      run: () =>
+                        removePack
+                          .mutateAsync(p.id)
+                          .then(() => {
+                            void invalidate('/admin/credit-packs');
+                            toast(t('admin.credits.pack.deleted', { name: p.name }));
+                          })
+                          .catch((e) => toast({ tone: 'danger', message: errorMessage(e, t) })),
+                    }),
+                },
+              ]
+            : []),
+        ]}
+      />
+    );
+  };
   const effect = (p: PromoCodeDto) => {
-    const v = p.kind === 'percent_discount' ? `−${p.value} %` : p.kind === 'fixed_discount' ? `−${f.money(p.value)}` : p.kind === 'credits' ? t('admin.credits.effect.credits', { count: f.num(p.value) }) : t('admin.credits.effect.trial', { days: p.value });
+    const v = p.kind === 'percent_discount' ? `−${p.value} %` : p.kind === 'fixed_discount' ? `−${f.money(p.value)}` : p.kind === 'credits' ? t('admin.credits.effect.credits', { count: f.num(p.value), countN: p.value }) : t('admin.credits.effect.trial', { days: p.value });
     const per = p.periods ? ` ${t('admin.credits.effect.periods', { count: p.periods })}` : '';
     const plans = p.planSlugs.length ? ` · ${p.planSlugs.join(' & ')}` : '';
     return `${v}${per}${plans}`;
@@ -97,8 +156,8 @@ export default function AdminCreditsPage() {
   const promoColumns: Column<PromoCodeDto>[] = [
     { key: 'code', header: t('admin.credits.col.code'), hideable: false, cell: (p) => <span dir="ltr" className="font-medium">{p.code}</span> },
     { key: 'effect', header: t('admin.credits.col.effect'), cell: effect },
-    { key: 'conditions', header: t('admin.credits.col.conditions'), hideBelow: 'lg', cell: (p) => [t(`admin.credits.target.${p.target}`), p.targetWorkspace?.name, t('admin.credits.perWorkspace', { count: p.perWorkspaceLimit })].filter(Boolean).join(' · ') },
-    { key: 'validity', header: t('admin.credits.col.validity'), hideBelow: 'lg', cell: (p) => (p.validFrom || p.validTo ? `${f.short(p.validFrom)} → ${f.short(p.validTo)}` : t('admin.credits.permanent')) },
+    { key: 'conditions', header: t('admin.credits.col.conditions'), hideBelow: 'lg', cell: (p) => [t(`admin.credits.target.${p.target}`), p.targetWorkspace ? `${p.targetWorkspace.name} (${p.targetWorkspace.slug})` : null, t('admin.credits.perWorkspace', { count: p.perWorkspaceLimit })].filter(Boolean).join(' · ') },
+    { key: 'validity', header: t('admin.credits.col.validity'), hideBelow: 'lg', cell: (p) => (p.validFrom || p.validTo ? `${f.date(p.validFrom)} → ${f.date(p.validTo)}` : t('admin.credits.permanent')) },
     { key: 'uses', header: t('admin.credits.col.uses'), cell: (p) => <span dir="ltr">{f.num(p.uses)} / {p.maxUses ? f.num(p.maxUses) : t('admin.common.unlimited')}</span> },
     { key: 'by', header: t('admin.credits.col.createdBy'), hideBelow: 'xl', cell: (p) => (typeof p.createdBy === 'string' ? p.createdBy : shortName(p.createdBy)) },
     { key: 'state', header: t('admin.credits.col.state'), cell: (p) => <AdminPill group="Promo.state" value={p.state}>{t(`admin.credits.promoState.${p.state}`)}</AdminPill> },
@@ -147,7 +206,7 @@ export default function AdminCreditsPage() {
             rows={packs.data.rows}
             rowKey={(p) => p.id}
             actionsLabel={t('action.actions')}
-            rowActions={write ? (p) => <ActionsMenu label={t('action.actions')} heading={p.name} actions={[{ key: 'edit', label: t('admin.credits.pack.edit'), onSelect: () => setPack({ pack: p }) }]} /> : undefined}
+            rowActions={write ? packMenu : undefined}
           />
         )}
         <FrameNote className="mt-3">{t('admin.credits.packs.rules')}</FrameNote>
@@ -170,10 +229,10 @@ export default function AdminCreditsPage() {
             footer={<ListPagination page={list.state.page} pageSize={list.state.pageSize} total={promos.data.total} onChange={(p) => list.set(p)} />}
           />
         )}
-        {promo ? <div className="mt-4"><PromoForm promo={promo.promo} onClose={() => setPromo(null)} /></div> : null}
         <FrameNote className="mt-3">{t('admin.credits.promos.rules')}</FrameNote>
       </OpsPanel>
       <PackDialog pack={pack?.pack ?? null} open={!!pack} onClose={() => setPack(null)} />
+      <PromoDialog promo={promo?.promo ?? null} open={!!promo} onClose={() => setPromo(null)} />
       <RedemptionsDialog promo={redemptions} onClose={() => setRedemptions(null)} />
       <PricingHistoryDialog open={history} onClose={() => setHistory(false)} />
       {confirm.element}

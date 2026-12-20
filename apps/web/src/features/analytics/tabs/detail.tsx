@@ -10,12 +10,22 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useRouter } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useAnalytics, usePeriod } from '../api';
-import { dayLabel } from '../format';
+import { dayLabel, type Unit } from '../format';
 import { axis, ChartAndTable, DeltaCell, hintNum, Kpi, KpiRow, Num, TabFrame, TabNote, TabTable, toBuckets, useFigure } from '../parts';
 import { useReportRange } from '../shell';
 import { listRange } from './links';
 
 const TONES: ChartTone[] = ['inbound', 'orders', 'money', 'clients', 'starred'];
+
+/**
+ * Line under « Marge moyenne » (journeys 16/11 J11-2 / J11-3): the formula of the figure — gross sales with a known cost
+ * price, like the report Ventes par produit — and the amount sold without a cost price that it leaves out.
+ */
+function marginMeta(k: AnalyticsKpi, t: ReturnType<typeof useT>): string {
+  if (hintNum(k, 'advanced') === 0) return t('analytics.products.advancedOnly');
+  const unknown = hintNum(k, 'unknownCost') ?? 0;
+  return unknown > 0 ? t('analytics.products.marginUnknown', { value: formatNumber(unknown) }) : t('analytics.products.marginHelp');
+}
 const tr = (t: ReturnType<typeof useT>, key: string, raw: string) => (t.has(key) ? t(key) : raw);
 
 /** Generic stacked chart of one unit. */
@@ -50,7 +60,7 @@ function StackChart({ title, series, data, format, height = 200, end }: { title:
 }
 
 /** Chart of one measure picked among several (rates / durations: never stacked). */
-function SwitchChart({ title, series, data, format }: { title: string; series: ChartSeries[]; data: Parameters<typeof StackChart>[0]['data']; format: (n: number) => string }) {
+function SwitchChart({ title, series, data, format, empty }: { title: string; series: ChartSeries[]; data: Parameters<typeof StackChart>[0]['data']; format: (n: number) => string; empty?: string }) {
   const [pick, setPick] = useState<string | null>(null);
   const t = useT();
   const locale = useLocaleCode();
@@ -65,7 +75,7 @@ function SwitchChart({ title, series, data, format }: { title: string; series: C
         </LegendChip>
       ))}
     >
-      <BarChart label={title} buckets={buckets} series={active ? [active] : []} previous={previous} previousLabel={t('analytics.legend.previousShort')} format={format} empty={t('analytics.empty.title')} height={200} {...axis(data, locale)} />
+      <BarChart label={title} buckets={buckets} series={active ? [active] : []} previous={previous} previousLabel={t('analytics.legend.previousShort')} format={format} empty={empty ?? t('analytics.empty.title')} height={200} {...axis(data, locale)} />
     </ChartPanel>
   );
 }
@@ -76,6 +86,9 @@ const n = (v: number | null | undefined) => (v === null || v === undefined ? '�
 function ConversationsTab() {
   const t = useT();
   const fig = useFigure();
+  // p95 of a histogram KPI: « > 50 » when it sits in the open last bucket (ANALYTICS-08); otherwise it is the upper edge of
+  // its bucket, an upper bound — « ≤ 1 j » (J11-7 c: « p95 1 j » next to « 0 j » for parcels delivered within a minute)
+  const p95 = (k: AnalyticsKpi | undefined, unit: Unit) => `${hintNum(k, 'p95Above') === 1 ? '> ' : '≤ '}${fig(hintNum(k, 'p95'), unit)}`;
   const { period } = usePeriod();
   const q = useAnalytics('conversations', period);
   useReportRange(q.data?.range);
@@ -90,9 +103,9 @@ function ConversationsTab() {
             <KpiRow>
               <Kpi k={k.conversations} name="conversations" label={t('analytics.unit.conversations')} />
               <Kpi k={k.aiHandledPct} name="aiHandledPct" label={t('analytics.unit.aiHandled')} meta={t('analytics.conversations.handoffs', { count: n(hintNum(k.aiHandledPct, 'handoffs')) })} />
-              <Kpi k={k.messagesPerConversation} name="messagesPerConversation" label={t('analytics.unit.messagesPerConversation')} meta={t('analytics.median')} sub={hintNum(k.messagesPerConversation, 'p95') !== null ? t('analytics.p95', { value: fig(hintNum(k.messagesPerConversation, 'p95'), 'ratio') }) : undefined} />
-              <Kpi k={k.aiResponseTime} name="aiResponseTime" label={t('analytics.unit.aiResponseTime')} meta={t('analytics.p95', { value: fig(hintNum(k.aiResponseTime, 'p95'), 'seconds') })} />
-              <Kpi k={k.humanResponseTime} name="humanResponseTime" label={t('analytics.unit.humanResponseTime')} meta={t('analytics.p95', { value: fig(hintNum(k.humanResponseTime, 'p95'), 'minutes') })} />
+              <Kpi k={k.messagesPerConversation} name="messagesPerConversation" label={t('analytics.unit.messagesPerConversation')} meta={t('analytics.median')} sub={hintNum(k.messagesPerConversation, 'p95') !== null ? t('analytics.p95', { value: p95(k.messagesPerConversation, 'ratio') }) : undefined} />
+              <Kpi k={k.aiResponseTime} name="aiResponseTime" label={t('analytics.unit.aiResponseTime')} meta={t('analytics.p95', { value: p95(k.aiResponseTime, 'seconds') })} />
+              <Kpi k={k.humanResponseTime} name="humanResponseTime" label={t('analytics.unit.humanResponseTime')} meta={t('analytics.p95', { value: p95(k.humanResponseTime, 'minutes') })} />
             </KpiRow>
             <ChartAndTable>
               <StackChart
@@ -198,8 +211,8 @@ function ConsumptionTab() {
                 {p.unlimited
                   ? t('analytics.consumption.unlimited')
                   : p.exhaustsOn
-                    ? t('analytics.consumption.projection', { date: dayLabel(p.exhaustsOn, locale), burn: fig(p.dailyBurn, 'ratio') })
-                    : t('analytics.consumption.noProjection', { burn: fig(p.dailyBurn, 'ratio') })}{' '}
+                    ? t('analytics.consumption.projection', { date: dayLabel(p.exhaustsOn, locale), burn: fig(p.dailyBurn, 'ratio'), burnN: p.dailyBurn })
+                    : t('analytics.consumption.noProjection', { burn: fig(p.dailyBurn, 'ratio'), burnN: p.dailyBurn })}{' '}
                 {/* the credits page of the route map (packs are bought there); `projection.packsPath` is informative */}
                 <Link href="/settings/credits" className="text-accent-inbound hover:underline" data-testid="packs-link">
                   {t('analytics.consumption.packs')}
@@ -366,7 +379,7 @@ function ProductsTab() {
               <Kpi k={k.activeProducts} name="activeProducts" label={t('analytics.unit.activeProducts')} meta={t('analytics.products.lowStock', { count: n(hintNum(k.activeProducts, 'lowStock')) })} />
               <Kpi k={k.unitsSold} name="unitsSold" label={t('analytics.unit.unitsSold')} meta={t('analytics.products.distinct', { count: n(hintNum(k.unitsSold, 'distinct')) })} />
               <Kpi k={k.topProduct} name="topProduct" label={t('analytics.unit.topProduct')} meta={typeof top === 'string' ? top : undefined} />
-              <Kpi k={k.avgMarginPct} name="avgMarginPct" label={t('analytics.unit.avgMargin')} meta={k.avgMarginPct.value === null ? t('analytics.products.advancedOnly') : t('analytics.products.marginHelp')} />
+              <Kpi k={k.avgMarginPct} name="avgMarginPct" label={t('analytics.unit.avgMargin')} meta={marginMeta(k.avgMarginPct, t)} />
               <Kpi k={k.deadStock} name="deadStock" label={t('analytics.unit.deadStock', { days: hintNum(k.deadStock, 'days') ?? 60 })} meta={t('analytics.products.immobilised', { value: n(hintNum(k.deadStock, 'valueAtCost')) })} />
             </KpiRow>
             <ChartAndTable>
@@ -427,7 +440,7 @@ function OrdersTab() {
               <Kpi k={k.confirmationRate} name="confirmationRate" label={t('analytics.unit.confirmationRate')} meta={t('analytics.orders.calls', { value: fig(hintNum(k.confirmationRate, 'callsPerOrder'), 'ratio') })} />
               <Kpi k={k.delivered} name="delivered" label={t('analytics.unit.delivered')} meta={t('analytics.orders.deliveredMeta', { rate: fig(hintNum(k.delivered, 'deliveryRate'), 'pct'), cod: fig(hintNum(k.delivered, 'codPct'), 'pct') })} onClick={() => router.push(`/orders?tab=delivered&${range}`)} />
               <Kpi k={k.cancelledPct} name="cancelledPct" label={t('analytics.unit.cancelled')} meta={t('analytics.orders.wrongNumber', { pct: fig(hintNum(k.cancelledPct, 'wrongNumberPct'), 'pct') })} onClick={() => router.push(`/orders?tab=cancelled&${range}`)} />
-              <Kpi k={k.returnedPct} name="returnedPct" label={t('analytics.unit.returned')} meta={t('analytics.orders.returns', { count: n(hintNum(k.returnedPct, 'returned')) })} onClick={() => router.push(`/orders?tab=returned&${range}`)} />
+              <Kpi k={k.returnedPct} name="returnedPct" label={t('analytics.unit.returned')} meta={t('analytics.orders.returns', { count: hintNum(k.returnedPct, 'returned') ?? 0 })} onClick={() => router.push(`/orders?tab=returned&${range}`)} />
               <Kpi k={k.abandoned} name="abandoned" label={t('analytics.unit.abandoned')} meta={hintNum(k.abandoned, 'pct') !== null ? fig(hintNum(k.abandoned, 'pct'), 'pct') : undefined} />
             </section>
             <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5" aria-label={t('analytics.figures.title')} data-testid="money-figures">
@@ -460,7 +473,8 @@ function OrdersTab() {
                         <Link href={`/orders?source=${s.source}&${range}`} className="text-text-secondary hover:text-text-primary">
                           {tr(t, `analytics.source.${s.source}`, s.source)}
                         </Link>
-                        <Num>{`${n(s.orders)} · ${n(s.revenue)} DA`}</Num>
+                        {/* journeys 18/11 J11r-6 (e): the orders created and the revenue of the delivered ones are two figures — each named */}
+                        <Num>{t('analytics.orders.bySourceLine', { orders: s.orders, ordersN: n(s.orders), delivered: s.delivered, deliveredN: n(s.delivered), revenue: n(s.revenue) })}</Num>
                       </li>
                     ))}
                   </ul>
@@ -508,7 +522,7 @@ function WilayaPanel({ rows, range }: { rows: { wilayaId: number; name: string; 
   return (
     <ChartPanel title={t('analytics.orders.map')}>
       <div className="mx-auto max-w-[420px]">
-        <WilayaMap values={values} names={names} format={(v) => t('analytics.orders.mapValue', { count: formatNumber(v) })} onSelect={(code) => router.push(`/orders?wilayaId=${code}&${range}`)} labels={{ title: t('analytics.orders.map'), low: t('analytics.map.low'), high: t('analytics.map.high'), noData: t('analytics.map.none') }} />
+        <WilayaMap values={values} names={names} format={(v) => t('analytics.orders.mapValue', { count: formatNumber(v), countN: v })} onSelect={(code) => router.push(`/orders?wilayaId=${code}&${range}`)} labels={{ title: t('analytics.orders.map'), low: t('analytics.map.low'), high: t('analytics.map.high'), noData: t('analytics.map.none') }} />
       </div>
     </ChartPanel>
   );
@@ -534,13 +548,14 @@ function DeliveryTab() {
           <>
             <KpiRow>
               <Kpi k={k.shipped} name="shipped" label={t('analytics.unit.shipped')} meta={couriers || undefined} />
-              <Kpi k={k.avgDays} name="avgDays" label={t('analytics.unit.avgDays')} meta={t('analytics.p95', { value: fig(hintNum(k.avgDays, 'p95'), 'days') })} />
+              <Kpi k={k.avgDays} name="avgDays" label={t('analytics.unit.avgDays')} meta={hintNum(k.avgDays, 'p95') === null ? undefined : t('analytics.p95', { value: `${hintNum(k.avgDays, 'p95Above') === 1 ? '> ' : '≤ '}${fig(hintNum(k.avgDays, 'p95'), 'days')}` })} />
               <Kpi k={k.firstAttemptPct} name="firstAttemptPct" label={t('analytics.unit.firstAttempt')} meta={t('analytics.delivery.secondAttempt', { pct: fig(hintNum(k.firstAttemptPct, 'secondAttemptPct'), 'pct') })} />
               <Kpi k={k.openFailures} name="openFailures" label={t('analytics.unit.openFailures')} meta={t('analytics.delivery.over48h', { count: n(hintNum(k.openFailures, 'over48h')) })} onClick={() => router.push('/delivery?tab=failed')} />
               <Kpi k={k.courierFees} name="courierFees" label={t('analytics.unit.courierFees')} meta={t('analytics.delivery.customerFees', { value: n(hintNum(k.courierFees, 'customerFees')) })} />
             </KpiRow>
             <ChartAndTable>
-              <SwitchChart title={t('analytics.delivery.chart')} data={d.series} format={(v) => fig(v, 'days')} series={d.couriers.slice(0, 5).map((c, i) => ({ key: c.key, label: c.name.toUpperCase(), tone: TONES[i % TONES.length]! }))} />
+              {/* journey J08r-7 #3: deliveries made the same day average « 0 j » — the bars are flat, the period is not empty */}
+              <SwitchChart title={t('analytics.delivery.chart')} data={d.series} format={(v) => fig(v, 'days')} empty={d.couriers.some((c) => c.avgDays !== null) ? t('analytics.delivery.chartSameDay') : undefined} series={d.couriers.slice(0, 5).map((c, i) => ({ key: c.key, label: c.name.toUpperCase(), tone: TONES[i % TONES.length]! }))} />
               <TabTable
                 title={t('analytics.table.couriers')}
                 testId="tab-table"

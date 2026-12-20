@@ -77,7 +77,7 @@ describe('catalogue import', () => {
     expect(rows.map((r: any) => [r.row, r.ok, r.action])).toEqual([[2, true, 'create'], [3, true, 'create'], [4, false, 'skip'], [5, false, 'skip'], [6, false, 'skip'], [7, false, 'skip'], [8, true, 'create'], [9, false, 'skip']]);
     expect(rows[0].values).toMatchObject({ sku: 'IMP-1', name: 'Tapis berbère', price: 12500, costPrice: 8000, stock: 4, category: 'Maison', unit: 'pc', minStock: 1, keywords: 'tapis, laine', isActive: true });
     expect(rows[2].errors).toEqual([{ field: 'name', code: 'validation.required' }]);
-    expect(rows[3].errors).toEqual([{ field: 'price', code: 'validation.price' }]);
+    expect(rows[3].errors).toEqual([{ field: 'price', code: 'validation.price_integer' }]); // 04 §1 « Import amounts » (not a whole number of DA)
     expect(rows[4].errors).toEqual([{ field: 'sku', code: 'IMPORT_DUPLICATE_SKU_IN_FILE', params: { row: 2 } }]);
     expect(rows[5].errors).toEqual([{ field: 'sku', code: 'PRODUCT_SKU_ALREADY_EXISTS' }]);
     expect(rows[6].values).toMatchObject({ sku: null, price: 1200, isActive: false });
@@ -110,12 +110,17 @@ describe('catalogue import', () => {
     const done = await jobOf(owner, jobId);
     expect(done).toMatchObject({ status: 'partial', name: 'product-import-commit', result: { stage: 'committed', report: { created: 3, updated: 0, skipped: 5, categoriesCreated: 2 } } });
     // the skipped rows come back as a private file (signed URL)
-    expect(done.resultUrl).toMatch(/\/files\/private\/ws\/.+-errors\.csv\?exp=/);
+    // recette 09/11 UX-044: named after the imported file, the reason in the importer's language, then the code
+    expect(done.resultUrl).toMatch(/\/files\/private\/ws\/.+\/imports\/.+-erreurs\.csv\?exp=/);
     const report = parseCsv((await download(done.resultUrl).expect(200)).body.toString('utf8'));
-    expect(report[0]).toEqual(['row', 'sku', 'name', 'column', 'error']);
-    expect(report.slice(1)).toEqual([
+    // retest 11/11 UX-054: the value as typed comes before the reason
+    expect(report[0]).toEqual(['row', 'sku', 'name', 'column', 'value', 'error', 'code']);
+    expect(report.slice(1).every((r) => !!r[5] && r[5] !== r[6] && !r[5].startsWith('validation.'))).toBe(true);
+    expect(report[2]![5]).toBe('Prix invalide : nombre entier en DA');
+    expect(report[2]![4]).toBe('gratuit');
+    expect(report.slice(1).map((r) => [r[0], r[1], r[2], r[3], r[6]])).toEqual([
       ['4', 'IMP-3', '', 'Nom', 'validation.required'],
-      ['5', 'IMP-4', 'Plateau', 'Prix de vente', 'validation.price'],
+      ['5', 'IMP-4', 'Plateau', 'Prix de vente', 'validation.price_integer'],
       ['6', 'IMP-1', 'Doublon', 'Référence', 'IMPORT_DUPLICATE_SKU_IN_FILE'],
       ['7', 'EXIST-1', 'Conflit', 'Référence', 'PRODUCT_SKU_ALREADY_EXISTS'],
       ['9', 'IMP-8', 'Verre', 'Quantité', 'validation.quantity'],
@@ -195,7 +200,7 @@ describe('catalogue import', () => {
     sheet.push(['XL-2001', 'Un de trop', '', '', 10, '', 0, 0]);
     const tooMany = await startImport(owner, { buffer: writeXlsx('Produits', sheet), name: 'trop.xlsx', type: XLSX });
     await drain(app, owner.workspaceId);
-    expect(await jobOf(owner, tooMany)).toMatchObject({ status: 'failed', error: { code: 'IMPORT_TOO_LARGE', message: expect.stringContaining('2000') } });
+    expect(await jobOf(owner, tooMany)).toMatchObject({ status: 'failed', error: { code: 'IMPORT_TOO_LARGE', message: expect.stringMatching(/2\s000/u) } }); // « 2 000 » (rule 11)
     const heavy = await upload(owner, app, '/products/import', 'file', [{ buffer: Buffer.concat([Buffer.from('nom,prix\n'), Buffer.alloc(5 * 1024 * 1024 + 1, 'a')]), name: 'lourd.csv', type: 'text/csv' }]).expect(422);
     expect(heavy.body.error.code).toBe('IMPORT_TOO_LARGE');
   }, 120_000);
@@ -272,6 +277,89 @@ describe('catalogue import', () => {
     const exportJob = (await owner.get('/products/export').expect(202)).body.data.jobId;
     expect((await commit(owner, exportJob).expect(404)).body.error.code).toBe('NOT_FOUND');
   });
+
+  it('client list L77 / L78: the products export imports back as the same catalogue (variants, stock flags, negative stock), into a new shop and onto itself', async () => {
+    const owner = await asOwner(app);
+    const category = (await owner.post('/categories', { name: 'Robes' }).expect(201)).body.data;
+    const robe = await createProduct(owner, {
+      sku: 'ROBE',
+      name: 'Robe kabyle',
+      price: 4000,
+      costPrice: 2000,
+      minStock: 2,
+      categoryId: category.id,
+      sellOutOfStock: true,
+      description: 'Brodée main',
+      weightGrams: 800,
+      keywords: ['robe', 'fête'],
+      stock: undefined,
+      variants: [
+        { name: 'S', sku: 'ROBE-S', price: 4000, stock: 3, minStock: 1 },
+        { name: 'M', price: 4200, costPrice: 2100, stock: 0, isActive: false },
+      ],
+    });
+    const s = await db.productVariant.findFirstOrThrow({ where: { productId: robe.id, name: 'S' } });
+    await adjust(owner, { productId: robe.id, variantId: s.id, type: 'out', quantity: 5, reason: 'correction', force: true }).expect(201); // backorders: 3 → -2
+    await createProduct(owner, { sku: 'SRV', name: 'Retouche', price: 500, trackStock: false, stock: undefined });
+    await createProduct(owner, { sku: 'THE', name: 'Thé vert', price: 800, oldPrice: 950, stock: 12, minStock: 4, isActive: false });
+
+    const snapshot = async (workspaceId: string) =>
+      (await db.product.findMany({ where: { workspaceId, deletedAt: null }, orderBy: { sku: 'asc' }, include: { category: true, variants: { where: { deletedAt: null }, orderBy: { name: 'asc' } } } })).map((p) => ({
+        sku: p.sku,
+        name: p.name,
+        category: p.category?.name ?? null,
+        price: p.price,
+        oldPrice: p.oldPrice,
+        costPrice: p.costPrice,
+        stock: p.stock,
+        minStock: p.minStock,
+        trackStock: p.trackStock,
+        sellOutOfStock: p.sellOutOfStock,
+        hasVariants: p.hasVariants,
+        isActive: p.isActive,
+        description: p.description,
+        weightGrams: p.weightGrams,
+        keywords: p.keywords,
+        variants: p.variants.map((v) => ({ name: v.name, sku: v.sku, price: v.price, costPrice: v.costPrice, stock: v.stock, minStock: v.minStock, isActive: v.isActive })),
+      }));
+    const before = await snapshot(owner.workspaceId);
+    expect(before.find((p) => p.sku === 'ROBE')).toMatchObject({ stock: -2, hasVariants: true, sellOutOfStock: true });
+    const exportFile = async (format: 'csv' | 'xlsx', locale: string) => {
+      const jobId = (await owner.get(`/products/export?format=${format}`).set('Accept-Language', locale).expect(202)).body.data.jobId;
+      await drain(app, owner.workspaceId);
+      return (await download((await jobOf(owner, jobId)).resultUrl).expect(200)).body as Buffer;
+    };
+
+    // --- into a new shop (fr CSV): same products, variants, flags and quantities; no « SKU en double »
+    const other = await asOwner(app);
+    const jobId = await startImport(other, { buffer: await exportFile('csv', 'fr'), name: 'produits.csv', type: 'text/csv' });
+    await drain(app, other.workspaceId);
+    const preview = await jobOf(other, jobId);
+    expect(preview).toMatchObject({ status: 'done', result: { stage: 'preview', totals: { rows: 5, valid: 5, invalid: 0, create: 3, update: 0, variants: 2 } } });
+    expect(preview.result.mapping).toMatchObject({ sku: 'SKU', variant: 'Variante', variantSku: 'SKU variante', trackStock: 'Suivi du stock', sellOutOfStock: 'Vente en rupture', minStock: 'Seuil', description: 'Description', weightGrams: 'Poids (g)', keywords: 'Mots-clés' });
+    await commit(other, jobId).expect(202);
+    await drain(app, other.workspaceId);
+    expect(await jobOf(other, jobId)).toMatchObject({ status: 'done', result: { report: { created: 3, updated: 0, skipped: 0, categoriesCreated: 1, variantsCreated: 2, variants: 2 } } });
+    expect(await snapshot(other.workspaceId)).toEqual(before);
+    const robeCopy = await db.product.findFirstOrThrow({ where: { workspaceId: other.workspaceId, sku: 'ROBE' } });
+    expect((await db.stockMovement.findMany({ where: { productId: robeCopy.id }, orderBy: { createdAt: 'asc' } })).map((m) => [m.type, m.reason, m.refType, m.quantity])).toEqual([
+      ['adjustment_out', 'import', 'import', -2], // variant S sold at zero stock: -2 as in the file
+    ]);
+
+    // --- onto itself (ar XLSX, « mettre à jour les produits existants »): every row updates, nothing changes
+    const again = await startImport(owner, { buffer: await exportFile('xlsx', 'ar'), name: 'products.xlsx', type: XLSX });
+    await drain(app, owner.workspaceId);
+    const strict = await jobOf(owner, again);
+    // without updateExisting the SKUs are taken — reported per product, not as duplicates of the file
+    expect(strict.result.rows.flatMap((r: any) => r.errors.map((e: any) => e.code))).not.toContain('IMPORT_DUPLICATE_SKU_IN_FILE');
+    await owner.post('/products/import/mapping', { jobId: again, mapping: strict.result.mapping, updateExisting: true }).expect(202);
+    await drain(app, owner.workspaceId);
+    expect(await jobOf(owner, again)).toMatchObject({ status: 'done', result: { totals: { valid: 5, invalid: 0, create: 0, update: 3, variants: 2 } } });
+    await commit(owner, again).expect(202);
+    await drain(app, owner.workspaceId);
+    expect(await jobOf(owner, again)).toMatchObject({ status: 'done', result: { report: { created: 0, updated: 3, skipped: 0 } } });
+    expect(await snapshot(owner.workspaceId)).toEqual(before);
+  });
 });
 
 describe('exports and jobs', () => {
@@ -287,17 +375,22 @@ describe('exports and jobs', () => {
     expect(await jobOf(owner, jobId)).toMatchObject({ kind: 'export', name: 'export', status: 'queued', resultUrl: null, expiresAt: expect.any(String) });
     expect(await drain(app, owner.workspaceId)).toEqual(['export']);
     const job = await jobOf(owner, jobId);
-    expect(job).toMatchObject({ status: 'done', progress: 100, result: { kind: 'products', rows: 2, format: 'xlsx' } });
+    expect(job).toMatchObject({ status: 'done', progress: 100, result: { kind: 'products', rows: 4, format: 'xlsx' } });
     expect(job.result.fileName).toMatch(/^produits-\d{4}-\d{2}-\d{2}\.xlsx$/);
     expect(job.resultUrl).toMatch(/\/api\/v1\/files\/private\/ws\/.+\/exports\/.+\.xlsx\?exp=\d+&sig=/);
     const upload = await db.upload.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, kind: 'export' } });
     expect(upload.storageKey.startsWith(`private/ws/${owner.workspaceId}/exports/`)).toBe(true);
     const sheet = readXlsx((await download(job.resultUrl).expect(200)).body);
-    expect(sheet).toEqual([
-      ['SKU', 'Nom', 'Catégorie', 'Unité', 'Prix', 'Ancien prix', 'Coût', 'Stock', 'Seuil', 'Variantes', 'Actif'],
-      ['TEA-2', "'=Formule", '', '', '500', '', '', '0', '0', '2', 'Non'], // formula injection neutralised
-      ['TEA-1', 'Thé vert', 'Thés', '', '800', '950', '300', '12', '2', '0', 'Oui'],
+    expect(sheet.map((r) => r.slice(0, 14))).toEqual([
+      // PV 08/11: one line per variant, at its own price. Client list L77 / L78: the product line comes first (its own
+      // price and flags, no stock — the sum of its variants), then the stock flags; the file imports back as is
+      ['SKU', 'Nom', 'Variante', 'SKU variante', 'Catégorie', 'Unité', 'Prix', 'Ancien prix', 'Coût', 'Stock', 'Seuil', 'Suivi du stock', 'Vente en rupture', 'Actif'],
+      ['TEA-2', "'=Formule", '', '', '', '', '500', '', '', '', '0', 'Oui', 'Non', 'Non'], // formula injection neutralised
+      ['TEA-2', "'=Formule", '100 g', expect.any(String), '', '', '500', '', '', '0', '0', '', '', 'Oui'],
+      ['TEA-2', "'=Formule", '250 g', expect.any(String), '', '', '1100', '', '', '0', '0', '', '', 'Oui'],
+      ['TEA-1', 'Thé vert', '', '', 'Thés', '', '800', '950', '300', '12', '2', 'Oui', 'Non', 'Oui'],
     ]);
+    expect(sheet[0]!.slice(14)).toEqual(['Description', 'Poids (g)', 'Mots-clés']);
     // the file is private: no signature, a wrong one or another key ⇒ 404
     const path = new URL(job.resultUrl).pathname;
     await request(app.http()).get(path).expect(404);
@@ -311,13 +404,17 @@ describe('exports and jobs', () => {
     await drain(app, owner.workspaceId);
     const csvResult = await jobOf(owner, csvJob);
     const text = (await download(csvResult.resultUrl).expect(200)).body.toString('utf8');
-    expect(parseCsv(text)).toEqual([['SKU', 'Nom', 'Catégorie', 'Unité', 'Prix', 'Ancien prix', 'Coût', 'Stock', 'Seuil', 'Variantes', 'Actif'], ['TEA-1', 'Thé vert', 'Thés', '', '800', '950', '300', '12', '2', '0', 'Oui']]); // workspace locale (fr), not the request's
+    // the language of the member who asked for it (weak-points audit 12/11, 07 §4 « Language source »), not the shop's (fr)
+    expect(parseCsv(text)).toEqual([
+      ['SKU', 'Name', 'Variant', 'Variant SKU', 'Category', 'Unit', 'Price', 'Old price', 'Cost', 'Stock', 'Threshold', 'Track stock', 'Sell out of stock', 'Active', 'Description', 'Weight (g)', 'Keywords'],
+      ['TEA-1', 'Thé vert', '', '', 'Thés', '', '800', '950', '300', '12', '2', 'Yes', 'No', 'Yes', '', '', ''],
+    ]);
 
     // selection export, archived rows included
     await owner.delete(`/products/${a.id}`).expect(204);
     const bulk = (await owner.post('/products/bulk/export', { ids: [a.id, b.id] }).expect(202)).body.data.jobId;
     await drain(app, owner.workspaceId);
-    expect((await jobOf(owner, bulk)).result).toMatchObject({ rows: 2 });
+    expect((await jobOf(owner, bulk)).result).toMatchObject({ rows: 4 }); // TEA-1 + TEA-2 and its two variants
     expect((await owner.get('/products/export?sort=nope').expect(400)).body.error.code).toBe('BAD_REQUEST');
     expect((await owner.get('/products/export?format=pdf').expect(422)).body.error.code).toBe('VALIDATION_ERROR');
   });
@@ -379,7 +476,8 @@ describe('exports and jobs', () => {
     expect(job).toMatchObject({ status: 'done', result: { kind: 'movements', rows: 1 } });
     const sheet = readXlsx((await download(job.resultUrl).expect(200)).body);
     expect(sheet[0]).toEqual(['Date', 'Produit', 'SKU', 'Variante', 'Type', 'Quantité', 'Avant', 'Après', 'Motif', 'Note', 'Référence', 'Par']);
-    expect(sheet[1]!.slice(1)).toEqual(['Miel', 'MIEL', '', 'adjustment_out', '-4', '10', '6', 'breakage', 'Pot cassé', '', 'Test User']);
+    expect(Number(sheet[1]![0])).toBeGreaterThan(46000); // UX-058: a real date cell (Excel serial), not ISO text
+    expect(sheet[1]!.slice(1)).toEqual(['Miel', 'MIEL', '', 'AJUST. −', '-4', '10', '6', 'Casse', 'Pot cassé', '', 'Test User']); // UX-058: screen labels
 
     // list: Admin+ (reports.read); filters kind / status; other workspaces never listed
     expect((await operator.get('/jobs').expect(403)).body.error.code).toBe('FORBIDDEN');

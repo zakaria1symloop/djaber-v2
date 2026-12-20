@@ -1,6 +1,6 @@
 // Pure rules of the inbox UI (04 §5 statuses, §23 messaging window; 12 §23 banner priority and composer states).
 // No React here: everything is unit-tested in logic.spec.ts.
-import { TIMEZONE } from '@djaber/shared';
+import { formatMoney, TIMEZONE } from '@djaber/shared';
 import type { Conversation, ConversationCounts, ConversationListItem, ConversationPatch, Message, ServerComposerState, WsMessageUpdated } from './contracts';
 
 export const WINDOW_MS = 24 * 3600 * 1000;
@@ -27,7 +27,8 @@ export type ComposerState =
   | { mode: 'hidden'; reason: 'readOnly'; code: 'READ_ONLY_MEMBER' }
   | { mode: 'disabled'; reason: 'channelInactive'; code: 'REPLY_CHANNEL_INACTIVE'; reconnect: boolean }
   | { mode: 'disabled'; reason: 'blocked'; code: 'CUSTOMER_BLOCKED' }
-  /** `template`: Messenger accepts a template message with the HUMAN_AGENT tag; Instagram accepts nothing */
+  /** `template`: Messenger accepts a template message with the HUMAN_AGENT tag — unless the server says the tag cannot be
+   * used (app not approved for « Human Agent » / beyond 7 days: `composer.humanAgentTag = false`); Instagram accepts nothing */
   | { mode: 'disabled'; reason: 'outsideWindow'; code: 'REPLY_OUTSIDE_WINDOW'; template: boolean };
 
 type ComposerInput = WindowInput & Pick<Conversation, 'channel' | 'blocked'> & { composer?: Pick<ServerComposerState, 'canSend' | 'reasonCode' | 'humanAgentTag'> | null };
@@ -37,8 +38,9 @@ type ComposerInput = WindowInput & Pick<Conversation, 'channel' | 'blocked'> & {
  */
 export const composerState = (c: ComposerInput, o: { readOnly: boolean; now?: number }): ComposerState => {
   if (o.readOnly) return { mode: 'hidden', reason: 'readOnly', code: 'READ_ONLY_MEMBER' };
-  const inactive: ComposerState = { mode: 'disabled', reason: 'channelInactive', code: 'REPLY_CHANNEL_INACTIVE', reconnect: c.channel.status === 'needs_reconnect' };
-  const outside: ComposerState = { mode: 'disabled', reason: 'outsideWindow', code: 'REPLY_OUTSIDE_WINDOW', template: c.channel.platform === 'facebook' };
+  // full-test 15/11 CHANNELS-INBOX-02: a disconnected page is reconnected too (« Reconnecter », not « Ouvrir la page »)
+  const inactive: ComposerState = { mode: 'disabled', reason: 'channelInactive', code: 'REPLY_CHANNEL_INACTIVE', reconnect: c.channel.status === 'needs_reconnect' || c.channel.status === 'disconnected' };
+  const outside: ComposerState = { mode: 'disabled', reason: 'outsideWindow', code: 'REPLY_OUTSIDE_WINDOW', template: c.channel.platform === 'facebook' && c.composer?.humanAgentTag !== false };
   if (c.channel.status !== 'active') return inactive;
   if (c.blocked) return { mode: 'disabled', reason: 'blocked', code: 'CUSTOMER_BLOCKED' };
   if (!isWithinWindow(c, o.now)) {
@@ -76,11 +78,14 @@ export const threadBanner = (c: BannerInput, o: { now?: number; channelPausedByP
   // handoff and replace the generic À TRAITER banner (GLOBAL "Credits exhausted — thread state": À TRAITER + IA EN PAUSE
   // pills with the "IA arrêtée : crédits épuisés" banner)
   if (c.status === 'needs_human') return c.creditsExhausted ? 'credits' : c.aiUnavailable ? 'aiUnavailable' : 'needsHuman';
-  if (c.channel.status === 'needs_reconnect') return 'reconnect';
+  // CHANNELS-INBOX-02 (12 §23 banner priority): a disconnected page asks for the reconnection before « hors fenêtre 24 h »
+  if (c.channel.status === 'needs_reconnect' || c.channel.status === 'disconnected') return 'reconnect';
   if (c.creditsExhausted) return 'credits';
   if (c.channel.status === 'paused' && o.channelPausedByPlan !== false) return 'pausedByPlan';
   if (c.aiUnavailable) return 'aiUnavailable';
   if (c.blocked) return 'blocked';
+  // an inactive page: the composer says « canal inactif »; « seul un message modèle est possible » would contradict it
+  if (c.channel.status !== 'active') return null;
   if (!isWithinWindow(c, o.now)) return 'outsideWindow';
   return null;
 };
@@ -127,6 +132,12 @@ export const dayLabelKind = (day: string, now = Date.now()): 'today' | 'yesterda
 export const TMP_PREFIX = 'tmp:';
 export const isOptimistic = (m: Pick<Message, 'id'>) => m.id.startsWith(TMP_PREFIX);
 export const optimisticId = (key: string) => `${TMP_PREFIX}${key}`;
+
+/**
+ * The pictures of a gallery message (« Plus de photos »: `payload.gallery`, one card per picture of the same product) — row 29
+ * of the client list 29/11. Empty for product cards.
+ */
+export const galleryPhotos = (p: Message['payload'] | null | undefined): string[] => (p?.gallery ? (p.cards ?? []).map((c) => c.imageUrl).filter((u): u is string => !!u) : []);
 
 export const optimisticMessage = (o: { key: string; conversationId: string; text: string | null; imageUrl?: string | null; author: Message['authorUser']; now?: number }): Message => ({
   id: optimisticId(o.key),
@@ -348,8 +359,17 @@ export const filterQuickReplies = <T extends QuickReplyLike>(replies: readonly T
   const rest = replies.filter((r) => !starts.includes(r) && (fold(r.title).includes(q) || fold(r.body).includes(q)));
   return [...starts, ...rest];
 };
-/** `{prénom}` / `{prenom}` / `{firstName}` of a quick reply are filled with the customer's first name. */
-export const fillQuickReply = (body: string, o: { firstName?: string | null }): string => body.replace(/\{(prénom|prenom|firstName)\}/gi, o.firstName?.trim() || '').replace(/ {2,}/g, ' ');
+/**
+ * The variables of a quick reply (INB-03): `{prénom}` (customer's first name), `{boutique}` (shop name), `{total}` (total of
+ * the customer's last order, `12 500 DA`). Tester notes 25/10: only `{prénom}` was filled. A value that is not known is
+ * left out — a raw `{total}` never reaches the customer.
+ */
+export const fillQuickReply = (body: string, o: { firstName?: string | null; shop?: string | null; total?: number | null }): string =>
+  body
+    .replace(/\{(prénom|prenom|firstName)\}/gi, o.firstName?.trim() || '')
+    .replace(/\{(boutique|shop)\}/gi, o.shop?.trim() || '')
+    .replace(/\{total\}/gi, typeof o.total === 'number' ? formatMoney(o.total) : '')
+    .replace(/ {2,}/g, ' ');
 
 export const firstNameOf = (name: string | null | undefined): string => (name ?? '').trim().split(/\s+/)[0] ?? '';
 

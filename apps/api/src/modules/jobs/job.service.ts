@@ -6,6 +6,7 @@ import { prisma, TenantContext, type Job, type JobKind, type JobStatus, type Pri
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { StorageService } from '../../core/storage/storage.service';
@@ -76,7 +77,8 @@ export class JobService {
           queue: 'jobs',
           status: 'queued',
           total: input.total ?? null,
-          payload: { ...(input.payload ?? {}), name: input.name } as Prisma.InputJsonValue,
+          // the page language of the request that queues the job: texts the job writes for the screen use it (viewerLocale)
+          payload: { ...(input.payload ?? {}), name: input.name, ...(t.requestLocale ? { viewerLocale: t.requestLocale } : {}) } as Prisma.InputJsonValue,
           expiresAt: input.expiresAt ?? null,
           ...(input.result ? { result: input.result as Prisma.InputJsonValue } : {}),
           createdById: t.userId ?? null,
@@ -118,10 +120,18 @@ export class JobService {
     const workspaceId = job.workspaceId;
     const tenant = await this.tenants.forWorker(workspaceId);
     const createdById = job.createdById;
-    const membership = createdById
-      ? await TenantContext.runSystem(() => prisma.membership.findUnique({ where: { workspaceId_userId: { workspaceId, userId: createdById } } }))
-      : null;
-    await TenantContext.run({ ...tenant, userId: createdById ?? undefined, role: membership?.role }, async () => {
+    const [membership, creator] = createdById
+      ? await TenantContext.runSystem(() =>
+          Promise.all([
+            prisma.membership.findUnique({ where: { workspaceId_userId: { workspaceId, userId: createdById } } }),
+            prisma.user.findUnique({ where: { id: createdById }, select: { locale: true } }),
+          ]),
+        )
+      : [null, null];
+    // screen texts written by the job (row errors, results) follow the person who queued it, not the shop (viewerLocale)
+    const queuedIn = (job.payload as { viewerLocale?: unknown } | null)?.viewerLocale;
+    const requestLocale = queuedIn === 'fr' || queuedIn === 'ar' || queuedIn === 'en' ? queuedIn : undefined;
+    await TenantContext.run({ ...tenant, userId: createdById ?? undefined, role: membership?.role, requestLocale, userLocale: creator?.locale }, async () => {
       const running = await this.transition(job.id, OPEN, { status: 'running' });
       if (!running) return;
       try {
@@ -180,7 +190,7 @@ export class JobService {
         userIds: [job.createdById],
         key: `job_finished:${job.id}:${job.updatedAt.getTime()}`,
         // `channelId` / `agentId` of the payload: the deep link opens the screen of the job (notification.catalog `jobPath`)
-        data: { ...jobRefs(job.payload), jobId: job.id, kind: job.kind, name: this.nameOf(job), label: this.labelOf(job), ...this.importCounts(job.kind, out.result) },
+        data: { ...jobRefs(job.payload), jobId: job.id, kind: job.kind, name: this.nameOf(job), label: this.labelOf(job), ...this.exportOf(job), ...this.importCounts(job.kind, out.result) },
       });
     });
   }
@@ -190,11 +200,20 @@ export class JobService {
     return this.nameOf(job) ?? job.kind;
   }
 
+  /** What an export holds (`cash`, `sales` …) and its format: three exports are not three identical « Export » (J06-10c). */
+  private exportOf(job: Pick<Job, 'payload' | 'kind'>): { exportKind?: string; format?: string; reportKey?: string } {
+    if (job.kind !== 'export') return {};
+    const p = job.payload as { kind?: unknown; format?: unknown; filters?: { key?: unknown } | null } | null;
+    // journeys 18/11 J11r-6 (d): a report export names its report (« Export du rapport « Paiements » (XLSX) »)
+    const reportKey = p?.kind === 'report' && typeof p.filters?.key === 'string' ? p.filters.key : undefined;
+    return { ...(typeof p?.kind === 'string' ? { exportKind: p.kind } : {}), ...(typeof p?.format === 'string' ? { format: p.format } : {}), ...(reportKey ? { reportKey } : {}) };
+  }
+
   /** An import that committed reports its counts: the notification uses the `job.finished.import` texts. */
-  private importCounts(kind: JobKind, result: unknown): { imported?: number; skipped?: number } {
-    const report = (result as { report?: { created?: unknown; updated?: unknown; skipped?: unknown } } | null | undefined)?.report;
+  private importCounts(kind: JobKind, result: unknown): { imported?: number; skipped?: number; variants?: number } {
+    const report = (result as { report?: { created?: unknown; updated?: unknown; skipped?: unknown; variants?: unknown } } | null | undefined)?.report;
     if (kind !== 'import' || !report || typeof report.created !== 'number') return {};
-    return { imported: report.created + (typeof report.updated === 'number' ? report.updated : 0), skipped: typeof report.skipped === 'number' ? report.skipped : 0 };
+    return { imported: report.created + (typeof report.updated === 'number' ? report.updated : 0), skipped: typeof report.skipped === 'number' ? report.skipped : 0, ...(typeof report.variants === 'number' && report.variants > 0 ? { variants: report.variants } : {}) };
   }
 
   async fail(id: string, error: JobError) {
@@ -205,7 +224,7 @@ export class JobService {
         workspaceId: job.workspaceId,
         userIds: [job.createdById],
         key: `job_failed:${job.id}:${job.updatedAt.getTime()}`,
-        data: { ...jobRefs(job.payload), jobId: job.id, kind: job.kind, name: this.nameOf(job), label: this.labelOf(job), error: error.code },
+        data: { ...jobRefs(job.payload), jobId: job.id, kind: job.kind, name: this.nameOf(job), label: this.labelOf(job), ...this.exportOf(job), error: error.code },
       });
     });
   }
@@ -226,7 +245,7 @@ export class JobService {
     }
   }
 
-  async toDto(job: Job, locale: string = TenantContext.get().locale): Promise<JobDto> {
+  async toDto(job: Job, locale: string = viewerLocale()): Promise<JobDto> {
     const err = this.parseError(job.error);
     let resultUrl: string | null = null;
     if (job.resultUploadId && (!job.expiresAt || job.expiresAt > new Date())) {

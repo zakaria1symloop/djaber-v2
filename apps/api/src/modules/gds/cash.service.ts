@@ -5,7 +5,8 @@
 // pills ↔ table in sync, `to` = end of day). Day closing: theoretical cash vs counted, correction row, day locked;
 // reopen (Admin+, audited) reverses the correction with a new correction row.
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import { CASH_EDIT_WINDOW_HOURS, type CashDaysQuery, type CashDayView, type CashQuery, type CashStatsQuery, type CashStatsView, type CashTransactionView, type CloseCashInput, type CreateCashEntryInput, type ReopenCashInput, type UpdateCashEntryInput } from '@djaber/shared';
+import { CASH_EDIT_WINDOW_HOURS, type ActionDescriptor, cashDisplayMethod, renderStoredTextIn, storedText, type CashDaysQuery, type CashDayView, type CashQuery, type CashStatsQuery, type CashStatsView, type CashTransactionView, type CloseCashInput, type CreateCashEntryInput, type ReopenCashInput, type UpdateCashEntryInput } from '@djaber/shared';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { prisma, Prisma, TenantContext, type CashClosing, type CashTransaction, type Tx } from '@djaber/db';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
 import { page, type Page } from '../../core/http/pagination';
@@ -13,8 +14,9 @@ import { OutboxService } from '../../core/outbox/outbox.service';
 import { StorageService } from '../../core/storage/storage.service';
 import { algiersDay, algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
 import { action } from '../catalog/catalog.util';
+import { exportDateTime, exportLabel } from '../jobs/export-cells';
 import { ExportService } from '../jobs/export.service';
-import { emitCash } from './cash-rows';
+import { closingReference, emitCash } from './cash-rows';
 import { checkBusinessDate, lockRow, rangeOf, USER_SELECT, userRef } from './gds.util';
 
 const HOUR_MS = 3_600_000;
@@ -60,10 +62,16 @@ export class CashService implements OnModuleInit {
   }
 
   private filterWhere(q: Partial<CashStatsQuery>): Prisma.CashTransactionWhereInput[] {
+    // journey J05-6: « COD » = the cash collected at delivery (`isCodCashDescription`), a cash deposit is « Espèces »
+    const COD_ROW: Prisma.CashTransactionWhereInput = { OR: [{ description: { startsWith: '§stored.cash.orderCod' } }, { description: { contains: '(COD)' } }] };
     const and: Prisma.CashTransactionWhereInput[] = [];
     if (q.direction) and.push({ type: q.direction });
     if (q.category?.length) and.push({ category: { in: q.category } });
-    if (q.method?.length) and.push({ method: { in: q.method } });
+    // retest 11/11 UX-055: « COD » = cash collected on an order, « Espèces » = the other cash rows (counter, till, purchases)
+    if (q.method?.length)
+      and.push({
+        OR: q.method.map((m): Prisma.CashTransactionWhereInput => (m === 'cod' ? { AND: [{ method: 'cash', category: 'order' }, COD_ROW] } : m === 'cash' ? { method: 'cash', OR: [{ category: { not: 'order' } }, { description: null }, { NOT: { description: { startsWith: '§stored.cash.orderCod' } }, AND: { NOT: { description: { contains: '(COD)' } } } }] } : { method: m })),
+      });
     if (q.createdById?.length) and.push({ createdById: { in: q.createdById } });
     if (q.source === 'auto') and.push({ isAutomatic: true });
     if (q.source === 'manual') and.push({ isAutomatic: false });
@@ -92,13 +100,18 @@ export class CashService implements OnModuleInit {
 
   // --- presenting ---------------------------------------------------------------------------------------------------------
   private async references(rows: CashRow[]) {
-    const entryIds = rows.filter((r) => r.sourceType === 'payment_entry' && r.sourceId).map((r) => r.sourceId!);
+    // a manual correction opens what the corrected automatic row opens (its sale / purchase / order), not the row itself
+    const correctedIds = [...new Set(rows.filter((r) => r.correctsTransactionId && r.sourceType !== 'closing').map((r) => r.correctsTransactionId!))];
+    const corrected = correctedIds.length ? await prisma.cashTransaction.findMany({ where: { id: { in: correctedIds } }, select: { id: true, sourceType: true, sourceId: true, reference: true, date: true } }) : [];
+    const byCorrected = new Map(corrected.map((c) => [c.id, c]));
+    const all = [...rows, ...corrected];
+    const entryIds = all.filter((r) => r.sourceType === 'payment_entry' && r.sourceId).map((r) => r.sourceId!);
     const entries = entryIds.length ? await prisma.paymentEntry.findMany({ where: { id: { in: entryIds } }, select: { id: true, sourceType: true, sourceId: true } }) : [];
     const byEntry = new Map(entries.map((e) => [e.id, e]));
     const docs = (type: 'order' | 'sale' | 'purchase') => [
       ...new Set([
         ...entries.filter((e) => e.sourceType === type).map((e) => e.sourceId),
-        ...rows.filter((r) => r.sourceType === type && r.sourceId).map((r) => r.sourceId!),
+        ...all.filter((r) => r.sourceType === type && r.sourceId).map((r) => r.sourceId!),
       ]),
     ];
     const [orders, sales, purchases] = await Promise.all([
@@ -107,22 +120,30 @@ export class CashService implements OnModuleInit {
       docs('purchase').length ? prisma.purchase.findMany({ where: { id: { in: docs('purchase') } }, select: { id: true, number: true } }) : [],
     ]);
     const numbers = new Map([...orders, ...sales, ...purchases].map((d) => [d.id, d.number]));
-    return (r: CashRow): CashTransactionView['reference'] => {
+    type Source = Pick<CashRow, 'sourceType' | 'sourceId' | 'reference' | 'date'>;
+    const own = (r: Source): CashTransactionView['reference'] => {
       if (r.sourceType === 'payment_entry' && r.sourceId) {
         const e = byEntry.get(r.sourceId);
         return e ? { type: e.sourceType, id: e.sourceId, label: numbers.get(e.sourceId) ?? r.reference ?? '' } : null;
       }
       if ((r.sourceType === 'order' || r.sourceType === 'sale' || r.sourceType === 'purchase') && r.sourceId) return { type: r.sourceType, id: r.sourceId, label: numbers.get(r.sourceId) ?? r.reference ?? '' };
       if (r.sourceType === 'closing' && r.sourceId) return { type: 'closing', id: r.sourceId, label: algiersDay(r.date) };
-      if (r.correctsTransactionId) return { type: 'cash', id: r.correctsTransactionId, label: r.reference ?? '' };
       return null;
+    };
+    return (r: CashRow): CashTransactionView['reference'] => {
+      const mine = own(r);
+      if (mine || !r.correctsTransactionId) return mine;
+      const c = byCorrected.get(r.correctsTransactionId);
+      return (c && own(c)) ?? { type: 'cash', id: r.correctsTransactionId, label: c?.reference ?? r.reference ?? '' };
     };
   }
 
   private rowActions(r: CashRow, closed: boolean) {
+    const proof = r.proofUploadId ? [action('view_proof', 'gds.read')] : [];
     if (r.isAutomatic) {
       return [
         ...(r.sourceType && r.sourceType !== 'closing' ? [action('open_reference', 'gds.read', { primary: true })] : []),
+        ...proof,
         action('edit', 'gds.write', { reasonCode: 'CAISSE_EDIT_AUTOMATIC' }),
         action('delete', 'gds.write', { reasonCode: 'CAISSE_DELETE_AUTOMATIC' }),
         action('correct', 'gds.write'),
@@ -130,10 +151,19 @@ export class CashService implements OnModuleInit {
     }
     const expired = Date.now() - r.createdAt.getTime() > CASH_EDIT_WINDOW_HOURS * HOUR_MS;
     const reasonCode = closed ? 'CASH_DAY_CLOSED' : expired ? 'CASH_ENTRY_EDIT_WINDOW_EXPIRED' : undefined;
-    return [action('edit', 'gds.write', { reasonCode, primary: !reasonCode }), action('delete', 'gds.write', { reasonCode }), action('duplicate', 'gds.write')];
+    // journey J06r-5a: « Journée du clôturée. » — the reason carries the day of the row ({date})
+    const withDate = (d: ActionDescriptor): ActionDescriptor => (d.reasonCode === 'CASH_DAY_CLOSED' ? { ...d, reasonParams: { date: algiersDay(r.date) } } : d);
+    return [
+      ...(r.correctsTransactionId ? [action('open_reference', 'gds.read')] : []),
+      ...proof,
+      withDate(action('edit', 'gds.write', { reasonCode, primary: !reasonCode })),
+      withDate(action('delete', 'gds.write', { reasonCode })),
+      action('duplicate', 'gds.write'),
+    ];
   }
 
-  private async views(rows: CashRow[], balances?: Map<string, number>): Promise<CashTransactionView[]> {
+  /** `locale`: the reader's language (screen = viewer, export = the file's language) — automatic labels are stored as keys. */
+  private async views(rows: CashRow[], balances?: Map<string, number>, locale: string = viewerLocale()): Promise<CashTransactionView[]> {
     const [ref, closed] = await Promise.all([this.references(rows), this.closedDays(rows.map((r) => algiersDay(r.date)))]);
     return rows.map((r) => {
       const isClosed = closed.has(algiersDay(r.date));
@@ -143,7 +173,8 @@ export class CashService implements OnModuleInit {
         amount: r.amount,
         category: r.category,
         method: r.method,
-        description: r.description,
+        displayMethod: cashDisplayMethod(r.category, r.method, r.description),
+        description: renderStoredTextIn(r.description, locale),
         reference: ref(r),
         date: r.date.toISOString(),
         isAutomatic: r.isAutomatic,
@@ -242,6 +273,9 @@ export class CashService implements OnModuleInit {
         cod: rows.filter((r) => r.category === 'order' && r.type === 'income').length,
         purchases: rows.filter((r) => r.category === 'purchase').length,
         fees: rows.filter((r) => r.type === 'expense' && (FEE_CATEGORIES as readonly string[]).includes(r.category)).length,
+        // full-test 15/11 SALES-CASH-21: the rest of each tile (apport, refund, correction…), so the caption covers its amount
+        otherIncome: rows.filter((r) => r.type === 'income' && r.category !== 'sale' && r.category !== 'order').length,
+        otherExpense: rows.filter((r) => r.type === 'expense' && r.category !== 'purchase' && !(FEE_CATEGORIES as readonly string[]).includes(r.category)).length,
       },
       unclosedDays: unclosed,
       day: single ? { day: single, closed: (await this.closedDays([single])).has(single), theoreticalCash: await this.theoreticalCash(prisma, single) } : null,
@@ -437,11 +471,15 @@ export class CashService implements OnModuleInit {
       await tx.cashClosing.update({ where: { id: closing.id }, data: { reopenedById: userId, reopenedAt: new Date() } });
       // the correction of this closing still standing (not reversed yet) is reversed, never deleted
       const corrections = await tx.cashTransaction.findMany({ where: { sourceType: 'closing', sourceId: closing.id, correctsTransactionId: null } });
+      // the reversal is dated when the day is reopened (journeys 16/11 J06-10h: dated at the closing time, it was listed
+      // before the rows written in between); a past day keeps it inside that day, after its last row
+      const reopenedAt = new Date();
+      const reversalAt = (closedAt: Date) => (day === algiersDay(reopenedAt) ? reopenedAt : new Date(Math.max(closedAt.getTime(), algiersDayEnd(day).getTime() - 1000)));
       for (const c of corrections) {
         const reversed = await tx.cashTransaction.count({ where: { correctsTransactionId: c.id } });
         if (reversed) continue;
         await tx.cashTransaction.create({
-          data: { workspaceId: c.workspaceId, type: c.type === 'income' ? 'expense' : 'income', amount: c.amount, category: 'correction', method: c.method, reference: c.reference, description: `Réouverture : ${input.reason}`, date: c.date, isAutomatic: true, sourceType: 'closing', sourceId: closing.id, correctsTransactionId: c.id, createdById: userId },
+          data: { workspaceId: c.workspaceId, type: c.type === 'income' ? 'expense' : 'income', amount: c.amount, category: 'correction', method: c.method, reference: c.reference, description: storedText('stored.cash.reopen', { reason: input.reason }), date: reversalAt(c.date), isAutomatic: true, sourceType: 'closing', sourceId: closing.id, correctsTransactionId: c.id, createdById: userId },
         });
       }
       await emitCash(tx, this.outbox, algiersDayStart(day), `reopen:${closing.id}`);
@@ -453,7 +491,7 @@ export class CashService implements OnModuleInit {
   private async exportTable(q: CashStatsQuery, locale: 'fr' | 'ar' | 'en') {
     const sel = this.selection(q);
     const rows = await prisma.cashTransaction.findMany({ where: { AND: [this.rangeWhere(sel), ...this.filterWhere(q)] }, include: CASH_INCLUDE, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }], take: 50_000 });
-    const views = await this.views(rows, await this.runningBalances(sel, await this.balanceBefore(sel.gte)));
+    const views = await this.views(rows, await this.runningBalances(sel, await this.balanceBefore(sel.gte)), locale);
     const h = CASH_HEADERS[locale] ?? CASH_HEADERS.fr;
     type R = CashTransactionView;
     return {
@@ -461,22 +499,27 @@ export class CashService implements OnModuleInit {
       fileName: `caisse-${sel.from ?? 'debut'}-${sel.to}`,
       rows: views,
       columns: [
-        { header: h.date, value: (r: R) => r.date },
+        { header: h.date, value: (r: R) => exportDateTime(r.date) },
         { header: h.description, value: (r: R) => r.description ?? '' },
-        { header: h.reference, value: (r: R) => r.reference?.label ?? '' },
-        { header: h.category, value: (r: R) => r.category },
-        { header: h.method, value: (r: R) => r.method },
+        { header: h.reference, value: (r: R) => (r.reference?.type === 'closing' ? closingReference(r.reference.label, locale) : (r.reference?.label ?? '')) },
+        { header: h.category, value: (r: R) => exportLabel(locale, 'enum.Cash.category', r.category) },
+        { header: h.method, value: (r: R) => exportLabel(locale, 'orders.payment.method', r.displayMethod) },
         { header: h.amount, value: (r: R) => (r.type === 'income' ? r.amount : -r.amount) },
         { header: h.balance, value: (r: R) => r.balanceAfter },
         { header: h.auto, value: (r: R) => (r.isAutomatic ? 'AUTO' : '') },
         { header: h.by, value: (r: R) => (r.createdBy ? `${r.createdBy.firstName} ${r.createdBy.lastName}`.trim() : '') },
+      ],
+      // journeys 18/11 J11r-2: the XLSX ends with the page's totals — Entrées / Sorties of the selection (bold rows)
+      footer: [
+        [null, h.totalIn, null, null, null, views.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0), null, null, null],
+        [null, h.totalOut, null, null, null, -views.filter((r) => r.type !== 'income').reduce((s, r) => s + r.amount, 0), null, null, null],
       ],
     };
   }
 }
 
 const CASH_HEADERS = {
-  fr: { sheet: 'Caisse', date: 'Date', description: 'Libellé', reference: 'Référence', category: 'Type', method: 'Mode', amount: 'Montant', balance: 'Solde', auto: 'Auto', by: 'Par' },
-  en: { sheet: 'Cash', date: 'Date', description: 'Label', reference: 'Reference', category: 'Type', method: 'Method', amount: 'Amount', balance: 'Balance', auto: 'Auto', by: 'By' },
-  ar: { sheet: 'الصندوق', date: 'التاريخ', description: 'البيان', reference: 'المرجع', category: 'النوع', method: 'الطريقة', amount: 'المبلغ', balance: 'الرصيد', auto: 'تلقائي', by: 'بواسطة' },
+  fr: { sheet: 'Caisse', date: 'Date', description: 'Libellé', reference: 'Référence', category: 'Type', method: 'Mode', amount: 'Montant', balance: 'Solde', auto: 'Auto', by: 'Par', totalIn: 'Total des entrées', totalOut: 'Total des sorties' },
+  en: { sheet: 'Cash', date: 'Date', description: 'Label', reference: 'Reference', category: 'Type', method: 'Method', amount: 'Amount', balance: 'Balance', auto: 'Auto', by: 'By', totalIn: 'Total in', totalOut: 'Total out' },
+  ar: { sheet: 'الصندوق', date: 'التاريخ', description: 'البيان', reference: 'المرجع', category: 'النوع', method: 'الطريقة', amount: 'المبلغ', balance: 'الرصيد', auto: 'تلقائي', by: 'بواسطة', totalIn: 'مجموع المداخيل', totalOut: 'مجموع المخارج' },
 } as const;

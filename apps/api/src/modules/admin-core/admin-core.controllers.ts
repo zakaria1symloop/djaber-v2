@@ -1,12 +1,13 @@
 // Platform admin core routes (06 "Platform admin" + §8.11, api-contract §3.13). Every route is `@Platform()` +
 // `@RequirePlatformRole` (keys of 01-nest-module-map §3.2); platform users need 2FA (TWO_FA_REQUIRED_FOR_ROLE).
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Put, Query, StreamableFile } from '@nestjs/common';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import {
   AdminAuditExportSchema,
   AdminAuditQuerySchema,
   AdminChangePlanSchema,
+  AdminPlanPreviewQuerySchema,
   AdminChannelsQuerySchema,
   AdminCmsQuerySchema,
   AdminCreateAiModelSchema,
@@ -86,6 +87,9 @@ class PatchWorkspaceDto extends createZodDto(AdminPatchWorkspaceSchema) {}
 class SuspendDto extends createZodDto(AdminSuspendSchema) {}
 class ReasonDto extends createZodDto(AdminReasonSchema) {}
 class OptionalReasonDto extends createZodDto(OptionalReasonSchema) {}
+/** A DELETE sent with no body at all still gets the rule that refuses it (`PLAN_IN_USE`, `ADMIN_REASON_REQUIRED`), not a form error. */
+class DeleteReasonDto extends createZodDto(OptionalReasonSchema.default({})) {}
+class PlanPreviewQueryDto extends createZodDto(AdminPlanPreviewQuerySchema) {}
 class ChangePlanDto extends createZodDto(AdminChangePlanSchema) {}
 class ExtendDto extends createZodDto(AdminExtendSchema) {}
 class ScheduleDeletionDto extends createZodDto(AdminScheduleDeletionSchema) {}
@@ -261,6 +265,12 @@ export class AdminWorkspacesController {
     return this.ws.changePlan(id, dto, a);
   }
 
+  @Get('workspaces/:id/plan-preview')
+  @RequirePlatformRole('admin.workspaces.write')
+  planPreview(@Param('id') id: string, @Query() q: PlanPreviewQueryDto) {
+    return this.ws.planPreview(id, q);
+  }
+
   @Post('workspaces/:id/extend')
   @HttpCode(200)
   @RequirePlatformRole('admin.workspaces.write')
@@ -364,8 +374,9 @@ export class AdminUsersController {
   @Post('platform-members/:userId/force-2fa')
   @HttpCode(200)
   @RequirePlatformRole('admin.team.write')
-  force2fa(@Param('userId') userId: string, @Admin() a: AdminActor) {
-    return this.users.force2fa(userId, a);
+  // full-test 15/11 ADMIN-03: a one-way action (2FA reset, every session signed out) ⇒ a reason, journalised
+  force2fa(@Param('userId') userId: string, @Body() dto: ReasonDto, @Admin() a: AdminActor) {
+    return this.users.force2fa(userId, a, dto.reason);
   }
 
   @Get('deletion-requests')
@@ -453,8 +464,8 @@ export class AdminBillingCatalogController {
   @Delete('plans/:id')
   @HttpCode(204)
   @RequirePlatformRole('admin.billing.write')
-  async deletePlan(@Param('id') id: string, @Admin() a: AdminActor) {
-    await this.billing.deletePlan(id, a);
+  async deletePlan(@Param('id') id: string, @Body() dto: DeleteReasonDto, @Admin() a: AdminActor) {
+    await this.billing.deletePlan(id, dto.reason, a);
   }
 
   @Get('subscriptions')
@@ -503,6 +514,14 @@ export class AdminBillingCatalogController {
     return this.billing.invoicesList(q, a);
   }
 
+  /** UX-152: the invoice PDF in the admin (same document as `GET /billing/invoices/:id/pdf`). */
+  @Get('invoices/:id/pdf')
+  @RequirePlatformRole('admin.billing.read')
+  async invoicePdf(@Param('id') id: string) {
+    const f = await this.billing.invoicePdf(id);
+    return new StreamableFile(f.body, { type: 'application/pdf', disposition: `inline; filename="${f.fileName}"`, length: f.body.length });
+  }
+
   @Get('payments')
   @RequirePlatformRole('admin.billing.read')
   payments(@Query() q: PaymentsQ) {
@@ -532,6 +551,13 @@ export class AdminBillingCatalogController {
   @RequirePlatformRole('admin.billing.write')
   updatePack(@Param('id') id: string, @Body() dto: UpdatePackDto, @Admin() a: AdminActor) {
     return this.billing.updatePack(id, dto, a);
+  }
+
+  @Delete('credit-packs/:id')
+  @HttpCode(204)
+  @RequirePlatformRole('admin.billing.write')
+  async deletePack(@Param('id') id: string, @Admin() a: AdminActor) {
+    await this.billing.deletePack(id, a);
   }
 
   @Get('credit-pricing/versions')
@@ -618,10 +644,9 @@ export class AdminAiController {
   }
 
   @Delete('ai-models/:id')
-  @HttpCode(204)
   @RequirePlatformRole('admin.ai.write')
-  async deleteModel(@Param('id') id: string, @Admin() a: AdminActor) {
-    await this.ai.deleteModel(id, a);
+  deleteModel(@Param('id') id: string, @Admin() a: AdminActor) {
+    return this.ai.deleteModel(id, a);
   }
 
   @Get('ai-routes')
@@ -736,9 +761,9 @@ export class AdminPresetsController {
   @Post(':id/:action')
   @HttpCode(200)
   @RequirePlatformRole('admin.presets.write')
-  archive(@Param('id') id: string, @Param('action') action: string, @Admin() a: AdminActor) {
+  archive(@Param('id') id: string, @Param('action') action: string, @Body() dto: OptionalReasonDto, @Admin() a: AdminActor) {
     if (action !== 'archive' && action !== 'restore') throw notFound();
-    return this.presets.archive(id, action === 'archive', a);
+    return this.presets.archive(id, action === 'archive', a, dto.reason);
   }}
 
 // --- ADM-08 CMS ------------------------------------------------------------------------------------------------------------
@@ -782,7 +807,7 @@ export class AdminCmsController {
   @HttpCode(200)
   @RequirePlatformRole('admin.cms.write')
   publish(@Param('id') id: string, @Body() dto: PublishCmsDto, @Admin() a: AdminActor) {
-    return this.cms.publish(id, dto.fallbackToFr, a);
+    return this.cms.publish(id, dto.fallbackToFr, dto.reason, a);
   }
 
   @Post(':id/schedule')
@@ -795,8 +820,8 @@ export class AdminCmsController {
   @Post(':id/unpublish')
   @HttpCode(200)
   @RequirePlatformRole('admin.cms.write')
-  unpublish(@Param('id') id: string, @Admin() a: AdminActor) {
-    return this.cms.unpublish(id, a);
+  unpublish(@Param('id') id: string, @Body() dto: OptionalReasonDto, @Admin() a: AdminActor) {
+    return this.cms.unpublish(id, dto.reason, a);
   }
 
   @Post(':id/translate')
@@ -829,6 +854,13 @@ export class AdminAuditController {
   @RequirePlatformRole('admin.audit.read')
   list(@Query() q: AuditQ) {
     return this.audit.list(q);
+  }
+
+  /** full-test 15/11 ADMIN-14: every action slug present in the log, for the « Action » filter (before `:id`). */
+  @Get('actions')
+  @RequirePlatformRole('admin.audit.read')
+  actions() {
+    return this.audit.actions();
   }
 
   @Post('export')

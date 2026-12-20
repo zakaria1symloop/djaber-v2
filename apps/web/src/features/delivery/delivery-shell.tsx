@@ -9,12 +9,13 @@ import { AppPage } from '@/components/app-page';
 import { refusal } from '@/features/orders/dialogs/common';
 import { useOffline } from '@/features/orders/offline';
 import { Link, usePathname } from '@/i18n/navigation';
-import { actionState } from '@/lib/actions';
+import { actionState, forbiddenReason } from '@/lib/actions';
 import { useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { SHIPMENT_ACTION } from './action-keys';
 import { deliveryApi, useDeliveryOverview } from './api';
 import { BulkSendDialog, type SendTarget } from './bulk-send';
+import { docRef } from '@/lib/format-message';
 
 type Tab = { key: 'overview' | 'fees' | 'couriers'; href: string; label: string; hidden?: boolean };
 
@@ -33,7 +34,7 @@ function SendConfirmed() {
       setTargets(
         page.rows.map((r) => {
           const a = actionState(r.actions, SHIPMENT_ACTION.send, t);
-          return { id: r.orderId, number: r.orderNumber, label: `#${r.orderNumber} · ${r.client.name}${r.wilaya ? ` · ${r.wilaya.name}` : ''}`, blocked: a.present && a.enabled ? null : (a.reason ?? t('error.FORBIDDEN')) };
+          return { id: r.orderId, number: r.orderNumber, label: `${docRef(t, r.orderNumber)} · ${r.client.name}${r.wilaya ? ` · ${r.wilaya.name}` : ''}`, blocked: a.present && a.enabled ? null : (a.reason ?? forbiddenReason(t)) };
         }),
       );
     } catch (e) {

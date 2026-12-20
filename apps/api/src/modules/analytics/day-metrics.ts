@@ -5,13 +5,17 @@
 import { Prisma, prisma } from '@djaber/db';
 
 /** Bump when the shape or a formula changes: older rollup rows are then ignored (recomputed live, rewritten at night). */
-export const METRICS_VERSION = 1;
+// 2: `revenue.salesPaid` (UX-052, 10/11) — cached days of version 1 are computed again
+// 3: handoffs = conversations of the day handed to a human (full-test 15/11 ANALYTICS-01)
+// 4: `products.*.unknownCost` = line amounts sold without a cost price (journeys 16/11 J11-3, out of the average margin)
+export const METRICS_VERSION = 4;
 
 type Num = Record<string, number>;
 export type ChannelDay = { conv: number; handoffs: number; in: number; out: number; orders: number; aiOrders: number; aiRevenue: number; aiReplies: number };
 export type AgentDay = { conv: number; handoffs: number; orders: number; confirmed: number; revenue: number; credits: number; runs: number };
 export type WilayaDay = { orders: number; delivered: number; returned: number; revenue: number };
-export type ProductDay = { sold: number; revenue: number; cogs: number; requested: number };
+/** `revenue` = line amounts (gross sales, before document discounts); `unknownCost` = the part of them sold without a cost price */
+export type ProductDay = { sold: number; revenue: number; cogs: number; unknownCost: number; requested: number };
 export type CourierDay = { parcels: number; delivered: number; returned: number; failed: number; daysSum: number; daysCount: number; cod: number; fees: number };
 export type ModelDay = { runs: number; inputTokens: number; outputTokens: number; costMicro: number };
 
@@ -26,7 +30,7 @@ export type DayMetrics = {
   status: Num;
   cancelReasons: Num;
   payment: Num;
-  revenue: { sales: number; salesCount: number; orders: number; ordersAi: number; deliveryFees: number; salesDiscount: number; ordersDiscount: number; salesTax: number; ordersTax: number };
+  revenue: { sales: number; salesCount: number; salesPaid: number; orders: number; ordersAi: number; deliveryFees: number; salesDiscount: number; ordersDiscount: number; salesTax: number; ordersTax: number };
   conv: { created: number; handoffs: number; purchaseIntent: number; abandoned: number };
   msgPerConv: number[];
   msg: { in: number; out: number; ai: number; human: number };
@@ -62,24 +66,36 @@ export const bucketOf = (h: HistName, v: number) => {
   const i = edges.findIndex((e) => v <= e);
   return i === -1 ? edges.length : i;
 };
-export const percentile = (h: HistName, counts: number[], p: number): number | null => {
+const lastEdge = (h: HistName) => HIST[h].edges[HIST[h].edges.length - 1] as number;
+/** Bucket index holding the percentile, null without data. */
+const percentileBucket = (h: HistName, counts: number[], p: number): number | null => {
   const total = counts.reduce((s, n) => s + n, 0);
   if (!total) return null;
   const target = Math.max(1, Math.ceil(total * p));
   let cum = 0;
   for (let i = 0; i < counts.length; i++) {
     cum += counts[i] ?? 0;
-    if (cum >= target) return i < HIST[h].edges.length ? (HIST[h].edges[i] as number) : HIST[h].over;
+    if (cum >= target) return i;
   }
-  return HIST[h].over;
+  return HIST[h].edges.length;
 };
+/**
+ * Upper edge of the bucket holding the percentile. full-test 15/11 ANALYTICS-08: in the last, open bucket the value is only
+ * known to be above the last edge — the last edge is returned and `percentileAbove` says « > » (never the made-up `over`).
+ */
+export const percentile = (h: HistName, counts: number[], p: number): number | null => {
+  const i = percentileBucket(h, counts, p);
+  if (i === null) return null;
+  return i < HIST[h].edges.length ? (HIST[h].edges[i] as number) : lastEdge(h);
+};
+export const percentileAbove = (h: HistName, counts: number[], p: number): boolean => percentileBucket(h, counts, p) === HIST[h].edges.length;
 const zeros = (n: number) => Array.from({ length: n }, () => 0);
 
 export const emptyDay = (): DayMetrics => ({
   v: METRICS_VERSION,
   orders: { created: 0, ai: 0, confirmed: 0, confirmedAi: 0, shipped: 0, delivered: 0, deliveredCod: 0, cancelled: 0, returned: 0, calls: 0, orderedValue: 0, cashCollected: 0 },
   srcCreated: {}, srcDelivered: {}, srcRevenue: {}, status: {}, cancelReasons: {}, payment: {},
-  revenue: { sales: 0, salesCount: 0, orders: 0, ordersAi: 0, deliveryFees: 0, salesDiscount: 0, ordersDiscount: 0, salesTax: 0, ordersTax: 0 },
+  revenue: { sales: 0, salesCount: 0, salesPaid: 0, orders: 0, ordersAi: 0, deliveryFees: 0, salesDiscount: 0, ordersDiscount: 0, salesTax: 0, ordersTax: 0 },
   conv: { created: 0, handoffs: 0, purchaseIntent: 0, abandoned: 0 },
   msgPerConv: zeros(HIST.msgPerConv.edges.length + 1),
   msg: { in: 0, out: 0, ai: 0, human: 0 },
@@ -131,7 +147,7 @@ const entry = <T>(o: Record<string, T>, k: string, make: () => T): T => (o[k] ??
 const ch0 = (): ChannelDay => ({ conv: 0, handoffs: 0, in: 0, out: 0, orders: 0, aiOrders: 0, aiRevenue: 0, aiReplies: 0 });
 const ag0 = (): AgentDay => ({ conv: 0, handoffs: 0, orders: 0, confirmed: 0, revenue: 0, credits: 0, runs: 0 });
 const wi0 = (): WilayaDay => ({ orders: 0, delivered: 0, returned: 0, revenue: 0 });
-const pr0 = (): ProductDay => ({ sold: 0, revenue: 0, cogs: 0, requested: 0 });
+const pr0 = (): ProductDay => ({ sold: 0, revenue: 0, cogs: 0, unknownCost: 0, requested: 0 });
 const co0 = (): CourierDay => ({ parcels: 0, delivered: 0, returned: 0, failed: 0, daysSum: 0, daysCount: 0, cod: 0, fees: 0 });
 const mo0 = (): ModelDay => ({ runs: 0, inputTokens: 0, outputTokens: 0, costMicro: 0 });
 export const courierKey = (provider: string, accountId: string | null) => `${provider}:${accountId ?? 'none'}`;
@@ -180,18 +196,19 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
       GROUP BY 1,2`),
     // 04 §4 Revenue (sales part) = Σ total of completed counter sales on soldAt (no page: excluded under a page filter)
     s.channelId
-      ? Promise.resolve([] as { d: string; c: number; total: bigint; disc: bigint; tax: bigint }[])
-      : q<{ d: string; c: number; total: bigint; disc: bigint; tax: bigint }>(Prisma.sql`
-      SELECT ${D('s."soldAt"')} d, count(*)::int c, coalesce(sum(s."total"),0)::bigint total, coalesce(sum(s."discount"),0)::bigint disc, coalesce(sum(s."tax"),0)::bigint tax
+      ? Promise.resolve([] as { d: string; c: number; total: bigint; disc: bigint; tax: bigint; paid: bigint }[])
+      : q<{ d: string; c: number; total: bigint; disc: bigint; tax: bigint; paid: bigint }>(Prisma.sql`
+      SELECT ${D('s."soldAt"')} d, count(*)::int c, coalesce(sum(s."total"),0)::bigint total, coalesce(sum(s."discount"),0)::bigint disc, coalesce(sum(s."tax"),0)::bigint tax, coalesce(sum(s."amountPaid"),0)::bigint paid
       FROM "Sale" s WHERE s."workspaceId" = ${ws} AND s."status" = 'completed' AND s."soldAt" >= ${gte} AND s."soldAt" < ${lt} GROUP BY 1`),
-    q<{ d: string; pid: string; qty: bigint; rev: bigint; cogs: bigint }>(Prisma.sql`
-      SELECT d, pid, sum(qty)::bigint qty, sum(rev)::bigint rev, sum(cogs)::bigint cogs FROM (
-        SELECT ${D('o."deliveredAt"')} d, i."productId" pid, i."quantity" qty, i."total" rev, i."quantity" * coalesce(i."costPrice",0) cogs
+    // J06-4 / J11-3: a line without a cost price has no margin — its amount is kept apart (`unk`) and left out of the margin
+    q<{ d: string; pid: string; qty: bigint; rev: bigint; cogs: bigint; unk: bigint }>(Prisma.sql`
+      SELECT d, pid, sum(qty)::bigint qty, sum(rev)::bigint rev, sum(cogs)::bigint cogs, sum(unk)::bigint unk FROM (
+        SELECT ${D('o."deliveredAt"')} d, i."productId" pid, i."quantity" qty, i."total" rev, i."quantity" * coalesce(i."costPrice",0) cogs, CASE WHEN i."costPrice" IS NULL THEN i."total" ELSE 0 END unk
         FROM "OrderItem" i JOIN "Order" o ON o."id" = i."orderId"
         WHERE o."workspaceId" = ${ws} AND o."status" = 'delivered' AND o."deliveredAt" >= ${gte} AND o."deliveredAt" < ${lt} ${chO}
         ${s.channelId ? Prisma.empty : Prisma.sql`
         UNION ALL
-        SELECT ${D('s."soldAt"')} d, i."productId" pid, i."quantity" qty, i."total" rev, i."quantity" * coalesce(i."costPrice",0) cogs
+        SELECT ${D('s."soldAt"')} d, i."productId" pid, i."quantity" qty, i."total" rev, i."quantity" * coalesce(i."costPrice",0) cogs, CASE WHEN i."costPrice" IS NULL THEN i."total" ELSE 0 END unk
         FROM "SaleItem" i JOIN "Sale" s ON s."id" = i."saleId"
         WHERE s."workspaceId" = ${ws} AND s."status" = 'completed' AND s."soldAt" >= ${gte} AND s."soldAt" < ${lt}`}
       ) x GROUP BY 1,2`),
@@ -212,9 +229,12 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
         FROM "Conversation" c WHERE c."workspaceId" = ${ws} AND c."deletedAt" IS NULL AND c."createdAt" >= ${gte} AND c."createdAt" < ${lt} ${chC}
       ) x GROUP BY 1,2`),
     q<{ d: string; ch: string | null; ag: string | null; c: number }>(Prisma.sql`
-      SELECT ${D('r."startedAt"')} d, c."channelId" ch, r."agentId" ag, count(DISTINCT r."conversationId")::int c
-      FROM "AiRun" r JOIN "Conversation" c ON c."id" = r."conversationId"
-      WHERE r."workspaceId" = ${ws} AND r."status" = 'handoff' AND r."kind" = 'reply' AND r."startedAt" >= ${gte} AND r."startedAt" < ${lt} ${chC}
+      -- full-test 15/11 ANALYTICS-01: the conversations OF THE DAY (same population as « conversations ») that were handed to a human —
+      -- it counted distinct conversations with a handoff run per day, summed over the days and including older conversations (−166 %)
+      SELECT ${D('c."createdAt"')} d, c."channelId" ch, c."agentId" ag, count(*)::int c
+      FROM "Conversation" c
+      WHERE c."workspaceId" = ${ws} AND c."deletedAt" IS NULL AND c."createdAt" >= ${gte} AND c."createdAt" < ${lt} ${chC}
+        AND EXISTS (SELECT 1 FROM "AiRun" r WHERE r."conversationId" = c."id" AND r."status" = 'handoff' AND r."kind" = 'reply')
       GROUP BY 1,2,3`),
     q<{ d: string; ch: string; dir: string; au: string; h: number; c: number }>(Prisma.sql`
       SELECT ${D('m."sentAt"')} d, c."channelId" ch, m."direction"::text dir, m."author"::text au, EXTRACT(HOUR FROM m."sentAt" + interval '1 hour')::int h, count(*)::int c
@@ -251,7 +271,7 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
       GROUP BY 1,2`),
     q<{ d: string; action: string; ag: string | null; ch: string | null; c: number; credits: bigint }>(Prisma.sql`
       SELECT ${D('l."createdAt"')} d, l."action"::text action, l."agentId" ag, l."channelId" ch, count(*)::int c, coalesce(-sum(l."credits"),0)::bigint credits
-      FROM "CreditLedger" l WHERE l."workspaceId" = ${ws} AND l."kind" = 'debit' AND l."createdAt" >= ${gte} AND l."createdAt" < ${lt} ${chL}
+      FROM "CreditLedger" l WHERE l."workspaceId" = ${ws} AND l."kind" = 'debit' AND l."action" IN ('text_reply', 'image_recognition', 'voice_transcription') AND l."createdAt" >= ${gte} AND l."createdAt" < ${lt} ${chL}
       GROUP BY 1,2,3,4`),
     q<{ d: string; provider: string; acc: string | null; c: number; fees: bigint; customer: bigint }>(Prisma.sql`
       SELECT ${D('s."createdAt"')} d, s."provider"::text provider, s."courierAccountId" acc, count(*)::int c,
@@ -343,12 +363,15 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
     m.revenue.salesCount += r.c;
     m.revenue.salesDiscount += n(r.disc);
     m.revenue.salesTax += n(r.tax);
+    // UX-052: money paid on counter sales counts in « Cash collected » (04 §4)
+    m.revenue.salesPaid += n(r.paid);
   }
   for (const r of lines) {
     const p = entry(day(r.d).products, r.pid, pr0);
     p.sold += n(r.qty);
     p.revenue += n(r.rev);
     p.cogs += n(r.cogs);
+    p.unknownCost += n(r.unk);
   }
   for (const r of requested) if (r.pid && /^[0-9a-f-]{36}$/i.test(r.pid)) entry(day(r.d).products, r.pid, pr0).requested += r.c;
   for (const r of convs) {

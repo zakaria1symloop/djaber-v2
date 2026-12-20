@@ -2,7 +2,8 @@
 // /admin/team — Figma "ADM-16 — Platform admin — admin roles & account deletion requests" + DLG "Changer le rôle
 // plateforme" / "Inviter un membre plateforme". Role matrix (computed from PLATFORM_PERMISSIONS, the same table as the
 // API), members (2FA NON ⚠ accès bloqué → Forcer la 2FA), pending invitations, account deletion requests (EN GRÂCE /
-// BLOQUÉE ACCOUNT_OWNS_WORKSPACE + WORKSPACE_HAS_DEBT / ANONYMISÉ) with Voir · Annuler · Résoudre · Traiter maintenant.
+// BLOQUÉE ACCOUNT_OWNS_WORKSPACE + WORKSPACE_HAS_DEBT / ANONYMISÉ) with Voir · Annuler · Résoudre · Traiter maintenant,
+// then the end customers' data deletions (MSG-08: Meta callback + e-mail requests, « Nouvelle demande », URL keys `dd.*`).
 import { PLATFORM_PERMISSIONS, type AdminDeletionCounts, type DeletionRequestAdminDto, type PlatformMemberDto, type PlatformPermission, type PlatformTeamDto } from '@djaber/shared';
 import { ActionsMenu, Button, DataTable, FrameNote, ListSkeleton, MonoChip, OpsPanel, RoleMatrix, toast, type Column } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
@@ -14,6 +15,7 @@ import { adminWrite, useAdminGet, useAdminInvalidate, useAdminList } from '@/fea
 import { AdminDialog, NO_ERRORS, ReasonField, reasonOk, toServerErrors, useOnOpen, type ServerErrors } from '@/features/admin/dialog-kit';
 import { usePlatform } from '@/features/admin/platform';
 import { DELETION_LIST } from '@/features/admin/specs';
+import { DataDeletionSection } from '@/features/admin/team/data-deletion';
 import { ChangeRoleDialog, InviteMemberDialog } from '@/features/admin/team/dialogs';
 import { AdminPill, fullName, useFormats } from '@/features/admin/ui';
 import { useRouter } from '@/i18n/navigation';
@@ -52,6 +54,7 @@ export default function AdminTeamPage() {
   const [invite, setInvite] = useState(false);
   const [role, setRole] = useState<PlatformMemberDto | null>(null);
   const [del, setDel] = useState<{ req: DeletionRequestAdminDto; action: DelAction } | null>(null);
+  const [force2fa, setForce2fa] = useState<PlatformMemberDto | null>(null);
   const m = useMutation({ mutationFn: (fn: () => Promise<unknown>) => fn() });
   const act = async (fn: () => Promise<unknown>, done: string) => {
     try {
@@ -67,7 +70,18 @@ export default function AdminTeamPage() {
     { key: 'name', header: t('admin.team.col.member'), hideable: false, cell: (mb) => `${fullName(mb)}${mb.userId === userId ? ` (${t('admin.team.you')})` : ''}` },
     { key: 'email', header: t('admin.team.col.email'), cell: (mb) => <span dir="ltr">{mb.email}</span> },
     { key: 'role', header: t('admin.team.col.role'), cell: (mb) => <MonoChip tone={mb.platformRole === 'super_admin' ? 'danger' : 'neutral'}>{t(`admin.shell.role.${mb.platformRole}`)}</MonoChip> },
-    { key: '2fa', header: '2FA', cell: (mb) => (mb.totpEnabled ? t('admin.common.yes') : <span className="text-accent-alert">{t('admin.team.noTwoFa')}</span>) },
+    // ADMIN-12: « accès bloqué » only when the rule is enforced (server `accessBlocked`); during the owner's dated pause the day
+    // it applies from, for a test exemption « exempté »
+    {
+      key: '2fa',
+      header: '2FA',
+      cell: (mb) =>
+        mb.totpEnabled ? (
+          t('admin.common.yes')
+        ) : (
+          <span className="text-accent-alert">{mb.accessBlocked ? t('admin.team.noTwoFa') : mb.twoFaRequiredFrom ? t('admin.team.noTwoFaFrom', { date: f.date(mb.twoFaRequiredFrom) }) : t('admin.team.noTwoFaExempt')}</span>
+        ),
+    },
     { key: 'last', header: t('admin.team.col.lastAction'), hideBelow: 'lg', cell: (mb) => (mb.lastAction ? `${f.ago(mb.lastAction.at)} · ${mb.lastAction.action}` : '—') },
   ];
   const memberMenu = (mb: PlatformMemberDto) => (
@@ -78,7 +92,8 @@ export default function AdminTeamPage() {
         mb.actions,
         {
           edit: { label: t('admin.team.action.change_role'), onSelect: () => setRole(mb), hidden: !write },
-          force_2fa: { label: t('admin.team.action.force_2fa'), onSelect: () => void act(() => adminWrite(`/admin/platform-members/${mb.userId}/force-2fa`, 'POST', {}), t('admin.team.forced2fa')), hidden: !write },
+          // full-test 15/11 ADMIN-03: a confirmation with a reason, never one click
+          force_2fa: { label: t('admin.team.action.force_2fa'), onSelect: () => setForce2fa(mb), destructive: true, hidden: !write },
         },
         t,
       )}
@@ -191,11 +206,46 @@ export default function AdminTeamPage() {
           <FrameNote className="mt-3">{t('admin.team.del.note')}</FrameNote>
         </OpsPanel>
       ) : null}
+      {can('admin.deletion.read') ? (
+        <OpsPanel title={t('admin.team.dd.title')} sub={t('admin.team.dd.sub')} data-testid="customer-data-deletion">
+          <DataDeletionSection canWrite={can('admin.deletion.write')} />
+        </OpsPanel>
+      ) : null}
       <InviteMemberDialog open={invite} onClose={() => setInvite(false)} />
       <ChangeRoleDialog user={role ? { id: role.userId, name: fullName(role), platformRole: role.platformRole } : null} open={!!role} onClose={() => setRole(null)} />
       <DeletionDialog req={del?.req ?? null} action={del?.action ?? null} onClose={() => setDel(null)} />
+      <Force2faDialog member={force2fa} onClose={() => setForce2fa(null)} />
       {confirm.element}
     </AdminPage>
+  );
+}
+
+function Force2faDialog({ member, onClose }: { member: PlatformMemberDto | null; onClose: () => void }) {
+  const t = useT();
+  const invalidate = useAdminInvalidate();
+  const [reason, setReason] = useState('');
+  const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
+  const m = useMutation({ mutationFn: (b: { userId: string; reason: string }) => adminWrite(`/admin/platform-members/${b.userId}/force-2fa`, 'POST', { reason: b.reason }) });
+  useOnOpen(!!member, () => {
+    setReason('');
+    setErrors(NO_ERRORS);
+  });
+  if (!member) return null;
+  const submit = async () => {
+    setErrors(NO_ERRORS);
+    try {
+      await m.mutateAsync({ userId: member.userId, reason: reason.trim() });
+      void invalidate('/admin/platform-members');
+      toast(t('admin.team.forced2fa'));
+      onClose();
+    } catch (e) {
+      setErrors(toServerErrors(e, t, ['reason'], { ADMIN_REASON_REQUIRED: 'reason' }));
+    }
+  };
+  return (
+    <AdminDialog open onClose={onClose} testId="dlg-force-2fa" size="sm" title={t('admin.team.action.force_2fa')} context={`${fullName(member)} · ${member.email}`} note={t('admin.team.force2fa.note')} destructive submitLabel={t('admin.team.action.force_2fa')} disabled={!reasonOk(reason)} pending={m.isPending} error={errors.form} onSubmit={() => void submit()}>
+      <ReasonField value={reason} onChange={setReason} error={errors.fields.reason} />
+    </AdminDialog>
   );
 }
 

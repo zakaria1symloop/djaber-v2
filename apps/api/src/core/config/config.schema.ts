@@ -19,8 +19,11 @@ export const ConfigSchema = z.object({
   JWT_PUBLIC_KEY: z.string().default(''),
   JWT_ACCESS_TTL_S: z.coerce.number().int().default(900),
   REFRESH_TTL_DAYS: z.coerce.number().int().default(7), // AUTH-02: rotating refresh token, 7 days
+  REFRESH_REUSE_GRACE_S: z.coerce.number().int().min(0).default(60), // PV 28/10: a token rotated < 60 s ago (two tabs, lost response) is not a theft
   // web and API on two different sites (Vercel + VPS host): refresh cookie SameSite=None; Secure; Partitioned
   REFRESH_COOKIE_CROSS_SITE: bool.default(false),
+  /** shared with the web's auth handler (client row 3): lets the API trust the visitor's IP it forwards; empty = not trusted */
+  AUTH_PROXY_SECRET: z.string().min(32).optional().or(z.literal('')),
   // AES-256-GCM key ring: `v1:<base64 32 bytes>,v2:...` (last = current).
   ENCRYPTION_KEYS: z.string().default(''),
 
@@ -55,6 +58,10 @@ export const ConfigSchema = z.object({
   INSTAGRAM_APP_ID: z.string().optional(),
   INSTAGRAM_APP_SECRET: z.string().optional(),
   META_GRAPH_VERSION: z.string().default('v21.0'),
+  // Meta accepts the HUMAN_AGENT tag (a member's reply 24 h – 7 days after the customer's message, Messenger) only from
+  // apps approved for the « Human Agent » feature in App Review; refused otherwise with #100/2018276 (tester account
+  // 26/10). Off ⇒ such a reply is refused at once with REPLY_OUTSIDE_WINDOW, as on Instagram. Turn on once approved.
+  META_HUMAN_AGENT_TAG: bool.default(false),
   // V1 → V2 cutover on the same public host: answer the paths registered in the Meta app (webhook, OAuth return,
   // data deletion) so nothing changes on Meta's side. Off by default.
   META_LEGACY_PATHS: bool.default(false),
@@ -76,6 +83,11 @@ export const ConfigSchema = z.object({
   AI_DRIVER: z.enum(['fake', 'live']).default('fake'),
   // safety guard: the live adapter refuses to start in development / test unless this is true
   AI_ALLOW_LIVE: bool.default(false),
+  // UX-066 (23/11, replies 10–12 s on Messenger): `off` sends the chat steps of Claude 5 models (purpose `reply`) without thinking
+  // (`thinking: {type: "disabled"}`, accepted at effort low); `low` keeps adaptive thinking at effort low (the 22/11 setting)
+  AI_REPLY_THINKING: z.enum(['low', 'off']).default('low'),
+  // on = the whole tool list on every Anthropic chat step, so the prompt cache is re-read (off: only the tools the step offers)
+  AI_STABLE_TOOLS: z.enum(['on', 'off']).default('off'),
   OPENAI_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   GOOGLE_AI_API_KEY: z.string().optional(),
@@ -100,6 +112,13 @@ export const ConfigSchema = z.object({
   // D41 testing exemption: comma-separated e-mails of platform users who may open the admin without 2FA. Ignored when
   // NODE_ENV=production (the rule then applies to everyone); meant for the staging test super admin only.
   PLATFORM_2FA_EXEMPT_EMAILS: z.string().default(''),
+  // owner decision 10/11/2026 (recette): the D41 rule is paused for every platform user until this day (YYYY-MM-DD,
+  // end of that day in Algiers), production included; empty or past ⇒ 2FA required as usual. A user who turned 2FA on
+  // still gives the code at login.
+  PLATFORM_2FA_OFF_UNTIL: z
+    .string()
+    .regex(/^(\d{4}-\d{2}-\d{2})?$/, 'PLATFORM_2FA_OFF_UNTIL must be YYYY-MM-DD')
+    .default(''),
   // outbound merchant webhooks (M11): in development / test only local / LAN receivers are called unless this is true
   WEBHOOKS_ALLOW_LIVE: bool.default(false),
   // captcha of the public forms (M11): none | fake (token `fake-pass`) | turnstile (refused in development / test unless CAPTCHA_ALLOW_LIVE)

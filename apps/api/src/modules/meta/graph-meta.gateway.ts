@@ -14,6 +14,7 @@ import {
   type MetaOutgoing,
   type MetaPage,
   type MetaPageInfo,
+  type MetaPageScopedId,
   type MetaPostsPage,
   type MetaProfile,
   type MetaSendInput,
@@ -121,7 +122,61 @@ export class GraphMetaGateway implements MetaGateway {
     });
     return { accessToken: String(long.access_token), expiresInSec: typeof long.expires_in === 'number' ? long.expires_in : null, scopes: [] };
   }
+  /**
+   * Client (Boutique de Lalla) 25/11: « quand on sélectionne plusieurs pages dans la fenêtre Facebook, seule la première est
+   * ajoutée ». Every connection of hers brought back one page: `/me/accounts` leaves out the pages a person holds through a
+   * business portfolio (known Meta behaviour, it would need the reviewed `business_management` permission), although they are
+   * ticked in the window. The token itself says which pages were granted (`debug_token` › `granular_scopes[].target_ids`): the
+   * ones missing from the list are read one by one with the user token. A page that cannot be read still comes back, without
+   * a token, so that the report shows it instead of nothing. Any failure here keeps the `/me/accounts` list as it is.
+   */
   async listPages(userToken: string): Promise<MetaPage[]> {
+    const pages = await this.accountPages(userToken);
+    if (pages.length >= MAX_PAGES) return pages;
+    let granted: Map<string, Set<string>>;
+    try {
+      granted = await this.grantedPages(userToken);
+    } catch {
+      return pages;
+    }
+    const known = new Set(pages.map((p) => p.id));
+    for (const [id, scopes] of granted) {
+      if (known.has(id)) continue;
+      if (pages.length >= MAX_PAGES) break;
+      pages.push(await this.grantedPage(id, scopes, userToken));
+    }
+    return pages;
+  }
+  /** Page id → the `pages_*` permissions the person granted for it (the Instagram permissions target accounts, not pages). */
+  private async grantedPages(userToken: string): Promise<Map<string, Set<string>>> {
+    const b = await this.get(this.fb('/debug_token'), { input_token: userToken, access_token: `${this.o.appId}|${this.o.appSecret}` });
+    const out = new Map<string, Set<string>>();
+    const scopes = (b.data as Json | undefined)?.granular_scopes;
+    for (const g of (Array.isArray(scopes) ? scopes : []) as Json[]) {
+      const scope = String(g.scope ?? '');
+      if (!scope.startsWith('pages_') || !Array.isArray(g.target_ids)) continue;
+      for (const raw of g.target_ids) {
+        const id = String(raw);
+        if (!/^\d{1,32}$/.test(id)) continue;
+        out.set(id, (out.get(id) ?? new Set<string>()).add(scope));
+      }
+    }
+    return out;
+  }
+  private async grantedPage(id: string, scopes: Set<string>, userToken: string): Promise<MetaPage> {
+    // `tasks` only exists on `/me/accounts`: messaging is taken from the permission granted for this very page
+    const tasks = scopes.has('pages_messaging') ? ['MESSAGING'] : [];
+    for (const fields of ['id,name,access_token,picture{url}', 'id,name']) {
+      try {
+        const p = await this.get(this.fb(`/${id}`), { fields, access_token: userToken });
+        return { id, name: String(p.name ?? id), accessToken: typeof p.access_token === 'string' && p.access_token ? p.access_token : null, tasks, pictureUrl: p.picture?.data?.url ?? null, followersCount: null, via: 'grant' };
+      } catch {
+        // next, smaller, set of fields
+      }
+    }
+    return { id, name: id, accessToken: null, tasks, pictureUrl: null, followersCount: null, via: 'grant' };
+  }
+  private async accountPages(userToken: string): Promise<MetaPage[]> {
     const pages: MetaPage[] = [];
     let body = await this.get(this.fb('/me/accounts'), { fields: 'id,name,access_token,tasks,picture{url}', limit: '100', access_token: userToken });
     for (;;) {
@@ -210,7 +265,7 @@ export class GraphMetaGateway implements MetaGateway {
 
   // --- messaging --------------------------------------------------------------------------------------------------------
   private static messageBody(m: MetaOutgoing): Json {
-    if (m.kind === 'text') return { text: m.text };
+    if (m.kind === 'text') return m.quickReplies?.length ? { text: m.text, quick_replies: m.quickReplies.slice(0, 13).map((q) => ({ content_type: 'text', title: q.title.slice(0, 20), payload: q.payload })) } : { text: m.text };
     if (m.kind === 'attachment') return { attachment: { type: m.type, payload: { url: m.url, is_reusable: true } } };
     return {
       attachment: {
@@ -219,9 +274,9 @@ export class GraphMetaGateway implements MetaGateway {
           template_type: 'generic',
           elements: m.elements.map((e) => ({
             title: e.title,
-            subtitle: e.subtitle,
-            image_url: e.imageUrl,
-            buttons: [{ type: 'postback', title: 'Commander', payload: `ORDER:${e.productId}` }],
+            ...(e.subtitle ? { subtitle: e.subtitle } : {}),
+            ...(e.imageUrl ? { image_url: e.imageUrl } : {}),
+            buttons: e.buttons.map((b) => ({ type: 'postback', title: b.title, payload: b.payload })),
           })),
         },
       },
@@ -326,6 +381,30 @@ export class GraphMetaGateway implements MetaGateway {
       const last = values[values.length - 1]?.value;
       return { key: String(m.name), value: typeof last === 'number' ? last : null };
     });
+  }
+
+  // --- data deletion (MSG-08) -------------------------------------------------------------------------------------------
+  /** `GET /<asid>/ids_for_pages` with the app access token; follows `paging.next` (≤ 10 pages). (#100) unknown id ⇒ `[]`. */
+  async idsForPages(appScopedUserId: string): Promise<MetaPageScopedId[]> {
+    if (!/^\d{1,32}$/.test(appScopedUserId)) return [];
+    const out: MetaPageScopedId[] = [];
+    let url: string | null = null;
+    try {
+      let b = await this.get(this.fb(`/${appScopedUserId}/ids_for_pages`), { access_token: `${this.o.appId}|${this.o.appSecret}`, limit: '100' });
+      for (let n = 0; n < 10; n++) {
+        for (const row of (b.data ?? []) as Json[]) {
+          const pageId = row.page?.id;
+          if (row.id && pageId) out.push({ pageId: String(pageId), psid: String(row.id) });
+        }
+        url = typeof b.paging?.next === 'string' && b.paging.next.startsWith(`${FB_GRAPH}/`) ? b.paging.next : null;
+        if (!url) break;
+        b = await this.call(url, { method: 'GET' });
+      }
+    } catch (e) {
+      if (e instanceof MetaError && e.code === 100) return out;
+      throw e;
+    }
+    return out;
   }
 
   async download(url: string): Promise<MetaDownload> {

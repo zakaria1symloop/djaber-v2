@@ -3,7 +3,7 @@
 import { getMessages, REPORT_DEFINITIONS, REPORT_KEYS, SIMPLE_MODE_REPORTS, PNL_LINES } from '@djaber/shared';
 import { AppException } from '../../core/errors/app.exception';
 import { previousMonth } from '../gds/reports/report-schedule.service';
-import { bucketOf, emptyDay, mergeInto, percentile, sumDays } from './day-metrics';
+import { bucketOf, emptyDay, mergeInto, METRICS_VERSION, percentile, percentileAbove, sumDays } from './day-metrics';
 import { addDays, daysBetween, deltaPct, eachDay, pct, resolveRange } from './range';
 
 const NOW = new Date('2026-10-13T08:00:00Z'); // 09:00 in Algiers
@@ -74,7 +74,7 @@ describe('daily figures', () => {
     expect(s.revenue.sales).toBe(1000);
     expect(s.wilayas).toEqual({ '16': { orders: 3, delivered: 2, returned: 1, revenue: 2500 }, '31': { orders: 4, delivered: 0, returned: 0, revenue: 0 } });
     expect(s.aiLatency[1]).toBe(5);
-    expect(s.v).toBe(1);
+    expect(s.v).toBe(METRICS_VERSION);
     expect(a.orders.created).toBe(2);
     expect(mergeInto(emptyDay(), null).orders.created).toBe(0);
   });
@@ -89,16 +89,19 @@ describe('daily figures', () => {
     h[9] = 1; // > 60 s
     expect(percentile('aiLatency', h, 0.5)).toBe(2);
     expect(percentile('aiLatency', h, 0.9)).toBe(5);
-    expect(percentile('aiLatency', h, 0.95)).toBe(120);
+    // ANALYTICS-08: the open last bucket gives its lower bound, flagged « above »
+    expect(percentile('aiLatency', h, 0.95)).toBe(60);
+    expect(percentileAbove('aiLatency', h, 0.95)).toBe(true);
+    expect(percentileAbove('aiLatency', h, 0.5)).toBe(false);
     expect(percentile('aiLatency', emptyDay().aiLatency, 0.5)).toBeNull();
   });
 });
 
 describe('report definitions (GDS-10, D62)', () => {
   const fr = getMessages('fr');
-  it('23 reports, 9 listed in simple mode, unique column keys, sortable default sort, every label translated', () => {
-    expect(REPORT_KEYS).toHaveLength(23);
-    expect(SIMPLE_MODE_REPORTS).toHaveLength(9);
+  it('24 reports (23 + ai_performance, PV-DJABER-01 D3), 10 listed in simple mode, unique column keys, sortable default sort, every label translated', () => {
+    expect(REPORT_KEYS).toHaveLength(24);
+    expect(SIMPLE_MODE_REPORTS).toHaveLength(10);
     for (const key of REPORT_KEYS) {
       const d = REPORT_DEFINITIONS[key];
       expect(d.key).toBe(key);
@@ -110,7 +113,8 @@ describe('report definitions (GDS-10, D62)', () => {
       expect(fr[`report.group.${d.group}`]).toBeTruthy();
       for (const c of cols) expect(fr[`report.col.${c}`]).toBeTruthy();
       for (const k of d.kpis) expect(fr[`report.kpi.${k.key}`]).toBeTruthy();
-      if (d.chart) for (const y of [d.chart.x, ...d.chart.y]) expect(cols).toContain(y);
+      // a chart measure is a column, or a KPI of the report (Paiements « Encaissé », journeys 16/11 J11-1)
+      if (d.chart) for (const y of [d.chart.x, ...d.chart.y]) expect([...cols, ...(y === d.chart.x ? [] : d.kpis.map((k) => k.key))]).toContain(y);
       // simple mode never lists margins, purchases, cash or inventory reports
       if (d.simple) expect(['purchases_cash']).not.toContain(d.group);
     }

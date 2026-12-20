@@ -5,7 +5,7 @@
 // validation shows the variances (before → after, %) and needs a note on each line above 10 %
 // (`INVENTORY_VARIANCE_NOTE_REQUIRED`); "Reprendre le comptage" / "Valider (n mouvements)" ⇒ one INVENTAIRE movement per
 // variance; cancel ⇒ `cancelled`. Printable count sheet.
-import { formatDateTime, formatMoney, formatNumber, type AppLocale } from '@djaber/shared';
+import { formatDateTime, formatNumber, type AppLocale } from '@djaber/shared';
 import {
   ActionsMenu,
   Banner,
@@ -43,17 +43,20 @@ import { ListPagination } from '@/features/catalog/ui';
 import { DialogFooter, refusal, RadioList, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
 import { useOffline } from '@/features/orders/offline';
 import { Link, useRouter } from '@/i18n/navigation';
-import { actionState, offlineMenu, toMenuActions } from '@/lib/actions';
+import { actionState, offlineMenu, toMenuActions, forbiddenReason } from '@/lib/actions';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { downloadUrl } from '@/lib/jobs';
+import { signedMoney, signedNumber } from '@/lib/money';
 import { type ListSpec } from '@/lib/list-state';
 import { useSession, useWorkspaceId } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 import { useQueryClient } from '@tanstack/react-query';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { gdsApi, gdsKeys, useGdsRefresh, useInventories, useInventory, useInventoryScope } from './api';
 import type { Inventory, InventoryLine, InventoryRow, InventoryScope } from './contracts';
 import { inventoryTotals, variance } from './logic';
 import { AdvancedOnly, shortName, useDayLabel } from './ui';
+import { docRef } from '@/lib/format-message';
 
 export const INVENTORIES_SPEC: ListSpec = { filters: { status: 'list' }, sorts: ['startedAt', 'number'], defaultSort: '-startedAt' };
 const lineKey = (l: Pick<InventoryLine, 'productId' | 'variantId'>) => `${l.productId}:${l.variantId ?? ''}`;
@@ -158,7 +161,7 @@ function InventoriesList() {
     },
     { key: 'lines', header: t('inventory.col.counted'), align: 'end', cell: (r) => <Ltr className="tabular-nums">{`${formatNumber(r.summary.counted)} / ${formatNumber(r.summary.lines)}`}</Ltr> },
     { key: 'gaps', header: t('inventory.col.gaps'), align: 'end', hideBelow: 'lg', cell: (r) => <Ltr className="tabular-nums">{formatNumber(r.summary.discrepancies)}</Ltr> },
-    { key: 'value', header: t('inventory.col.value'), align: 'end', hideBelow: 'lg', cell: (r) => <Ltr className={cn('tabular-nums', r.summary.value < 0 && 'text-accent-alert')}>{formatMoney(r.summary.value)}</Ltr> },
+    { key: 'value', header: t('inventory.col.value'), align: 'end', hideBelow: 'lg', cell: (r) => <Ltr className={cn('tabular-nums', r.summary.value < 0 && 'text-accent-alert')}>{signedMoney(r.summary.value)}</Ltr> },
     { key: 'started', header: t('inventory.col.started'), sortKey: 'startedAt', hideBelow: 'xl', cell: (r) => `${day(r.startedAt.slice(0, 10))} · ${shortName(r.startedBy) ?? '—'}` },
   ];
 
@@ -170,7 +173,7 @@ function InventoriesList() {
       description={t('inventory.subtitle')}
       permission="stock.count"
       actions={
-        <Button variant="primary" onClick={() => setStart(true)} disabledReason={!canStart ? t('toast.forbidden') : offline ? t('banner.offline') : open ? `${t('error.INVENTORY_IN_PROGRESS', { number: open.number })} (INVENTORY_IN_PROGRESS)` : undefined} data-testid="inventory-start">
+        <Button variant="primary" onClick={() => setStart(true)} disabledReason={!canStart ? forbiddenReason(t) : offline ? t('banner.offline') : open ? t('error.INVENTORY_IN_PROGRESS', { number: open.number }) : undefined} data-testid="inventory-start">
           {t('inventory.start.action')}
         </Button>
       }
@@ -209,7 +212,7 @@ function InventoriesList() {
           density={list.density}
           onRowClick={(r) => router.push(`/inventory/${r.id}`)}
           actionsLabel={t('action.actions')}
-          rowActions={(r) => <ActionsMenu label={t('action.actions')} heading={`#${r.number}`} actions={actions.menu(r)} />}
+          rowActions={(r) => <ActionsMenu label={t('action.actions')} heading={`${docRef(t, r.number)}`} actions={actions.menu(r)} />}
           card={(r) => (
             <div className="flex items-center gap-3 px-3 py-3">
               <Link href={`/inventory/${r.id}`} className="min-w-0 flex-1">
@@ -330,8 +333,21 @@ function InventoryCount({ id }: { id: string }) {
   const day = useDayLabel();
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [saving, setSaving] = useState<Record<string, 'saving' | 'error'>>({});
-  const [search, setSearch] = useState('');
-  const [show, setShow] = useState<'all' | 'todo' | 'gaps'>('all');
+  // full-test 15/11 STOCK-11: the search and the « À compter / Écarts » tab live in the URL (CLAUDE.md rule 7), so F5 keeps them
+  // (a shallow `history.replaceState`: Next.js syncs `useSearchParams` with it, no server round trip per keystroke)
+  const params = useSearchParams();
+  const pathname = usePathname();
+  const setParam = (k: string, v: string | null) => {
+    const p = new URLSearchParams(params.toString());
+    if (v) p.set(k, v);
+    else p.delete(k);
+    window.history.replaceState(null, '', `${pathname}${p.toString() ? `?${p.toString()}` : ''}`);
+  };
+  const search = params.get('q') ?? '';
+  const setSearch = (v: string) => setParam('q', v.trim() ? v : null);
+  const shownParam = params.get('show');
+  const show: 'all' | 'todo' | 'gaps' = shownParam === 'todo' || shownParam === 'gaps' ? shownParam : 'all';
+  const setShow = (v: 'all' | 'todo' | 'gaps') => setParam('show', v === 'all' ? null : v);
   const pending = useRef(new Set<string>());
   const inv = q.data;
   const editable = !!inv && (inv.status === 'draft' || inv.status === 'counting') && can('stock.count') && !offline;
@@ -341,9 +357,17 @@ function InventoryCount({ id }: { id: string }) {
     if (d) return d.counted.trim() === '' ? null : Number(d.counted);
     return l.countedQty;
   }, [drafts]);
+  // journey J08r-1: a count saved on blur is not saved when its entry was refused (a minus, a letter, a decimal part)
+  const refusedEntry = useRef<string | null>(null);
   const save = async (l: InventoryLine) => {
     const k = lineKey(l);
     const d = drafts[k];
+    if (refusedEntry.current === k) {
+      refusedEntry.current = null;
+      setDrafts((x) => ({ ...x, [k]: { counted: l.countedQty === null ? '' : String(l.countedQty), note: x[k]?.note ?? l.note ?? '' } }));
+      setSaving((x) => ({ ...x, [k]: 'error' }));
+      return toast({ tone: 'danger', message: t('input.notice.entryRefused') });
+    }
     if (!d || !inv) return;
     const counted = d.counted.trim() === '' ? null : Number(d.counted);
     if (counted === l.countedQty && (d.note.trim() || null) === (l.note ?? null)) return;
@@ -405,7 +429,7 @@ function InventoryCount({ id }: { id: string }) {
               {t('inventory.action.validate')}
             </Button>
           ) : null}
-          <ActionsMenu label={t('action.actions')} heading={`#${inv.number}`} actions={actions.menu(inv)} size="md" />
+          <ActionsMenu label={t('action.actions')} heading={`${docRef(t, inv.number)}`} actions={actions.menu(inv)} size="md" />
         </>
       }
     >
@@ -414,8 +438,8 @@ function InventoryCount({ id }: { id: string }) {
       {inv.status === 'cancelled' ? <Banner tone="neutral">{t('inventory.page.cancelledBanner')}</Banner> : null}
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-testid="inventory-kpis">
         <KpiTile value={`${formatNumber(totals.counted)} / ${formatNumber(lines.length)}`} label={t('inventory.kpi.counted')} meta={`${totals.progressPct} %`} />
-        <KpiTile value={formatNumber(totals.discrepancies)} label={t('inventory.kpi.gaps')} meta={t('inventory.kpi.flagged', { count: totals.flagged })} tone={totals.flagged ? 'warning' : undefined} />
-        <KpiTile value={formatNumber(totals.value)} label={t('inventory.kpi.value')} meta={t('inventory.kpi.valueMeta')} tone={totals.value < 0 ? 'danger' : undefined} />
+        <KpiTile value={formatNumber(totals.discrepancies)} label={t('inventory.kpi.gaps')} meta={t(inv.status === 'validated' ? 'inventory.kpi.flaggedDone' : 'inventory.kpi.flagged', { count: totals.flagged })} tone={totals.flagged && inv.status !== 'validated' ? 'warning' : undefined} />
+        <KpiTile value={signedNumber(totals.value)} label={t('inventory.kpi.value')} meta={t('inventory.kpi.valueMeta')} tone={totals.value < 0 ? 'danger' : undefined} />
         <KpiTile value={day(inv.startedAt.slice(0, 10))} label={t('inventory.kpi.started')} meta={shortName(inv.startedBy) ?? '—'} />
       </section>
       <div className="flex flex-wrap items-center gap-2">
@@ -435,11 +459,11 @@ function InventoryCount({ id }: { id: string }) {
         <table className="w-full text-[13px]" data-testid="inventory-lines">
           <thead>
             <tr className="ts-label-micro text-text-muted">
-              <th className="px-4 py-2 text-start font-normal">{t('purchases.col.productVariant')}</th>
-              <th className="px-4 py-2 text-end font-normal">{t('inventory.col.expected')}</th>
-              <th className="px-4 py-2 text-end font-normal">{t('inventory.col.countedQty')}</th>
-              <th className="px-4 py-2 text-end font-normal">{t('inventory.col.gap')}</th>
-              <th className="px-4 py-2 text-start font-normal">{t('common.note')}</th>
+              <th className="px-2 py-2 sm:px-4 text-start font-normal">{t('purchases.col.productVariant')}</th>
+              <th className="px-2 py-2 sm:px-4 text-end font-normal">{t('inventory.col.expected')}</th>
+              <th className="px-2 py-2 sm:px-4 text-end font-normal">{t('inventory.col.countedQty')}</th>
+              <th className="px-2 py-2 sm:px-4 text-end font-normal">{t('inventory.col.gap')}</th>
+              <th className="hidden px-2 py-2 sm:px-4 text-start font-normal sm:table-cell">{t('common.note')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line-hairline">
@@ -448,38 +472,8 @@ function InventoryCount({ id }: { id: string }) {
               const c = valueOf(l);
               const v = variance(l.currentExpectedQty, c);
               const d = drafts[k];
-              return (
-                <tr key={k} data-line={k} data-state={saving[k] ?? (c === null ? 'todo' : 'counted')}>
-                  <td className="px-4 py-2">
-                    <div>
-                      {l.name}
-                      {l.variantName ? <span className="text-text-secondary"> · {l.variantName}</span> : null}
-                    </div>
-                    {l.sku ? <Ltr className="ts-label-micro text-text-muted">{l.sku}</Ltr> : null}
-                  </td>
-                  <td className="px-4 py-2 text-end">
-                    <Ltr className="tabular-nums text-text-secondary">{formatNumber(l.currentExpectedQty)}</Ltr>
-                  </td>
-                  <td className="px-4 py-2">
-                    {editable ? (
-                      <NumberInput
-                        aria-label={t('inventory.page.countFor', { name: [l.name, l.variantName].filter(Boolean).join(' · ') })}
-                        value={d ? d.counted : l.countedQty === null ? '' : String(l.countedQty)}
-                        onValueChange={(x) => setDrafts((all) => ({ ...all, [k]: { counted: x, note: all[k]?.note ?? l.note ?? '' } }))}
-                        onBlur={() => void save(l)}
-                        onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
-                        maxDigits={7}
-                        className={cn('!h-8 ms-auto w-24 text-end', saving[k] === 'error' && '!border-accent-alert')}
-                      />
-                    ) : (
-                      <Ltr className="block text-end tabular-nums">{c === null ? '—' : formatNumber(c)}</Ltr>
-                    )}
-                  </td>
-                  <td className="px-4 py-2 text-end">
-                    <VarianceValue expected={l.currentExpectedQty} counted={c} pct={v.pct} flagged={v.noteRequired} />
-                  </td>
-                  <td className="px-4 py-2">
-                    {editable && (v.noteRequired || l.note || d?.note) ? (
+              // the note: its own column from 640 px, under the product on a phone (STOCK-11: no column off-screen at 390 px)
+              const note = (editable && (v.noteRequired || l.note || d?.note) ? (
                       <Input
                         aria-label={t('inventory.page.noteFor', { name: l.name })}
                         value={d ? d.note : (l.note ?? '')}
@@ -491,8 +485,41 @@ function InventoryCount({ id }: { id: string }) {
                       />
                     ) : (
                       <span className="text-text-secondary">{l.note ?? ''}</span>
+                    ));
+              return (
+                <tr key={k} data-line={k} data-state={saving[k] ?? (c === null ? 'todo' : 'counted')}>
+                  <td className="px-2 py-2 sm:px-4">
+                    <div>
+                      {l.name}
+                      {l.variantName ? <span className="text-text-secondary"> · {l.variantName}</span> : null}
+                    </div>
+                    {/* a SKU as stored: its case is part of the code merchants type and scan (STOCK-11) */}
+                    {l.sku ? <Ltr className="ts-label-micro !normal-case text-text-muted">{l.sku}</Ltr> : null}
+                    <div className="mt-1 sm:hidden">{note}</div>
+                  </td>
+                  <td className="px-2 py-2 sm:px-4 text-end">
+                    <Ltr className="tabular-nums text-text-secondary">{signedNumber(l.currentExpectedQty)}</Ltr>
+                  </td>
+                  <td className="px-2 py-2 sm:px-4">
+                    {editable ? (
+                      <NumberInput
+                        aria-label={t('inventory.page.countFor', { name: [l.name, l.variantName].filter(Boolean).join(' · ') })}
+                        value={d ? d.counted : l.countedQty === null ? '' : String(l.countedQty)}
+                        onValueChange={(x) => setDrafts((all) => ({ ...all, [k]: { counted: x, note: all[k]?.note ?? l.note ?? '' } }))}
+                        onRefusedEntry={() => (refusedEntry.current = k)}
+                        onBlur={() => void save(l)}
+                        onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+                        maxDigits={7}
+                        className={cn('!h-8 ms-auto w-24 text-end', saving[k] === 'error' && '!border-accent-alert')}
+                      />
+                    ) : (
+                      <Ltr className="block text-end tabular-nums">{c === null ? '—' : formatNumber(c)}</Ltr>
                     )}
                   </td>
+                  <td className="px-2 py-2 sm:px-4 text-end">
+                    <VarianceValue expected={l.currentExpectedQty} counted={c} pct={v.pct} flagged={v.noteRequired} />
+                  </td>
+                  <td className="hidden px-2 py-2 sm:px-4 sm:table-cell">{note}</td>
                 </tr>
               );
             })}
@@ -553,7 +580,7 @@ export function ValidateInventoryDialog({ inventoryId, onClose }: { inventoryId:
       open={!!inventoryId}
       onOpenChange={(o) => !o && !s.busy && guard.requestClose()}
       title={title}
-      description={inv ? t('inventory.validate.description', { counted: formatNumber(counted.length), gaps: gaps.length, value: formatMoney(totals.value) }) : undefined}
+      description={inv ? t('inventory.validate.description', { counted: formatNumber(counted.length), countedN: counted.length, gaps: gaps.length, value: signedMoney(totals.value) }) : undefined}
       closeLabel={t('action.close')}
       size="lg"
       footer={<DialogFooter onClose={guard.requestClose} busy={s.busy} onSubmit={() => void submit()} label={t('inventory.validate.submit', { count: gaps.length })} closeLabel={t('inventory.validate.resume')} disabled={!inv} note={t('inventory.validate.note')} />}
@@ -575,7 +602,7 @@ export function ValidateInventoryDialog({ inventoryId, onClose }: { inventoryId:
                     <Input
                       aria-label={t('inventory.page.noteFor', { name: l.name })}
                       value={lineNotes[k] ?? l.note ?? ''}
-                      onChange={(e) => setLineNotes((x) => ({ ...x, [k]: e.target.value }))}
+                      onChange={(e) => { const v = e.target.value; setLineNotes((x) => ({ ...x, [k]: v })); if (v.trim()) setMissing((m) => m.filter((x) => x !== k)); }}
                       placeholder={t('inventory.page.noteRequired')}
                       aria-invalid={missing.includes(k) || undefined}
                       className={cn('!h-8', missing.includes(k) && '!border-accent-alert')}
@@ -588,7 +615,7 @@ export function ValidateInventoryDialog({ inventoryId, onClose }: { inventoryId:
         ) : (
           <p className="text-[13px] text-text-secondary">{t('inventory.validate.noGap')}</p>
         )}
-        {missing.length ? <FormAlert>{`${t('error.INVENTORY_VARIANCE_NOTE_REQUIRED')} (INVENTORY_VARIANCE_NOTE_REQUIRED)`}</FormAlert> : null}
+        {missing.length ? <FormAlert>{t('error.INVENTORY_VARIANCE_NOTE_REQUIRED')}</FormAlert> : null}
         <Field label={t('inventory.validate.noteLabel')} htmlFor="iv-note">
           <Input id="iv-note" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder={t('inventory.validate.notePlaceholder')} />
         </Field>

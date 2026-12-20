@@ -54,8 +54,8 @@ const period = z.enum(['today', '7d', '30d', 'month', 'last_month', '90d', 'year
 // =============================================================================================================================
 // ADM-10 — moderation (D36, D52; 04 §12)
 // =============================================================================================================================
-/** 04 §12 pre-screen flag codes (+ `prescreen_unavailable` when the job failed, AT-MOD-10; `blocked_word` for agent prompts). */
-export const MODERATION_AI_FLAGS = ['protected_brand', 'prohibited_category', 'misleading_price', 'logo_in_image', 'health_claim', 'counterfeit_wording', 'single_image', 'missing_warranty', 'blocked_word', 'prescreen_unavailable'] as const;
+/** 04 §12 pre-screen flag codes (+ `prescreen_unavailable` when the job failed, AT-MOD-10; `blocked_word` for agent prompts; `new_variant`: a variant of an approved product not reviewed yet, never auto-approved — UX-034). */
+export const MODERATION_AI_FLAGS = ['protected_brand', 'prohibited_category', 'misleading_price', 'logo_in_image', 'health_claim', 'counterfeit_wording', 'single_image', 'missing_warranty', 'blocked_word', 'new_variant', 'prescreen_unavailable'] as const;
 export type ModerationAiFlag = (typeof MODERATION_AI_FLAGS)[number];
 /** 04 §12: auto-approval threshold; SLA target in business minutes; appeal window and appeal decision target. */
 export const MODERATION_AUTO_APPROVE_SCORE = 0.9;
@@ -142,14 +142,19 @@ export type ModerationItemDto = {
   product: {
     id: string;
     name: string;
+    /** journey J13r-3: the price customers see NOW (a price edit does not re-open the review) */
     price: number;
+    /** active variants: the range customers see (12 §103 « 1 650 DA – 2 090 DA »); null without variants */
+    priceRange: { min: number; max: number } | null;
+    /** the price of the submitted snapshot when it differs from `price` (« modifié depuis la soumission »), else null */
+    submittedPrice: number | null;
     marketReference: number | null;
     category: string | null;
     variants: number;
     images: { url: string; flag: string | null }[];
     description: string | null;
   } | null;
-  agent: { id: string; name: string; excerpt: string } | null;
+  agent: { id: string; name: string; excerpt: string; /** type agent_name (owner request 11/11) */ displayName?: string | null; approvedName?: string | null; approvedDisplayName?: string | null } | null;
   category: { id: string; name: string } | null;
   aiScore: number | null;
   aiFlags: ModerationAiFlagView[];
@@ -271,6 +276,11 @@ export type ReportAdminDto = {
   actions: ActionDescriptor[];
 };
 export type ReportStatsDto = { open: number; over24h: number; handled30d: number; merchantBlocks7d: number; merchantsReported30d: number; blockedWords: number; autoFiltered7d: number; tabs: { todo: number; customers: number; merchants: number; aiContent: number; done: number } };
+/**
+ * `GET /admin/reports/blocks` — the merchant blocks behind the « clients bloqués par les marchands · 7 j » tile (UX-014):
+ * manual + auto-rule blocks of the last 7 days still in force, newest first (100 max). Phone masked (admin viewer).
+ */
+export type MerchantBlockRowDto = { id: string; workspace: { id: string; name: string }; client: { id: string; name: string } | null; phone: string | null; reason: string | null; source: 'manual' | 'auto_rule'; blockedBy: InboxUserRef | null; blockedAt: string };
 export type BlacklistRowDto = { id: string; phone: string; reason: string; reportId: string | null; workspaceCount: number; createdBy: InboxUserRef; createdAt: string; revokedBy: InboxUserRef | null; revokedAt: string | null };
 export type PlatformBlockedWordDto = { id: string; word: string; locale: string | null; createdAt: string };
 export type SafetyAutoRuleDto = { key: 'phone_blocked_by_workspaces' | 'merchant_reported_by_customers' | 'ai_messages_reported'; threshold: number; windowDays: number; outcome: string; hits30d: number; lastRunAt: string | null };
@@ -371,15 +381,26 @@ export type CannedReplyDto = { id: string; key: string; title: string; body: Ops
 // =============================================================================================================================
 /** Keys editable with `PUT /admin/settings/:key { value, reason }` (others have their dedicated endpoint). */
 export const PLATFORM_LIMITS_DEFAULTS = { apiRatePerMin: 600, webhookRetries: 6, trialDays: 14, trialCredits: 300, deletionGraceDays: 30, impersonationMinutes: 30, maxDevices: 20 } as const;
+/** Allowed range of every limit (the form shows it under the field and checks it before saving — tester report 22/10 UX-022). */
+export const PLATFORM_LIMITS_RANGES = {
+  apiRatePerMin: [10, 100_000],
+  webhookRetries: [1, 20],
+  trialDays: [0, 365],
+  trialCredits: [0, 1_000_000],
+  deletionGraceDays: [1, 365],
+  impersonationMinutes: [5, 240],
+  maxDevices: [1, 100],
+} as const satisfies Record<keyof typeof PLATFORM_LIMITS_DEFAULTS, readonly [number, number]>;
+const limit = (k: keyof typeof PLATFORM_LIMITS_RANGES) => z.number().int().min(PLATFORM_LIMITS_RANGES[k][0], 'validation.range').max(PLATFORM_LIMITS_RANGES[k][1], 'validation.range');
 export const PlatformLimitsSchema = z
   .object({
-    apiRatePerMin: z.number().int().min(10, 'validation.range').max(100_000, 'validation.range'),
-    webhookRetries: z.number().int().min(1, 'validation.range').max(20, 'validation.range'),
-    trialDays: z.number().int().min(0, 'validation.range').max(365, 'validation.range'),
-    trialCredits: z.number().int().min(0, 'validation.range').max(1_000_000, 'validation.range'),
-    deletionGraceDays: z.number().int().min(1, 'validation.range').max(365, 'validation.range'),
-    impersonationMinutes: z.number().int().min(5, 'validation.range').max(240, 'validation.range'),
-    maxDevices: z.number().int().min(1, 'validation.range').max(100, 'validation.range'),
+    apiRatePerMin: limit('apiRatePerMin'),
+    webhookRetries: limit('webhookRetries'),
+    trialDays: limit('trialDays'),
+    trialCredits: limit('trialCredits'),
+    deletionGraceDays: limit('deletionGraceDays'),
+    impersonationMinutes: limit('impersonationMinutes'),
+    maxDevices: limit('maxDevices'),
   })
   .strict();
 export type PlatformLimits = z.infer<typeof PlatformLimitsSchema>;
@@ -387,9 +408,17 @@ export type PlatformLimits = z.infer<typeof PlatformLimitsSchema>;
 export const LegalContactsSchema = z.object({ accountDeletionUrl: z.string().trim().url('validation.url').max(2048).startsWith('https://', 'validation.url'), dpoEmail: z.string().trim().email('validation.email').max(254) }).strict();
 /** Sensitive categories of 04 §12 (keywords matched against the category name, case/diacritic-insensitive). */
 export const SensitiveCategoriesSchema = z.object({ keywords: z.array(z.string().trim().min(2).max(60)).max(200) }).strict();
-export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories'] as const;
+/** PV 22/10 PV2 — `manualReviewAll`: no auto-approval, every product waits for an admin decision before it is sold. */
+export const ModerationPolicySchema = z.object({ manualReviewAll: z.boolean() }).strict();
+export type ModerationPolicy = z.infer<typeof ModerationPolicySchema>;
+export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
-export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = { limits: PlatformLimitsSchema, legal_contacts: LegalContactsSchema, sensitive_categories: SensitiveCategoriesSchema };
+export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
+  limits: PlatformLimitsSchema,
+  legal_contacts: LegalContactsSchema,
+  sensitive_categories: SensitiveCategoriesSchema,
+  moderation_policy: ModerationPolicySchema,
+};
 export const SettingUpdateSchema = z.object({ value: z.unknown(), reason: reason.optional() }).strict();
 export type SettingUpdateInput = z.infer<typeof SettingUpdateSchema>;
 

@@ -1,5 +1,5 @@
 // Pure logic of the M1 screens: permissions, countdowns, session workspace, checklist, relative time, reorder, nav filtering.
-import { memberCan, MERCHANT_PERMISSIONS, passwordStrength, roleCan, type MerchantPermission } from '@djaber/shared';
+import { memberCan, MERCHANT_PERMISSIONS, passwordStrength, roleCan, sectionOf, type MerchantPermission } from '@djaber/shared';
 import { describe, expect, it } from 'vitest';
 import { filterNav, FOOTER_NAV, MAIN_NAV } from '@/components/shell/nav';
 import { greetingKey } from '@/features/home/greeting';
@@ -35,6 +35,15 @@ describe('permissions (01-nest-module-map §3.2 mirror)', () => {
     expect(memberCan({ role: 'operator', readOnly: true }, 'orders.read')).toBe(true);
     expect(memberCan({ role: 'owner', readOnly: false }, 'workspace.delete')).toBe(true);
   });
+  it('refuses the sections the Owner hid from the member (owner decision 2026-10-21)', () => {
+    expect(memberCan({ role: 'operator', hiddenSections: ['orders'] }, 'orders.read')).toBe(false);
+    expect(memberCan({ role: 'operator', hiddenSections: ['orders'] }, 'orders.write')).toBe(false);
+    expect(memberCan({ role: 'operator', hiddenSections: ['orders'] }, 'clients.read')).toBe(true);
+    expect(memberCan({ role: 'admin', hiddenSections: ['agents'] }, 'insights.manage')).toBe(false);
+    expect(memberCan({ role: 'admin', hiddenSections: ['orders'] }, 'members.read')).toBe(true);
+    expect(sectionOf('gds.write')).toBe('gds');
+    expect(sectionOf('workspace.settings')).toBeNull();
+  });
   it('has the same keys as the API table', async () => {
     const src = await import('node:fs').then((fs) => fs.readFileSync(new URL('../../../api/src/core/rbac/permission-matrix.ts', import.meta.url), 'utf8'));
     const block = src.slice(src.indexOf('MERCHANT_PERMISSIONS = {'), src.indexOf('} as const satisfies Record<string, readonly MembershipRole[]>'));
@@ -62,6 +71,12 @@ describe('sidebar and settings sub-nav', () => {
     const advanced = filterNav(all, { stockMode: 'advanced', can: can('owner') }).map((i) => i.key);
     expect(advanced).toContain('nav.purchases');
     expect(advanced).toContain('nav.reports');
+  });
+  it('drops the sections the Owner hid from the member (owner decision 2026-10-21)', () => {
+    const hidden = (key: string) => memberCan({ role: 'operator', hiddenSections: ['orders', 'clients', 'agents'] }, key as MerchantPermission);
+    const keys = filterNav(all, { stockMode: 'advanced', can: hidden }).map((i) => i.key);
+    for (const k of ['nav.orders', 'nav.clients', 'nav.agents']) expect(keys).not.toContain(k);
+    for (const k of ['nav.home', 'nav.inbox', 'nav.delivery', 'nav.products', 'nav.channels', 'nav.settings']) expect(keys).toContain(k);
   });
   it('hides the GDS entries from operators even in advanced mode', () => {
     const op = filterNav(all, { stockMode: 'advanced', can: can('operator') }).map((i) => i.key);
@@ -144,6 +159,8 @@ describe('relative time', () => {
   it('counts the days until an instant', () => {
     expect(daysUntil('2026-10-16T12:00:00.000Z', now)).toBe(5);
     expect(daysUntil('2026-10-01T12:00:00.000Z', now)).toBe(0);
+    // SETTINGS-14: a 7-day invitation resent now (server clock a few seconds ahead) reads 7, not 8
+    expect(daysUntil(new Date(now + 7 * 86_400_000 + 30_000).toISOString(), now)).toBe(7);
   });
 });
 
@@ -190,6 +207,9 @@ describe('misc', () => {
   });
   it('greets by the hour in Africa/Algiers', () => {
     expect(greetingKey(new Date('2026-10-11T08:00:00Z'))).toBe('home.greeting.morning'); // 09:00 in Algiers
+    expect(greetingKey(new Date('2026-10-11T10:59:00Z'))).toBe('home.greeting.morning'); // 11:59
+    expect(greetingKey(new Date('2026-11-16T16:20:00Z'))).toBe('home.greeting.afternoon'); // 17:20 (J01-8)
+    expect(greetingKey(new Date('2026-10-11T16:59:00Z'))).toBe('home.greeting.afternoon'); // 17:59
     expect(greetingKey(new Date('2026-10-11T19:30:00Z'))).toBe('home.greeting.evening'); // 20:30
     expect(greetingKey(new Date('2026-10-11T03:00:00Z'))).toBe('home.greeting.evening'); // 04:00
   });

@@ -3,6 +3,7 @@
 // One source for the API (nestjs-zod DTOs) and the web. Field names = contract names. Messages = i18n keys.
 import { z } from 'zod';
 import { AiIntentValues, BlockReasonValues, BlockSourceValues, ConversationStatusValues, NotificationTypeValues, ReportReasonValues } from '../enums';
+import { phoneDz } from '../validators';
 import type { ChannelRefView } from './channels';
 import type { ActionDescriptor } from './common';
 
@@ -100,9 +101,12 @@ export type MessagesQuery = z.infer<typeof MessagesQuerySchema>;
 export const CreateNoteSchema = z.object({ body: z.string({ required_error: 'validation.required' }).trim().min(1, 'validation.required').max(NOTE_MAX_CHARS, 'validation.length') }).strict();
 export type CreateNoteInput = z.infer<typeof CreateNoteSchema>;
 
-/** `POST /conversations/:id/block` [FIG DLG "Bloquer le client"]. */
+/**
+ * `POST /conversations/:id/block` [FIG DLG "Bloquer le client"]. The motif is optional like on « Clients bloqués »
+ * (full-test 15/11 CHANNELS-INBOX-06: « Aucun motif » was sent as « Autre »).
+ */
 export const BlockConversationSchema = z
-  .object({ reason: z.enum(BlockReasonValues, { errorMap: () => ({ message: 'validation.required' }) }), note: z.string().trim().max(500, 'validation.length').optional() })
+  .object({ reason: z.enum(BlockReasonValues, { errorMap: () => ({ message: 'validation.invalid' }) }).optional(), note: z.string().trim().max(500, 'validation.length').optional() })
   .strict();
 export type BlockConversationInput = z.infer<typeof BlockConversationSchema>;
 
@@ -132,7 +136,8 @@ export type SafetyBlocksQuery = z.infer<typeof SafetyBlocksQuerySchema>;
 export const CreateBlockSchema = z
   .object({
     clientId: id.optional(),
-    phone: z.string().trim().min(1).max(20).optional(),
+    // full-test 15/11 SETTINGS-03: a real Algerian number, normalised (« abc » / « 0123 » were blocked « successfully »)
+    phone: z.string().trim().max(30).pipe(phoneDz).optional(),
     reason: z.enum(BlockReasonValues).optional(),
     note: z.string().trim().max(500, 'validation.length').optional(),
   })
@@ -289,11 +294,21 @@ export const NOTIFICATION_CHANNELS: Record<NotificationTypeName, NotificationCha
   product_approved: ch(true, N, N),
   product_rejected: ch(true, A, A),
   product_changes_requested: ch(true, A, N),
+  agent_name_approved: ch(true, N, N),
+  agent_name_rejected: ch(true, A, A),
   moderation_appeal_result: ch(true, A, N),
   report_resolved: ch(true, A, N),
   customer_auto_blocked: ch(true, N, N),
   support_reply: ch(true, A, N),
   credits_pack_purchased: ch(true, A, N),
+  // tester report 22/10 UX-021: the e-mail of an admin grant is sent by its own flow (billing/credits-granted)
+  credits_granted: ch(true, N, N),
+  // tester log 26/10 UX-040: the e-mail of an admin removal is sent by its own flow (billing/credits-removed)
+  credits_removed: ch(true, N, N),
+  // owner request 09/11: super admin notifications (in-app + live; never a merchant's, never an e-mail)
+  platform_admin: ch(true, N, N),
+  // tester report 22/10 UX-020
+  subscription_trial_extended: ch(true, A, N),
   credits_negative: ch(true, A, A),
   invoice_unpaid: ch(true, A, A),
   workspace_suspended: ch(true, A, A),
@@ -428,12 +443,22 @@ export type MessageAttachmentView = {
   /** set when the download failed for good: the thread shows "média indisponible" */
   error?: string;
 };
-export type MessageCardView = { productId: string; name: string; price: number; imageUrl: string | null; variants?: string };
+/** `price` … `priceMax`: the price range of a product with variants (lowest / highest active variant). */
+/** MSG-07 card; `photos` = approved pictures of the product (> 1 ⇒ « Plus de photos »), `photo` = its place in a gallery. */
+export type MessageCardView = { productId: string; name: string; price: number; priceMax?: number; /** promotion: the price before (no variants) */ oldPrice?: number; imageUrl: string | null; variants?: string; photos?: number; photo?: { n: number; total: number } };
 export type MessagePayloadView = {
   cards?: MessageCardView[];
+  /** language of the card buttons (the conversation's when it was sent) */
+  locale?: 'fr' | 'ar' | 'en';
+  /** the cards are the pictures of one product (« Plus de photos ») */
+  gallery?: boolean;
   postback?: string;
   quickReply?: string;
   quickReplies?: string[];
+  /** PV-DJABER-02 D5: buttons sent under the text (review question) / the rating a customer message gave / the order a review question is about */
+  quickReplyButtons?: { title: string; payload: string }[];
+  reviewAnswer?: number;
+  reviewOrderId?: string;
   /** shared position (`type = location`) */
   location?: { lat: number; lng: number; label?: string | null };
   /** Instagram story reply / mention */
@@ -521,7 +546,19 @@ export type SafetyReportView = {
   resolvedAt: string | null;
 };
 /** `GET /data-deletion/:code` (public, MSG-08). */
-export type DataDeletionStatusView = { code: string; status: 'pending' | 'done' | 'not_found'; requestedAt: string | null; completedAt: string | null };
+/**
+ * PUB-05 / MSG-08 — public status of a data-deletion request. `not_found` = unknown code; `no_data` = processed, but no
+ * conversation, identity or customer card matched (the page says so and gives the e-mail path, never « TERMINÉ »).
+ * `summary` (done only): what was deleted / anonymised, counts across every workspace.
+ */
+export type DataDeletionStatusView = {
+  code: string;
+  status: 'pending' | 'done' | 'not_found' | 'no_data';
+  requestedAt: string | null;
+  completedAt: string | null;
+  summary?: DataDeletionSummary | null;
+};
+export type DataDeletionSummary = { conversations: number; clientsAnonymised: number; clientsDeleted: number; orders: number; workspaces: number };
 
 /** 04 §23 — is a reply still possible in the standard window? Shared by the server presenter and the web banner. */
 export const isWithin24h = (lastCustomerMessageAt: string | Date | null | undefined, now: Date = new Date()): boolean => {

@@ -1,7 +1,7 @@
 // ADM-11 — abuse reports, platform blacklist, platform blocked words, platform auto-rules, monthly compliance export
 // (03 §24 SAFE-07/08, 04 §13, D37; 06 §8.11; 03-events §4 `sched-abuse-auto-rules`).
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { normalizePhoneDz, type AdminBlockedWordsInput, type AdminReportsQuery, type BlacklistCreateInput, type BlacklistRowDto, type PlatformBlockedWordDto, type ReportAdminDto, type ReportDecideInput, type ReportStatsDto, type SafetyAutoRuleDto } from '@djaber/shared';
+import { isAppLocale, normalizePhoneDz, type AdminBlockedWordsInput, type AdminReportsQuery, type BlacklistCreateInput, type BlacklistRowDto, type MerchantBlockRowDto, type PlatformBlockedWordDto, type ReportAdminDto, type ReportDecideInput, type ReportStatsDto, type SafetyAutoRuleDto } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Report, type Tx } from '@djaber/db';
 import { AuditService } from '../../../core/audit/audit.service';
 import { AppException, notFound, validationError } from '../../../core/errors/app.exception';
@@ -15,6 +15,7 @@ import { StorageService } from '../../../core/storage/storage.service';
 import { algiersDay, algiersDayEnd, algiersDayStart } from '../../../core/time/algiers';
 import { NotificationProducer } from '../../notifications/notification.producer';
 import { auditAdmin, iso, maskEmail, maskPhone, requireReason, sys, sysTx, toUserRef, userRefSelect, type PlatformActor } from '../admin-ops.util';
+import { AdminNotifier } from '../../notifications/admin-notifier.service';
 
 const DAY = 86400_000;
 const REPORT_SLA_MS = DAY; // 04 §13: decision < 24 h
@@ -37,6 +38,9 @@ const include = {
 } as const satisfies Prisma.ReportInclude;
 type Row = Prisma.ReportGetPayload<{ include: typeof include }>;
 
+/** Blocks made by merchants (manual or their auto rule) in the last 7 days and still in force — tile + list (UX-014). */
+const MERCHANT_BLOCKS_7D = (now: number): Prisma.CustomerBlockWhereInput => ({ source: { in: ['manual', 'auto_rule'] }, blockedAt: { gte: new Date(now - 7 * DAY) }, unblockedAt: null });
+
 @Injectable()
 export class AdminSafetyService implements OnModuleInit {
   private readonly log = new Logger(AdminSafetyService.name);
@@ -49,6 +53,7 @@ export class AdminSafetyService implements OnModuleInit {
     private readonly queue: QueueOutbox,
     private readonly storage: StorageService,
     private readonly redis: RedisService,
+    private readonly admins: AdminNotifier,
   ) {}
 
   onModuleInit() {
@@ -215,6 +220,19 @@ export class AdminSafetyService implements OnModuleInit {
     });
   }
 
+  /** `GET /admin/reports/blocks` — what the « clients bloqués » tile counts (UX-014: the tile pointed at an empty reports tab). */
+  async merchantBlocks(): Promise<MerchantBlockRowDto[]> {
+    return sys(async () => {
+      const rows = await prisma.customerBlock.findMany({
+        where: MERCHANT_BLOCKS_7D(Date.now()),
+        orderBy: { blockedAt: 'desc' },
+        take: 100,
+        include: { workspace: { select: { id: true, name: true } }, client: { select: { id: true, name: true } }, blockedBy: userRefSelect },
+      });
+      return rows.map((b) => ({ id: b.id, workspace: b.workspace, client: b.client, phone: maskPhone(b.phone), reason: b.reason, source: b.source as 'manual' | 'auto_rule', blockedBy: toUserRef(b.blockedBy), blockedAt: b.blockedAt.toISOString() }));
+    });
+  }
+
   async stats(): Promise<ReportStatsDto> {
     return sys(async () => {
       const now = Date.now();
@@ -223,7 +241,7 @@ export class AdminSafetyService implements OnModuleInit {
         prisma.report.count({ where: openWhere }),
         prisma.report.count({ where: { ...openWhere, createdAt: { lt: new Date(now - REPORT_SLA_MS) } } }),
         prisma.report.count({ where: { status: { in: FINAL }, resolvedAt: { gte: new Date(now - 30 * DAY) } } }),
-        prisma.customerBlock.count({ where: { source: { in: ['manual', 'auto_rule'] }, blockedAt: { gte: new Date(now - 7 * DAY) } } }),
+        prisma.customerBlock.count({ where: MERCHANT_BLOCKS_7D(now) }),
         prisma.report.groupBy({ by: ['targetWorkspaceId'], where: { type: 'merchant', reporterKind: 'end_customer', createdAt: { gte: new Date(now - 30 * DAY) } }, _count: { _all: true } }),
         prisma.blockedWord.count({ where: { workspaceId: null } }),
         prisma.message.count({ where: { containsBlockedWord: true, sentAt: { gte: new Date(now - 7 * DAY) } } }),
@@ -285,7 +303,9 @@ export class AdminSafetyService implements OnModuleInit {
             this.notifications.emit(tx, { type: 'report_resolved', workspaceId: r.workspaceId!, userIds: [r.reporterUserId!], key: `report_resolved:${r.id}`, data: { reportId: r.id, decision: input.decision } }),
           );
         } else if (r.reporterKind === 'end_customer' && r.reporterEmail) {
-          await this.mail.send({ to: r.reporterEmail, template: 'reports/resolved', locale: 'fr', params: { decision: input.decision }, key: `reports-resolved:${r.id}` }, tx);
+          // the language of the tracking page the customer reported from (French when the report does not say)
+          const lang = (r.excerpt as { locale?: string } | null)?.locale;
+          await this.mail.send({ to: r.reporterEmail, template: 'reports/resolved', locale: isAppLocale(lang) ? lang : 'fr', params: { decision: input.decision }, key: `reports-resolved:${r.id}` }, tx);
         }
       }
       if (r.workspaceId) await this.outbox.ws(tx, `ws:${r.workspaceId}`, 'report.updated', { id: r.id, status: updated.status });
@@ -337,15 +357,16 @@ export class AdminSafetyService implements OnModuleInit {
     if (existing && !existing.revokedAt) throw new AppException('CONFLICT', {}, { phone: 'validation.taken' });
     const clients = await tx.client.findMany({ where: { phone, deletedAt: null }, select: { id: true, workspaceId: true } });
     const blocked = await tx.customerBlock.findMany({ where: { phone, unblockedAt: null }, select: { workspaceId: true, source: true } });
+    const at = new Date();
     const workspaces = [...new Set([...clients.map((c) => c.workspaceId), ...blocked.map((b) => b.workspaceId)])];
     for (const ws of workspaces) {
       if (blocked.some((b) => b.workspaceId === ws && b.source === 'platform')) continue;
       const clientId = clients.find((c) => c.workspaceId === ws)?.id ?? null;
-      // an active merchant block of the same customer becomes the platform row (one row, lock pill, not unblockable)
-      const existingBlock = await tx.customerBlock.findFirst({ where: { workspaceId: ws, unblockedAt: null, OR: [...(clientId ? [{ clientId }] : []), { phone }] } });
-      const block = existingBlock
-        ? await tx.customerBlock.update({ where: { id: existingBlock.id }, data: { source: 'platform', phone, reportId: input.reportId ?? existingBlock.reportId, note: input.reason } })
-        : await tx.customerBlock.create({ data: { workspaceId: ws, clientId, phone, reason: 'fraud', note: input.reason, source: 'platform', reportId: input.reportId ?? null, blockedById: null } });
+      // an active merchant block of the same customer gives way to the platform row (one active row, lock pill, not
+      // unblockable): it is closed at the very instant of the platform block, which is how the revocation finds it again
+      const own = await tx.customerBlock.findMany({ where: { workspaceId: ws, unblockedAt: null, OR: [...(clientId ? [{ clientId }] : []), { phone }] }, select: { id: true, clientId: true, reportId: true }, orderBy: { blockedAt: 'desc' } });
+      if (own.length) await tx.customerBlock.updateMany({ where: { id: { in: own.map((b) => b.id) } }, data: { unblockedAt: at, unblockedById: null } });
+      const block = await tx.customerBlock.create({ data: { workspaceId: ws, clientId: clientId ?? own.find((b) => b.clientId)?.clientId ?? null, phone, reason: 'fraud', note: input.reason, source: 'platform', reportId: input.reportId ?? own[0]?.reportId ?? null, blockedById: null, blockedAt: at } });
       await this.outbox.enqueue(tx, { topic: 'webhook', key: `customer.blocked:${block.id}:platform`, workspaceId: ws, payload: { event: 'customer.blocked', data: { blockId: block.id, clientId, phone, source: 'platform' } } });
       const convs = await tx.conversation.findMany({ where: { workspaceId: ws, deletedAt: null, OR: [...(clientId ? [{ clientId }] : []), { client: { phone } }] }, select: { id: true }, take: 50 });
       for (const c of convs) await this.outbox.ws(tx, `ws:${ws}`, 'conversation.updated', { id: c.id, conversation: { id: c.id, blocked: true } });
@@ -362,16 +383,31 @@ export class AdminSafetyService implements OnModuleInit {
     return sys(async () => this.presentBlacklist(await prisma.platformBlacklist.findUniqueOrThrow({ where: { id: row.id }, include: { createdBy: userRefSelect, revokedBy: userRefSelect } })));
   }
 
-  /** `DELETE /admin/blacklist/:id { reason }` — lifts every platform block of the phone (moderator, logged). */
+  /**
+   * `DELETE /admin/blacklist/:id { reason }` — lifts every platform block of the phone (moderator, logged). The block a
+   * merchant (or their rule) had put before the blacklisting is in force again: lifting it is their decision.
+   */
   async revokeBlacklist(id: string, reasonIn: string | undefined, actor: PlatformActor) {
     const reason = requireReason(reasonIn);
     const row = await sysTx(async (tx) => {
       const b = await tx.platformBlacklist.findUnique({ where: { id } });
       if (!b) throw notFound();
       if (b.revokedAt) throw new AppException('CONFLICT');
-      const blocks = await tx.customerBlock.findMany({ where: { phone: b.phone, source: 'platform', unblockedAt: null }, select: { id: true, workspaceId: true, clientId: true } });
-      await tx.customerBlock.updateMany({ where: { id: { in: blocks.map((x) => x.id) } }, data: { unblockedAt: new Date(), unblockedById: actor.userId } });
+      const blocks = await tx.customerBlock.findMany({ where: { phone: b.phone, source: 'platform', unblockedAt: null }, select: { id: true, workspaceId: true, clientId: true, reason: true, blockedAt: true, blockedById: true } });
       for (const blk of blocks) {
+        // rows converted in place before 02/12 kept their author / rule reason: they are the merchant's block again
+        if (blk.blockedById || blk.reason === 'uncollected') {
+          await tx.customerBlock.update({ where: { id: blk.id }, data: { source: blk.blockedById ? 'manual' : 'auto_rule', note: null } });
+          continue;
+        }
+        await tx.customerBlock.update({ where: { id: blk.id }, data: { unblockedAt: new Date(), unblockedById: actor.userId } });
+        const own = await tx.customerBlock.findMany({ where: { workspaceId: blk.workspaceId, source: { not: 'platform' }, unblockedAt: blk.blockedAt, unblockedById: null, OR: [...(blk.clientId ? [{ clientId: blk.clientId }] : []), { phone: b.phone }] }, select: { id: true, clientId: true } });
+        for (const o of own) {
+          // one active block per card (cards merged meanwhile)
+          if (o.clientId && (await tx.customerBlock.count({ where: { workspaceId: blk.workspaceId, clientId: o.clientId, unblockedAt: null } }))) continue;
+          await tx.customerBlock.update({ where: { id: o.id }, data: { unblockedAt: null } });
+        }
+        if (own.length) continue; // still blocked by the merchant
         const convs = await tx.conversation.findMany({ where: { workspaceId: blk.workspaceId, deletedAt: null, OR: [...(blk.clientId ? [{ clientId: blk.clientId }] : []), { client: { phone: b.phone } }] }, select: { id: true }, take: 50 });
         for (const c of convs) await this.outbox.ws(tx, `ws:${blk.workspaceId}`, 'conversation.updated', { id: c.id, conversation: { id: c.id, blocked: false } });
       }
@@ -439,8 +475,9 @@ export class AdminSafetyService implements OnModuleInit {
         if (open) continue;
         await prisma.$transaction(async (db) => {
           const tx = db as Tx;
-          await tx.report.create({ data: { type: 'customer', reporterKind: 'system', clientId: p.clientId, reason: 'fraud', severity: 'high', details: `blocked_by_workspaces:${Number(p.n)}:${r1.windowDays}d — blacklist proposed`, excerpt: { phone: p.phone, workspaces: Number(p.n), rule: 'phone_blocked_by_workspaces' } } });
+          const rep = await tx.report.create({ data: { type: 'customer', reporterKind: 'system', clientId: p.clientId, reason: 'fraud', severity: 'high', details: `blocked_by_workspaces:${Number(p.n)}:${r1.windowDays}d — blacklist proposed`, excerpt: { phone: p.phone, workspaces: Number(p.n), rule: 'phone_blocked_by_workspaces' } } });
           await this.emitQueue(tx);
+          await this.admins.notify(tx, { kind: 'report_opened', key: `report_opened:${rep.id}`, params: { reason: 'fraud', from: 'Djaber' }, ids: { reportId: rep.id } });
         });
         customerReports++;
       }
@@ -452,8 +489,9 @@ export class AdminSafetyService implements OnModuleInit {
         if (open) continue;
         await prisma.$transaction(async (db) => {
           const tx = db as Tx;
-          await tx.report.create({ data: { type: 'merchant', reporterKind: 'system', targetWorkspaceId: m.targetWorkspaceId, reason: 'other', severity: 'high', details: `merchant_reported_by_customers:${m._count._all}:${r2.windowDays}d — workspace review`, excerpt: { rule: 'merchant_reported_by_customers', reports: m._count._all } } });
+          const rep = await tx.report.create({ data: { type: 'merchant', reporterKind: 'system', targetWorkspaceId: m.targetWorkspaceId, reason: 'other', severity: 'high', details: `merchant_reported_by_customers:${m._count._all}:${r2.windowDays}d — workspace review`, excerpt: { rule: 'merchant_reported_by_customers', reports: m._count._all } } });
           await this.emitQueue(tx);
+          await this.admins.notify(tx, { kind: 'report_opened', key: `report_opened:${rep.id}`, params: { reason: 'other', from: 'Djaber' }, ids: { workspaceId: m.targetWorkspaceId, reportId: rep.id } });
         });
         merchantReports++;
       }
@@ -468,6 +506,8 @@ export class AdminSafetyService implements OnModuleInit {
         const exists = await prisma.outbox.findUnique({ where: { topic_key: { topic: 'ws', key: `ws:${key}` } } });
         if (exists) continue;
         await this.outbox.ws(prisma, 'admin:platform', 'platform.alert', { kind: 'ai_reports', payload: { agentId: a.agentId, workspaceId: a.workspaceId, presetId: a.presetId, reports30d: Number(a.n) } }, key);
+        const shop = await prisma.workspace.findUnique({ where: { id: a.workspaceId }, select: { name: true } });
+        await this.admins.notify(prisma, { kind: 'alert_ai_reports', key: `alert_ai_reports:${a.agentId}:${algiersDay()}`, params: { workspace: shop?.name ?? '—', count: Number(a.n) }, ids: { workspaceId: a.workspaceId } });
         alerts++;
       }
       return { customerReports, merchantReports, alerts };

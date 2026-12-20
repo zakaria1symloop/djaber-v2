@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentPreset, PlaygroundTurn } from './contracts';
 import {
+  cardPriceText,
+  issueSummary,
+  pendingCatalogue,
+  insertToken,
+  sectionOfField,
+  serverIssues,
   blockingChecks,
   localDateTimeInput,
   canOpenStep,
@@ -124,6 +130,9 @@ describe('step validation', () => {
     expect(validateBehaviour({ ...valid(), maxQtyPerOrder: 0 })[0]?.key).toBe('agents.validation.qtyMin');
     expect(validateBehaviour({ ...valid(), maxQtyPerOrder: null })).toEqual([]);
     expect(validateBehaviour({ ...valid(), maxAmountPerOrder: 0 })[0]?.field).toBe('maxAmountPerOrder');
+    // full-test 15/11 AGENTS-08: the server's upper bound is checked before saving, with the range in the message
+    expect(validateBehaviour({ ...valid(), maxAmountPerOrder: 200_000_000 })[0]).toMatchObject({ field: 'maxAmountPerOrder', key: 'agents.validation.amountRange' });
+    expect(validateBehaviour({ ...valid(), maxAmountPerOrder: 100_000_000 })).toEqual([]);
     const withKeyword = { ...valid(), handoffRules: setRule(valid(), 'keyword', true) };
     expect(validateBehaviour(withKeyword)[0]?.key).toBe('agents.validation.keywordRequired');
     expect(validateBehaviour({ ...withKeyword, handoffKeywords: ['avocat'] })).toEqual([]);
@@ -169,6 +178,8 @@ describe('checklist and summary', () => {
     expect(monthlyCreditEstimate(d, 1200)).toBe(1700);
     expect(creditsPerConversation({ capabilities: { ...d.capabilities, imageRecognition: false, voiceTranscription: false } })).toBe(1);
     expect(monthlyCreditEstimate(d, 100)).toBe(140);
+    // UX-160: at the prices of the shop's credit period
+    expect(creditsPerConversation(d, { text: 2, image: 10, voice: 4, order: 0 })).toBe(2.7);
   });
   it('applies the emoji level to the preview', () => {
     expect(previewReply('Salam 👋 kayna', 'none')).toBe('Salam kayna');
@@ -184,6 +195,14 @@ describe('draft diff and patch', () => {
     expect(d.capabilities.voiceTranscription).toBe(false);
     expect(d.orderFields).toHaveLength(9);
   });
+  it('gives a one-click preset draft with no style the wizard starting style (journey 16/11 J01-3)', () => {
+    const empty = { languages: [], defaultLanguage: null, tone: null, formality: null, emojiLevel: null } as unknown as Agent['wizard'];
+    const d = draftFromAgent(agent({ status: 'draft', wizardStep: 1, personality: 'professional', wizard: empty }));
+    expect(d).toMatchObject({ languages: ['darija', 'arabizi', 'fr', 'ar'], defaultLanguage: 'darija', tone: 'professional', formality: 'follow_customer', emojiLevel: 'moderate' });
+    // a draft saved past step 1, or an active agent, keeps what it has
+    expect(draftFromAgent(agent({ status: 'draft', wizardStep: 2, wizard: empty })).languages).toEqual([]);
+    expect(draftFromAgent(agent({ status: 'active', wizardStep: 5, wizard: empty })).tone).toBeNull();
+  });
   it('starts from a preset with its capabilities and tone', () => {
     const preset = { key: 'reponse-express', name: 'Réponse Express', tagline: 'Court', personality: 'casual', imageRecognition: false, voiceTranscription: true, responseDelaySec: 1 } as AgentPreset;
     const d = draftFromPreset(preset, { name: 'Mon agent', description: '', displayName: '' });
@@ -198,7 +217,7 @@ describe('draft diff and patch', () => {
     const edited = { ...base, maxQtyPerOrder: 8, policies: { delivery: '2–5 jours' } };
     expect(dirtySections(base, edited)).toEqual(['knowledge', 'behaviour']);
     expect(diffDraft(base, edited).map((c) => c.field)).toEqual(['policies', 'maxQtyPerOrder']);
-    expect(diffDraft(base, edited)[1]).toMatchObject({ before: 10, after: 8 });
+    expect(diffDraft(base, edited)[1]).toMatchObject({ before: null, after: 8 });
   });
   it('builds the PATCH body of the dirty sections only', () => {
     const d = { ...valid(), description: ' ', displayName: ' Amel ', policies: { delivery: ' 2–5 j ', payment: '' } };
@@ -279,6 +298,8 @@ describe('playground view models', () => {
     const v = turnView(turn);
     expect(v).toMatchObject({ intent: 'SALE', model: 'gpt-4o-mini', simulatedTools: 1, creditsInProd: 1, turnId: 't1', prompt: ['Personnalité · amical'] });
     expect(v.cards[0]).toEqual({ id: 'p1', name: 'La Robe satin', price: 4900, imageUrl: null, variants: 'Rouge · M' });
+    // row 29 (client list 29/11): every photo the customer asked for
+    expect(turnView({ ...turn, cards: [{ ...turn.cards[0]!, gallery: ['a', 'b'] }] }).cards[0]).toMatchObject({ gallery: ['a', 'b'] });
     expect(turnView({ ...turn, promptPreview: [], promptSections: [{ key: 'catalogue', chars: 1240 }] }).prompt).toEqual(['catalogue · 1240']);
   });
   it('formats confidence and latency per locale', () => {
@@ -324,5 +345,50 @@ describe('activation (AGT-02 step 5)', () => {
   it('localDateTimeInput formats a datetime-local value (min of "Activer à une date")', () => {
     expect(localDateTimeInput(new Date(2031, 0, 5, 9, 7))).toBe('2031-01-05T09:07');
     expect(localDateTimeInput(new Date(2026, 11, 31, 23, 59))).toBe('2026-12-31T23:59');
+  });
+  it('recette 09/11 (Badro): a 422 of the server lands on its field and the summary names the field', () => {
+    const issues = serverIssues({ 'wizard.displayName': 'validation.banned_word', name: 'validation.length', 'wizard.policies.delivery': 'validation.length', 'wizard.languages.0': 'validation.invalid', presetKey: 'validation.required' });
+    expect(issues.map((i) => i.field)).toEqual(['displayName', 'name', 'policies.delivery', 'languages', 'start']);
+    expect(issues.every((i) => i.server)).toBe(true);
+    const labels: Record<string, string> = { 'agents.identity.displayName': 'NOM AFFICHÉ AU CLIENT', 'validation.banned_word': 'mot interdit' };
+    const t = (k: string) => labels[k] ?? k;
+    expect(issueSummary(t, issues.slice(0, 1))).toEqual(['NOM AFFICHÉ AU CLIENT : mot interdit']);
+    expect(issueSummary(t, [{ field: 'nowhere', key: 'validation.banned_word' }])).toEqual(['mot interdit']);
+    expect(sectionOfField('displayName')).toBe('identity');
+    expect(sectionOfField('policies.delivery')).toBe('knowledge');
+    expect(sectionOfField('responseDelaySec')).toBe('behaviour');
+    expect(sectionOfField('nowhere')).toBeNull();
+  });
+});
+
+describe('full-test 15/11 AGENTS-19 — card template placeholders insert with a separator', () => {
+  it('a placeholder after another one gets « — », after a word a space, at the start nothing', () => {
+    expect(insertToken('', 0, 0, '{name}')).toEqual({ next: '{name}', caret: 6 });
+    const v = '🛍 {name}';
+    expect(insertToken(v, v.length, v.length, '{price}').next).toBe('🛍 {name} — {price}');
+    expect(insertToken('Prix', 4, 4, '{price}').next).toBe('Prix {price}');
+    expect(insertToken('Prix ', 5, 5, '{price}').next).toBe('Prix {price}');
+    // in the middle of a word: a space after too, and the caret right after the token
+    const r = insertToken('ab', 1, 1, '{x}');
+    expect(r).toEqual({ next: 'a {x} b', caret: 5 });
+  });
+});
+
+describe('pendingCatalogue (journey 16/11 J04-1)', () => {
+  it('counts the waiting products only when the agent sells none yet', () => {
+    expect(pendingCatalogue([{ key: 'catalog', count: 0 }, { key: 'pendingModeration', count: 9 }])).toBe(9);
+    expect(pendingCatalogue([{ key: 'catalog', count: 3 }, { key: 'pendingModeration', count: 9 }])).toBeNull();
+    expect(pendingCatalogue([{ key: 'catalog', count: 0 }, { key: 'pendingModeration', count: 0 }])).toBeNull();
+    expect(pendingCatalogue(undefined)).toBeNull();
+  });
+});
+
+describe('journey 16/11 J03-11 — the playground card price is the price of the customer card', () => {
+  const money = (n: number) => `${n} DA`;
+  it('range of the variants, promotion price, plain price', () => {
+    expect(cardPriceText({ price: 4900, priceMax: 5200 }, money)).toBe('4900 DA – 5200 DA');
+    expect(cardPriceText({ price: 7500, oldPrice: 9000 }, money)).toBe('7500 DA (9000 DA)');
+    expect(cardPriceText({ price: 2800 }, money)).toBe('2800 DA');
+    expect(cardPriceText({ price: 2800, priceMax: 2800, oldPrice: 2000 }, money)).toBe('2800 DA');
   });
 });

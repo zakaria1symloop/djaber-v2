@@ -3,9 +3,12 @@
 // Reads run in the platform (bypass) tenant scope; writes on a workspace run in `TenantContext.runAs(workspaceId)`.
 import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
+import { ADMIN_EXTEND_MAX_DAYS, formatNumber } from '@djaber/shared';
 import type {
   ActionDescriptor,
   AdminChangePlanInput,
+  AdminPlanPreviewDto,
+  AdminPlanPreviewQuery,
   AdminChannelRowDto,
   AdminCreateWorkspaceInput,
   AdminCreditRowDto,
@@ -20,28 +23,41 @@ import type {
   AdminWorkspaceRowDto,
   AdminWorkspacesQuery,
 } from '@djaber/shared';
-import { Prisma, prisma, TenantContext, type Tx } from '@djaber/db';
+import { Prisma, prisma, TenantContext, type Tx, type Plan, type Subscription } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { canPlatform } from '../../core/rbac/permission-matrix';
-import { TenantResolver } from '../../core/tenancy/tenant.resolver';
+import { algiersDay } from '../../core/time/algiers';
+import { liveWorkspaceStatus, TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { EmailTokenService } from '../auth/email-token.service';
-import { CURRENT_STATUSES, addCycle, lockBilling, priceOf } from '../billing/billing.util';
+import { CURRENT_STATUSES, addCycle, isFreePlan, isPaid, lockBilling, priceOf } from '../billing/billing.util';
 import { LimitService } from '../billing/limit.service';
 import { SubscriptionService } from '../billing/subscription.service';
 import { ChannelService } from '../channels/channel.service';
 import { CreditService } from '../credits/credit.service';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { ProvisioningService } from '../workspace/provisioning.service';
-import { DAY, assertUuid, iso, freePlanName, pickLocal, requireReason, userSelect, type AdminActor } from './admin.util';
+import { DAY, STATE_REFUSED, assertUuid, iso, freePlanName, offered, pickLocal, requireReason, userSelect, type AdminActor } from './admin.util';
 
 const ROW_SORTS = ['createdAt', 'name'] as const;
-type CreditFig = { planNet: number; planLimit: number; planUsed: number; pack: number };
+type CreditFig = { planNet: number; planLimit: number; planUsed: number; pack: number; packTotal?: number };
+
+/**
+ * UX-145: how the subscription is paid, as the subscriptions list and the merchant's page say it — its provider; for a manual
+ * subscription, the manual method of its last payment when there is one (CCP, BaridiMob, cash…).
+ */
+export const subscriptionMethod = (provider: string, lastPay: { provider: string; raw: unknown } | null): string | null => {
+  if (provider === 'none') return null;
+  if (provider !== 'manual') return provider;
+  const manual = lastPay?.provider === 'manual' ? (lastPay.raw as { manual?: { method?: string } } | null)?.manual?.method : undefined;
+  return manual ?? 'manual';
+};
 
 @Injectable()
 export class AdminWorkspacesService {
@@ -65,16 +81,17 @@ export class AdminWorkspacesService {
   /** Plan credits of the current period (latest plan credit period) + pack balance, per workspace. */
   async creditFigures(ids: string[] | null): Promise<Map<string, CreditFig>> {
     const filter = ids ? Prisma.sql`AND l."workspaceId" IN (${ids.length ? Prisma.join(ids.map((i) => Prisma.sql`${i}::uuid`)) : Prisma.sql`NULL`})` : Prisma.empty;
-    const rows = await prisma.$queryRaw<{ workspaceId: string; planNet: bigint | null; planLimit: bigint | null; planUsed: bigint | null; pack: bigint | null }[]>`
+    const rows = await prisma.$queryRaw<{ workspaceId: string; planNet: bigint | null; planLimit: bigint | null; planUsed: bigint | null; pack: bigint | null; packTotal: bigint | null }[]>`
       WITH p AS (SELECT "workspaceId", max("periodStart") AS ps FROM "CreditLedger" l WHERE "bucket" = 'plan' AND "kind" = 'credit' ${filter} GROUP BY "workspaceId")
       SELECT l."workspaceId",
         sum(l."credits") FILTER (WHERE l."bucket" = 'plan' AND l."periodStart" = p.ps) AS "planNet",
-        sum(l."credits") FILTER (WHERE l."bucket" = 'plan' AND l."periodStart" = p.ps AND l."kind" = 'credit') AS "planLimit",
-        -sum(l."credits") FILTER (WHERE l."bucket" = 'plan' AND l."periodStart" = p.ps AND l."kind" = 'debit') AS "planUsed",
-        sum(l."credits") FILTER (WHERE l."bucket" = 'pack') AS "pack"
+        sum(l."credits") FILTER (WHERE l."bucket" = 'plan' AND l."periodStart" = p.ps AND (l."kind" = 'credit' OR (l."kind" = 'debit' AND l."action" = 'adjustment'))) AS "planLimit",
+        -sum(l."credits") FILTER (WHERE l."bucket" = 'plan' AND l."periodStart" = p.ps AND l."kind" = 'debit' AND l."action" <> 'adjustment') AS "planUsed",
+        sum(l."credits") FILTER (WHERE l."bucket" = 'pack') AS "pack",
+        sum(l."credits") FILTER (WHERE l."bucket" = 'pack' AND (l."kind" = 'credit' OR l."action" IN ('store_refund', 'adjustment'))) AS "packTotal"
       FROM "CreditLedger" l JOIN p ON p."workspaceId" = l."workspaceId" WHERE true ${filter}
       GROUP BY l."workspaceId"`;
-    return new Map(rows.map((r) => [r.workspaceId, { planNet: Number(r.planNet ?? 0), planLimit: Number(r.planLimit ?? 0), planUsed: Number(r.planUsed ?? 0), pack: Number(r.pack ?? 0) }]));
+    return new Map(rows.map((r) => [r.workspaceId, { planNet: Number(r.planNet ?? 0), planLimit: Number(r.planLimit ?? 0), planUsed: Number(r.planUsed ?? 0), pack: Number(r.pack ?? 0), packTotal: Number(r.packTotal ?? 0) }]));
   }
 
   private async idsMatchingCounts(q: AdminWorkspacesQuery): Promise<string[] | null> {
@@ -145,7 +162,7 @@ export class AdminWorkspacesService {
     const idSql = Prisma.join(ids.map((i) => Prisma.sql`${i}::uuid`));
     const [wss, owners, subs, lastSubs, chans, figs, orders, convs, activity] = await Promise.all([
       prisma.workspace.findMany({ where: { id: { in: ids } } }),
-      prisma.user.findMany({ where: { ownedWorkspaceId: { in: ids } }, select: { ...userSelect, ownedWorkspaceId: true, emailVerifiedAt: true, totpEnabled: true } }),
+      prisma.user.findMany({ where: { ownedWorkspaceId: { in: ids } }, select: { ...userSelect, ownedWorkspaceId: true, status: true, emailVerifiedAt: true, totpEnabled: true } }),
       prisma.subscription.findMany({ where: { workspaceId: { in: ids }, status: { in: [...CURRENT_STATUSES] } }, include: { plan: true }, orderBy: { createdAt: 'desc' } }),
       prisma.subscription.findMany({ where: { workspaceId: { in: ids }, NOT: { plan: { slug: 'free' } } }, orderBy: { createdAt: 'desc' }, select: { workspaceId: true, status: true } }),
       prisma.channel.findMany({ where: { workspaceId: { in: ids }, status: { not: 'disconnected' }, parentChannelId: null }, select: { workspaceId: true, platform: true } }),
@@ -167,30 +184,31 @@ export class AdminWorkspacesService {
       const plan = sub?.plan ?? free;
       const lastPaid = lastSubs.find((s) => s.workspaceId === id);
       const subscriptionStatus = (sub && sub.plan.slug !== 'free' ? sub.status : lastPaid && lastPaid.status !== 'cancelled' ? 'expired' : sub?.status ?? 'expired') as AdminWorkspaceRowDto['subscriptionStatus'];
-      const f = figs.get(id) ?? { planNet: 0, planLimit: plan?.monthlyCredits ?? 0, planUsed: 0, pack: 0 };
+      const f = figs.get(id) ?? { planNet: 0, planLimit: plan?.monthlyCredits ?? 0, planUsed: 0, pack: 0, packTotal: 0 };
       const unlimited = (plan?.monthlyCredits ?? 0) < 0;
       const myChans = chans.filter((c) => c.workspaceId === id);
       out.push({
         id,
         name: w.name,
-        owner: owner ? { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, email: owner.email, avatarUrl: owner.avatarUrl, emailVerified: !!owner.emailVerifiedAt, totpEnabled: owner.totpEnabled } : { id: '', firstName: '', lastName: '', email: '', avatarUrl: null, emailVerified: false, totpEnabled: false },
+        slug: w.slug,
+        owner: owner ? { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, email: owner.email, avatarUrl: owner.avatarUrl, emailVerified: !!owner.emailVerifiedAt, totpEnabled: owner.totpEnabled, blocked: owner.status === 'blocked' } : { id: '', firstName: '', lastName: '', email: '', avatarUrl: null, emailVerified: false, totpEnabled: false },
         plan: { slug: plan?.slug ?? 'free', name: plan ? pickLocal(plan.name) : freePlanName() },
         subscriptionStatus,
-        status: w.status,
+        status: liveWorkspaceStatus(w.status),
         trustLevel: w.trustLevel,
-        credits: { used: f.planUsed, limit: unlimited ? -1 : f.planLimit, exhausted: !unlimited && f.planNet + f.pack <= 0 },
+        credits: { used: f.planUsed, limit: unlimited ? -1 : f.planLimit, exhausted: !unlimited && f.planNet + f.pack <= 0, pack: Math.max(0, f.pack), packTotal: Math.max(0, f.packTotal ?? 0, f.pack) },
         pages: { count: myChans.length, platforms: [...new Set(myChans.map((c) => c.platform))] },
         orders30d: orders.find((o) => o.workspaceId === id)?._count._all ?? 0,
         conversations30d: convs.find((c) => c.workspaceId === id)?._count._all ?? 0,
         createdAt: w.createdAt.toISOString(),
         lastActivityAt: iso(activity.find((a) => a.workspaceId === id)?.at ?? null),
-        actions: this.actions(w, sub?.status ?? null, actor),
+        actions: this.actions(w, sub?.status ?? null, actor, (sub?.plan.slug ?? 'free') === 'free'),
       });
     }
     return out;
   }
 
-  private actions(w: { status: string }, subStatus: string | null, actor: AdminActor): ActionDescriptor[] {
+  private actions(w: { status: string }, subStatus: string | null, actor: AdminActor, onFree = false): ActionDescriptor[] {
     const r = actor.platformRole;
     const a = (key: string, perm: Parameters<typeof canPlatform>[1], extra: { enabled?: boolean; reasonCode?: string } = {}): ActionDescriptor => {
       const allowed = canPlatform(r, perm);
@@ -198,15 +216,20 @@ export class AdminWorkspacesService {
       return { key, enabled, ...(enabled ? {} : { reasonCode: !allowed ? 'FORBIDDEN' : extra.reasonCode }) };
     };
     const deleting = w.status === 'deletion_scheduled';
-    return [
+    return offered([
       { key: 'open', enabled: true, primary: true },
       a('impersonate', 'admin.workspaces.impersonate'),
       a('change_plan', 'admin.workspaces.write', { enabled: !deleting, reasonCode: 'WORKSPACE_DELETION_SCHEDULED' }),
       a('add_credits', 'admin.workspaces.credits', { enabled: !deleting, reasonCode: 'WORKSPACE_DELETION_SCHEDULED' }),
-      a('extend_trial', 'admin.workspaces.write', { enabled: !deleting && (subStatus === 'trial' || subStatus === 'active' || subStatus === 'dunning'), reasonCode: deleting ? 'WORKSPACE_DELETION_SCHEDULED' : 'CONFLICT' }),
+      a('remove_credits', 'admin.billing.write', { enabled: !deleting, reasonCode: 'WORKSPACE_DELETION_SCHEDULED' }),
+      // Houssem live 24/11 UX-083: on a shop already back on the Free plan « Extend trial » was offered and answered « Changed meanwhile,
+      // please reload. » — there is no trial or paid period to extend: the action is greyed with its reason (the way back is « Change plan »)
+      a('extend_trial', 'admin.workspaces.write', { enabled: !deleting && !onFree && (subStatus === 'trial' || subStatus === 'active' || subStatus === 'dunning'), reasonCode: deleting ? 'WORKSPACE_DELETION_SCHEDULED' : onFree ? 'PLAN_IS_FREE' : STATE_REFUSED }),
+      // ADMIN-04 (02 §3.5 `/admin/workspaces`): DLG « Niveau de confiance » → `POST /admin/workspaces/:id/trust-level`
+      a('trust_level', 'admin.moderation.write'),
       w.status === 'suspended' ? a('reactivate', 'admin.workspaces.write') : a('suspend', 'admin.workspaces.write', { enabled: !deleting, reasonCode: 'WORKSPACE_DELETION_SCHEDULED' }),
       deleting ? a('cancel_deletion', 'admin.workspaces.write') : a('schedule_deletion', 'admin.workspaces.write'),
-    ];
+    ]);
   }
 
   // --- detail & sub-resources ----------------------------------------------------------------------------------------------
@@ -239,7 +262,9 @@ export class AdminWorkspacesService {
       prisma.user.findFirst({ where: { memberships: { some: { workspaceId: id } }, lastSeenPlatform: 'web' }, orderBy: { lastLoginAt: 'desc' }, select: { lastLoginAt: true } }),
       prisma.deviceToken.findFirst({ where: { user: { memberships: { some: { workspaceId: id } } } }, orderBy: { lastSeenAt: 'desc' }, select: { lastSeenAt: true } }),
     ]);
-    const lastPay = sub ? await prisma.billingPayment.findFirst({ where: { workspaceId: id, status: 'paid' }, orderBy: { paidAt: 'desc' } }) : null;
+    // UX-145 (03/12): the subscription's own payments — the shop's last payment can be a credit pack paid by card (« Chargily » on a
+    // subscription paid by hand: « Manual » in the subscriptions list and « paiement manuel » on the merchant's page)
+    const lastPay = sub ? await prisma.billingPayment.findFirst({ where: { workspaceId: id, subscriptionId: sub.id, status: 'paid' }, orderBy: { paidAt: 'desc' } }) : null;
     const f = (await this.creditFigures([id])).get(id);
     const limit = row!.credits.limit;
     return {
@@ -252,7 +277,7 @@ export class AdminWorkspacesService {
       suspendNote: w.suspendNote,
       deletionScheduledAt: iso(w.deletionScheduledAt),
       assistedOnboarding: w.assistedOnboarding,
-      subscription: sub ? { id: sub.id, planName: pickLocal(sub.plan.name), cycle: sub.billingCycle, appliedPrice: sub.appliedPrice, currentPeriodEnd: sub.currentPeriodEnd.toISOString(), trialEndsAt: iso(sub.trialEndsAt), dunningStage: sub.dunningStage, method: (lastPay?.raw as { manual?: { method?: string } } | null)?.manual?.method ?? (lastPay ? lastPay.provider : null) } : null,
+      subscription: sub ? { id: sub.id, planName: pickLocal(sub.plan.name), cycle: sub.billingCycle, appliedPrice: sub.appliedPrice, currentPeriodEnd: sub.currentPeriodEnd.toISOString(), trialEndsAt: iso(sub.trialEndsAt), dunningStage: sub.dunningStage, method: subscriptionMethod(sub.provider, lastPay) } : null,
       creditsDetail: { plan: Math.max(0, f?.planNet ?? 0), packs: Math.max(0, f?.pack ?? 0), packsBought, lastGrant: grant ? { credits: grant.credits, reason: grant.reason, at: grant.createdAt.toISOString() } : null },
       channels,
       agents,
@@ -313,7 +338,8 @@ export class AdminWorkspacesService {
     const out = await prisma.$transaction(async (db) => {
       const tx = db as Tx;
       let user = await tx.user.findUnique({ where: { email: input.ownerEmail } });
-      if (user?.ownedWorkspaceId) throw new AppException('CONFLICT', {}, { ownerEmail: 'validation.taken' });
+      // full-test 15/11 ADMIN-06: one account owns one workspace (04 §1) — said under « E-mail du propriétaire »
+      if (user?.ownedWorkspaceId) throw new AppException('ACCOUNT_OWNS_WORKSPACE', {}, { ownerEmail: 'validation.owns_workspace' });
       if (user && user.status !== 'active') throw new AppException('CONFLICT', {}, { ownerEmail: 'validation.invalid' });
       const created = !user;
       user ??= await tx.user.create({
@@ -327,11 +353,14 @@ export class AdminWorkspacesService {
         await tx.subscription.update({ where: { id: sub.id }, data: { ...(plan ? { planId: plan.id, planVersion: plan.version } : {}), ...(trialEnd ? { currentPeriodEnd: trialEnd, trialEndsAt: trialEnd } : {}) } });
       }
       if (input.initialCredits) {
-        await tx.creditLedger.create({ data: { workspaceId: ws.id, periodStart: sub.currentPeriodStart, bucket: 'plan', action: 'grant', kind: 'credit', credits: input.initialCredits, balanceAfter: input.initialCredits + 300, reason, grantedById: actor.userId, idempotencyKey: `admin-create:${ws.id}` } });
+        await tx.creditLedger.create({ data: { workspaceId: ws.id, periodStart: sub.currentPeriodStart, bucket: 'plan', action: 'grant', kind: 'credit', credits: input.initialCredits, balanceAfter: input.initialCredits + ((await tx.creditLedger.aggregate({ where: { workspaceId: ws.id }, _sum: { credits: true } }))._sum.credits ?? 0), reason, grantedById: actor.userId, idempotencyKey: `admin-create:${ws.id}` } });
       }
       if (input.sendInvite) {
-        const token = await this.emailTokens.create(user.id, 'reset', undefined, tx);
-        await this.mail.send({ to: user.email, template: 'auth/reset', locale: user.locale, secret: { url: `${this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '')}/reset-password?token=${token}` }, key: `admin-invite:${ws.id}`, workspaceId: ws.id }, tx);
+        // UX-119: an invitation, not « mot de passe oublié ». A new owner chooses their password (link 7 days, as the member
+        // invitations); an owner who has an account keeps their password and gets the sign-in page.
+        const web = this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '');
+        const link = created ? `${web}/reset-password?token=${await this.emailTokens.create(user.id, 'reset', undefined, tx, 7 * DAY)}` : `${web}/login`;
+        await this.mail.send({ to: user.email, template: created ? 'workspace/created-for-you' : 'workspace/created-for-account', locale: user.locale, params: { workspaceName: ws.name }, secret: { url: link }, key: `admin-invite:${ws.id}`, workspaceId: ws.id }, tx);
       }
       return { ws, created };
     });
@@ -354,6 +383,13 @@ export class AdminWorkspacesService {
     return this.detail(id, actor);
   }
 
+  /** 04 §11: the state checked by the caller is still the one of the row (two admins, the same instant). */
+  private async lockStatus(tx: Tx, id: string, status: string) {
+    await lockRowById(tx, 'Workspace', id);
+    const now = await tx.workspace.findUniqueOrThrow({ where: { id }, select: { status: true } });
+    if (now.status !== status) throw new AppException('CONFLICT', {}, {}, { status: now.status });
+  }
+
   /** ADM-02 "Suspendre": `Workspace.status=suspended` (AI + webhooks stopped, mutations `403 WORKSPACE_SUSPENDED`), `workspace.suspended`. */
   async suspend(id: string, input: AdminSuspendInput, actor: AdminActor) {
     const note = requireReason(input.note, 'note');
@@ -361,6 +397,7 @@ export class AdminWorkspacesService {
     if (w.status !== 'active') throw new AppException('CONFLICT', {}, {}, { status: w.status });
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
+      await this.lockStatus(tx, id, 'active');
       await tx.workspace.update({ where: { id }, data: { status: 'suspended', suspendedAt: new Date(), suspendReason: input.reason, suspendNote: note } });
       if (input.notifyOwner) {
         await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'workspace_suspended', workspaceId: id, target: { owner: true }, key: `workspace_suspended:${id}:${Date.now()}`, data: { reason: input.reason } }));
@@ -378,6 +415,7 @@ export class AdminWorkspacesService {
     if (w.status !== 'suspended') throw new AppException('CONFLICT', {}, {}, { status: w.status });
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
+      await this.lockStatus(tx, id, 'suspended');
       await tx.workspace.update({ where: { id }, data: { status: 'active', suspendedAt: null, suspendReason: null, suspendNote: null } });
       await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'workspace_reactivated', workspaceId: id, target: { owner: true }, key: `workspace_reactivated:${id}:${Date.now()}`, data: {} }));
       await this.afterChange(tx, id);
@@ -404,19 +442,22 @@ export class AdminWorkspacesService {
           const cur = await tx.subscription.findFirst({ where: { workspaceId: id, status: { in: [...CURRENT_STATUSES] } }, include: { plan: true } });
           const now = new Date();
           const free = plan.priceMonthly === 0 && plan.priceYearly === 0;
-          if (input.when === 'next_period' && cur && cur.billingCycle !== 'none') {
-            await tx.subscription.update({ where: { id: cur.id }, data: { nextPlanId: plan.id, nextBillingCycle: input.cycle } });
-            await this.subs.syncUpcoming(tx, (await tx.subscription.findUniqueOrThrow({ where: { id: cur.id } })));
+          const booked = input.when === 'next_period' && !!cur && cur.billingCycle !== 'none';
+          if (booked) {
+            await this.bookChange(tx, cur, plan, input.cycle, String(now.getTime()));
           } else if (cur && cur.status === 'trial' && !free) {
             await tx.subscription.update({ where: { id: cur.id }, data: { planId: plan.id, planVersion: plan.version } });
           } else {
+            if (cur) await this.credits.closePlanPeriod(tx, id, cur.id, cur.plan.slug, cur.plan.monthlyCredits);
             if (cur) await tx.subscription.update({ where: { id: cur.id }, data: { status: 'cancelled', cancelledAt: now, cancelReason: 'admin_plan_change', nextPlanId: null, nextBillingCycle: null } });
-            await tx.invoice.updateMany({ where: { workspaceId: id, status: 'upcoming' }, data: { status: 'void' } });
+            await this.subs.voidOpenRenewals(tx, id);
             const cycle = free ? 'none' : input.cycle;
             await tx.subscription.create({ data: { workspaceId: id, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: cycle, provider: free ? 'none' : 'manual', appliedPrice: priceOf(plan, cycle), currentPeriodStart: now, currentPeriodEnd: free ? new Date(now.getTime() + 365 * DAY) : addCycle(now, cycle) } });
             await this.limits.apply(tx, id, plan, `admin-plan:${id}:${now.getTime()}`);
             await this.credits.ensurePeriod(tx, id, plan.monthlyCredits, now);
           }
+          // UX-133 (owner 02/12): the Owner is told (in-app + e-mail), with the date that counts
+          if (!booked) await this.notifyPlanChange(tx, id, plan, { key: String(now.getTime()) });
           await this.subs.emitWorkspace(tx, id);
         },
         { timeout: 30_000 },
@@ -427,22 +468,116 @@ export class AdminWorkspacesService {
     return this.detail(id, actor);
   }
 
+  /** UX-133: the Owner is told of a plan changed by the platform at once, with the date that counts (one shop, or the migration of a plan). */
+  async notifyPlanChange(tx: Tx, workspaceId: string, plan: Plan, o: { key: string }) {
+    const after = await tx.subscription.findFirst({ where: { workspaceId, status: { in: [...CURRENT_STATUSES] } } });
+    if (after) await this.tell(tx, after, isFreePlan(plan) ? 'plan_free' : 'plan', plan.id, o.key);
+  }
+
+  /**
+   * A change booked for the renewal of a paid subscription, and its notice. Free = the plan ends with its period (booked as a plan, its
+   * « renewal » was an invoice of 0 DA then reminders to pay it — QA 13/12); the running plan = its cycle only.
+   */
+  async bookChange(tx: Tx, cur: Subscription, plan: Plan, cycle: 'monthly' | 'yearly', key: string) {
+    if (isFreePlan(plan)) return this.bookEnd(tx, cur, key);
+    const same = cur.planId === plan.id;
+    const row = await tx.subscription.update({ where: { id: cur.id }, data: { nextPlanId: same ? null : plan.id, nextBillingCycle: same && cycle === cur.billingCycle ? null : cycle, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
+    await this.subs.syncUpcoming(tx, row);
+    if (same) await this.tellNextPayment(tx, cur, row, key);
+    else await this.tell(tx, row, 'plan_next', plan.id, key);
+    return row;
+  }
+
+  /** The plan stops at the end of its period (« Résilier à la fin de période »): the Owner is told (KO 2.3, 04 « Plan changed by the platform »). */
+  async bookEnd(tx: Tx, cur: Subscription, key: string) {
+    const row = await tx.subscription.update({ where: { id: cur.id }, data: { cancelAtPeriodEnd: true, cancelledAt: new Date(), cancelReason: 'admin', nextPlanId: null, nextBillingCycle: null } });
+    await this.subs.syncUpcoming(tx, row);
+    await this.tell(tx, row, 'plan_end', cur.planId, key);
+    return row;
+  }
+
+  /**
+   * QA 13/12 Q1 / D63: the renewal will not cost what it did, or not for the same cycle (price set by hand, cycle booked, new price of the
+   * plan). Says the amount really due and its day; nothing when nothing changes for this shop.
+   */
+  async tellNextPayment(tx: Tx, before: Subscription & { plan?: Plan }, after: Subscription & { plan?: Plan }, key: string) {
+    if (!isPaid(after) || after.cancelAtPeriodEnd) return;
+    const [a, b] = [await this.subs.renewalTerms(tx, before), await this.subs.renewalTerms(tx, after)];
+    if (a.amount === b.amount && a.cycle === b.cycle) return;
+    const yearly = b.cycle === 'yearly';
+    await this.tell(tx, after, a.cycle !== b.cycle ? (yearly ? 'cycleYearly' : 'cycleMonthly') : yearly ? 'priceYearly' : 'priceMonthly', b.plan.id, key, { amount: formatNumber(b.amount) });
+  }
+
+  private async tell(tx: Tx, s: Subscription, kind: string, planId: string, key: string, data: Record<string, string> = {}) {
+    const day = algiersDay(s.currentPeriodEnd);
+    await this.notifications.emit(tx, { type: 'subscription_trial_extended', workspaceId: s.workspaceId, target: { owner: true }, key: `subscription_plan_changed:${s.id}:${key}`, data: { kind, ...(await this.subs.planNames(planId)), date: `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`, ...data } });
+  }
+
+  /** UX-133: what a plan change does, before it is saved (price, end of the period, credits). No refund is ever made automatically. */
+  async planPreview(id: string, input: AdminPlanPreviewQuery): Promise<AdminPlanPreviewDto> {
+    await this.wsOr404(id);
+    const plan = await prisma.plan.findUnique({ where: { id: input.planId } });
+    if (!plan || plan.archivedAt) throw new AppException('PLAN_NOT_FOUND');
+    const tenant = await this.tenants.forWorker(id);
+    return TenantContext.run(tenant, () =>
+      prisma.$transaction(async (db) => {
+        const tx = db as Tx;
+        const cur = await tx.subscription.findFirst({ where: { workspaceId: id, status: { in: [...CURRENT_STATUSES] } }, include: { plan: true } });
+        const now = new Date();
+        const free = plan.priceMonthly === 0 && plan.priceYearly === 0;
+        const cycle = free ? 'none' : input.cycle;
+        const b = await this.credits.balanceIn(tx, id, cur?.plan.monthlyCredits);
+        const before = cur ? { plan: pickLocal(cur.plan.name), cycle: cur.billingCycle as AdminPlanPreviewDto['after']['cycle'], price: cur.appliedPrice, endsAt: cur.currentPeriodEnd.toISOString(), credits: b.unlimited ? -1 : b.plan } : null;
+        const paidUntil = cur && cur.status === 'active' && cur.billingCycle !== 'none' && cur.currentPeriodEnd > now ? cur.currentPeriodEnd.toISOString() : null;
+        const later = input.when === 'next_period' && !!cur && cur.billingCycle !== 'none';
+        const trial = !later && !!cur && cur.status === 'trial' && !free;
+        const mode: AdminPlanPreviewDto['mode'] = later ? 'next_period' : trial ? 'trial' : 'now';
+        const after = {
+          plan: pickLocal(plan.name),
+          cycle,
+          price: priceOf(plan, cycle),
+          startsAt: (later ? cur!.currentPeriodEnd : now).toISOString(),
+          endsAt: free ? null : (later ? addCycle(cur!.currentPeriodEnd, input.cycle) : trial ? cur!.currentPeriodEnd : addCycle(now, input.cycle)).toISOString(),
+          credits: trial ? (before?.credits ?? 0) : plan.monthlyCredits,
+        } as AdminPlanPreviewDto['after'];
+        return { mode, before, after, packs: Math.max(0, b.pack), lostPaidUntil: mode === 'now' ? paidUntil : null };
+      }),
+    );
+  }
+
   /** "Prolonger l'essai / la période": +3 / +7 / +30 days or until a date, on the current subscription. */
   async extend(id: string, input: AdminExtendInput, actor: AdminActor) {
     const reason = requireReason(input.reason);
     await this.wsOr404(id);
     const sub = await prisma.subscription.findFirst({ where: { workspaceId: id, status: { in: [...CURRENT_STATUSES] } }, include: { plan: true } });
-    if (!sub || sub.plan.slug === 'free') throw new AppException('CONFLICT', {}, {}, { reason: 'NO_SUBSCRIPTION' });
-    const base = sub.trialEndsAt ?? sub.currentPeriodEnd;
+    if (sub?.plan.slug === 'free') throw new AppException('PLAN_IS_FREE');
+    if (!sub) throw new AppException('CONFLICT', {}, {}, { reason: 'NO_SUBSCRIPTION' });
+    // the end that counts: a paid period keeps the date of its old trial
+    const base = sub.status === 'trial' ? (sub.trialEndsAt ?? sub.currentPeriodEnd) : sub.currentPeriodEnd;
     const until = input.until ? new Date(`${input.until}T23:59:59+01:00`) : new Date(base.getTime() + input.days! * DAY);
-    if (until <= base) throw new AppException('VALIDATION_ERROR', {}, { until: 'validation.range' });
+    // UX-122: one year at most per extension; a super admin brings a wrong date back, never before today
+    if (input.correction) {
+      if (actor.platformRole !== 'super_admin') throw new AppException('FORBIDDEN');
+      if (until >= base || until.getTime() < Date.now()) throw new AppException('VALIDATION_ERROR', {}, { until: 'validation.range' });
+    } else if (until <= base || Date.parse(algiersDay(until)) - Date.parse(algiersDay(base)) > ADMIN_EXTEND_MAX_DAYS * DAY) throw new AppException('VALIDATION_ERROR', {}, { until: 'validation.range' });
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
+      // two « Prolonger » in the same instant: the second one was computed from an end that has changed
+      await lockBilling(tx, id);
+      const fresh = await tx.subscription.findUniqueOrThrow({ where: { id: sub.id } });
+      if (fresh.currentPeriodEnd.getTime() !== sub.currentPeriodEnd.getTime() || fresh.status !== sub.status) throw new AppException('CONFLICT', {}, {}, { until: fresh.currentPeriodEnd.toISOString() });
       await tx.subscription.update({ where: { id: sub.id }, data: { currentPeriodEnd: until, ...(sub.status === 'trial' ? { trialEndsAt: until } : {}) } });
+      await this.subs.afterExtension(tx, id, sub.id);
       await TenantContext.runAs(id, () => this.subs.emitWorkspace(tx, id));
+      // tester report 22/10 UX-020: the Owner is told (in-app + e-mail) that the trial now ends later; UX-120 (owner decision 02/12): a
+      // paid period too
+      {
+        const day = algiersDay(until);
+        await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'subscription_trial_extended', workspaceId: id, target: { owner: true }, key: `subscription_trial_extended:${sub.id}:${until.getTime()}:${Date.now()}`, data: { until: until.toISOString(), date: `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`, ...(input.correction ? { kind: 'correction' } : sub.status === 'trial' ? {} : { kind: 'period' }) } }));
+      }
     });
     await this.tenants.invalidate(id);
-    await this.log(actor, id, sub.status === 'trial' ? 'subscription.trial_extend' : 'subscription.extend', 'Subscription', sub.id, { until: base.toISOString() }, { until: until.toISOString() }, reason);
+    await this.log(actor, id, input.correction ? 'subscription.end_corrected' : sub.status === 'trial' ? 'subscription.trial_extend' : 'subscription.extend', 'Subscription', sub.id, { until: base.toISOString() }, { until: until.toISOString() }, reason);
     return this.detail(id, actor);
   }
 
@@ -459,6 +594,7 @@ export class AdminWorkspacesService {
     await TenantContext.runAs(id, () =>
       prisma.$transaction(async (db) => {
         const tx = db as Tx;
+        await this.lockStatus(tx, id, w.status);
         await tx.workspace.update({ where: { id }, data: { status: 'deletion_scheduled', deletionScheduledAt: at } });
         await tx.subscription.updateMany({ where: { workspaceId: id, status: { in: ['active', 'dunning'] }, billingCycle: { not: 'none' }, cancelAtPeriodEnd: false }, data: { cancelAtPeriodEnd: true, cancelledAt: new Date(), cancelReason: 'workspace_deletion' } });
         await tx.invoice.updateMany({ where: { workspaceId: id, status: 'upcoming' }, data: { status: 'void' } });
@@ -469,7 +605,7 @@ export class AdminWorkspacesService {
         if (owner) {
           await this.mail.send({ to: owner.email, template: 'workspace/deletion-scheduled', locale: owner.locale, params: { workspaceName: w.name, at: at.toISOString(), url: `${this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '')}/settings/danger` }, key: `ws-deletion-scheduled:${id}:${at.getTime()}`, workspaceId: id }, tx);
         }
-        await this.notifications.emit(tx, { type: 'workspace_deletion_scheduled', workspaceId: id, target: { owner: true }, key: `workspace_deletion_scheduled:${id}:${at.getTime()}`, data: { at: at.toISOString(), date: at.toISOString().slice(0, 10) } });
+        await this.notifications.emit(tx, { type: 'workspace_deletion_scheduled', workspaceId: id, target: { owner: true }, key: `workspace_deletion_scheduled:${id}:${at.getTime()}`, data: { at: at.toISOString(), date: algiersDay(at) } });
         await this.afterChange(tx, id);
       }),
     );
@@ -485,13 +621,16 @@ export class AdminWorkspacesService {
     await TenantContext.runAs(id, () =>
       prisma.$transaction(async (db) => {
         const tx = db as Tx;
-        await tx.workspace.update({ where: { id }, data: { status: 'active', deletionScheduledAt: null } });
+        await this.lockStatus(tx, id, 'deletion_scheduled');
+        // a shop suspended before its deletion was scheduled is suspended again: cancelling never lifts a suspension
+        await tx.workspace.update({ where: { id }, data: { status: w.suspendedAt ? 'suspended' : 'active', deletionScheduledAt: null } });
         await tx.subscription.updateMany({ where: { workspaceId: id, cancelReason: 'workspace_deletion', status: { in: ['active', 'dunning'] } }, data: { cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
+        await this.notifications.emit(tx, { type: 'workspace_deletion_scheduled', workspaceId: id, target: { owner: true }, key: `workspace_deletion_cancelled:${id}:${w.deletionScheduledAt?.getTime() ?? 0}`, data: { kind: 'cancelled', at: iso(w.deletionScheduledAt) ?? '', date: w.deletionScheduledAt ? algiersDay(w.deletionScheduledAt) : '' } });
         await this.afterChange(tx, id);
       }),
     );
     await this.tenants.invalidate(id);
-    await this.log(actor, id, 'workspace.deletion_cancelled', 'Workspace', id, { status: w.status, deletionScheduledAt: iso(w.deletionScheduledAt) }, { status: 'active' }, reason);
+    await this.log(actor, id, 'workspace.deletion_cancelled', 'Workspace', id, { status: w.status, deletionScheduledAt: iso(w.deletionScheduledAt) }, { status: w.suspendedAt ? 'suspended' : 'active' }, reason);
     return this.detail(id, actor);
   }
 
@@ -530,6 +669,8 @@ export class AdminWorkspacesService {
           if (!ch.externalId.includes('#')) await this.channels.releaseExternalId(tx, ch);
         }
         await this.outbox.ws(tx, `ws:${c.workspaceId}`, 'channel.updated', { id, channel: { id, status: 'disconnected' } }, `channel.updated:release:${id}`);
+        // the shop loses its page: its Owner reads it from us, not from silent customers
+        if (wasConnected) await this.notifications.emit(tx, { type: 'channel_needs_reconnect', workspaceId: c.workspaceId, target: { owner: true }, key: `channel_released:${id}:${Date.now()}`, data: { channelId: id, page: c.name, kind: 'released' } });
       }),
     );
     await this.log(actor, c.workspaceId, 'channel.force_release', 'Channel', id, { status: c.status, externalId: c.externalId }, { status: 'disconnected', released: true, wasConnected, proofTicketId: input.proofTicketId ?? null }, reason);

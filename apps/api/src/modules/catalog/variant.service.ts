@@ -5,6 +5,7 @@ import { prisma, type Prisma, type Product, type ProductVariant, type Tx } from 
 import { VARIANTS_MAX, type CreateVariantInput, type GenerateVariantsInput, type UpdateVariantInput, type VariantView } from '@djaber/shared';
 import { AppException, notFound, validationError } from '../../core/errors/app.exception';
 import { isUnique, skuTaken } from './catalog.util';
+import { ModerationHookService } from './moderation-hook.service';
 import { PlanLimitService } from './plan-limit.service';
 import { toVariantView } from './product.presenter';
 import { SkuService } from './sku.service';
@@ -18,6 +19,7 @@ export class VariantService {
     private readonly skus: SkuService,
     private readonly stock: StockService,
     private readonly limits: PlanLimitService,
+    private readonly moderation: ModerationHookService,
   ) {}
 
   private async liveProduct(tx: Tx, productId: string): Promise<Product> {
@@ -38,6 +40,34 @@ export class VariantService {
    * Adds variants to a product inside the caller's transaction. The first variant turns the product into a variant
    * product: its own quantity is written off by a movement (`refType = variant`) because stock now lives on the variants.
    */
+  /**
+   * recette 09/11 UX-042 (AT « 4 × 2 creates 8 with auto SKUs », the dialog's « avec SKU automatiques »): a variant left
+   * without SKU gets one, like the product — the product's SKU and the variant's values (`PRD-7K3Q9AXB-S-NOIR`); values
+   * without Latin letters or digits give `-V1`, `-V2`…; a random tail when that SKU is already used.
+   */
+  private async autoSkus(tx: Tx, product: Product, inputs: CreateVariantInput[], used: Set<string>): Promise<CreateVariantInput[]> {
+    if (inputs.every((v) => v.sku)) return inputs;
+    const base = (product.sku || this.skus.generate()).slice(0, 200);
+    const slug = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[̀-ͯ]/g, '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40);
+    const n = await tx.productVariant.count({ where: { productId: product.id } });
+    const wanted = inputs.map((v, i) => v.sku || `${base}-${slug(v.name) || `V${n + i + 1}`}`);
+    const taken = await this.skus.taken(tx, wanted.filter((s, i) => !inputs[i]!.sku));
+    return inputs.map((v, i) => {
+      if (v.sku) return v;
+      let sku = wanted[i]!;
+      while (taken.has(sku) || used.has(sku)) sku = this.skus.generate(base);
+      used.add(sku);
+      return { ...v, sku };
+    });
+  }
+
   async addMany(tx: Tx, product: Product, inputs: CreateVariantInput[], field: (i: number, f: string) => string = (_i, f) => f): Promise<ProductVariant[]> {
     if (!inputs.length) return [];
     if (!product.trackStock) throw new AppException('PRODUCT_NOT_STOCK_TRACKED');
@@ -56,6 +86,7 @@ export class VariantService {
     });
     const taken = await this.skus.taken(tx, inputs.map((v) => v.sku));
     if (taken.size) throw skuTaken(field(inputs.findIndex((v) => v.sku && taken.has(v.sku)), 'sku'));
+    inputs = await this.autoSkus(tx, product, inputs, seenSkus);
 
     if (!product.hasVariants) {
       if ((product.stock ?? 0) !== 0) {
@@ -104,6 +135,8 @@ export class VariantService {
       // 02 §5: a workspace above its product limit (after a downgrade) cannot grow its catalogue with variants either
       await this.limits.assertProductSlots(tx, 0);
       const [row] = await this.addMany(tx, product, [input]);
+      // tester report 25/10 UX-003 / UX-007: a new variant is customer-visible content — the product goes to moderation
+      await this.moderation.submitIfChanged(tx, productId, 'update', { force: true });
       await this.stock.emitProductUpdated(tx, productId);
       return toVariantView(row!);
     });
@@ -125,6 +158,7 @@ export class VariantService {
         .map((attributes) => ({ name: Object.values(attributes).join(' / '), attributes, price: input.defaultPrice, stock: input.defaultStock }))
         .filter((v) => !existing.has(v.name.toLowerCase()));
       const rows = await this.addMany(tx, product, inputs);
+      if (rows.length) await this.moderation.submitIfChanged(tx, productId, 'update', { force: true });
       await this.stock.emitProductUpdated(tx, productId);
       return rows.map(toVariantView);
     });
@@ -154,6 +188,11 @@ export class VariantService {
         },
       });
       if (input.isActive !== undefined && input.isActive !== current.isActive) await this.stock.recomputeProductStock(tx, productId);
+      // tester report 25/10 UX-003: a renamed variant or a variant shown again is reviewed; stock, SKU, cost never — nor the
+      // price since PV 08/11 (the shop's Owner / Admin sets it, live at once)
+      const renamed = input.name !== undefined && input.name !== current.name;
+      const shown = input.isActive === true && !current.isActive;
+      if (renamed || shown) await this.moderation.submitIfChanged(tx, productId, 'update', { force: renamed });
       await this.stock.emitProductUpdated(tx, productId);
       return toVariantView(row);
     });

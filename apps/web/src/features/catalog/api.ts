@@ -25,6 +25,7 @@ import { recordOrigin } from '@/lib/origin';
 import { useWorkspaceId } from '@/lib/session';
 import { uploadWithProgress } from '@/lib/upload';
 import { useWsEvent } from '@/lib/ws';
+import { invalidateFigures } from '@/lib/figures';
 import type {
   AiFillCurrent,
   AiFillResult,
@@ -119,6 +120,8 @@ export const catalogApi = {
   moderationSummary: () => api<ModerationSummary>('/moderation/summary'),
   moderation: (id: string) => api<ProductModeration>(`/products/${id}/moderation`),
   resubmit: (id: string) => api<{ moderationItemId: string; status: string }>(`/products/${id}/resubmit`, { method: 'POST', body: {} }),
+  /** tester report 25/10 UX-001: the save of the form sends what changed since the last review (pictures included) */
+  submitChanges: (id: string) => api<{ submitted: boolean; moderationStatus: string }>(`/products/${id}/submit-changes`, { method: 'POST', body: {} }),
   appeal: (id: string, b: { message: string; attachmentUploadId?: string | null }) => api<unknown>(`/products/${id}/appeal`, { method: 'POST', body: b }),
 
   /* categories & units */
@@ -191,11 +194,12 @@ export const useModerationSummary = (enabled = true) => {
 };
 export const useCategories = (enabled = true) => {
   const ws = useWorkspaceId();
-  return useQuery({ queryKey: catalogKeys.categories(ws), queryFn: catalogApi.categories, enabled: !!ws && enabled, staleTime: 60_000 });
+  // UX-051 (10/11): product counts change from the product pages — Catégories always asks again when it opens
+  return useQuery({ queryKey: catalogKeys.categories(ws), queryFn: catalogApi.categories, enabled: !!ws && enabled, staleTime: 60_000, refetchOnMount: 'always' });
 };
 export const useUnits = (enabled = true) => {
   const ws = useWorkspaceId();
-  return useQuery({ queryKey: catalogKeys.units(ws), queryFn: catalogApi.units, enabled: !!ws && enabled, staleTime: 60_000 });
+  return useQuery({ queryKey: catalogKeys.units(ws), queryFn: catalogApi.units, enabled: !!ws && enabled, staleTime: 60_000, refetchOnMount: 'always' });
 };
 export const useStockOverview = (enabled = true) => {
   const ws = useWorkspaceId();
@@ -212,7 +216,8 @@ export function useCatalogRefresh() {
   const qc = useQueryClient();
   return useCallback(
     (o: { productId?: string; taxonomies?: boolean } = {}) => {
-      const jobs = [qc.invalidateQueries({ queryKey: catalogKeys.products(ws) }), qc.invalidateQueries({ queryKey: [ws, 'stock'] })];
+      // journeys J02r-3 / J07r-3: the Home tiles (stock value, « À traiter », low stock) are derived from the stock too
+      const jobs = [qc.invalidateQueries({ queryKey: catalogKeys.products(ws) }), qc.invalidateQueries({ queryKey: [ws, 'stock'] }), invalidateFigures(qc, ws)];
       if (o.productId) jobs.push(qc.invalidateQueries({ queryKey: catalogKeys.product(ws, o.productId) }));
       if (o.taxonomies) jobs.push(qc.invalidateQueries({ queryKey: catalogKeys.categories(ws) }), qc.invalidateQueries({ queryKey: catalogKeys.units(ws) }));
       return Promise.all(jobs);
@@ -248,6 +253,8 @@ export function useCatalogEvents() {
     void qc.invalidateQueries({ queryKey: catalogKeys.product(ws, u.id) });
     void qc.invalidateQueries({ queryKey: catalogKeys.lowStock(ws) });
     void qc.invalidateQueries({ queryKey: [ws, 'stock'] });
+    // the Home tiles follow the stock even when the Home is not on screen (J02r-3 / J07r-3: it kept the old figures 30 s)
+    void invalidateFigures(qc, ws);
     // stock state pills, margins and variant summaries are derived by the server: the visible lists are refetched
     void qc.invalidateQueries({ queryKey: [ws, 'products', 'list'] });
   });

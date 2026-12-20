@@ -7,6 +7,7 @@ import { TenantContext } from '@djaber/db';
 import { ProcessorRegistry } from '../../src/core/queue/processor.registry';
 import { FakeMetaGateway } from '../../src/modules/meta/fake-meta.gateway';
 import { ConversationService } from '../../src/modules/messaging/conversation.service';
+import { OutboundSendService } from '../../src/modules/messaging/outbound-send.service';
 import { asAdmin, asOperator, asOwner, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { eventually } from '../support/m1';
@@ -99,6 +100,25 @@ describe('INB-03 / INB-04 composer', () => {
     expect((await owner.get('/conversations').expect(200)).body.data.find((c: any) => c.id === conversation.id).pageHasAgent).toBe(true);
   });
 
+  it('recette 11/11 (Badro): no credit left ⇒ « Reprendre l’IA » greyed with INSUFFICIENT_CREDITS and refused (single and bulk)', async () => {
+    const { owner, channel } = await setup();
+    const agent = await testAgent(owner.workspaceId);
+    await db.agentChannel.create({ data: { agentId: agent.id, channelId: channel.id } });
+    const { conversation } = await receive(app, channel, newSender(), { text: 'Salam' });
+    await owner.patch(`/conversations/${conversation.id}`, { aiPaused: true, version: (await detail(owner, conversation.id)).version }).expect(200);
+    expect((await detail(owner, conversation.id)).actions.find((a: any) => a.key === 'resumeAi')).toEqual({ key: 'resumeAi', enabled: true });
+    // the balance is used up (plan of the month, no pack)
+    const c = (await owner.get('/credits').expect(200)).body.data;
+    await db.creditLedger.create({ data: { workspaceId: owner.workspaceId, periodStart: new Date(c.plan.periodStart), bucket: 'plan', action: 'adjustment', kind: 'debit', credits: -c.total, balanceAfter: 0, reason: 'test', idempotencyKey: `test-exhaust:${owner.workspaceId}` } });
+    const d = await detail(owner, conversation.id);
+    expect(d.actions.find((a: any) => a.key === 'resumeAi')).toEqual({ key: 'resumeAi', enabled: false, reasonCode: 'INSUFFICIENT_CREDITS' });
+    expect((await owner.patch(`/conversations/${conversation.id}`, { aiPaused: false, version: d.version }).expect(402)).body.error.code).toBe('INSUFFICIENT_CREDITS');
+    expect((await owner.post('/conversations/bulk/resume-ai', { ids: [conversation.id] }).expect(200)).body.data.results[0]).toMatchObject({ ok: false, error: { code: 'INSUFFICIENT_CREDITS' } });
+    expect(await detail(owner, conversation.id)).toMatchObject({ aiPaused: true });
+    // pausing / other changes are not blocked by the balance
+    await owner.patch(`/conversations/${conversation.id}`, { status: 'resolved', version: d.version }).expect(200);
+  });
+
   it('AT-INB-02 human reply ⇒ AI paused; customer replies ⇒ AI silent, notification to the assignee; Resume ⇒ AI back on', async () => {
     const { owner, channel } = await setup();
     const agent = await testAgent(owner.workspaceId);
@@ -141,7 +161,7 @@ describe('INB-03 / INB-04 composer', () => {
     expect((await detail(op, conversation.id)).aiPaused).toBe(false);
   });
 
-  it('AT-INB-03 reply outside 24 h on IG ⇒ REPLY_OUTSIDE_WINDOW, nothing stored; on Messenger ⇒ HUMAN_AGENT tag up to 7 days', async () => {
+  it('AT-INB-03 reply outside 24 h on IG ⇒ REPLY_OUTSIDE_WINDOW, nothing stored; on Messenger ⇒ HUMAN_AGENT tag up to 7 days once the app is approved (META_HUMAN_AGENT_TAG), refused before', async () => {
     const { owner, channel } = await setup();
     const ig = (await instagramChild(channel.id))!;
     const igSender = newSender();
@@ -155,7 +175,13 @@ describe('INB-03 / INB-04 composer', () => {
     expect(await db.message.count({ where: { conversationId: insta.conversation.id, direction: 'out' } })).toBe(0);
     expect(await detail(owner, insta.conversation.id)).toMatchObject({ within24h: false, composer: { canSend: false, reasonCode: 'REPLY_OUTSIDE_WINDOW', humanAgentTag: false }, aiPaused: false, assignee: null });
 
-    // Messenger: allowed for a human with the HUMAN_AGENT tag
+    // Messenger, app not approved for Human Agent (the default — Meta refuses the tag with #100/2018276, tester account
+    // 26/10): refused at once like on Instagram, nothing stored
+    expect((await detail(owner, fb.conversation.id)).composer).toMatchObject({ canSend: false, reasonCode: 'REPLY_OUTSIDE_WINDOW', within24h: false, humanAgentTag: false });
+    expect((await reply(owner, fb.conversation.id, { text: 'Désolé du retard' }).expect(422)).body.error.code).toBe('REPLY_OUTSIDE_WINDOW');
+    expect(await db.message.count({ where: { conversationId: fb.conversation.id, direction: 'out' } })).toBe(0);
+    // Messenger, app approved: allowed for a human with the HUMAN_AGENT tag
+    jest.spyOn(app.app.get(OutboundSendService), 'humanAgentTag', 'get').mockReturnValue(true);
     expect((await detail(owner, fb.conversation.id)).composer).toMatchObject({ canSend: true, reasonCode: null, within24h: false, humanAgentTag: true });
     const tagged = await reply(owner, fb.conversation.id, { text: 'Désolé du retard' }).expect(201);
     expect(tagged.body.data.payload).toMatchObject({ tag: 'HUMAN_AGENT' });
@@ -165,6 +191,7 @@ describe('INB-03 / INB-04 composer', () => {
     await db.conversation.update({ where: { id: fb.conversation.id }, data: { lastCustomerMessageAt: ago(8 * 24 * HOUR) } });
     expect((await reply(owner, fb.conversation.id, { text: 'trop tard' }).expect(422)).body.error.code).toBe('REPLY_OUTSIDE_WINDOW');
     expect(sendsTo(fbSender)).toHaveLength(1);
+    jest.restoreAllMocks();
     // inside the window on Instagram: a plain response
     await db.conversation.update({ where: { id: insta.conversation.id }, data: { lastCustomerMessageAt: new Date() } });
     await reply(owner, insta.conversation.id, { text: 'Bonjour' }).expect(201);
@@ -582,7 +609,9 @@ describe('D37 block / report a customer (merchant side)', () => {
     expect(block.body.data).toMatchObject({ reason: 'harassment', source: 'manual', unblockable: true, phone: '0770112233', blockedBy: { id: op.userId }, client: { id: conversation.clientId, blocked: true } });
     // blocking twice is the same block
     expect((await op.post(`/conversations/${conversation.id}/block`, { reason: 'spam' }).expect(200)).body.data.id).toBe(block.body.data.id);
-    expect((await op.post(`/conversations/${conversation.id}/block`, {}).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    // full-test 15/11 CHANNELS-INBOX-06: the motif is optional (an empty body is the same block); a wrong motif is refused
+    expect((await op.post(`/conversations/${conversation.id}/block`, {}).expect(200)).body.data.id).toBe(block.body.data.id);
+    expect((await op.post(`/conversations/${conversation.id}/block`, { reason: 'nope' }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
 
     expect((await owner.get('/conversations').expect(200)).body.data).toEqual([]);
     expect((await owner.get('/conversations?blocked=1').expect(200)).body.data.map((c: any) => [c.id, c.blocked])).toEqual([[conversation.id, true]]);
@@ -741,8 +770,8 @@ describe('FL-03 handoff reminder and the notification centre', () => {
     await app.app.get(ChannelService).markNeedsReconnect(channel.id, 'test');
     await work(app, [owner.workspaceId]);
 
-    expect((await owner.get('/notifications/unread-count').expect(200)).body.data).toEqual({ count: 4 });
-    expect((await op.get('/notifications/unread-count').expect(200)).body.data).toEqual({ count: 3 }); // channel alerts go to Owner + Admins
+    expect((await owner.get('/notifications/unread-count').expect(200)).body.data).toMatchObject({ count: 4 });
+    expect((await op.get('/notifications/unread-count').expect(200)).body.data).toMatchObject({ count: 3 }); // channel alerts go to Owner + Admins
     const all = await owner.get('/notifications').expect(200);
     expect(all.body.data.map((n: any) => n.type)).toEqual(['channel_needs_reconnect', 'conversation_handoff', 'conversation_handoff', 'conversation_handoff']);
     expect(all.body.data[0]).toMatchObject({ group: 'pages', deepLink: { web: `/channels/${channel.id}`, mobile: `djaber://channels/${channel.id}` } });
@@ -772,8 +801,8 @@ describe('FL-03 handoff reminder and the notification centre', () => {
     await stranger.post(`/notifications/${mine}/read`).expect(404);
     expect((await stranger.get('/notifications').expect(200)).body.data).toEqual([]);
     expect((await owner.post('/notifications/read-all').expect(200)).body.data).toEqual({ updated: 3, unreadCount: 0 });
-    expect((await owner.get('/notifications/unread-count').expect(200)).body.data).toEqual({ count: 0 });
-    expect((await op.get('/notifications/unread-count').expect(200)).body.data).toEqual({ count: 3 });
+    expect((await owner.get('/notifications/unread-count').expect(200)).body.data).toEqual({ count: 0, byGroup: {} });
+    expect((await op.get('/notifications/unread-count').expect(200)).body.data).toEqual({ count: 3, byGroup: { queue: 3 } }); // 06 §Notifications: unread per family (the chips)
     expect((await wsOf(`user:${owner.userId}`, 'notification.read')).pop()!.payload).toEqual({ ids: 'all', unreadCount: 0 });
   });
 });

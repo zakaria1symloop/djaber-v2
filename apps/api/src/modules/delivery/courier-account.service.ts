@@ -3,7 +3,7 @@
 // (`CourierAccount.isDefault` + `Workspace.defaultCourierAccountId` kept in sync), active toggle, delete blocked while
 // parcels are in flight (`409 COURIER_HAS_ACTIVE_SHIPMENTS {count}`). Every change is audited (01-nest-module-map §3.4).
 import { Injectable } from '@nestjs/common';
-import type { CourierAccountView, CourierProviderView, CourierTestResultView, CreateCourierAccountInput, UpdateCourierAccountInput } from '@djaber/shared';
+import { GUEPEX_BASE_URL, ZR_APP_BASE_URL, type CourierAccountView, type CourierPlatform, type CourierProviderView, type CourierTestResultView, type CreateCourierAccountInput, type UpdateCourierAccountInput, type YalidinePlatform } from '@djaber/shared';
 import { Prisma, prisma, TenantContext, type CourierAccount, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
@@ -13,7 +13,7 @@ import { OutboxService } from '../../core/outbox/outbox.service';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { can } from '../../core/rbac/permission-matrix';
 import { CourierAdapters } from './adapters/courier-registry';
-import { PROVIDER_CAPABILITIES, PROVIDER_NAMES, wireCapabilities, type AnyCredentials, type CourierProvider } from './adapters/courier-adapter';
+import { capabilitiesOf, platformOf, PROVIDER_CAPABILITIES, PROVIDER_NAMES, wireCapabilities, ZR_APP_CAPABILITIES, zrPlatformOf, type AnyCredentials, type CourierProvider } from './adapters/courier-adapter';
 
 const DAY = 86_400_000;
 /** Parcels still with the courier (delete guard, stats). */
@@ -33,7 +33,19 @@ const FIELD_DEFS: Record<'zrexpress' | 'ecotrack' | 'yalidine', CourierProviderV
     { key: 'apiToken', type: 'secret', required: true, labelKey: 'couriers.field.apiToken', placeholder: null },
   ],
 };
+/** ZR Express new platform (api.zrexpress.app): API key + tenant id, from the merchant's ZR Express space. */
+const ZR_APP_FIELDS: CourierProviderView['fields'] = [
+  { key: 'apiKey', type: 'secret', required: true, labelKey: 'couriers.field.apiKey', placeholder: null },
+  { key: 'tenantId', type: 'text', required: true, labelKey: 'couriers.field.tenantId', placeholder: null },
+];
 const PORTALS: Record<CourierProvider, string | null> = { zrexpress: 'https://procolis.com', ecotrack: null, yalidine: 'https://yalidine.app', manual: null };
+/** Yalidine's API on its two hosts (03/12): the account `baseUrl` and default name of each; the same API ID + token fields. */
+const YALIDINE_HOSTS: Record<YalidinePlatform, { baseUrl: string; name: string; portalUrl: string }> = {
+  yalidine: { baseUrl: '', name: PROVIDER_NAMES.yalidine, portalUrl: 'https://yalidine.app' },
+  guepex: { baseUrl: GUEPEX_BASE_URL, name: 'Guepex', portalUrl: 'https://guepex.app' },
+};
+/** Credential fields of an account (ZR Express: per platform). */
+const fieldsOf = (provider: 'zrexpress' | 'ecotrack' | 'yalidine', platform: CourierPlatform | null) => (platform === 'app' ? ZR_APP_FIELDS : FIELD_DEFS[provider]);
 
 const bytes = (s: string) => new Uint8Array(Buffer.from(s, 'utf8'));
 
@@ -60,7 +72,25 @@ export class CourierAccountService {
       capabilities: wireCapabilities(PROVIDER_CAPABILITIES[p]),
       portalUrl: PORTALS[p],
       labelSource: PROVIDER_CAPABILITIES[p].label ? 'courier' : 'djaber',
+      simulated: this.adapters.driver === 'fake',
     }));
+    // ZR Express: two platforms, the new one first (default of the dialog); the top-level fields stay Procolis'
+    const i = list.findIndex((p) => p.provider === 'zrexpress');
+    const procolis = list[i]!;
+    list[i] = {
+      ...procolis,
+      platforms: [
+        { key: 'app', name: 'ZR Express', fields: ZR_APP_FIELDS, capabilities: wireCapabilities(ZR_APP_CAPABILITIES), portalUrl: null, labelSource: 'courier' },
+        { key: 'procolis', name: 'ZR Express (Procolis)', fields: procolis.fields, capabilities: procolis.capabilities, portalUrl: procolis.portalUrl, labelSource: procolis.labelSource },
+      ],
+    };
+    // Yalidine: its own host first (default of the dialog), then Guepex — the same API ID + token, the same capabilities
+    const y = list.findIndex((p) => p.provider === 'yalidine');
+    const yal = list[y]!;
+    list[y] = {
+      ...yal,
+      platforms: (['yalidine', 'guepex'] as const).map((key) => ({ key, name: YALIDINE_HOSTS[key].name, fields: yal.fields, capabilities: yal.capabilities, portalUrl: YALIDINE_HOSTS[key].portalUrl, labelSource: yal.labelSource })),
+    };
     list.push({ provider: 'manual', name: PROVIDER_NAMES.manual, account: false, fields: [], capabilities: { ...wireCapabilities(PROVIDER_CAPABILITIES.manual), tracking: false }, portalUrl: null, labelSource: 'djaber' });
     return list;
   }
@@ -118,18 +148,21 @@ export class CourierAccountService {
 
   present(a: CourierAccount, stats: { sent: number; failed30d: number; activeShipments: number } | undefined): CourierAccountView {
     const provider = a.provider as 'zrexpress' | 'ecotrack' | 'yalidine';
-    const caps = PROVIDER_CAPABILITIES[provider];
+    const platform = platformOf(provider, a.baseUrl);
+    const caps = capabilitiesOf(provider, a.baseUrl);
     let creds: AnyCredentials = {};
     try {
       creds = this.open(a);
     } catch {
       creds = {};
     }
-    const credentialHints: CourierAccountView['credentialHints'] = {};
-    for (const f of FIELD_DEFS[provider]) credentialHints[f.key] = this.hint(f.key, creds[f.key]);
-    const s = stats ?? { sent: 0, failed30d: 0, activeShipments: 0 };
     const role = TenantContext.get().role;
     const manage = can(role, 'delivery.manage');
+    // full-test ROLES-06: a member who only sends parcels (operator) gets the names / capabilities the send dialog needs —
+    // never the courier settings (credential hints, sender phone / address, test results, webhook URL), 02 §3
+    const credentialHints: CourierAccountView['credentialHints'] = {};
+    if (manage) for (const f of fieldsOf(provider, platform)) credentialHints[f.key] = this.hint(f.key, creds[f.key]);
+    const s = stats ?? { sent: 0, failed30d: 0, activeShipments: 0 };
     const act = (key: string, reasonCode: string | null = null) => {
       const code = !manage ? 'FORBIDDEN' : reasonCode;
       return { key, enabled: !code, ...(code ? { reasonCode: code } : {}) };
@@ -139,15 +172,16 @@ export class CourierAccountService {
       provider,
       displayName: a.displayName,
       baseUrl: a.baseUrl,
+      platform,
       isActive: a.isActive,
       isDefault: a.isDefault,
-      sender: { name: a.senderName, phone: a.senderPhone, address: a.senderAddress, wilayaId: a.senderWilayaId },
+      sender: manage ? { name: a.senderName, phone: a.senderPhone, address: a.senderAddress, wilayaId: a.senderWilayaId } : { name: null, phone: null, address: null, wilayaId: null },
       capabilities: wireCapabilities(caps),
-      lastTest: a.lastTestedAt ? { at: a.lastTestedAt.toISOString(), ok: !!a.lastTestOk, latencyMs: a.lastTestLatencyMs, error: (a.lastTestError as 'COURIER_CREDENTIALS_INVALID' | 'COURIER_UNAVAILABLE' | null) ?? null } : null,
+      lastTest: manage && a.lastTestedAt ? { at: a.lastTestedAt.toISOString(), ok: !!a.lastTestOk, latencyMs: a.lastTestLatencyMs, error: (a.lastTestError as 'COURIER_CREDENTIALS_INVALID' | 'COURIER_UNAVAILABLE' | null) ?? null } : null,
       stats: s,
       credentialsSet: true,
       credentialHints,
-      webhookUrl: caps.webhook ? `${this.config.get('PUBLIC_API_URL').replace(/\/$/, '')}/api/v1/webhooks/couriers/${a.id}` : null,
+      webhookUrl: manage && caps.webhook ? `${this.config.get('PUBLIC_API_URL').replace(/\/$/, '')}/api/v1/webhooks/couriers/${a.id}` : null,
       webhookSecretSet: !!a.webhookSecret,
       createdAt: a.createdAt.toISOString(),
       updatedAt: a.updatedAt.toISOString(),
@@ -204,8 +238,12 @@ export class CourierAccountService {
 
   async create(input: CreateCourierAccountInput): Promise<CourierAccountView> {
     const workspaceId = TenantContext.workspaceId();
-    const baseUrl = input.provider === 'ecotrack' ? input.credentials.baseUrl : '';
-    const caps = PROVIDER_CAPABILITIES[input.provider];
+    // EcoTrack: the merchant instance; ZR Express: the platform (API key + tenant id = api.zrexpress.app, else Procolis);
+    // Yalidine: the host of the keys (Guepex = api.guepex.app, else api.yalidine.app)
+    const baseUrl =
+      input.provider === 'ecotrack' ? input.credentials.baseUrl : input.provider === 'zrexpress' && 'apiKey' in input.credentials ? ZR_APP_BASE_URL : input.provider === 'yalidine' ? YALIDINE_HOSTS[input.platform ?? 'yalidine'].baseUrl : '';
+    const displayName = input.displayName ?? (input.provider === 'yalidine' ? YALIDINE_HOSTS[input.platform ?? 'yalidine'].name : PROVIDER_NAMES[input.provider]);
+    const caps = capabilitiesOf(input.provider, baseUrl);
     const secret = input.webhookSecret ?? (caps.webhook ? this.crypto.randomToken(24) : null);
     let id = '';
     try {
@@ -216,7 +254,7 @@ export class CourierAccountService {
             workspaceId,
             provider: input.provider,
             baseUrl,
-            displayName: input.displayName ?? PROVIDER_NAMES[input.provider],
+            displayName,
             credentials: this.seal(input.credentials as Record<string, string>),
             isActive: input.isActive ?? true,
             senderName: input.sender?.name ?? null,
@@ -237,7 +275,7 @@ export class CourierAccountService {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw conflict({ provider: input.provider, baseUrl });
       throw e;
     }
-    await this.auditCourier('courier.create', id, { provider: input.provider, baseUrl, displayName: input.displayName ?? null, sender: input.sender ?? null });
+    await this.auditCourier('courier.create', id, { provider: input.provider, baseUrl, platform: platformOf(input.provider, baseUrl), displayName: input.displayName ?? null, sender: input.sender ?? null });
     return this.get(id);
   }
 
@@ -245,23 +283,47 @@ export class CourierAccountService {
     const before = await this.load(id);
     if (input.credentials) {
       const keys = Object.keys(input.credentials).sort().join(',');
-      const want = [...FIELD_DEFS[before.provider as 'zrexpress'].map((f) => f.key)].sort().join(',');
+      // same platform only (a ZR account keeps its platform: its parcels are tracked there)
+      const want = fieldsOf(before.provider as 'zrexpress', zrPlatformOf(before.provider, before.baseUrl)).map((f) => f.key).sort().join(',');
       if (keys !== want) throw new AppException('VALIDATION_ERROR', {}, { credentials: 'validation.required' });
     }
-    const baseUrl = before.provider === 'ecotrack' && input.credentials && 'baseUrl' in input.credentials ? (input.credentials as { baseUrl: string }).baseUrl : before.baseUrl;
+    let baseUrl = before.provider === 'ecotrack' && input.credentials && 'baseUrl' in input.credentials ? (input.credentials as { baseUrl: string }).baseUrl : before.baseUrl;
+    // Yalidine ⇄ Guepex (keys saved on the wrong host): the keys stay, the host changes — never under parcels in flight,
+    // which are tracked on the host that created them
+    let hostChanged = false;
+    if (input.platform) {
+      if (before.provider !== 'yalidine') throw new AppException('VALIDATION_ERROR', {}, { platform: 'validation.invalid' });
+      const next = YALIDINE_HOSTS[input.platform];
+      if (next.baseUrl !== before.baseUrl) {
+        const count = await prisma.shipment.count({ where: { courierAccountId: id, status: { in: [...IN_FLIGHT] } } });
+        if (count > 0) throw new AppException('COURIER_HAS_ACTIVE_SHIPMENTS', { count });
+        baseUrl = next.baseUrl;
+        hostChanged = true;
+      }
+    }
+    // the default name follows the host (« Yalidine » ⇒ « Guepex »); a name the merchant typed stays
+    // (the edit dialog sends the name it shows: the unchanged name is not one the merchant typed)
+    const typedName = input.displayName && input.displayName !== before.displayName ? input.displayName : null;
+    const renamed = hostChanged && !typedName && Object.values(YALIDINE_HOSTS).some((h) => h.name === before.displayName) ? YALIDINE_HOSTS[input.platform!].name : null;
     try {
       await prisma.$transaction(async (db) => {
         const tx = db as Tx;
         const data: Prisma.CourierAccountUncheckedUpdateInput = {
-            ...(input.displayName ? { displayName: input.displayName } : {}),
+            ...(renamed ? { displayName: renamed } : input.displayName ? { displayName: input.displayName } : {}),
             ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
             ...(input.credentials ? { credentials: this.seal(input.credentials as Record<string, string>), baseUrl, lastTestedAt: null, lastTestOk: null, lastTestLatencyMs: null, lastTestError: null } : {}),
             ...(input.sender
               ? { senderName: input.sender.name ?? null, senderPhone: input.sender.phone ?? null, senderAddress: input.sender.address ?? null, senderWilayaId: input.sender.wilayaId ?? null }
               : {}),
             ...(input.webhookSecret ? { webhookSecret: bytes(this.crypto.encrypt(input.webhookSecret)) } : {}),
+            ...(hostChanged ? { baseUrl, lastTestedAt: null, lastTestOk: null, lastTestLatencyMs: null, lastTestError: null } : {}),
         };
         await tx.courierAccount.update({ where: { id }, data });
+        if (hostChanged) {
+          // the prices were the other host's; its stop-desks are fetched again from the new host
+          await tx.courierRateCache.deleteMany({ where: { courierAccountId: id } });
+          await this.queueOutbox.add(tx, 'courier', 'fetch-stopdesks', { courierAccountId: id, workspaceId: TenantContext.workspaceId() }, `stopdesks:${id}:${input.platform}:${before.updatedAt.getTime()}`, { attempts: 2, backoff: { type: 'fixed', delay: 60_000 } });
+        }
         if (input.isDefault === true) {
           if (input.isActive === false || (input.isActive === undefined && !before.isActive)) throw new AppException('DELIVERY_NO_COURIER');
           await this.setDefault(tx, id);
@@ -276,7 +338,7 @@ export class CourierAccountService {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw conflict({ provider: before.provider, baseUrl });
       throw e;
     }
-    await this.auditCourier('courier.update', id, { displayName: input.displayName, isActive: input.isActive, isDefault: input.isDefault, sender: input.sender, credentialsChanged: !!input.credentials, webhookSecretChanged: !!input.webhookSecret }, { displayName: before.displayName, isActive: before.isActive, isDefault: before.isDefault });
+    await this.auditCourier('courier.update', id, { displayName: renamed ?? input.displayName ?? undefined, isActive: input.isActive, isDefault: input.isDefault, sender: input.sender, credentialsChanged: !!input.credentials, webhookSecretChanged: !!input.webhookSecret, ...(hostChanged ? { platform: input.platform } : {}) }, { displayName: before.displayName, isActive: before.isActive, isDefault: before.isDefault, ...(hostChanged ? { platform: platformOf(before.provider, before.baseUrl) } : {}) });
     return this.get(id);
   }
 
@@ -298,20 +360,43 @@ export class CourierAccountService {
   /** `POST /delivery/couriers/:id/test` — allowed synchronous courier call (03-events §7, 10 s timeout in the transport). */
   async test(id: string): Promise<CourierTestResultView> {
     const a = await this.load(id);
-    const adapter = this.adapters.get(a.provider);
-    const r = await adapter.testCredentials(a.creds);
+    const adapter = this.adapters.get(a.provider, a.baseUrl);
+    let r = await adapter.testCredentials(a.creds);
+    // 03/12 (CMD-1044 « Courier: "HTTP 401" »): the account was left on Yalidine while its keys are Guepex's — each host
+    // answers 401 to the other's keys. A refused Yalidine test asks the other host once (same read-only call); keys it
+    // accepts move the account there (same path as the dialog's choice: never under parcels in flight, nor onto a host the
+    // shop already has an account on)
+    let hostSwitched: YalidinePlatform | null = null;
+    if (!r.ok && r.code === 'COURIER_CREDENTIALS_INVALID' && a.provider === 'yalidine') {
+      const other: YalidinePlatform = platformOf(a.provider, a.baseUrl) === 'guepex' ? 'yalidine' : 'guepex';
+      const [inFlight, taken] = await Promise.all([
+        prisma.shipment.count({ where: { courierAccountId: id, status: { in: [...IN_FLIGHT] } } }),
+        prisma.courierAccount.count({ where: { provider: 'yalidine', baseUrl: YALIDINE_HOSTS[other].baseUrl, id: { not: id } } }),
+      ]);
+      if (!inFlight && !taken) {
+        const there = await this.adapters.get('yalidine', YALIDINE_HOSTS[other].baseUrl).testCredentials(a.creds);
+        if (there.ok) {
+          await this.update(id, { platform: other });
+          r = there;
+          hostSwitched = other;
+        }
+      }
+    }
     const at = new Date();
     await prisma.courierAccount.update({
       where: { id },
       data: { lastTestedAt: at, lastTestOk: r.ok, lastTestLatencyMs: r.latencyMs ?? null, lastTestError: r.ok ? null : r.code },
     });
-    await this.auditCourier('courier.test', id, { ok: r.ok, error: r.ok ? null : r.code });
+    await this.auditCourier('courier.test', id, { ok: r.ok, error: r.ok ? null : r.code, ...(hostSwitched ? { platform: hostSwitched } : {}) });
     return {
       at: at.toISOString(),
       ok: r.ok,
+      hostSwitched,
       latencyMs: r.latencyMs ?? null,
       error: r.ok ? null : r.code,
-      message: r.ok ? null : r.message,
+      // a bare transport status (« HTTP 401 ») is no sentence for a shop screen (UX-059): without it the screen says
+      // what to check (« vérifiez id + token »); a courier's own sentence (« Tenant introuvable ») is kept
+      message: r.ok ? null : /^HTTP \d{3}$/.test(r.message.trim()) ? null : r.message,
       accountName: r.ok ? (r.accountName ?? null) : null,
       wilayasServed: r.ok ? (r.wilayasServed ?? null) : null,
       account: await this.get(id),

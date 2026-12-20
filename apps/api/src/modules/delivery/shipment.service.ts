@@ -4,12 +4,13 @@
 // call a courier: they write the Shipment row + an outbox job in one transaction (CLAUDE.md rule 4).
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { courierWilayaId, TRACKING_SYNC_COOLDOWN_S, type BulkSendInput, type BulkSendResult, type BulkSendRowResult, type CancelShipmentInput, type CreateShipmentInput, type MarkDeliveredInput, type MarkFailedInput, type MarkReturnedInput, type ShipmentView } from '@djaber/shared';
+import { courierWilayaId, orderRemaining, sendClosedCode, storedText, TRACKING_SYNC_COOLDOWN_S, type BulkSendInput, type BulkSendResult, type BulkSendRowResult, type CancelShipmentInput, type CreateShipmentInput, type MarkDeliveredInput, type MarkFailedInput, type MarkReturnedInput, type ShipmentView } from '@djaber/shared';
 import { prisma, TenantContext, type Job, type Prisma, type Shipment, type Tx } from '@djaber/db';
 import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { runBulk, type BulkCtx } from '../../core/http/bulk';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { RedisService } from '../../core/redis/redis.provider';
@@ -17,15 +18,18 @@ import { JobService } from '../jobs/job.service';
 import type { Actor } from '../orders/order-effects.service';
 import type { LockedOrder } from '../orders/order-workflow.service';
 import { addressOf, clientRefOf, hasDeliveryAddress } from '../orders/order.presenter';
+import { stopdeskLabels, stopdeskText } from './stopdesk-names';
 import { CourierAdapters } from './adapters/courier-registry';
-import { COURIER_ERROR_CODE, isCourierError, type CreateShipmentInput as AdapterInput } from './adapters/courier-adapter';
+import { COURIER_ERROR_CODE, isCourierError, type CreateShipmentInput as AdapterInput, PROVIDER_NAMES, type CourierProvider } from './adapters/courier-adapter';
 import { CourierAccountService } from './courier-account.service';
 import { CourierLimiter } from './courier-limiter';
 import { ShipmentEffects } from './shipment-effects.service';
-import { courierFieldErrors, encodeShipmentError, errorCodeOf, isSendFailure, parseShipmentError, presentShipment, SHIPMENT_INCLUDE, type ShipmentRow } from './shipment.presenter';
-import { CREATE_MAX_ATTEMPTS, CREATE_RETRY_DELAYS_MS, nextSyncAt } from './tracking-rules';
+import { cancelRefusal, changeCourierRefusal, courierFieldErrors, encodeShipmentError, errorCodeOf, isNotOfferedRefusal, isSendFailure, manualOpen, parseShipmentError, presentShipment, retryDeliveryRefusal, SHIPMENT_INCLUDE, type ShipmentRow } from './shipment.presenter';
+import { syncAvailableFromTtl, syncCooldownKey } from './sync-cooldown';
+import { attemptsAfter, CREATE_MAX_ATTEMPTS, CREATE_RETRY_DELAYS_MS, nextSyncAt } from './tracking-rules';
 
 const SEND_STATUSES = ['confirmed', 'preparing'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const clientSelect = { select: { id: true, name: true, phone: true, riskLevel: true, isPlaceholder: true, orderCount: true } } as const;
 export const SHIPMENT_ORDER_SELECT = {
   id: true,
@@ -102,13 +106,18 @@ export class ShipmentService implements OnModuleInit {
     });
   }
 
-  // --- reads ----------------------------------------------------------------------------------------------------------------
-  async syncAvailableAt(id: string): Promise<string | null> {
-    const ttl = await this.redis.client.ttl(`trk:manual:${id}`);
-    return ttl > 0 ? new Date(Date.now() + ttl * 1000).toISOString() : null;
+  /** Capabilities of the parcel's courier account (per provider, per platform for ZR Express). */
+  private async capsOf(db: Tx, s: Pick<Shipment, 'provider' | 'courierAccountId'>) {
+    const a = s.courierAccountId ? await db.courierAccount.findFirst({ where: { id: s.courierAccountId }, select: { baseUrl: true } }) : null;
+    return this.adapters.get(s.provider, a?.baseUrl).capabilities;
   }
 
-  async view(id: string, locale: string = TenantContext.get().locale): Promise<ShipmentView> {
+  // --- reads ----------------------------------------------------------------------------------------------------------------
+  async syncAvailableAt(id: string): Promise<string | null> {
+    return syncAvailableFromTtl(await this.redis.client.ttl(syncCooldownKey(id)));
+  }
+
+  async view(id: string, locale: string = viewerLocale()): Promise<ShipmentView> {
     const s = await prisma.shipment.findFirst({ where: { id }, include: { ...SHIPMENT_INCLUDE, order: { select: SHIPMENT_ORDER_SELECT } } });
     if (!s) throw notFound();
     const index = await this.orders.safety.index();
@@ -117,23 +126,29 @@ export class ShipmentService implements OnModuleInit {
     const account = s.courierAccountId ? await prisma.courierAccount.findFirst({ where: { id: s.courierAccountId } }) : null;
     let portalUrl: string | null = null;
     if (account && s.trackingNumber) {
-      const adapter = this.adapters.get(s.provider);
+      const adapter = this.adapters.get(s.provider, account.baseUrl);
       try {
         portalUrl = adapter.portalUrl?.(this.accounts.open(account), s.trackingNumber) ?? null;
       } catch {
         portalUrl = null;
       }
     }
-    return presentShipment(s as unknown as ShipmentRow, s.order, client, addressOf(s.order, locale), { publicWebUrl: this.config.get('PUBLIC_WEB_URL'), syncAvailableAt: await this.syncAvailableAt(id), portalUrl });
+    const desk = s.order.isStopdesk && s.order.stopdeskId ? stopdeskText((await stopdeskLabels([s.order.stopdeskId])).get(s.order.stopdeskId)) : null;
+    const hasCourier = (await prisma.courierAccount.count({ where: { isActive: true } })) > 0;
+    return presentShipment(s as unknown as ShipmentRow, s.order, client, addressOf(s.order, locale, desk), { publicWebUrl: this.config.get('PUBLIC_WEB_URL'), syncAvailableAt: await this.syncAvailableAt(id), portalUrl, locale, hasCourier });
   }
 
   // --- send (DLV-05) ----------------------------------------------------------------------------------------------------------
-  /** Guards of 05-integrations §2.6 on a row-locked order. */
+  /**
+   * Guards of 05-integrations §2.6 on a row-locked order. UX-064 (04 §22 "Order closed"): a delivered / cancelled /
+   * returned order is refused first, with the readable `DELIVERY_ORDER_<STATUS>` (send, fix and resend, change courier).
+   */
   private checkSendable(o: LockedOrder) {
+    const closed = sendClosedCode(o.status);
+    if (closed) throw new AppException(closed);
     const active = this.orders.activeShipment(o);
     if (active) throw new AppException('DELIVERY_ORDER_ALREADY_SENT');
     if (o.status === 'new') throw new AppException('DELIVERY_ORDER_NOT_CONFIRMED');
-    if (o.status === 'cancelled' || o.status === 'returned') throw new AppException('ORDER_TERMINAL');
     if (!SEND_STATUSES.includes(o.status)) throw new AppException('ORDER_INVALID_TRANSITION', { from: o.status, to: 'shipped' });
   }
 
@@ -161,9 +176,9 @@ export class ShipmentService implements OnModuleInit {
       o = await this.orders.lock(tx, orderId);
     }
     if (!hasDeliveryAddress(o)) throw new AppException('ORDER_ADDRESS_REQUIRED');
-    const caps = this.adapters.get(account.provider).capabilities;
+    const caps = this.adapters.get(account.provider, account.baseUrl).capabilities;
     if (o.isStopdesk && caps.stopdesks && !o.stopdeskId) throw new AppException('VALIDATION_ERROR', {}, { stopdeskId: 'validation.required' });
-    const codAmount = input.codAmount ?? Math.max(0, o.total - o.amountPaid);
+    const codAmount = input.codAmount ?? orderRemaining(o); // journey J08v-4: the shared « reste à encaisser »
     if (codAmount > o.total) throw new AppException('VALIDATION_ERROR', {}, { codAmount: 'validation.range' });
     const now = new Date();
     const cost = await this.courierCost(tx, account.id, o.wilayaId, o.isStopdesk);
@@ -217,7 +232,8 @@ export class ShipmentService implements OnModuleInit {
     await this.jobs.run(jobId, async (job: Job) => {
       const p = (job.payload ?? {}) as { orderIds?: string[]; courierAccountId?: string | null; weightKg?: number | null };
       const ids = p.orderIds ?? [];
-      const locale = TenantContext.get().locale;
+      // row errors are read on the job screen: the language of whoever queued it (JobService.run restores it)
+      const locale = viewerLocale();
       const actor: Actor = { type: 'user', id: job.createdById };
       const results: BulkSendRowResult[] = [];
       let i = 0;
@@ -267,6 +283,8 @@ export class ShipmentService implements OnModuleInit {
     ]);
     const map = o.communeId && s.provider !== 'manual' ? await prisma.courierCommuneMap.findUnique({ where: { provider_communeId: { provider: s.provider as 'zrexpress', communeId: o.communeId } } }) : null;
     const communeName = o.commune?.nameFr ?? o.communeText ?? '';
+    // the order keeps the stop-desk row picked in Djaber (`CourierStopdesk.id`); the courier wants its own desk id
+    const desk = s.stopdeskId && UUID_RE.test(s.stopdeskId) ? await prisma.courierStopdesk.findUnique({ where: { id: s.stopdeskId }, select: { provider: true, externalId: true } }) : null;
     const summary = s.contentSummary ?? o.items.map((i) => `${i.productName}${i.variantName ? ` ${i.variantName}` : ''} ×${i.quantity}`).join(', ');
     return {
       shipmentId: s.id,
@@ -278,7 +296,7 @@ export class ShipmentService implements OnModuleInit {
       communeCode: map?.externalCode ?? null,
       address: o.address ?? (o.isStopdesk ? `Stop-desk ${s.stopdeskId ?? ''} ${communeName}`.trim() : ''),
       isStopdesk: o.isStopdesk,
-      stopdeskId: s.stopdeskId,
+      stopdeskId: desk && desk.provider === s.provider ? desk.externalId : s.stopdeskId,
       codAmount: s.codAmount,
       weightGrams: s.weightKg === null ? null : Math.round(Number(s.weightKg) * 1000),
       productSummary: summary.slice(0, 250),
@@ -305,7 +323,7 @@ export class ShipmentService implements OnModuleInit {
     if (!claimed) return 'skipped';
     const account = claimed.courierAccountId ? await prisma.courierAccount.findFirst({ where: { id: claimed.courierAccountId } }) : null;
     if (!account) return this.sendFailed(claimed, encodeShipmentError('DELIVERY_NO_COURIER'));
-    const adapter = this.adapters.get(claimed.provider);
+    const adapter = this.adapters.get(claimed.provider, account.baseUrl);
     let result;
     try {
       const input = await this.adapterInput(claimed);
@@ -313,6 +331,8 @@ export class ShipmentService implements OnModuleInit {
       result = await adapter.createShipment(this.accounts.open(account), input);
     } catch (e) {
       if (!isCourierError(e)) throw e;
+      // 03/12 CMD-1042 « Yalidine unavailable: shipment queued »: the reason (timeout, HTTP 503…) was nowhere to be read
+      this.log.warn(`create-parcel ${claimed.id} attempt ${claimed.attempts} · ${account.provider}${account.baseUrl ? ` ${account.baseUrl}` : ''} · ${e.kind}: ${e.message.slice(0, 200)}`);
       if (e.kind === 'unavailable') return this.retryLater(claimed);
       if (e.kind === 'auth') {
         await prisma.$transaction((db) => this.accounts.flagCredentials(db as Tx, account.id));
@@ -320,7 +340,9 @@ export class ShipmentService implements OnModuleInit {
       }
       return this.sendFailed(claimed, encodeShipmentError(COURIER_ERROR_CODE[e.kind], e.kind === 'validation' ? e.field : null, e.message));
     }
-    return this.sendSucceeded(claimed.id, result, account.displayName);
+    // Houssem courier test 23/11 (CMD-1019): the customer read « suivi 16-… (zr-api) » — the shop's own label of its account. The
+    // customer text names the delivery company (« ZR Express »)
+    return this.sendSucceeded(claimed.id, result, PROVIDER_NAMES[account.provider as CourierProvider] ?? account.displayName);
   }
 
   private async retryLater(s: Shipment): Promise<'queued' | 'failed'> {
@@ -386,8 +408,11 @@ export class ShipmentService implements OnModuleInit {
           o = await this.fx.followDeliveryStatus(tx, o, 'sent', { type: 'courier', id: null });
         }
         await this.fx.notify(tx, 'shipment_created', u, o, { stamp: 'created' });
-        await this.fx.customerText(tx, o, 'orderShipped', { number: o.number, tracking: r.trackingNumber, courier: courierName });
-        if (this.adapters.get(s.provider).capabilities.label) await this.queueOutbox.add(tx, 'courier', 'fetch-label', { shipmentId, workspaceId: s.workspaceId }, `label:${shipmentId}`, { attempts: 3, backoff: { type: 'fixed', delay: 30_000 } });
+        // tester log 23/11 UX-075 (« … en route · suivi 16-NDDYMPUZHJ-ZR (zr-api). », no link): the public tracking page goes with the number,
+        // so the customer follows the parcel from Messenger
+        const page = u.publicTrackingToken ? `${this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '')}/s/${u.publicTrackingToken}` : null;
+        await this.fx.customerText(tx, o, 'orderShipped', { number: o.number, tracking: page ? `${r.trackingNumber} — ${page}` : r.trackingNumber, courier: courierName });
+        if ((await this.capsOf(tx, s)).label) await this.queueOutbox.add(tx, 'courier', 'fetch-label', { shipmentId, workspaceId: s.workspaceId }, `label:${shipmentId}`, { attempts: 3, backoff: { type: 'fixed', delay: 30_000 } });
         await this.fx.emit(tx, u, e as unknown as ShipmentRow['events'][number]);
       },
       { timeout: 20_000 },
@@ -408,12 +433,13 @@ export class ShipmentService implements OnModuleInit {
     await this.orders.inTx(async (tx) => {
       const o = await this.orders.lock(tx, head.orderId);
       const s = await this.fx.lockShipment(tx, id);
+      const closed = sendClosedCode(o.status);
+      if (closed) throw new AppException(closed);
       if (s.status === 'pending' && errorCodeOf(s.lastError) === 'COURIER_UNAVAILABLE') {
         await this.enqueueCreate(tx, s, s.attempts + 1, 0, `m${Date.now()}`);
         return;
       }
       if (!isSendFailure(s)) throw new AppException('CONFLICT');
-      if (['cancelled', 'returned'].includes(o.status)) throw new AppException('ORDER_TERMINAL');
       if (this.orders.activeShipment(o)) throw new AppException('DELIVERY_ORDER_ALREADY_SENT');
       if (!SEND_STATUSES.includes(o.status)) throw new AppException('ORDER_INVALID_TRANSITION', { from: o.status, to: 'shipped' });
       const account = await this.accounts.resolveForSend(s.courierAccountId, tx);
@@ -433,13 +459,16 @@ export class ShipmentService implements OnModuleInit {
     const newId = await this.orders.inTx(async (tx) => {
       let o = await this.orders.lock(tx, head.orderId);
       const s = await this.fx.lockShipment(tx, id);
-      if (['cancelled', 'returned'].includes(o.status)) throw new AppException('ORDER_TERMINAL');
+      const closed = sendClosedCode(o.status);
+      if (closed) throw new AppException(closed);
       const queued = s.status === 'pending';
-      const manualSent = s.provider === 'manual' && s.status === 'sent';
-      if (!isSendFailure(s) && !queued && !manualSent) throw new AppException('COURIER_CANCEL_NOT_ALLOWED');
+      const manualSent = manualOpen(s);
+      // same rule as the menu (UX-056 leftovers): created at a courier => cancel it first; picked up => « Retournée »
+      const refused = changeCourierRefusal(s, await this.capsOf(tx, s));
+      if (refused) throw new AppException(isNotOfferedRefusal(refused) ? 'CONFLICT' : refused);
       if (queued || manualSent) {
         await tx.shipment.update({ where: { id }, data: { status: 'cancelled', cancelledAt: new Date(), nextSyncAt: null } });
-        await tx.shipmentEvent.create({ data: { shipmentId: id, rawStatus: 'cancelled', mappedStatus: 'cancelled', at: new Date(), source: 'manual', actorId: actor.type === 'user' ? actor.id : null, description: 'change_courier' } });
+        await tx.shipmentEvent.create({ data: { shipmentId: id, rawStatus: 'cancelled', mappedStatus: 'cancelled', at: new Date(), source: 'manual', actorId: actor.type === 'user' ? actor.id : null, description: storedText('stored.tracking.changeCourier') } });
         o = await this.orders.lock(tx, o.id);
         if (o.status === 'shipped') await this.workflow.transition(tx, o, 'confirmed', { actor, shipmentHandled: true, shipmentNotice: false, notifyCustomer: false });
         else if (o.deliveryStatus !== 'not_sent') await tx.order.update({ where: { id: o.id }, data: { deliveryStatus: 'not_sent' } });
@@ -450,8 +479,9 @@ export class ShipmentService implements OnModuleInit {
   }
 
   /**
-   * `POST /shipments/:id/cancel { then }` — `pending | sent` only, and the provider must offer cancel (else 409
-   * COURIER_CANCEL_NOT_ALLOWED: use "Retournée" at reception). Not yet created / manual ⇒ immediate; at a courier ⇒ job.
+   * `POST /shipments/:id/cancel { then }` — `pending | sent` only (after pickup 409 COURIER_CANCEL_NOT_ALLOWED: use
+   * "Retournée" at reception), and the provider must offer cancel (else 409 COURIER_CANCEL_UNSUPPORTED: cancel it in the
+   * courier's space). Not yet created / manual ⇒ immediate; at a courier ⇒ job. Rule shared with the menu (`cancelRefusal`).
    */
   async cancel(id: string, input: CancelShipmentInput, locale: string): Promise<{ view: ShipmentView; queued: boolean }> {
     const head = await this.headOf(id);
@@ -460,9 +490,9 @@ export class ShipmentService implements OnModuleInit {
     await this.orders.inTx(async (tx) => {
       const o = await this.orders.lock(tx, head.orderId);
       const s = await this.fx.lockShipment(tx, id);
-      if (!['pending', 'sent'].includes(s.status)) throw new AppException('COURIER_CANCEL_NOT_ALLOWED');
+      const refused = cancelRefusal(s, await this.capsOf(tx, s));
+      if (refused) throw new AppException(isNotOfferedRefusal(refused) ? 'CONFLICT' : refused);
       const atCourier = s.status === 'sent' && s.provider !== 'manual' && !!s.trackingNumber;
-      if (atCourier && !this.adapters.get(s.provider).capabilities.cancel) throw new AppException('COURIER_CANCEL_NOT_ALLOWED');
       if (input.then === 'cancelled' && !input.reason) throw new AppException('VALIDATION_ERROR', {}, { reason: 'validation.required' });
       if (atCourier) {
         await this.queueOutbox.add(tx, 'courier', 'cancel-parcel', { shipmentId: id, workspaceId: s.workspaceId, then: input.then, reason: input.reason ?? null, note: input.note ?? null, userId: actor.id }, `cancel:${id}`, { attempts: 3, backoff: { type: 'fixed', delay: 60_000 } });
@@ -501,8 +531,9 @@ export class ShipmentService implements OnModuleInit {
       if (!s || !s.trackingNumber || !s.courierAccountId) return;
       if (!data.withdrawOnly && s.status !== 'sent') return;
       const account = await prisma.courierAccount.findFirst({ where: { id: s.courierAccountId } });
-      const adapter = this.adapters.get(s.provider);
-      if (!account || !adapter.cancel) return;
+      if (!account) return;
+      const adapter = this.adapters.get(s.provider, account.baseUrl);
+      if (!adapter.cancel) return;
       let raw: string | null | undefined = null;
       try {
         await this.limiter.take(account.id, 'other');
@@ -531,15 +562,15 @@ export class ShipmentService implements OnModuleInit {
     });
   }
 
-  /** `POST /shipments/:id/retry-delivery` — re-attempt at the courier (attempt +1); unsupported ⇒ 409 COURIER_CANCEL_NOT_ALLOWED. */
+  /** `POST /shipments/:id/retry-delivery` — re-attempt at the courier (attempt +1); unsupported ⇒ 409 COURIER_RETRY_UNSUPPORTED. */
   async retryDelivery(id: string, note: string | null | undefined, locale: string) {
     const head = await this.headOf(id);
     const actor = this.orders.actor();
     await this.orders.inTx(async (tx) => {
       await this.orders.lock(tx, head.orderId);
       const s = await this.fx.lockShipment(tx, id);
-      if (s.status !== 'failed' || isSendFailure(s)) throw new AppException('CONFLICT');
-      if (!this.adapters.get(s.provider).capabilities.retry || !s.trackingNumber) throw new AppException('COURIER_CANCEL_NOT_ALLOWED');
+      const refused = retryDeliveryRefusal(s, await this.capsOf(tx, s));
+      if (refused) throw new AppException(isNotOfferedRefusal(refused) ? 'CONFLICT' : refused);
       await this.queueOutbox.add(tx, 'courier', 'retry-delivery', { shipmentId: id, workspaceId: s.workspaceId, userId: actor.id, note: note ?? null }, `retry:${id}:${s.deliveryAttempts}`, { attempts: 3, backoff: { type: 'fixed', delay: 60_000 } });
     }, locale);
     return this.view(id, locale);
@@ -550,13 +581,15 @@ export class ShipmentService implements OnModuleInit {
       const s = await prisma.shipment.findFirst({ where: { id: data.shipmentId } });
       if (!s || s.status !== 'failed' || !s.trackingNumber || !s.courierAccountId) return;
       const account = await prisma.courierAccount.findFirst({ where: { id: s.courierAccountId } });
-      const adapter = this.adapters.get(s.provider);
-      if (!account || !adapter.retryDelivery) return;
+      if (!account) return;
+      const adapter = this.adapters.get(s.provider, account.baseUrl);
+      if (!adapter.retryDelivery) return;
       await this.limiter.take(account.id, 'other');
       const r = await adapter.retryDelivery(this.accounts.open(account), s.trackingNumber);
       if (!r.ok) {
         await prisma.$transaction(async (db) => {
-          const u = await (db as Tx).shipment.update({ where: { id: s.id }, data: { lastError: encodeShipmentError('COURIER_CANCEL_NOT_ALLOWED') } });
+          // the courier refused this re-attempt: the merchant asks for it in the courier's space / by phone
+          const u = await (db as Tx).shipment.update({ where: { id: s.id }, data: { lastError: encodeShipmentError('COURIER_RETRY_UNSUPPORTED') } });
           await this.fx.emit(db as Tx, u);
         });
         return;
@@ -586,7 +619,8 @@ export class ShipmentService implements OnModuleInit {
       const s = await this.fx.lockShipment(tx, id);
       if (o.status === 'delivered' || !['sent', 'picked_up', 'in_transit', 'out_for_delivery', 'failed'].includes(s.status) || isSendFailure(s)) throw new AppException('CONFLICT');
       const at = input.deliveredAt ? new Date(input.deliveredAt) : new Date();
-      const u = await tx.shipment.update({ where: { id }, data: { status: 'delivered', lastEventAt: at, nextSyncAt: null } });
+      // journey J08-6: this delivery is an attempt (a parcel delivered after a failure = 2nd attempt)
+      const u = await tx.shipment.update({ where: { id }, data: { status: 'delivered', lastEventAt: at, nextSyncAt: null, deliveryAttempts: attemptsAfter(s.status, 'delivered', s.deliveryAttempts) } });
       const e = await tx.shipmentEvent.create({ data: { shipmentId: id, rawStatus: 'delivered', mappedStatus: 'delivered', at, source: 'manual', actorId: actor.type === 'user' ? actor.id : null, description: input.reason ?? null }, include: { actor: SHIPMENT_INCLUDE.events.include.actor } });
       o = await this.orders.lock(tx, o.id);
       await this.workflow.transition(tx, o, 'delivered', { actor, amountCollected: input.amountCollected, note: input.reason, effectiveAt: input.deliveredAt ? at : null, notifyCustomer: input.notifyCustomer, shipmentHandled: true });
@@ -626,9 +660,9 @@ export class ShipmentService implements OnModuleInit {
     const s = await prisma.shipment.findFirst({ where: { id } });
     if (!s) throw notFound();
     if (s.provider === 'manual' || !s.trackingNumber || !s.courierAccountId) throw new AppException('TRACKING_NOT_FOUND');
-    const ok = await this.redis.client.set(`trk:manual:${id}`, '1', 'EX', TRACKING_SYNC_COOLDOWN_S, 'NX');
+    const ok = await this.redis.client.set(syncCooldownKey(id), '1', 'EX', TRACKING_SYNC_COOLDOWN_S, 'NX');
     if (!ok) {
-      const ttl = await this.redis.client.ttl(`trk:manual:${id}`);
+      const ttl = await this.redis.client.ttl(syncCooldownKey(id));
       throw new AppException('TRACKING_SYNC_RATE_LIMITED', { retryAfter: ttl > 0 ? ttl : TRACKING_SYNC_COOLDOWN_S });
     }
     await prisma.$transaction((db) => this.queueOutbox.add(db as Tx, 'courier', 'track-batch', { courierAccountId: s.courierAccountId, shipmentIds: [id], workspaceId: s.workspaceId, manual: true }, `track:${s.courierAccountId}:manual:${id}:${Date.now()}`, { attempts: 2, backoff: { type: 'fixed', delay: 60_000 } }));

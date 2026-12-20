@@ -3,7 +3,7 @@
 // conversation menu", "DLG — Inbox & queue" (sélecteur de canal). Channel switcher, search, status tabs with server
 // counts (`GET /conversations/counts`), "Filtres (n)" panel, cursor-paginated rows (50, infinite) with their
 // `Actions` menu. Every piece of state lives in the URL (`?tab&channel&q&ai&unread&assignee&…`).
-import { ActionsMenu, ActiveFilters, Avatar, Button, Checkbox, cn, ConversationItem, FilterChips, FilterGroup, FilterPanel, Menu, MenuItem, MenuLabel, MonoTag, SearchInput, Skeleton } from '@djaber/ui';
+import { ActionsMenu, ActiveFilters, Avatar, Button, Checkbox, cn, ConversationItem, FilterChips, FilterGroup, FilterPanel, isolateNumbers, Menu, MenuItem, MenuLabel, MonoTag, SearchInput, Skeleton } from '@djaber/ui';
 import { Check, ChevronDown, ListChecks, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ListEmpty, ListFilteredEmpty, QueryError } from '@/components/global-states';
@@ -244,7 +244,8 @@ export function ConversationList({
                 action={can('channels.manage') ? { label: t('inbox.empty.noChannel.cta'), onClick: () => router.push('/channels') } : undefined}
               />
             ) : isFiltered(filters) ? (
-              <ListFilteredEmpty entity={t('inbox.entity')} filters={filters.q.trim() ? `« ${filters.q.trim()} »` : t('inbox.filters.active', { count: activeFilters })} onClear={() => setFilters(resetPanelFilters(filters))} />
+              // full-test 15/11 CHANNELS-INBOX-11: the message quotes the term itself (« « zzzzqa » » was quoted twice)
+              <ListFilteredEmpty entity={t('inbox.entity')} filters={filters.q.trim()} onClear={() => setFilters(resetPanelFilters(filters))} />
             ) : (
               <ListEmpty title={t(`inbox.empty.${filters.tab}.title`)} description={t(`inbox.empty.${filters.tab}.description`)} />
             )}
@@ -319,7 +320,8 @@ function RowPreview({ id, text }: { id: string; text: string }) {
       </span>
     );
   }
-  return <>{text}</>;
+  // a link, a time or a tracking number of an Arabic message keeps its order (bug hunt 01/12)
+  return <>{isolateNumbers(text)}</>;
 }
 
 /** "Filtres" side panel (model: Conversation). Filters apply live; the footer button closes the panel. */
@@ -340,7 +342,8 @@ function InboxFilterPanel({ open, onClose, filters, setFilters, total, more }: {
       open={open}
       onClose={onClose}
       title={t('action.filters')}
-      summary={t('inbox.filters.summary', { active, count: total, more: more ? '+' : '' })}
+      // journey J09r-4: real plurals (« 0 ACTIFS · 0 CONVERSATIONS ») — `shown` is the count with its « + » when there are more
+      summary={t('inbox.filters.summary', { active, count: total, more: more ? '+' : '', shown: `${total}${more ? '+' : ''}` })}
       resetLabel={t('inbox.filters.reset')}
       onReset={() => setFilters({ ...DEFAULT_FILTERS, channel: filters.channel })}
       applyLabel={t('inbox.filters.apply', { count: total, more: more ? '+' : '' })}

@@ -97,8 +97,12 @@ export class ProductImageService implements OnModuleInit {
           },
         });
         await this.queue.add(tx, 'media', 'reencode-image', { productImageId: created.id, workspaceId: ws }, `img:${created.id}`, { attempts: 3, backoff: { type: 'fixed', delay: 5000 } });
-        // 04 §12: images are a moderated field
-        await this.moderation.submit(tx, productId, 'update');
+        // 04 §12: images are a moderated field — every picture stored goes to moderation with its upload (tester log 26/10
+        // UX-039: « + Ajouter » of the product page has no save step). The product form keeps its new pictures in the
+        // browser until « Enregistrer » (UX-001), so an upload is always a picture the merchant decided to keep. A product
+        // already waiting gets its open request refreshed with the picture; an appeal in progress is left to its moderator.
+        const p = await tx.product.findUniqueOrThrow({ where: { id: productId }, select: { moderationStatus: true } });
+        if (p.moderationStatus !== 'appealed') await this.moderation.submitIfChanged(tx, productId, 'update');
         await this.stock.emitProductUpdated(tx, productId);
         return created;
       });
@@ -153,7 +157,17 @@ export class ProductImageService implements OnModuleInit {
         const next = (await this.list(tx, productId))[0];
         if (next) await tx.productImage.update({ where: { id: next.id }, data: { isPrimary: true } });
       }
-      await this.moderation.submit(tx, productId, 'update');
+      // 04 §12: removing a picture adds nothing to review (tester report 2026-10-20) — an approved product stays approved
+      // and its live snapshot loses the picture; a pending / refused one is (re)submitted with its remaining pictures
+      const p = await tx.product.findUniqueOrThrow({ where: { id: productId }, select: { moderationStatus: true, approvedSnapshot: true } });
+      if (p.moderationStatus === 'approved') {
+        const snap = p.approvedSnapshot as { images?: unknown } | null;
+        if (snap && Array.isArray(snap.images)) {
+          const folder = `${folderOf(img.storageKey)}/`;
+          const images = snap.images.filter((u) => typeof u === 'string' && u !== img.url && !u.includes(folder));
+          await tx.product.update({ where: { id: productId }, data: { approvedSnapshot: { ...snap, images } as Prisma.InputJsonValue } });
+        }
+      } else await this.moderation.submit(tx, productId, 'update');
       await this.stock.emitProductUpdated(tx, productId);
       return img.storageKey;
     });
@@ -200,6 +214,7 @@ export class ProductImageService implements OnModuleInit {
       const img = await this.image(data);
       if (!img || img.aiCaption) return;
       const file = await this.storage.get(img.storageKey);
+      // stored catalogue text the AI quotes to customers: the shop's language (07 §4 Language source)
       const caption = await this.captions.caption({ image: file.body, mime: file.mime, productName: img.product.name, locale: tenant.locale });
       await prisma.productImage.updateMany({ where: { id: img.id }, data: { aiCaption: caption ? caption.slice(0, 1000) : null } });
     });

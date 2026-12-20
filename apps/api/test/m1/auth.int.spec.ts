@@ -177,14 +177,35 @@ describe('AUTH-02 / AUTH-04 refresh, logout, sessions', () => {
     expect(r1.body.data.refreshToken).toBeUndefined();
     await withToken(app, r1.body.data.accessToken).get('/me').expect(200);
     await refresh(c1).expect(200);
-    expect((await api(app).post('/api/v1/auth/refresh').send({}).expect(401)).body.error.code).toBe('UNAUTHORIZED');
+    // J12 PUBLIC-12: no session at all ⇒ 204 (not an error), a refused token ⇒ 401
+    await api(app).post('/api/v1/auth/refresh').send({}).expect(204);
     expect((await refresh('unknown-token-unknown-token').expect(401)).body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('PV 28/10 « fermeture de session »: two tabs refreshing with the same cookie at once both stay signed in; after a logout the old cookie is refused', async () => {
+    const u = await register(app);
+    // tab A and tab B start together: both present the cookie of the login
+    const [a, b] = await Promise.all([refresh(u.cookie), refresh(u.cookie)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    // the second one a few seconds later (lost response, slow tab) is accepted too
+    const c = await refresh(u.cookie).expect(200);
+    for (const r of [a, b, c]) await withToken(app, r.body.data.accessToken).get('/me').expect(200);
+    const rows = await db.refreshToken.findMany({ where: { userId: u.userId } });
+    expect(new Set(rows.map((r) => r.familyId)).size).toBe(1);
+    expect(await db.auditLog.count({ where: { action: 'auth.sessions_revoked', entityId: u.userId } })).toBe(0);
+    // every cookie issued keeps working
+    await refresh(refreshCookie(c)!).expect(200);
+    // a logout closes the session: the cookie of the login is refused even inside the window
+    await api(app).post('/api/v1/auth/logout').set('Cookie', `djaber_rt=${refreshCookie(a)!}`).send({}).expect(204);
+    expect((await refresh(u.cookie).expect(401)).body.error.code).toBe('AUTH_REFRESH_REUSED');
   });
 
   it('AT-AUTH-05 refresh token reused after rotation ⇒ whole family revoked; next request 401', async () => {
     const u = await register(app);
     const r1 = await refresh(u.cookie).expect(200);
     const fresh = refreshCookie(r1)!;
+    // beyond the grace window of concurrent tabs (REFRESH_REUSE_GRACE_S = 60 s)
+    await db.refreshToken.updateMany({ where: { userId: u.userId, revokedAt: { not: null } }, data: { revokedAt: new Date(Date.now() - 120_000) } });
     const reused = await refresh(u.cookie).expect(401);
     expect(reused.body.error.code).toBe('AUTH_REFRESH_REUSED');
     expect(cookieHeader(reused)).toMatch(/djaber_rt=;/); // cookie cleared
@@ -232,7 +253,7 @@ describe('AUTH-02 / AUTH-04 refresh, logout, sessions', () => {
     await stranger.delete(`/me/sessions/${other.id}`).expect(404);
     await u.delete(`/me/sessions/${other.id}`).expect(204);
     await u.delete(`/me/sessions/${other.id}`).expect(404);
-    await u.delete('/me/sessions/not-a-uuid').expect(400);
+    await u.delete('/me/sessions/not-a-uuid').expect(404);
     await refresh(refreshCookie(second)!).expect(401);
     expect((await u.get('/me/sessions').expect(200)).body.data).toHaveLength(1);
     await anonymous(app).get('/me/sessions').expect(401);
@@ -313,6 +334,8 @@ describe('AUTH-09 e-mail verification', () => {
     expect((await u.get('/me').expect(200)).body.data.emailVerifiedAt).not.toBeNull();
     await api(app).post('/api/v1/auth/verify-email').send({ token: second }).expect(410);
     await api(app).post('/api/v1/auth/verify-email').send({ token: 'x' }).expect(422);
+    // full-test 15/11 PUBLIC-11: a well-formed token that was never issued is « invalide », not « expiré »
+    expect((await api(app).post('/api/v1/auth/verify-email').send({ token: 'a'.repeat(43) }).expect(400)).body.error.code).toBe('AUTH_VERIFY_TOKEN_INVALID');
     // already verified: resend is a no-op
     await clearRate(app, 'rl:verify-resend*');
     expect((await u.post('/auth/verify-email/resend').expect(200)).body.data.sent).toBe(false);
@@ -562,7 +585,11 @@ describe('AUTH-07 account deletion request', () => {
     expect(Math.round((new Date(res.body.data.scheduledAt).getTime() - Date.now()) / DAY)).toBe(30);
     expect(await db.membership.count({ where: { userId: member.userId } })).toBe(0);
     await api(app).post('/api/v1/auth/refresh').set('Cookie', `djaber_rt=${refreshCookie(session)}`).send({}).expect(401);
-    expect(await mailsTo(app, email, 'auth/account-deletion-confirm')).toHaveLength(1);
+    const confirmMail = await mailsTo(app, email, 'auth/account-deletion-confirm');
+    expect(confirmMail).toHaveLength(1);
+    // UX-047: the e-mail links to the public page with a cancel token (« Annuler la suppression », « Exporter mes données »)
+    expect(String(confirmMail[0]!.params?.url2)).toMatch(/\/account\/deletion\?token=[^&]+&export=1$/);
+    expect((await api(app).get(`/api/v1/account-deletion/confirm/${tokenOf(confirmMail[0])}`).expect(200)).body.data).toMatchObject({ status: 'grace', export: null });
     // the workspace is no longer reachable with the old access token
     await member.get('/workspace').expect(401);
 
@@ -571,6 +598,8 @@ describe('AUTH-07 account deletion request', () => {
     expect(back.body.data.user).toMatchObject({ status: 'deletion_scheduled', deletionScheduledAt: res.body.data.scheduledAt });
     const again = withToken(app, back.body.data.accessToken);
     expect((await again.post('/me/deletion-request', { password: PASSWORD }).expect(409)).body.error.code).toBe('ACCOUNT_DELETION_PENDING');
+    // UX-061: the refused second request sends no second e-mail
+    expect(await mailsTo(app, email, 'auth/account-deletion-confirm')).toHaveLength(1);
     expect((await again.delete('/me/deletion-request').expect(200)).body.data.status).toBe('cancelled');
     expect((await again.get('/me').expect(200)).body.data).toMatchObject({ status: 'active', deletionScheduledAt: null, memberships: [] });
     await again.delete('/me/deletion-request').expect(404);

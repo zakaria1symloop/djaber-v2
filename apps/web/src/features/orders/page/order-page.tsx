@@ -12,9 +12,11 @@ import { Link, useRouter } from '@/i18n/navigation';
 import { actionState } from '@/lib/actions';
 import { conflictOf } from '@/lib/conflict';
 import { useLeaveGuard } from '@/lib/forms';
+import { iso, docRef } from '@/lib/format-message';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { relativeTime } from '@/lib/time';
+import { useBack } from '@/lib/back';
 import { ORDER_ACTION } from '../action-keys';
 import { ordersApi, useOrder, useOrdersRefresh } from '../api';
 import type { Order } from '../contracts';
@@ -24,7 +26,10 @@ import { OrderStatusPill } from '../ui';
 import { useOrderActions } from '../use-order-actions';
 import { OrderDeliveryBlock } from '@/features/delivery/order-block';
 import { useParcelActions } from '@/features/delivery/use-parcel-actions';
-import { CallsBlock, ClientBlock, contactOf, HistoryBlock, ItemsBlock, itemsOf, NotesBlock, PaymentBlock, type ContactDraft, type ItemsDraft } from './blocks';
+import { CallsBlock, ClientBlock, contactOf, HistoryBlock, ItemsBlock, itemsOf, itemsPatch, NotesBlock, PaymentBlock, type ContactDraft, type ItemsDraft, ReviewBlock } from './blocks';
+
+/** Same rule as the server (PATCH items): new / confirmed / preparing, not sent. */
+const itemsEditable = (o: Pick<Order, 'status' | 'deliveryStatus'>): boolean => ['new', 'confirmed', 'preparing'].includes(o.status) && o.deliveryStatus === 'not_sent';
 
 function PageSkeleton() {
   const t = useT();
@@ -49,35 +54,44 @@ export function OrderPage({ id }: { id: string }) {
   const { can } = useSession();
   const q = useOrder(id);
   const refresh = useOrdersRefresh();
-  const actions = useOrderActions({ onDeleted: () => router.push('/orders') });
+  const actions = useOrderActions({ onDeleted: () => router.push('/orders'), onEditItems: () => openItems(q.data) });
   const parcels = useParcelActions();
   const [contact, setContact] = useState<ContactDraft | null>(null);
   const [items, setItems] = useState<ItemsDraft | null>(null);
+  // « Choisir la variante » (row 106) and `/orders/:id#items`: the items in edition, brought into view
+  const openItems = (o: Order | undefined) => {
+    if (!o) return;
+    if (itemsEditable(o) && can('orders.write')) setItems((cur) => cur ?? itemsOf(o));
+    window.requestAnimationFrame(() => document.getElementById('items')?.scrollIntoView({ block: 'start' }));
+  };
   const [saving, setSaving] = useState<'contact' | 'items' | null>(null);
   const [error, setError] = useState<{ part: 'contact' | 'items'; message: string } | null>(null);
   const [conflict, setConflict] = useState<{ part: 'contact' | 'items'; c: NonNullable<ReturnType<typeof conflictOf<Order>>> } | null>(null);
   // opening an edit is not a change: the guard arms once the draft differs from the order
   const dirty = draftChanged(contact, q.data ? contactOf(q.data) : null) || draftChanged(items, q.data ? itemsOf(q.data) : null);
-  const { guard } = useLeaveGuard(dirty, q.data ? `#${q.data.number}` : '');
+  const { guard } = useLeaveGuard(dirty, q.data ? `${docRef(t, q.data.number)}` : '');
   // `/orders/:id#delivery|#payment|#calls` (notifications, Home queue): the block is brought into view once loaded
   const loaded = !!q.data;
+  const back = useBack({ href: '/orders', label: t('nav.orders') });
   useEffect(() => {
     if (!loaded) return;
     const anchor = orderAnchor(window.location.hash);
-    if (anchor) window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }));
+    if (anchor === 'items') openItems(q.data);
+    else if (anchor) window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the order is loaded
   }, [loaded]);
 
   if (q.isPending) {
     return (
-      <AppPage permission="orders.read" back={{ href: '/orders', label: t('nav.orders') }} title={t('common.loading')}>
+      <AppPage permission="orders.read" back={back} title={t('common.loading')}>
         <PageSkeleton />
       </AppPage>
     );
   }
   if (q.isError || !q.data) {
     return (
-      <AppPage permission="orders.read" back={{ href: '/orders', label: t('nav.orders') }} title={t('nav.orders')}>
-        <QueryError error={q.error} onRetry={() => q.refetch()} backHref={`/${locale}/orders`} />
+      <AppPage permission="orders.read" back={back} title={t('nav.orders')}>
+        <QueryError error={q.error} onRetry={() => q.refetch()} backHref={`/${locale}${back.href}`} />
       </AppPage>
     );
   }
@@ -87,7 +101,10 @@ export function OrderPage({ id }: { id: string }) {
   const call = actionState(order.actions, ORDER_ACTION.call, t);
   const cancel = actionState(order.actions, ORDER_ACTION.cancel, t);
   const edit = actionState(order.actions, ORDER_ACTION.edit, t);
-  const editItems = edit.present && edit.enabled && !ro && order.shipments.length === 0;
+  // same rule as the server (PATCH items: new / confirmed / preparing, not sent): a cancelled parcel does not lock the items
+  // any more, and the reason talks about items, not the address (full-test ORDERS-19)
+  const itemsOpen = itemsEditable(order);
+  const editItems = edit.present && edit.enabled && !ro && itemsOpen;
   const misses = unansweredCalls(order);
   const creator = order.source.source === 'ai' ? t('orders.history.ai', { name: order.agent?.name ?? order.source.agent?.name ?? '' }) : shortName(order.createdBy ?? order.source.user ?? null) || t('orders.history.system');
 
@@ -98,7 +115,7 @@ export function OrderPage({ id }: { id: string }) {
       const body =
         part === 'contact'
           ? { version, clientName: contact!.clientName.trim(), clientPhone: contact!.clientPhone.trim(), clientPhone2: contact!.clientPhone2.trim() || null }
-          : { version, items: items!.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity, unitPrice: i.unitPrice })) };
+          : { version, ...itemsPatch(items!, order) };
       const next = await ordersApi.update(order.id, body);
       await refresh({ order: next });
       if (part === 'contact') setContact(null);
@@ -124,8 +141,9 @@ export function OrderPage({ id }: { id: string }) {
   return (
     <AppPage
       permission="orders.read"
-      back={{ href: '/orders', label: t('nav.orders') }}
-      title={`#${order.number}`}
+      back={back}
+      // journey J14-7: the « # » stays before the number in Arabic (isolated, as the sale and purchase pages)
+      title={iso(`#${order.number}`)}
       description={subtitle}
       badges={
         <>
@@ -150,12 +168,14 @@ export function OrderPage({ id }: { id: string }) {
               {t('action.cancel')}
             </Button>
           ) : null}
-          {call.present ? (
-            <Button variant="primary" onClick={() => actions.run('confirm', order)} disabledReason={call.enabled ? undefined : call.reason} data-testid="call-confirm">
-              {t('orders.page.callConfirm')}
+          {/* journey J14-8 d (J05-11): a read-only order (delivered, cancelled, returned) has no « Appeler & confirmer » */}
+          {/* UX-084 (Houssem 24/11): a confirmed order still read « Appeler & confirmer » — once confirmed the button is « Appeler le client » */}
+          {call.present && !ro ? (
+            <Button variant={order.status === 'new' ? 'primary' : undefined} onClick={() => actions.run('confirm', order)} disabledReason={call.enabled ? undefined : call.reason} data-testid="call-confirm">
+              {t(order.status === 'new' ? 'orders.page.callConfirm' : 'orders.page.callCustomer')}
             </Button>
           ) : null}
-          <ActionsMenu label={t('action.actions')} size="md" heading={`#${order.number} · ${t(`enum.Order.status.${order.status}`)}`} actions={actions.menu(order, { onPage: true })} />
+          <ActionsMenu label={t('action.actions')} size="md" heading={`${iso(`#${order.number}`)} · ${t(`enum.Order.status.${order.status}`)}`} actions={actions.menu(order, { onPage: true })} />
         </>
       }
     >
@@ -182,10 +202,12 @@ export function OrderPage({ id }: { id: string }) {
             error={error?.part === 'contact' ? error.message : null}
             onAddress={() => actions.run('address', order)}
           />
+          <div id="items" className="min-w-0 scroll-mt-6">
           <ItemsBlock
             order={order}
             canEdit={editItems}
-            editReason={!ro && edit.present && !edit.enabled ? edit.reason : order.shipments.length && !ro ? t('error.COURIER_ADDRESS_LOCKED') : undefined}
+            canMoney={can('orders.money')}
+            editReason={!ro && edit.present && !edit.enabled ? edit.reason : !ro && !itemsOpen ? t('orders.page.itemsLocked') : undefined}
             editing={!!items}
             draft={items ?? itemsOf(order)}
             onDraft={setItems}
@@ -195,10 +217,14 @@ export function OrderPage({ id }: { id: string }) {
             saving={saving === 'items'}
             error={error?.part === 'items' ? error.message : null}
           />
-          <div className="grid gap-5 md:grid-cols-2">
-            <div id="delivery" className="flex min-w-0 scroll-mt-6 flex-col [&>*]:flex-1">
-              <OrderDeliveryBlock order={order} onSend={() => actions.run('send', order)} onShip={() => actions.run('ship', order)} parcels={parcels} />
-            </div>
+          </div>
+          {/* tester log 24/11 UX-084: an order that is not delivered (services only) has no parcel block */}
+          <div className={order.noDelivery ? 'grid gap-5' : 'grid gap-5 md:grid-cols-2'}>
+            {order.noDelivery ? null : (
+              <div id="delivery" className="flex min-w-0 scroll-mt-6 flex-col [&>*]:flex-1">
+                <OrderDeliveryBlock order={order} onSend={() => actions.run('send', order)} onShip={() => actions.run('ship', order)} parcels={parcels} />
+              </div>
+            )}
             <div id="payment" className="flex min-w-0 scroll-mt-6 flex-col [&>*]:flex-1">
               <PaymentBlock order={order} onRecord={() => actions.run('payment', order)} onLink={() => actions.run('payment_link', order)} onRefund={() => actions.run('refund', order)} />
             </div>
@@ -206,6 +232,7 @@ export function OrderPage({ id }: { id: string }) {
         </div>
         <div className="flex min-w-0 flex-col gap-5">
           <HistoryBlock order={order} />
+          <ReviewBlock order={order} />
           <div id="calls" className="min-w-0 scroll-mt-6">
             <CallsBlock order={order} onLog={actionState(order.actions, ORDER_ACTION.logCall, t).enabled || actionState(order.actions, ORDER_ACTION.call, t).enabled ? () => actions.run('log_call', order) : undefined} />
           </div>
@@ -233,7 +260,7 @@ export function OrderPage({ id }: { id: string }) {
       <ConflictDialog
         open={!!conflict}
         name={conflict?.c.changedBy || t('orders.conflict.someone')}
-        ago={conflict?.c.changedAt ? relativeTime(conflict.c.changedAt, locale).replace(/^il y a /, '') : '—'}
+        ago={conflict?.c.changedAt ? relativeTime(conflict.c.changedAt, locale) : '—'}
         onReload={() => {
           // the draft stays in the form; only the base (version, other fields) is read again
           setConflict(null);

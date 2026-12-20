@@ -3,6 +3,7 @@
 // covered — and fails here — without touching this file.
 import { getMessages, NotificationTypeValues, type AppLocale } from '@djaber/shared';
 import type { NotificationType } from '@djaber/db';
+import { mergeGroupIds } from './notification.producer';
 import { jobPath, jobRefs, missingNotificationParams, NOTIFICATION_PARAMS, NOTIFICATION_VARIANTS, notificationDeepLink, notificationGroup, notificationSlug, parcelPath, renderNotification } from './notification.catalog';
 
 const LOCALES: AppLocale[] = ['fr', 'ar', 'en'];
@@ -35,7 +36,7 @@ describe('notification catalogue', () => {
 
   it.each(Object.entries(NOTIFICATION_VARIANTS).flatMap(([type, variants]) => variants!.flatMap((v) => LOCALES.map((locale) => [type as NotificationType, v.suffix, locale] as const))))('variant %s.%s (%s) renders without a placeholder', (type, suffix, locale) => {
     const variant = NOTIFICATION_VARIANTS[type]!.find((v) => v.suffix === suffix)!;
-    const data = { ...sample([...NOTIFICATION_PARAMS[type], ...variant.params]), kind: 'import' };
+    const data = { ...sample([...NOTIFICATION_PARAMS[type], ...variant.params]), kind: 'import', ...(variant.example ?? {}) };
     expect(variant.when(data)).toBe(true);
     const missing: string[] = [];
     const { title, body } = renderNotification(type, data, locale, (_t, p) => missing.push(p));
@@ -45,10 +46,16 @@ describe('notification catalogue', () => {
     expect(title).not.toBe(renderNotification(type, sample(NOTIFICATION_PARAMS[type]), locale).title); // the variant text, not the generic one
   });
 
+  it('journey J05r-4: an order import says « commandes importées », a product import « produits importés »', () => {
+    const counts = { kind: 'import', label: 'x', imported: 1, skipped: 1 };
+    expect(renderNotification('job_finished', { ...counts, name: 'order-import-commit' }, 'fr').title).toBe('Import terminé · commandes importées : 1 · lignes ignorées : 1');
+    expect(renderNotification('job_finished', { ...counts, name: 'product-import-commit' }, 'fr').title).toContain('produits importés');
+  });
+
   it('a parameter missing at runtime renders as an empty string and is reported with the type — never `{name}`', () => {
     const missing: [string, string][] = [];
     const out = renderNotification('stock_low', { stock: 3 }, 'fr', (t, p) => missing.push([t, p]));
-    expect(out.title).toBe('Stock faible : (3 restants)');
+    expect(out.title).toBe('Stock faible : (stock 3)');
     expect(out.body).toBe('Seuil : . Une seule alerte par jour et par produit.');
     expect(missing).toEqual([['stock_low', 'product'], ['stock_low', 'min']]);
     expect(missingNotificationParams('stock_low', { stock: 3 })).toEqual(['product', 'min']);
@@ -57,18 +64,49 @@ describe('notification catalogue', () => {
   });
 
   it('what the producers send renders the expected texts', () => {
-    expect(renderNotification('stock_low', { product: 'Robe kabyle · M', stock: 2, min: 5 }, 'fr')).toEqual({ title: 'Stock faible : Robe kabyle · M (2 restants)', body: 'Seuil : 5. Une seule alerte par jour et par produit.' });
+    expect(renderNotification('stock_low', { product: 'Robe kabyle · M', stock: 2, min: 5 }, 'fr')).toEqual({ title: 'Stock faible : Robe kabyle · M (stock 2)', body: 'Seuil : 5. Une seule alerte par jour et par produit.' });
     expect(renderNotification('stock_out', { product: 'Robe kabyle' }, 'fr').title).toBe('Rupture : Robe kabyle');
     // rows stored before the parameters were named like the placeholders still read correctly
-    expect(renderNotification('stock_low', { name: 'Théière', stock: 1, minStock: 4 }, 'fr').title).toBe('Stock faible : Théière (1 restants)');
-    expect(renderNotification('job_finished', { name: 'export', kind: 'export' }, 'fr').title).toBe('Tâche terminée : export');
+    expect(renderNotification('stock_low', { name: 'Théière', stock: 1, minStock: 4 }, 'fr').title).toBe('Stock faible : Théière (stock 1)');
+    expect(renderNotification('job_finished', { name: 'export', kind: 'export' }, 'fr').title).toBe('Tâche terminée : Export');
+    // journeys 16/11 J06-10c: an export names what it holds (needs `notification.value.exportKind.*`, i18n j06 patch)
+    expect(renderNotification('job_finished', { label: 'export', name: 'export', kind: 'export', exportKind: 'cash', format: 'xlsx' }, 'fr').title).toBe('Tâche terminée : Export de la caisse (XLSX)');
     expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 12, skipped: 3 }, 'fr')).toEqual({
-      title: 'Import terminé : 12 produits importés, 3 lignes ignorées',
-      body: 'Téléchargez le rapport d\'erreurs pour corriger les 3 lignes.',
+      title: 'Import terminé · produits importés : 12 · lignes ignorées : 3',
+      body: 'Téléchargez le rapport d\'erreurs pour corriger les lignes ignorées (3).',
     });
+    // row 23 (client list 29/11): one product and its 3 variants are not 4 products
+    expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 1, variants: 3, skipped: 0 }, 'fr').title).toBe('Import terminé · 1 produit et 3 variantes importés · lignes ignorées : 0');
+    expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 32, variants: 1, skipped: 2 }, 'en').title).toBe('Import finished · 32 products and 1 variant imported · rows skipped: 2');
+    // UX-140 (03/12): no skipped row ⇒ no « download the error report » line (the end screen of that import has no report either)
+    expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 1, variants: 3, skipped: 0 }, 'en').body).toBe('');
+    expect(renderNotification('job_finished', { label: 'product-import-commit', kind: 'import', imported: 4, skipped: 0 }, 'ar').body).toBe('');
+    expect(renderNotification('job_finished', { label: 'x', name: 'order-import-commit', kind: 'import', imported: 1, skipped: 0 }, 'fr').body).toBe('');
+    expect(renderNotification('job_finished', { label: 'x', name: 'order-import-commit', kind: 'import', imported: 1, skipped: 3 }, 'en').body).toBe('Download the error report to fix the skipped rows (3).');
     // member roles are shown with their label
     expect(renderNotification('member_role_changed', { role: 'admin' }, 'fr').title).toBe(`Votre rôle est maintenant ${getMessages('fr')['enum.Membership.role.admin']}`);
     expect(renderNotification('member_joined', { name: 'Amine Benali', role: 'operator' }, 'en').title).toContain(getMessages('en')['enum.Membership.role.operator']);
+  });
+
+  it('UX-059: codes carried by the parameters are shown in words, in every locale', () => {
+    for (const locale of LOCALES) {
+      const m = getMessages(locale);
+      expect(renderNotification('conversation_handoff', { client: 'Ilyes', reason: 'customer_request' }, locale).body).toContain(m['inbox.handoff.reason.human_request']);
+      expect(renderNotification('conversation_handoff', { client: 'Ilyes', reason: 'unclear_streak' }, locale).body).toContain(m['inbox.handoff.reason.unclear']);
+      const texts = [
+        renderNotification('conversation_handoff', { client: 'Ilyes', reason: 'customer_request' }, locale),
+        renderNotification('conversation_handoff', { client: 'Ilyes', reason: 'some_new_reason' }, locale),
+        renderNotification('order_status_changed', { number: 'CMD-1003', from: 'new', to: 'cancelled' }, locale),
+        renderNotification('agent_insight', { agent: 'Nadia', type: 'unknown_topic' }, locale),
+        renderNotification('customer_auto_blocked', { client: 'Ilyes', rule: 'autoBlockAfterUncollected' }, locale),
+        renderNotification('moderation_appeal_result', { name: 'Robe', decision: 'upheld' }, locale),
+        renderNotification('report_resolved', { decision: 'block_confirmed' }, locale),
+        renderNotification('job_finished', { name: 'product-labels', kind: 'labels' }, locale),
+        renderNotification('job_failed', { name: 'faq-extract', kind: 'faq_extraction' }, locale),
+      ];
+      for (const r of texts) expect(`${r.title} ${r.body}`).not.toMatch(/customer_request|some_new_reason|unknown_topic|autoBlockAfterUncollected|upheld|block_confirmed|product-labels|faq-extract|\bnew\b|cancelled/);
+    }
+    expect(renderNotification('order_status_changed', { number: 'CMD-1003', from: 'new', to: 'cancelled' }, 'fr').title).toBe('Commande #CMD-1003 : Nouvelle → Annulée');
   });
 
   it('every type has a family and a deep link', () => {
@@ -89,6 +127,10 @@ describe('notification catalogue', () => {
     expect(jobPath({ jobId: 'j1', kind: 'analysis' })).toBe('/channels');
     expect(jobPath({ jobId: 'j1', kind: 'faq_extraction', agentId: 'a1' })).toBe('/agents/a1/configuration');
     expect(jobPath({ jobId: 'j1', kind: 'report_export' })).toBe('/reports?job=j1');
+    // full-test ROLES-04: an export opens its own list (the operator may not open /reports)
+    expect(jobPath({ jobId: 'j1', kind: 'export', ...jobRefs({ kind: 'movements', filters: {} }) })).toBe('/movements?job=j1');
+    expect(jobPath({ jobId: 'j1', kind: 'export', ...jobRefs({ kind: 'shipments' }) })).toBe('/delivery?job=j1');
+    expect(jobPath({ jobId: 'j1', kind: 'export', ...jobRefs({ kind: 'report' }) })).toBe('/reports?job=j1');
     expect(jobRefs({ name: 'history-sync', channelId: 'c1', days: 30, agentId: '' })).toEqual({ name: 'history-sync', channelId: 'c1' });
     expect(jobRefs(null)).toEqual({});
     expect(notificationDeepLink('job_failed', { jobId: 'j1', kind: 'import', name: 'order-import-commit' }).web).toBe('/orders/import?job=j1');
@@ -98,5 +140,51 @@ describe('notification catalogue', () => {
     expect(parcelPath({ orderId: 'o1', shipmentId: 's1' })).toBe('/delivery?tab=all&ids=o1&sheet=s1');
     expect(parcelPath({ orderId: 'o1' })).toBe('/delivery?tab=all&ids=o1');
     expect(notificationDeepLink('shipment_failed', { orderId: 'o1', shipmentId: 's1' }).web).toBe('/delivery?tab=all&ids=o1&sheet=s1');
+  });
+});
+
+describe("journey 16/11 J05-15 — grouped « Produits validés aujourd'hui »", () => {
+  it('the product ids of the day add up, without duplicates (running an event twice adds nothing)', () => {
+    expect(mergeGroupIds(['a'], ['b'])).toEqual(['a', 'b']);
+    expect(mergeGroupIds(['a', 'b'], ['b'])).toEqual(['a', 'b']);
+    expect(mergeGroupIds(undefined, ['c', 3])).toEqual(['c']);
+  });
+});
+
+describe('journeys 18/11 J10r-6 / J11r-6 (d)', () => {
+  it('a failed own-delivery parcel names the provider in the reader language (old rows stored « Livraison propre » too)', () => {
+    for (const locale of LOCALES) {
+      const own = getMessages(locale)['couriers.provider.manual']!;
+      const r = renderNotification('shipment_failed', { number: 'CMD-1022', courier: 'Livraison propre', provider: 'manual', reason: 'unreachable' }, locale);
+      expect(r.body).toContain(own);
+      if (locale !== 'fr') expect(r.body).not.toContain('Livraison propre');
+      expect(renderNotification('shipment_failed', { number: 'CMD-1022', courier: 'Livraison propre', reason: 'unreachable' }, locale).body).toContain(own);
+      expect(renderNotification('shipment_failed', { number: 'CMD-1022', courier: 'Yalidine', provider: 'yalidine', reason: 'unreachable' }, locale).body).toContain('Yalidine');
+    }
+  });
+
+  it('a report export is named by its report and format', () => {
+    const r = renderNotification('job_finished', { kind: 'export', exportKind: 'report', reportKey: 'payments', format: 'xlsx', label: 'export', name: 'export' }, 'fr');
+    expect(`${r.title} ${r.body}`).toContain('Export du rapport « Paiements » (XLSX)');
+  });
+});
+
+describe('journeys 18/11 J13r-2 / J13r-7 / J13r-11', () => {
+  it('a change request carries the moderator message, labelled in the reader language (the free text as written)', () => {
+    for (const locale of LOCALES) {
+      const r = renderNotification('product_changes_requested', { productId: 'p', name: 'Coque', message: 'ajoutez une photo' }, locale);
+      expect(r.body).toContain('ajoutez une photo');
+      expect(r.body).not.toBe('ajoutez une photo');
+      expect(renderNotification('product_rejected', { productId: 'p', name: 'Robe', message: 'doublon' }, locale).body).toContain('doublon');
+      // an old row without message keeps its title only
+      expect(renderNotification('product_changes_requested', { productId: 'p', name: 'Coque' }, locale).body).toBe('');
+    }
+  });
+  it('credit counts take the plural form of the reader language', () => {
+    expect(renderNotification('credits_removed', { credits: 1, reason: 'x' }, 'fr').title).toBe('1 crédit retiré par Djaber');
+    expect(renderNotification('credits_removed', { credits: 10, reason: 'x' }, 'fr').title).toBe('10 crédits retirés par Djaber');
+    expect(renderNotification('credits_removed', { credits: 10, reason: 'x' }, 'ar').title).toBe('سحب Djaber 10 أرصدة');
+    expect(renderNotification('credits_granted', { credits: 20, reason: 'x' }, 'ar').title).toBe('أضاف Djaber 20 رصيدًا');
+    expect(renderNotification('credits_granted', { credits: 1500, reason: 'x' }, 'en').title).toMatch(/^1\s500 credits added by Djaber$/u);
   });
 });

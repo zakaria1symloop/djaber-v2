@@ -14,17 +14,20 @@ export const BULK_MAX_IDS = 500;
 export const AI_FILL_MAX_PHOTOS = 5;
 const MAX_MONEY = 100_000_000;
 const MAX_QTY = 10_000_000;
+/** The bounds of a catalogue amount / quantity (the import checks the same ones — journey J02-2). */
+export const CATALOG_MAX_MONEY = MAX_MONEY;
+export const CATALOG_MAX_QTY = MAX_QTY;
 
 // --- primitives ---------------------------------------------------------------------------------------------------------
 const id = z.string({ required_error: 'validation.required', invalid_type_error: 'validation.id' }).uuid('validation.id');
 /** Required text: a missing key and an empty input give the same `validation.required`. */
 const text = (max: number) => z.string({ required_error: 'validation.required', invalid_type_error: 'validation.invalid' }).trim().min(1, 'validation.required').max(max, 'validation.length');
 const int = (key: string) => z.number({ invalid_type_error: key, required_error: 'validation.required' }).int(key);
-/** 04 §2: selling price = integer DA > 0. */
-export const productPrice = int('validation.price').gt(0, 'validation.price').max(MAX_MONEY, 'validation.price');
+/** 04 §2: selling price = integer DA > 0. Above the maximum says so, not « required » (journey J02-2). */
+export const productPrice = int('validation.price').gt(0, 'validation.price').max(MAX_MONEY, 'validation.price_max');
 /** 04 §2: cost price = integer DA ≥ 0, optional. */
-export const productCost = int('validation.price').min(0, 'validation.price').max(MAX_MONEY, 'validation.price');
-export const stockQty = int('validation.quantity').min(0, 'validation.quantity').max(MAX_QTY, 'validation.quantity');
+export const productCost = int('validation.price').min(0, 'validation.price').max(MAX_MONEY, 'validation.price_max');
+export const stockQty = int('validation.quantity').min(0, 'validation.quantity').max(MAX_QTY, 'validation.quantity_max');
 export const productName = text(255);
 export const productSku = text(255);
 /** Forms send '' for "no value": '' and null both clear the field. */
@@ -78,6 +81,8 @@ const productFields = {
   unitId: emptyToNull(id),
   /** false = service / digital product (CAT-11): no quantity, excluded from every stock metric */
   trackStock: z.boolean().optional(),
+  /** accept orders at zero stock (backorder, PV 22/10): the stock may go below 0 for orders; ignored for services */
+  sellOutOfStock: z.boolean().optional(),
   price: productPrice,
   oldPrice: productPrice.nullable().optional(),
   costPrice: productCost.nullable().optional(),
@@ -167,8 +172,15 @@ export type UpdateUnitInput = z.infer<typeof UpdateUnitSchema>;
 // --- stock (CAT-05, GDS-02/03) ------------------------------------------------------------------------------------------
 export const STOCK_ADJUSTMENT_TYPES = ['in', 'out', 'set'] as const;
 /** Reasons a person may pick in the adjust dialog (subset of `MovementReason`). */
-export const STOCK_ADJUSTMENT_REASONS = ['breakage', 'loss', 'initial', 'inventory', 'correction', 'other'] as const;
-/** `POST /stock/adjustments` (Idempotency-Key required). `set` = exact quantity, the server computes the delta. */
+// client list L74 (23/11): « Alimentation » (restock) first — the most common entry
+export const STOCK_ADJUSTMENT_REASONS = ['restock', 'breakage', 'loss', 'initial', 'inventory', 'correction', 'other'] as const;
+export type StockAdjustmentReason = (typeof STOCK_ADJUSTMENT_REASONS)[number];
+const ENTRY_ONLY_REASONS: readonly StockAdjustmentReason[] = ['restock', 'initial'];
+const EXIT_ONLY_REASONS: readonly StockAdjustmentReason[] = ['breakage', 'loss'];
+/** Row 105 (client list 29/11): the reasons of an adjustment type — no « Perte » / « Casse » for an entry, no « Alimentation » / « Stock initial » for an exit. */
+export const stockAdjustmentReasons = (type: (typeof STOCK_ADJUSTMENT_TYPES)[number]): readonly StockAdjustmentReason[] =>
+  STOCK_ADJUSTMENT_REASONS.filter((r) => (type === 'in' ? !EXIT_ONLY_REASONS.includes(r) : type === 'out' ? !ENTRY_ONLY_REASONS.includes(r) : true));
+/** `POST /stock/adjustments` (Idempotency-Key required). `reason` ∈ `stockAdjustmentReasons(type)`. `set` = exact quantity, the server computes the delta. */
 export const StockAdjustmentSchema = z
   .object({
     productId: id,
@@ -180,7 +192,10 @@ export const StockAdjustmentSchema = z
     /** Admin+: lets `out` go below zero */
     force: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (!stockAdjustmentReasons(v.type).includes(v.reason)) ctx.addIssue({ code: 'custom', path: ['reason'], message: 'validation.invalid' });
+  });
 export const ReverseMovementSchema = z.object({ note: emptyToNull(z.string().trim().max(255, 'validation.length')) }).strict();
 export type StockAdjustmentInput = z.infer<typeof StockAdjustmentSchema>;
 
@@ -195,7 +210,7 @@ export const BulkPriceSchema = z
   .object({
     ids,
     op: z.enum(['increase', 'decrease', 'set'], { errorMap: () => ({ message: 'validation.invalid' }) }),
-    value: int('validation.price').min(0, 'validation.price').max(MAX_MONEY, 'validation.price'),
+    value: int('validation.price').min(0, 'validation.price').max(MAX_MONEY, 'validation.price_max'),
     unit: z.enum(['percent', 'dzd'], { errorMap: () => ({ message: 'validation.invalid' }) }),
     roundUpTens: z.boolean().optional(),
     applyToVariants: z.boolean().optional(),
@@ -222,8 +237,12 @@ export const computeBulkPrice = (current: number, o: Pick<BulkPriceInput, 'op' |
 };
 
 // --- import (CAT-06, FL-12) ---------------------------------------------------------------------------------------------
-/** Target fields of the column-mapping dialog; `name` and `price` are required. */
-export const IMPORT_FIELDS = ['sku', 'name', 'description', 'category', 'unit', 'price', 'oldPrice', 'costPrice', 'stock', 'minStock', 'weightGrams', 'keywords', 'isActive'] as const;
+/**
+ * Target fields of the column-mapping dialog; `name` and `price` are required. Client list L77 / L78 (Boutique de Lalla
+ * 22/11): `variant` / `variantSku` (rows of the same product SKU are one product and its variants) and the stock flags
+ * `trackStock` / `sellOutOfStock`, so that the products export imports back as the same catalogue.
+ */
+export const IMPORT_FIELDS = ['sku', 'name', 'variant', 'variantSku', 'description', 'category', 'unit', 'price', 'oldPrice', 'costPrice', 'stock', 'minStock', 'weightGrams', 'keywords', 'trackStock', 'sellOutOfStock', 'isActive'] as const;
 export type ImportField = (typeof IMPORT_FIELDS)[number];
 export const IMPORT_REQUIRED_FIELDS: readonly ImportField[] = ['name', 'price'];
 /** `POST /products/import/mapping` — `mapping[field]` = header of the file column (null / absent = not imported). */
@@ -272,7 +291,8 @@ export const PRODUCT_STOCK_STATE_FILTERS = ['low', 'out', 'in_stock'] as const;
 
 // --- read models (api-contract §3.5) ----------------------------------------------------------------------------------------
 export type StockState = 'ok' | 'low' | 'out' | 'untracked';
-export type ProductModerationPill = { status: 'not_required' | 'pending' | 'approved' | 'rejected' | 'appealed'; etaLabel?: string; reason?: string };
+/** journey J13r-2: `changesRequested` — still pending, but Djaber asked the merchant for changes (the item is `changes_requested`). */
+export type ProductModerationPill = { status: 'not_required' | 'pending' | 'approved' | 'rejected' | 'appealed'; etaLabel?: string; reason?: string; changesRequested?: boolean };
 export type CategoryRefView = { id: string; name: string; color: string };
 export type UnitRefView = { id: string; abbreviation: string };
 export type ProductListItemView = {
@@ -284,13 +304,20 @@ export type ProductListItemView = {
   price: number;
   oldPrice: number | null;
   costPrice: number | null;
+  /** products with variants: the lowest margin of the active variants, each on its own price and cost (PV 26/10 P4) */
   marginPct: number | null;
+  /** products with variants: lowest and highest margin % of the active variants (null when no cost is known) */
+  marginRange: { min: number; max: number } | null;
   trackStock: boolean;
+  /** orders accepted at zero stock (PV 22/10) */
+  sellOutOfStock: boolean;
   stock: number | null;
   minStock: number;
   stockState: StockState;
   hasVariants: boolean;
   variantSummary: string | null;
+  /** products with variants: lowest and highest price of the active variants (the base price is not sold on its own) */
+  priceRange: { min: number; max: number } | null;
   isActive: boolean;
   archived: boolean;
   primaryImageUrl: string | null;
@@ -324,9 +351,13 @@ export type ProductImageView = {
   moderationFlag: string | null;
   /** false while the `media.reencode-image` job has not produced the normalised file yet ("ENVOI…") */
   processed: boolean;
+  /** product detail: a picture added to an approved product and not approved yet — « EN ATTENTE DE VALIDATION » (UX-039) */
+  awaitingReview?: boolean;
 };
 export type ModerationDetailView = {
   status: string;
+  /** journey J13r-2: the moderator asked for changes (item `changes_requested`): the message and fields are the request */
+  changesRequested: boolean;
   submittedAt: string;
   decidedAt: string | null;
   decision: string | null;
@@ -351,6 +382,8 @@ export type ProductView = ProductListItemView & {
     marginDzd: number | null;
     marginPct: number | null;
     sales30d: { units: number; revenue: number };
+    /** PV 26/10 P4: products with variants — the margin of each active variant on its own price (cost: the variant's, else the product's) */
+    variants?: { id: string; name: string; price: number; weightedCost: number | null; trueCost: number | null; marginDzd: number | null; marginPct: number | null }[];
   };
   agents: { id: string; name: string }[];
   mentions30d: { conversations: number; orders: number };
@@ -394,6 +427,11 @@ export type StockMovementView = {
   reference: { type: string; id: string; label: string } | null;
   actor: { id: string; firstName: string; lastName: string; avatarUrl: string | null } | null;
   reversed: boolean;
+  /** full-test 15/11 STOCK-06: a reversal names the movement it cancels (its date), the original names its reversal */
+  reversalOf: { id: string; createdAt: string } | null;
+  reversedAt: string | null;
+  /** why « Contre-passer » is greyed: already reversed, a reversal itself, or a movement of a document (order, sale…) */
+  lockedBy: 'reversed' | 'reversal' | 'document' | null;
   createdAt: string;
   actions: ActionDescriptor[];
 };
@@ -403,6 +441,12 @@ export type ImportPreviewRow = {
   action: 'create' | 'update' | 'skip';
   values: Partial<Record<ImportField, string | number | boolean | null>>;
   errors: { field: ImportField | null; code: string; params?: Record<string, string | number> }[];
+  /**
+   * L78: the file line of the product this row is a variant of (rows of one product SKU: the first is the product, the
+   * rows with a « Variante » are its variants). Equal to `row` when the product line names a variant itself (exports
+   * before 23/11/2026: one line per variant, no product line). Absent on a product without variants.
+   */
+  variantOf?: number;
 };
 export type ImportPreviewResult = {
   stage: 'mapping' | 'preview' | 'committed';
@@ -411,7 +455,10 @@ export type ImportPreviewResult = {
   mapping: Partial<Record<ImportField, string | null>>;
   missingColumns: ImportField[];
   updateExisting: boolean;
-  totals: { rows: number; valid: number; invalid: number; create: number; update: number; overPlanLimit: number; newCategories: number };
+  /** `variants`: valid variant rows (only when a « Variante » column is mapped); `create` / `update` count products */
+  totals: { rows: number; valid: number; invalid: number; create: number; update: number; overPlanLimit: number; newCategories: number; variants?: number };
   rows: ImportPreviewRow[];
-  report?: { created: number; updated: number; skipped: number; categoriesCreated: number };
+  /** `created` / `updated` count products; `variants`: variant rows written with them, new or updated (row 23, absent when none).
+   *  `pendingReview`: products of this import waiting for validation after it (absent on imports run before 10/11/2026) */
+  report?: { created: number; updated: number; skipped: number; categoriesCreated: number; pendingReview?: number; variantsCreated?: number; variants?: number };
 };

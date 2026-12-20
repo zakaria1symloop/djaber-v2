@@ -18,6 +18,7 @@ export const ORDERS_LIST: ListSpec = {
     shipmentProvider: 'list',
     source: 'list',
     channelId: 'list',
+    importJobId: 'text',
     agentId: 'list',
     assigneeId: 'text',
     wilayaId: 'list',
@@ -82,6 +83,8 @@ export type ChipLabels = {
   source: Record<string, string>;
   channel: (names: string) => string;
   channelName: (id: string) => string;
+  /** the orders of one import (« Voir les commandes importées ») */
+  importJob: string;
   agent: (names: string) => string;
   agentName: (id: string) => string;
   assignee: (name: string) => string;
@@ -122,6 +125,7 @@ export function activeChips(s: ListState, l: ChipLabels): Chip[] {
   for (const v of filterList(s, 'source')) chips.push({ key: `source:${v}`, label: l.source[v] ?? v, clear: { source: null } });
   const channels = filterList(s, 'channelId');
   if (channels.length) chips.push({ key: 'channelId', label: l.channel(channels.map(l.channelName).join(', ')), clear: { channelId: null } });
+  if (filterText(s, 'importJobId')) chips.push({ key: 'importJobId', label: l.importJob, clear: { importJobId: null } });
   const agents = filterList(s, 'agentId');
   if (agents.length) chips.push({ key: 'agentId', label: l.agent(agents.map(l.agentName).join(', ')), clear: { agentId: null } });
   const assignee = filterText(s, 'assigneeId');

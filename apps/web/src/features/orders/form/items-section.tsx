@@ -3,13 +3,14 @@
 // product / variant with price, quantity, stock hint ("(stock 1)", "⚠ Dernière unité de cette variante") — the stock is
 // checked again by the server at save (`ORDER_INSUFFICIENT_STOCK` on the line), the variant is required (VARIANT_REQUIRED).
 import { formatMoney, formatNumber } from '@djaber/shared';
-import { cn, Ltr, MoneyInput, OrderFormCard, OrderLineRow, PickerSearch, QtyStepper, Select } from '@djaber/ui';
+import { cn, focusSoon, Ltr, MoneyInput, OrderFormCard, OrderLineRow, PickerSearch, QtyStepper, Select, useComboboxList } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { catalogKeys } from '@/features/catalog/api';
 import type { Product, ProductListItem } from '@/features/catalog/contracts';
 import { fieldError } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
+import { priceText } from '@/lib/money';
 import { useWorkspaceId } from '@/lib/session';
 import { uuid } from '@/lib/uuid';
 import { orderFormApi, useProductSearch } from './api';
@@ -17,7 +18,7 @@ import { lineStock, lineStockWarning, lineTotal, type FormErrors, type FormLine 
 
 /** A catalogue product → a new order line (variants loaded by the caller when the product has some). */
 export const lineFromProduct = (
-  p: Pick<ProductListItem, 'id' | 'name' | 'sku' | 'price' | 'primaryImageUrl' | 'hasVariants' | 'trackStock' | 'stock'>,
+  p: Pick<ProductListItem, 'id' | 'name' | 'sku' | 'price' | 'primaryImageUrl' | 'hasVariants' | 'trackStock' | 'stock'> & { sellOutOfStock?: boolean },
   variants: Product['variants'] = [],
 ): FormLine => {
   const active = variants.filter((v) => v.isActive);
@@ -30,6 +31,7 @@ export const lineFromProduct = (
     imageUrl: p.primaryImageUrl,
     hasVariants: p.hasVariants,
     trackStock: p.trackStock,
+    sellOutOfStock: p.sellOutOfStock ?? false,
     stock: p.hasVariants ? null : p.stock,
     variants: active.map((v) => ({
       id: v.id,
@@ -39,25 +41,37 @@ export const lineFromProduct = (
       isActive: v.isActive,
     })),
     variantId: only?.id ?? null,
-    unitPrice: String(only?.price ?? p.price),
+    // journey J02-3: a product with several variants has no price of its own — the line takes the chosen variant's price
+    unitPrice: p.hasVariants && !only ? '' : String(only?.price ?? p.price),
     quantity: 1,
   };
 };
 
-export function ItemsSection({ lines, onChange, errors, locked }: { lines: FormLine[]; onChange: (next: FormLine[]) => void; errors: FormErrors; locked: boolean }) {
+export function ItemsSection({ lines, onChange, errors, locked, priceLocked = false }: { lines: FormLine[]; onChange: (next: FormLine[]) => void; errors: FormErrors; locked: boolean; /** full-test 15/11 ROLES-01: no `orders.money` ⇒ the catalogue price, read-only */ priceLocked?: boolean }) {
   const t = useT();
   const ws = useWorkspaceId();
   const qc = useQueryClient();
   const [q, setQ] = useState('');
   const [focused, setFocused] = useState(false);
+  // journeys J14-2 / J14-3: closed after a pick / Esc while the focus stays in the search (typing, ↓ or a click open it again)
+  const [dismissed, setDismissed] = useState(false);
   const [adding, setAdding] = useState(false);
-  const open = (focused || q.trim().length > 0) && !locked;
+  const open = (focused || q.trim().length > 0) && !dismissed && !locked;
   const results = useProductSearch(q, open);
   const rows = (results.data?.rows ?? []).filter((p) => !p.archived);
+  const list = useComboboxList({
+    count: rows.length,
+    open,
+    onSelect: (i) => void add(rows[i]!),
+    onOpen: () => setDismissed(false),
+    onClose: () => (setQ(''), setDismissed(true)),
+    isDisabled: () => adding,
+  });
 
-  const add = async (p: ProductListItem) => {
+  async function add(p: ProductListItem) {
     setQ('');
-    setFocused(false);
+    // the focus stays in the search for the next product; the list closes
+    setDismissed(true);
     // the same simple product again adds one unit to its line
     const same = !p.hasVariants ? lines.findIndex((l) => l.productId === p.id) : -1;
     if (same >= 0) return onChange(lines.map((l, i) => (i === same ? { ...l, quantity: l.quantity + 1 } : l)));
@@ -75,7 +89,7 @@ export function ItemsSection({ lines, onChange, errors, locked }: { lines: FormL
     } finally {
       setAdding(false);
     }
-  };
+  }
   const patch = (i: number, next: Partial<FormLine>) => onChange(lines.map((l, j) => (j === i ? { ...l, ...next } : l)));
   const err = (k: keyof FormErrors) => {
     const e = errors[k];
@@ -91,39 +105,46 @@ export function ItemsSection({ lines, onChange, errors, locked }: { lines: FormL
   const warning = (l: FormLine) => {
     const w = lineStockWarning(l);
     if (w === 'insufficient') return t('error.STOCK_INSUFFICIENT', { available: formatNumber(lineStock(l) ?? 0) });
+    if (w === 'backorder') return t('orderForm.items.backorder', { available: formatNumber(Math.max(0, lineStock(l) ?? 0)) });
     if (w === 'last_unit') return t(l.hasVariants ? 'orderForm.items.lastUnitVariant' : 'orderForm.items.lastUnit');
     return null;
   };
 
   return (
     <OrderFormCard index={2} title={t('orderForm.items.title')} badge={t('orderForm.items.badge')} data-section="items">
-      <div className="flex flex-col gap-2" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setFocused(false)}>
+      <div className="flex flex-col gap-2" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && (setFocused(false), setDismissed(false))}>
         <div onFocus={() => setFocused(true)}>
           <PickerSearch
             id="product-search"
             value={q}
-            onChange={setQ}
+            onChange={(v) => (setQ(v), setDismissed(false))}
+            onClick={() => setDismissed(false)}
             placeholder={t('orderForm.items.search')}
             label={t('orderForm.items.search')}
             active={open}
             disabled={locked}
             invalid={!!errors.lines}
-            onKeyDown={(e) => e.key === 'Escape' && (setQ(''), setFocused(false))}
+            combobox={list.comboboxProps}
+            onKeyDown={list.onKeyDown}
           />
         </div>
         {open ? (
           <ul
+            id={list.listId}
+            role="listbox"
+            // journey re-run J14r-2: a scrolling list is never a Tab stop (Chrome makes scrollers focusable)
+            tabIndex={-1}
             aria-label={t('orderForm.items.results')}
             className="max-h-72 divide-y divide-line-hairline overflow-y-auto rounded-card border border-line-edge bg-ink-surface"
             data-testid="product-results"
           >
-            {results.isPending ? <li className="px-3 py-2.5 text-[13px] text-text-muted">{t('common.loading')}</li> : null}
-            {!results.isPending && rows.length === 0 ? <li className="px-3 py-2.5 text-[13px] text-text-muted">{t('orderForm.items.noResults')}</li> : null}
-            {rows.map((p) => (
-              <li key={p.id}>
-                <button type="button" onClick={() => void add(p)} disabled={adding} className="flex w-full items-center gap-3 px-3 py-2 text-start hover:bg-ink-raised disabled:opacity-50">
+            {results.isPending ? <li role="option" aria-disabled="true" aria-selected={false} className="px-3 py-2.5 text-[13px] text-text-muted">{t('common.loading')}</li> : null}
+            {!results.isPending && rows.length === 0 ? <li role="option" aria-disabled="true" aria-selected={false} className="px-3 py-2.5 text-[13px] text-text-muted">{t('orderForm.items.noResults')}</li> : null}
+            {rows.map((p, i) => (
+              <li key={p.id} role="none">
+                <button type="button" {...list.optionProps(i)} onClick={() => void add(p)} disabled={adding} className="flex w-full items-center gap-3 px-3 py-2 text-start hover:bg-ink-raised aria-selected:bg-ink-raised disabled:opacity-50">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] font-medium">{p.name}</span>
+                    <span className="block truncate text-[13px] font-medium [text-align:match-parent]" dir="auto">{p.name}</span>
                     <span className="block truncate ts-label-micro text-text-muted">
                       <Ltr>{p.sku}</Ltr>
                       {p.hasVariants
@@ -133,7 +154,7 @@ export function ItemsSection({ lines, onChange, errors, locked }: { lines: FormL
                           : ''}
                     </span>
                   </span>
-                  <Ltr className="shrink-0 text-[13px] tabular-nums">{formatMoney(p.price)}</Ltr>
+                  <Ltr className="shrink-0 text-[13px] tabular-nums">{priceText(p)}</Ltr>
                 </button>
               </li>
             ))}
@@ -158,7 +179,7 @@ export function ItemsSection({ lines, onChange, errors, locked }: { lines: FormL
                 name={l.productName}
                 imageUrl={l.imageUrl}
                 removeLabel={t('orderForm.items.remove', { name: l.productName })}
-                onRemove={locked ? undefined : () => onChange(lines.filter((_, j) => j !== i))}
+                onRemove={locked ? undefined : () => (onChange(lines.filter((_, j) => j !== i)), focusSoon('#product-search'))}
                 detail={
                   <>
                     {l.hasVariants ? (
@@ -205,7 +226,8 @@ export function ItemsSection({ lines, onChange, errors, locked }: { lines: FormL
                     aria-label={t('orderForm.items.price', { name: l.productName })}
                     value={l.unitPrice}
                     onValueChange={(v) => patch(i, { unitPrice: v })}
-                    disabled={locked}
+                    disabled={locked || priceLocked}
+                    title={priceLocked && !locked ? t('orderForm.items.priceLocked') : undefined}
                     aria-invalid={!!errors[`lines.${i}.unitPrice`]}
                     className="!h-8 text-[13px]"
                   />

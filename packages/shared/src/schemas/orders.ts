@@ -44,6 +44,23 @@ export const ORDER_SORTS = ['orderedAt', 'total', 'status', 'clientName'] as con
 export const ORDER_TERMINAL_STATUSES: readonly OrderStatusName[] = ['cancelled', 'returned'];
 /** Statuses whose order fields are read-only except notes (ORD-06). */
 export const ORDER_READ_ONLY_STATUSES: readonly OrderStatusName[] = ['delivered', 'cancelled', 'returned'];
+/**
+ * journey J05v-3: the CONFIRMATION cell of an order — « À APPELER » (`pending`) is a call still to make, so it only shows
+ * while the order is `new`; « RAPPEL » (`callback`) only on an open order. A cancelled / returned / delivered (or moved-on)
+ * order without a call result shows nothing (« — »). Results (confirmed, no_answer, rejected, wrong_number) always show.
+ * Used by the orders list, the order page and the orders export.
+ */
+export const confirmationShown = (o: { status: string; confirmationStatus: string }): boolean =>
+  o.confirmationStatus === 'pending' ? o.status === 'new' : o.confirmationStatus === 'callback' ? !(ORDER_READ_ONLY_STATUSES as readonly string[]).includes(o.status) : true;
+
+/**
+ * 04 §21 « reste à encaisser »: what is still to collect on an order — nothing on a cancelled / returned order (its money is
+ * settled by the cancel / return), otherwise `total − amountPaid` (never below 0). journey J08v-4: the ONE rule of every
+ * figure that says what is left to collect — order page and list, orders export (CSV / XLSX / PDF, ZR Express file), the
+ * delivery list and its CSV « Montant à encaisser », the COD of a new parcel, the AI `lookup_order`.
+ */
+export const orderRemaining = (o: { status: string; total: number; amountPaid: number }): number =>
+  (ORDER_TERMINAL_STATUSES as readonly string[]).includes(o.status) ? 0 : Math.max(0, o.total - o.amountPaid);
 
 /**
  * 04 §1.2 status matrix (+ D14 self-delivery). `shipped → confirmed` is the "Confirmée (retour arrière)" of 04 §21,
@@ -95,9 +112,12 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'validation.date');
 const int = z.coerce.number().int('validation.range').min(0, 'validation.range');
 
 // --- inputs -----------------------------------------------------------------------------------------------------------
-/** An existing client, or a new one (found by normalised phone first — CLI-02). */
+/**
+ * An existing client, or a new one (found by normalised phone first — CLI-02). An existing client without a phone (a
+ * conversation's « À compléter » record) needs `phone` to be ordered for: the order completes the client with it.
+ */
 export const OrderClientInputSchema = z.union([
-  z.object({ id }).strict(),
+  z.object({ id, phone: phone.optional() }).strict(),
   z.object({ name: fullName, phone, phone2: emptyToNull(phone), email: emptyToNull(email) }).strict(),
 ]);
 export const OrderItemInputSchema = z
@@ -300,6 +320,8 @@ const ordersFilters = {
   shipmentProvider: csv(z.enum(ShipmentProviderValues)).optional(),
   source: csv(z.enum(OrderSourceValues)).optional(),
   channelId: csv(id).optional(),
+  /** the orders of one import (« Voir les commandes importées »): the id of its job */
+  importJobId: id.optional(),
   agentId: csv(id).optional(),
   /** a member id, `me` or `none` */
   assigneeId: z.union([id, z.literal('me'), z.literal('none')]).optional(),
@@ -359,10 +381,17 @@ export const OrdersExportQuerySchema = z
 export type OrdersExportQuery = z.infer<typeof OrdersExportQuerySchema>;
 
 // --- order import (03 §37 ORD "Import orders", D69, `orders.import`) ----------------------------------------------------
-/** CSV columns of 06 "Orders" `POST /orders/import`; `items` = "SKU×qty;SKU×qty" (also `x`, `*`). */
-export const ORDER_IMPORT_FIELDS = ['clientName', 'phone', 'wilaya', 'commune', 'address', 'items', 'note'] as const;
+/**
+ * CSV columns of 06 "Orders" `POST /orders/import`; `items` = "SKU×qty;SKU×qty" (also `x`, `*`). `orderedAt` (client list
+ * Boutique de Lalla 22/11 L80): the order date of the file — Africa/Algiers wall time « dd/mm/yyyy [hh:mm] », « yyyy-mm-dd
+ * [hh:mm] » or an Excel date cell; absent ⇒ the import time.
+ */
+export const ORDER_IMPORT_FIELDS = ['clientName', 'phone', 'wilaya', 'commune', 'address', 'items', 'note', 'orderedAt'] as const;
 export type OrderImportField = (typeof ORDER_IMPORT_FIELDS)[number];
-export const ORDER_IMPORT_REQUIRED_FIELDS: readonly OrderImportField[] = ['clientName', 'phone', 'wilaya', 'address', 'items'];
+/** Columns every order file needs. */
+export const ORDER_IMPORT_REQUIRED_FIELDS: readonly OrderImportField[] = ['clientName', 'phone', 'items'];
+/** Columns a file needs too, unless every order in it is made of services only (nothing to deliver — row 102). */
+export const ORDER_IMPORT_DELIVERY_FIELDS: readonly OrderImportField[] = ['wilaya', 'address'];
 export const ORDER_IMPORT_MAX_ROWS = 1000;
 /** `POST /orders/import/mapping { jobId, mapping }` → 202 (the preview is computed again with this column mapping). */
 export const OrderImportMappingSchema = z
@@ -376,12 +405,17 @@ export type OrderImportRowError = { field: OrderImportField | null; code: string
 export type OrderImportPreviewRow = {
   row: number;
   ok: boolean;
-  values: { clientName: string | null; phone: string | null; wilayaId: number | null; wilaya: string | null; commune: string | null; communeId: number | null; address: string | null; note: string | null; items: { sku: string; quantity: number; productId: string | null; variantId: string | null; name: string | null; unitPrice: number | null }[] };
+  /** `orderedAt`: ISO instant (UTC) read from the order-date column; null ⇒ the order is dated at the commit (absent in previews made before L80) */
+  values: { clientName: string | null; phone: string | null; wilayaId: number | null; wilaya: string | null; commune: string | null; communeId: number | null; address: string | null; note: string | null; orderedAt?: string | null; items: { sku: string; quantity: number; productId: string | null; variantId: string | null; name: string | null; unitPrice: number | null }[] };
   /** subtotal of the lines at catalogue prices + the grid fee (informative) */
   total: number | null;
+  /** services only, no delivery address in the file: the order is created without delivery and without fee (absent in older previews) */
+  noDelivery?: boolean;
   /** an existing client with this phone (found) or a new one (created) */
   client: 'existing' | 'new' | null;
   errors: OrderImportRowError[];
+  /** the row is imported, but: `ORDER_INSUFFICIENT_STOCK { product, beyond }` = units ordered beyond the free stock of a product sold out of stock */
+  warnings?: OrderImportRowError[];
 };
 export type OrderImportPreviewResult = {
   stage: 'mapping' | 'preview' | 'committed';
@@ -405,6 +439,8 @@ export type SourceBadge = { source: OrderSourceName; agent?: OrderAgentRef; chan
 export type OrderListItemView = {
   id: string;
   number: string;
+  /** an order that is not delivered (services only): no address, no parcel (24/11 UX-084) */
+  noDelivery: boolean;
   orderedAt: string;
   client: ClientRefView;
   source: SourceBadge;
@@ -431,6 +467,8 @@ export type OrderListItemView = {
   version: number;
   actions: ActionDescriptor[];
 };
+/** `details` of `ORDER_INSUFFICIENT_STOCK` carry the same three figures. */
+export type OrderLineStock = { physical: number; reserved: number; free: number };
 export type OrderItemView = {
   id: string;
   product: { id: string; name: string; sku: string; price: number; primaryImageUrl: string | null; hasVariants: boolean; trackStock: boolean };
@@ -443,10 +481,15 @@ export type OrderItemView = {
   quantity: number;
   discount: number;
   total: number;
-  /** `last_unit` when this line takes the last unit, `insufficient` when the current stock no longer covers it */
-  stockWarning: 'last_unit' | 'insufficient' | null;
+  /** `last_unit` when this line takes the last unit, `insufficient` when the current stock no longer covers it, `backorder`
+   *  when the product is sold beyond its stock (« Accepter les commandes en rupture » — journey J02-6) */
+  stockWarning: 'last_unit' | 'insufficient' | 'backorder' | null;
+  /** `new` order, tracked line: units in stock, held by the OTHER unconfirmed orders, and free (row 95) — null otherwise */
+  stock: OrderLineStock | null;
 };
-export type PaymentEntryView = { id: string; amount: number; method: PaymentMethodName; reference: string | null; note: string | null; paidAt: string; createdBy: OrderUserRef | null };
+/** `collectedAtDelivery` (order payments, journey J05r-2): the cash collected at the door when the order was delivered — shown
+ * « COD » as in the Caisse and the reports (`cashDisplayMethod`); a deposit stays « Espèces ». */
+export type PaymentEntryView = { id: string; amount: number; method: PaymentMethodName; reference: string | null; note: string | null; paidAt: string; createdBy: OrderUserRef | null; collectedAtDelivery?: boolean };
 export type OrderCallView = { id: string; user: OrderUserRef; result: CallResultName; callbackAt: string | null; notes: string | null; calledAt: string };
 export type OrderHistoryView = { id: string; at: string; effectiveAt: string | null; actor: { type: string; id: string | null; name: string }; field: string; from: string | null; to: string; reason: string | null };
 export type OrderNoteView = { id: string; author: OrderUserRef; body: string; createdAt: string };
@@ -480,6 +523,8 @@ export type OrderView = Omit<OrderListItemView, 'items'> & {
   shippedAt: string | null;
   deliveredAt: string | null;
   cancelledAt: string | null;
+  /** PV-DJABER-02 D5: the customer's review after delivery — asked (now or at the next message) and the 1–5 rating once answered */
+  review: { rating: number | null; askedAt: string | null; pending: boolean; answeredAt: string | null } | null;
   createdAt: string;
   updatedAt: string;
 };

@@ -16,7 +16,9 @@ import { AdjustStockDialog, type AdjustTarget } from '../adjust-stock-dialog';
 import { useLowStock, useStockOverview } from '../api';
 import type { LowStockItem, StockMovement } from '../contracts';
 import { MovementTypePill, Num, useMovementReason } from '../ui';
-import { actorName, formatSigned, movementTimeLabel, quantityTone, referenceKind, signedQuantity, withoutYear } from './logic';
+import { actorName, formatSigned, movementTimeLabel, noteBeyondReference, quantityTone, referenceKind, signedQuantity, withoutYear } from './logic';
+import { forbiddenReason } from '@/lib/actions';
+import { docRef } from '@/lib/format-message';
 
 type Adjust = { product: AdjustTarget | null; variantId: string | null };
 
@@ -35,6 +37,7 @@ export function StockDashboard() {
   const o = overview.data;
   const empty = !!o && (o.totalProducts ?? o.activeProducts + o.services) === 0;
   const lowRows = low.data ?? [];
+  const lowProducts = new Set(lowRows.map((r) => r.productId)).size;
   const canPurchase = advanced && can('gds.write');
   const restock = (r: LowStockItem) =>
     canPurchase
@@ -56,7 +59,7 @@ export function StockDashboard() {
               {t('nav.movements')}
             </Link>
           ) : null}
-          <Button variant="primary" onClick={() => setAdjust({ product: null, variantId: null })} disabledReason={canAdjust ? undefined : t('toast.forbidden')}>
+          <Button variant="primary" onClick={() => setAdjust({ product: null, variantId: null })} disabledReason={canAdjust ? undefined : forbiddenReason(t)}>
             {t('stock.dashboard.adjust')}
           </Button>
         </>
@@ -90,11 +93,13 @@ export function StockDashboard() {
               testId="tile-low"
               href="/products?lowStock=1"
               label={t('stock.dashboard.tile.low')}
-              value={<Num value={o.lowStockCount ?? 0} />}
+              // journey J02-5: « STOCK FAIBLE » is one figure on every screen — the products at or under their threshold,
+              // out of stock included (the list behind `?lowStock=1`, Home, the products header); the hint says how many are out
+              value={<Num value={(o.lowStockCount ?? 0) + (o.outOfStockCount ?? 0)} />}
               tone={o.outOfStockCount ? 'alert' : o.lowStockCount ? 'starred' : undefined}
               hint={o.outOfStockCount ? t('stock.dashboard.tile.out', { count: o.outOfStockCount }) : undefined}
             />
-            {advanced ? <AmountTile testId="tile-cost" label={t('stock.dashboard.tile.cost')} amount={o.valueAtCost} locale={locale} hint={t('stock.dashboard.tile.variants')} /> : null}
+            {advanced ? <AmountTile testId="tile-cost" label={t('stock.dashboard.tile.cost')} amount={o.valueAtCost} locale={locale} hint={o.unknownCostUnits ? t('stock.dashboard.tile.unknownCost', { count: o.unknownCostUnits }) : t('stock.dashboard.tile.variants')} /> : null}
             <AmountTile testId="tile-retail" label={t('stock.dashboard.tile.retail')} amount={o.valueAtRetail} locale={locale} />
             {advanced ? <Tile testId="tile-items" label={t('stock.dashboard.tile.items')} value={<Num value={o.totalItems ?? 0} />} /> : null}
           </div>
@@ -123,7 +128,9 @@ export function StockDashboard() {
                 {low.data ? (
                   <>
                     {' · '}
-                    <Ltr>{formatNumber(lowRows.length)}</Ltr>
+                    {/* journey J02-5: the same product count as the tile; the variant lines are named apart */}
+                    <Ltr>{formatNumber(lowProducts)}</Ltr>
+                    {lowRows.length !== lowProducts ? <span className="normal-case text-text-muted">{` · ${t('stock.dashboard.low.lines', { count: lowRows.length })}`}</span> : null}
                   </>
                 ) : null}
               </SectionLabel>
@@ -149,7 +156,7 @@ export function StockDashboard() {
                           <div className="ts-label-meta mt-0.5 text-text-muted">{t('stock.dashboard.threshold', { count: r.minStock })}</div>
                         </div>
                         <Num value={r.stock} className={cn('ts-numeral-l', r.stock <= 0 ? 'text-accent-alert' : 'text-accent-starred')} />
-                        <Button variant="ghost" onClick={() => restock(r)} disabledReason={canPurchase || canAdjust ? undefined : t('toast.forbidden')}>
+                        <Button variant="ghost" onClick={() => restock(r)} disabledReason={canPurchase || canAdjust ? undefined : forbiddenReason(t)}>
                           {t(advanced ? 'stock.dashboard.restock' : 'stock.dashboard.adjustRow')}
                         </Button>
                       </Card>
@@ -207,8 +214,10 @@ function RecentMovement({ movement: m, locale }: { movement: StockMovement; loca
   const tone = quantityTone(qty);
   const when = movementTimeLabel(m.createdAt);
   const kind = referenceKind(m.reference?.type);
-  const reference = !m.reference ? null : kind === 'number' ? `#${m.reference.label}` : kind === 'name' ? m.reference.label : null;
-  const line = [m.reason ? reason(m.reason) : null, reference, m.note, actorName(m.actor) ?? t('movements.system')].filter(Boolean);
+  const reference = m.reversalOf ? t('movements.reversalOf', { date: formatDate(m.reversalOf.createdAt, locale) }) : !m.reference ? null : kind === 'number' ? `${docRef(t, m.reference.label)}` : kind === 'name' ? m.reference.label : null;
+  // full-test 15/11 STOCK-14 / J07r-5: the reference is not said twice (« CMD-1024 », « INV-1 · … »)
+  const note = noteBeyondReference(m.note, m.reference?.label);
+  const line = [m.reason ? reason(m.reason) : null, reference, note, actorName(m.actor) ?? t('movements.system')].filter((x): x is string => !!x);
   return (
     <li className="flex items-center gap-3 px-4 py-3" data-movement={m.id}>
       <span className="w-24 shrink-0">
@@ -219,7 +228,15 @@ function RecentMovement({ movement: m, locale }: { movement: StockMovement; loca
           {m.product.name}
           {m.variant ? ` · ${m.variant.name}` : ''}
         </Link>
-        <div className="ts-label-meta mt-0.5 truncate text-text-muted">{line.join(' · ')}</div>
+        <div className="ts-label-meta mt-0.5 truncate text-text-muted">
+          {/* each part isolated: in Arabic « #ACH-1011 » keeps its « # » and a name its full stop (STOCK-07) */}
+          {line.map((part, i) => (
+            <span key={i}>
+              {i ? ' · ' : null}
+              <bdi>{part}</bdi>
+            </span>
+          ))}
+        </div>
       </div>
       <Ltr className={cn('ts-numeral-m tabular-nums', tone === 'in' && 'text-accent-money', tone === 'out' && 'text-accent-alert')}>{m.type === 'inventory' && qty === 0 ? `= ${formatNumber(m.after)}` : formatSigned(qty)}</Ltr>
       <span className="ts-label-meta w-14 shrink-0 text-end uppercase text-text-muted" title={formatDate(m.createdAt, locale)}>
@@ -233,7 +250,9 @@ function RecentMovement({ movement: m, locale }: { movement: StockMovement; loca
 function PurchasingBlock({ p }: { p: NonNullable<import('../contracts').StockOverview['purchasing']> }) {
   const t = useT();
   const rows: { key: string; label: string; value: ReactNode; href: string }[] = [
-    { key: 'pending', label: t('stock.dashboard.purchasing.pending'), value: <Ltr className="tabular-nums">{`${formatNumber(p.pendingReceipt)} · ${formatNumber(p.dueToSuppliers)} DA`}</Ltr>, href: '/purchases?status=pending,partial' },
+    // full-test 15/11 STOCK-05: the count and the value of the same purchases (the list it opens); what is owed is its own row
+    { key: 'pending', label: t('stock.dashboard.purchasing.pending'), value: <Ltr className="tabular-nums">{`${formatNumber(p.pendingReceipt)} · ${formatNumber(p.pendingValue)} DA`}</Ltr>, href: '/purchases?status=pending,partial' },
+    { key: 'due', label: t('stock.dashboard.purchasing.due'), value: <Ltr className="tabular-nums">{`${formatNumber(p.dueToSuppliers)} DA`}</Ltr>, href: '/suppliers?hasBalance=1' },
     { key: 'received', label: t('stock.dashboard.purchasing.purchased'), value: <Ltr className="tabular-nums">{`${formatNumber(p.purchased30d)} DA`}</Ltr>, href: '/purchases?period=30d' },
     { key: 'suppliers', label: t('stock.dashboard.purchasing.suppliers'), value: <Ltr className="tabular-nums">{formatNumber(p.activeSuppliers)}</Ltr>, href: '/suppliers' },
   ];

@@ -7,7 +7,8 @@
 // `payments/payment-webhook` (`pay:<eventId>`), 200 at once.
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { CHECKOUT_EXPIRES_MIN, type BillingPaymentDto, type CheckoutReturnDto } from '@djaber/shared';
+import { CHECKOUT_EXPIRES_MIN, formatMoney, type BillingPaymentDto, type CheckoutReturnDto } from '@djaber/shared';
+import { AdminNotifier } from '../notifications/admin-notifier.service';
 import { prisma, Prisma, rawPrisma, TenantContext, type BillingPayment, type PaymentMethodBilling, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
@@ -43,6 +44,7 @@ export class PaymentService implements OnModuleInit {
     private readonly registry: ProcessorRegistry,
     private readonly tenants: TenantResolver,
     private readonly audit: AuditService,
+    private readonly admins: AdminNotifier,
   ) {}
 
   onModuleInit() {
@@ -68,7 +70,7 @@ export class PaymentService implements OnModuleInit {
   }
 
   /** Creates the Chargily checkout and its pending `BillingPayment` (the return URL carries our ref). */
-  async start(o: { amount: number; description: string; intent: PaymentIntent; invoiceId?: string | null; locale: 'fr' | 'ar' | 'en'; subscriptionId?: string | null }): Promise<{ checkoutUrl: string; ref: string }> {
+  async start(o: { amount: number; description: string; intent: PaymentIntent; invoiceId?: string | null; locale: 'fr' | 'ar' | 'en'; subscriptionId?: string | null; before?: (tx: Tx) => Promise<void> }): Promise<{ checkoutUrl: string; ref: string }> {
     const workspaceId = TenantContext.workspaceId();
     if (o.amount < MIN_AMOUNT) throw new AppException('VALIDATION_ERROR', { min: MIN_AMOUNT }, { amount: 'validation.range' });
     const ref = randomUUID();
@@ -80,9 +82,18 @@ export class PaymentService implements OnModuleInit {
       if (e instanceof PaymentProviderError) throw new AppException('PROVIDER_UNAVAILABLE', { provider: 'Chargily' });
       throw e;
     }
-    await prisma.billingPayment.create({
-      data: { id: ref, workspaceId, invoiceId: o.invoiceId ?? null, subscriptionId: o.subscriptionId ?? null, amount: o.amount, status: 'pending', provider: 'chargily', providerCheckoutId: created.checkoutId, raw: { intent: o.intent } as unknown as Prisma.InputJsonValue },
-    });
+    const data = { id: ref, workspaceId, invoiceId: o.invoiceId ?? null, subscriptionId: o.subscriptionId ?? null, amount: o.amount, status: 'pending' as const, provider: 'chargily' as const, providerCheckoutId: created.checkoutId, raw: { intent: o.intent } as unknown as Prisma.InputJsonValue };
+    // `before` refuses under a lock (last place of a promo code, UX-124): no row is written and the checkout link is never given out
+    if (o.before) {
+      await prisma.$transaction(async (db) => {
+        await o.before!(db as Tx);
+        await (db as Tx).billingPayment.create({ data });
+      });
+    } else await prisma.billingPayment.create({ data });
+    // super admin bug hunt 01/12: a pack / plan bought on Chargily left no line in the audit log — who started the payment
+    // here, its outcome in `applyVerdict` (the amount and the target, never the checkout link)
+    const t = TenantContext.get();
+    await this.audit.write({ workspaceId, actorType: t.userId ? 'user' : 'system', actorId: t.userId ?? null, actorRole: t.role ?? null, action: 'payment.checkout', entity: 'BillingPayment', entityId: ref, after: { kind: o.intent.kind, amount: o.amount, provider: 'chargily' } });
     return { checkoutUrl: created.url, ref };
   }
 
@@ -93,7 +104,7 @@ export class PaymentService implements OnModuleInit {
   async activateManually(tx: Tx, o: { intent: PaymentIntent; amount: number; method: PaymentMethodBilling | null; reference: string | null; invoiceId?: string | null; recordedById?: string | null; proofUploadId?: string | null; paidAt?: Date }) {
     const id = randomUUID();
     const paidAt = o.paidAt ?? new Date();
-    await tx.billingPayment.create({ data: { id, workspaceId: TenantContext.workspaceId(), invoiceId: o.invoiceId ?? null, amount: o.amount, status: 'paid', provider: 'manual', providerCheckoutId: `manual:${id}`, reference: o.reference, recordedById: o.recordedById ?? null, proofUploadId: o.proofUploadId ?? null, paidAt, raw: { intent: o.intent } as unknown as Prisma.InputJsonValue } });
+    await tx.billingPayment.create({ data: { id, workspaceId: TenantContext.workspaceId(), invoiceId: o.invoiceId ?? null, amount: o.amount, status: 'paid', provider: 'manual', providerCheckoutId: `manual:${id}`, reference: o.reference, recordedById: o.recordedById ?? null, proofUploadId: o.proofUploadId ?? null, paidAt, raw: { intent: o.intent, ...(o.method ? { manual: { method: o.method } } : {}) } as unknown as Prisma.InputJsonValue } });
     const fn = this.activators.get(o.intent.kind);
     const r = fn ? await fn(tx, o.intent, { paymentId: id, amount: o.amount, method: o.method, provider: 'manual', reference: o.reference, paidAt }) : { invoiceId: null };
     if (r.invoiceId) await tx.billingPayment.update({ where: { id }, data: { invoiceId: r.invoiceId } });
@@ -118,9 +129,12 @@ export class PaymentService implements OnModuleInit {
         await TenantContext.runSystem(() => prisma.billingPayment.update({ where: { id: row.id }, data: { raw: { ...raw, flagged: { reason: 'PAYMENT_AMOUNT_MISMATCH', amount: v.amount, at: new Date().toISOString() } } as unknown as Prisma.InputJsonValue } }));
         this.log.error({ paymentId: row.id, expected: row.amount, received: v.amount, source }, 'PAYMENT_AMOUNT_MISMATCH: checkout paid with another amount, not activated');
         await this.audit.write({ workspaceId: row.workspaceId, actorType: 'system', action: 'payment.amount_mismatch', entity: 'BillingPayment', entityId: row.id, after: { expected: row.amount, received: v.amount, source } });
+        const shop = await TenantContext.runSystem(() => prisma.workspace.findUnique({ where: { id: row.workspaceId }, select: { name: true } }));
+        await this.admins.notify(prisma, { kind: 'payment_mismatch', key: `payment_mismatch:${row.id}`, params: { workspace: shop?.name ?? '—', expected: formatMoney(row.amount), received: formatMoney(v.amount) }, ids: { workspaceId: row.workspaceId } });
       }
       return true;
     }
+    let settled: { status: 'paid' | 'failed'; invoiceId: string | null } | null = null;
     await TenantContext.run(tenant, () =>
       prisma.$transaction(
         async (db) => {
@@ -128,18 +142,29 @@ export class PaymentService implements OnModuleInit {
           const status = v.status === 'paid' ? 'paid' : v.status === 'expired' ? 'expired' : 'failed';
           const moved = await tx.billingPayment.updateMany({ where: { id: row.id, status: 'pending' }, data: { status, paidAt: status === 'paid' ? new Date() : null, reference: checkoutId, raw: { ...raw, failureReason: v.failureReason ?? null, events: [...(raw.events ?? []), { source, status: v.status, at: new Date().toISOString() }] } as unknown as Prisma.InputJsonValue } });
           if (!moved.count || !raw.intent) return;
+          // owner request 09/11: the Djaber team is told of every payment (a checkout left to expire is not news)
+          const shop = await tx.workspace.findUnique({ where: { id: row.workspaceId }, select: { name: true } });
+          const told = { workspace: shop?.name ?? '—', amount: formatMoney(row.amount), what: raw.intent.kind };
           if (status !== 'paid') {
             await this.failers.get(raw.intent.kind)?.(tx, raw.intent);
+            if (status === 'failed') settled = { status, invoiceId: null };
+            if (status === 'failed') await this.admins.notify(tx, { kind: 'payment_failed', key: `payment_failed:${row.id}`, params: told, ids: { workspaceId: row.workspaceId } });
             return;
           }
+          await this.admins.notify(tx, { kind: 'payment_received', key: `payment_received:${row.id}`, params: told, ids: { workspaceId: row.workspaceId } });
           const fn = this.activators.get(raw.intent.kind);
           if (!fn) throw new Error(`no activator for ${raw.intent.kind}`);
           const r = await fn(tx, raw.intent, { paymentId: row.id, amount: row.amount, method: v.method, provider: 'chargily', reference: checkoutId, paidAt: new Date() });
           if (r.invoiceId) await tx.billingPayment.update({ where: { id: row.id }, data: { invoiceId: r.invoiceId } });
+          settled = { status: 'paid', invoiceId: r.invoiceId };
         },
         { timeout: 30_000 },
       ),
     );
+    // one line per payment, after the commit: only the call that moved the pending row sets `settled` (webhook, return page and
+    // reconcile may all bring the same verdict); a checkout left to expire is not an action
+    const done = settled as { status: 'paid' | 'failed'; invoiceId: string | null } | null;
+    if (done) await this.audit.write({ workspaceId: row.workspaceId, actorType: 'system', action: `payment.${done.status}`, entity: 'BillingPayment', entityId: row.id, before: { status: 'pending' }, after: { status: done.status, kind: raw.intent?.kind ?? null, amount: row.amount, method: v.method, invoiceId: done.invoiceId, source } });
     await this.tenants.invalidate(row.workspaceId);
     return true;
   }
@@ -208,7 +233,11 @@ export class PaymentService implements OnModuleInit {
     const raw = (r.raw ?? {}) as Raw;
     const open = Date.now() - r.createdAt.getTime() < CHECKOUT_EXPIRES_MIN * 60_000;
     const status: CheckoutReturnDto['status'] = r.status === 'paid' ? 'success' : r.status === 'failed' ? 'failed' : r.status === 'expired' ? 'expired' : raw.flagged || !open ? 'pending' : 'verifying';
-    return { status, ...(await describe(r)), failureReason: r.status === 'failed' ? (raw.failureReason ?? 'PAYMENT_FAILED') : null };
+    // Houssem live 23/11 UX-078 (« Payment declined. Bank reason: PAYMENT_FAILED » after the merchant's own « Cancel »): the reason is
+    // `canceled` for a payment the payer cancelled, the bank's own reason when the gateway gives one, else none (never a code of ours)
+    const reason = (raw.failureReason ?? '').trim();
+    const failureReason = r.status !== 'failed' ? null : /^cancell?ed$/i.test(reason) ? 'canceled' : !reason || /^(?:failed|payment_failed)$/i.test(reason) ? null : reason;
+    return { status, ...(await describe(r)), failureReason };
   }
 
   intentOf(p: Pick<BillingPayment, 'raw'>): PaymentIntent | null {

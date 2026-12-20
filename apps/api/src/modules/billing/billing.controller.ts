@@ -1,5 +1,5 @@
 // 06-api "Billing & credits" + §8.9, api-contract §3.10, permissions 01-nest-module-map §3.2:
-//   billing.read (Owner, Admin) · billing.write (Owner, Admin: packs, promo, invoice pay, IAP) · billing.plan (Owner: plan
+//   billing.read (Owner, Admin) · billing.write (Owner: packs, promo, invoice pay, IAP) · billing.plan (Owner: plan
 //   change, cancel, billing info) · billing.read_credits (every member). Plan changes are web-only (D73).
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req, StreamableFile } from '@nestjs/common';
 import { createZodDto } from 'nestjs-zod';

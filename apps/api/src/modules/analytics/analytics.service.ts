@@ -4,6 +4,7 @@
 // tiles and to the reports (AT-ORD-10): Revenue = Σ completed sales (soldAt) + Σ delivered orders (deliveredAt).
 import { Injectable } from '@nestjs/common';
 import {
+  autonomyPct,
   DEAD_STOCK_DAYS,
   type AnalyticsAgentsView,
   type AnalyticsChannelsView,
@@ -31,11 +32,13 @@ import { notFound } from '../../core/errors/app.exception';
 import { algiersDay } from '../../core/time/algiers';
 import { StockService } from '../catalog/stock.service';
 import { CreditService } from '../credits/credit.service';
-import { PROVIDER_NAMES } from '../delivery/adapters/courier-adapter';
+import { providerName } from '../delivery/adapters/courier-adapter';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { deadStock } from '../gds/reports/stock-queries';
 import { DailyStatsService } from './daily-stats.service';
-import { percentile, sumDays, type DayMetrics } from './day-metrics';
+import { percentile, percentileAbove, sumDays, type DayMetrics, type HistName } from './day-metrics';
 import { addDays, deltaPct, eachDay, pct, resolveRange, round1, type DayRange } from './range';
+import { CONSUMPTION_ACTIONS } from '../credits/consumption';
 
 const DAY = 86_400_000;
 type Ctx = { hasChannels: boolean; range: DayRange; cur: DayMetrics; prev: DayMetrics | null; byDay: Map<string, DayMetrics>; prevByDay: Map<string, DayMetrics> | null; workspaceId: string; channelId: string | null; rangeView: AnalyticsRange; compare: boolean };
@@ -54,7 +57,11 @@ const kpi = (ctx: Ctx, unit: AnalyticsUnit, value: number | null, previous: numb
 const snap = (unit: AnalyticsUnit, value: number | null, extra: { figure?: MoneyFigureName; hint?: AnalyticsKpi['hint'] } = {}): AnalyticsKpi => ({ value, unit, ...extra });
 
 const revenueOf = (m: DayMetrics) => m.revenue.sales + m.revenue.orders;
+/** 04 §4 Cash collected = Σ amountPaid of the orders placed in the period + of the completed counter sales (UX-052). */
+const cashOf = (m: DayMetrics) => m.orders.cashCollected + (m.revenue.salesPaid ?? 0);
 const median = (h: Parameters<typeof percentile>[0], counts: number[]) => percentile(h, counts, 0.5);
+/** p95 + « above the last bucket » flags (1 / 0) of a histogram KPI — the screen writes « > 50 » (ANALYTICS-08) */
+const spread = (h: HistName, counts: number[]) => ({ p95: percentile(h, counts, 0.95), p95Above: percentileAbove(h, counts, 0.95) ? 1 : 0, medianAbove: percentileAbove(h, counts, 0.5) ? 1 : 0 });
 const sum = (o: Record<string, number>) => Object.values(o).reduce((s, v) => s + v, 0);
 const usd = (micro: number) => Math.round(micro / 100) / 10_000;
 
@@ -155,7 +162,8 @@ export class AnalyticsService {
       revenue: kpi(ctx, 'money', revenueOf(cur), prev ? revenueOf(prev) : null, { figure: 'revenue', hint: { salesCount: cur.revenue.salesCount, deliveredOrders: cur.orders.delivered, salesRevenue: cur.revenue.sales, ordersRevenue: cur.revenue.orders } }),
       netRevenue: kpi(ctx, 'money', revenueOf(cur) - cur.revenue.deliveryFees, prev ? revenueOf(prev) - prev.revenue.deliveryFees : null, { figure: 'net_revenue', hint: { deliveryFees: cur.revenue.deliveryFees } }),
       pipeline: snap('money', await this.pipeline(ctx.channelId), { figure: 'pipeline' }),
-      cashCollected: kpi(ctx, 'money', cur.orders.cashCollected, prev?.orders.cashCollected, { figure: 'cash_collected' }),
+      // 04 §4 (UX-052, 10/11): amounts paid on the orders placed in the period + on the counter sales of the period
+      cashCollected: kpi(ctx, 'money', cashOf(cur), prev ? cashOf(prev) : null, { figure: 'cash_collected', hint: { orders: cur.orders.cashCollected, sales: cur.revenue.salesPaid ?? 0 } }),
       aiRevenue: kpi(ctx, 'money', cur.revenue.ordersAi, prev?.revenue.ordersAi, { figure: 'ai_revenue' }),
     };
   }
@@ -171,7 +179,8 @@ export class AnalyticsService {
     return new Map(rows.map((r) => [r.id, r]));
   }
 
-  private async wilayaRows(ctx: Ctx, limit?: number): Promise<AnalyticsWilayaRow[]> {
+  /** `by: 'delivered'` — the overview card « Top wilayas (commandes livrées) » ranks by its own figure (ANALYTICS-06). */
+  private async wilayaRows(ctx: Ctx, limit?: number, by: 'orders' | 'delivered' = 'orders'): Promise<AnalyticsWilayaRow[]> {
     const ids = Object.keys(ctx.cur.wilayas).map(Number).filter((n) => n > 0);
     if (!ids.length) return [];
     const names = new Map((await prisma.wilaya.findMany({ where: { id: { in: ids } } })).map((w) => [w.id, w]));
@@ -195,7 +204,7 @@ export class AnalyticsService {
         deltaPts: ctx.compare && deliveredPct !== null && previousDeliveredPct !== null ? round1(deliveredPct - previousDeliveredPct) : null,
       };
     });
-    rows.sort((a, b) => b.orders - a.orders || b.delivered - a.delivered || a.wilayaId - b.wilayaId);
+    rows.sort((a, b) => (by === 'delivered' ? b.delivered - a.delivered || b.orders - a.orders : b.orders - a.orders || b.delivered - a.delivered) || a.wilayaId - b.wilayaId);
     return limit ? rows.slice(0, limit) : rows;
   }
 
@@ -223,7 +232,7 @@ export class AnalyticsService {
   // --- overview ---------------------------------------------------------------------------------------------------------
   private async overview(ctx: Ctx): Promise<AnalyticsOverviewView> {
     const { cur, prev } = ctx;
-    const [money, credits, names, topProducts, topWilayas] = await Promise.all([this.moneyKpis(ctx), this.creditsHint(cur), this.channelNames(), this.productRows(ctx, 5), this.wilayaRows(ctx, 5)]);
+    const [money, credits, names, topProducts, topWilayas] = await Promise.all([this.moneyKpis(ctx), this.creditsHint(cur), this.channelNames(), this.productRows(ctx, 5), this.wilayaRows(ctx, 5, 'delivered')]);
     const series = this.series(ctx, ['revenue', 'orders'], (m, k) => (k === 'revenue' ? revenueOf(m) : m.orders.created));
     let bestDay: AnalyticsOverviewView['bestDay'] = null;
     for (const p of series.points) if (p.values.revenue > 0 && (!bestDay || p.values.revenue > bestDay.revenue)) bestDay = { day: p.day, revenue: p.values.revenue };
@@ -253,7 +262,9 @@ export class AnalyticsService {
       },
       series,
       bestDay,
-      funnel: { conversations: cur.conv.created, purchaseIntent: cur.conv.purchaseIntent, ordersCreated: cur.orders.created, confirmed: cur.orders.confirmed, delivered: cur.orders.delivered },
+      // full-test 15/11 ANALYTICS-07: the conversation funnel follows the AI orders (the manual / imported ones never came from
+      // these conversations — the « funnel » grew from 1 to 23); `confirmed` stays the all-source count (Commandes tab)
+      funnel: { conversations: cur.conv.created, purchaseIntent: cur.conv.purchaseIntent, ordersCreated: cur.srcCreated.ai ?? 0, confirmed: cur.orders.confirmed, delivered: cur.srcDelivered.ai ?? 0 },
       topProducts,
       topWilayas,
       byChannel,
@@ -284,9 +295,9 @@ export class AnalyticsService {
       kpis: {
         conversations: kpi(ctx, 'count', cur.conv.created, prev?.conv.created),
         aiHandledPct: kpi(ctx, 'pct', aiPct(cur), aiPct(prev), { hint: { handoffs: cur.conv.handoffs } }),
-        messagesPerConversation: kpi(ctx, 'count', median('msgPerConv', cur.msgPerConv), prev ? median('msgPerConv', prev.msgPerConv) : null, { hint: { p95: percentile('msgPerConv', cur.msgPerConv, 0.95) } }),
-        aiResponseTime: kpi(ctx, 'seconds', median('aiLatency', cur.aiLatency), prev ? median('aiLatency', prev.aiLatency) : null, { hint: { p95: percentile('aiLatency', cur.aiLatency, 0.95) } }),
-        humanResponseTime: kpi(ctx, 'minutes', median('humanLatency', cur.humanLatency), prev ? median('humanLatency', prev.humanLatency) : null, { hint: { p95: percentile('humanLatency', cur.humanLatency, 0.95) } }),
+        messagesPerConversation: kpi(ctx, 'count', median('msgPerConv', cur.msgPerConv), prev ? median('msgPerConv', prev.msgPerConv) : null, { hint: spread('msgPerConv', cur.msgPerConv) }),
+        aiResponseTime: kpi(ctx, 'seconds', median('aiLatency', cur.aiLatency), prev ? median('aiLatency', prev.aiLatency) : null, { hint: spread('aiLatency', cur.aiLatency) }),
+        humanResponseTime: kpi(ctx, 'minutes', median('humanLatency', cur.humanLatency), prev ? median('humanLatency', prev.humanLatency) : null, { hint: spread('humanLatency', cur.humanLatency) }),
       },
       languages,
       hours,
@@ -331,7 +342,7 @@ export class AnalyticsService {
     const { cur, prev } = ctx;
     const [credits, week, models] = await Promise.all([
       this.creditsHint(cur),
-      prisma.creditLedger.aggregate({ where: { kind: 'debit', createdAt: { gte: new Date(Date.now() - 7 * DAY) } }, _sum: { credits: true } }),
+      prisma.creditLedger.aggregate({ where: { kind: 'debit', action: { in: CONSUMPTION_ACTIONS }, createdAt: { gte: new Date(Date.now() - 7 * DAY) } }, _sum: { credits: true } }),
       Object.keys(cur.models).length
         ? TenantContext.runSystem(() => prisma.aiModel.findMany({ where: { id: { in: Object.keys(cur.models) } }, select: { id: true, displayName: true, provider: { select: { displayName: true } } } }))
         : Promise.resolve([]),
@@ -371,7 +382,8 @@ export class AnalyticsService {
       prisma.agentInsight.count({ where: { status: 'pending' } }),
       prisma.agentInsight.count({ where: { status: 'resolved', resolvedAt: { gte: ctx.range.gte, lt: ctx.range.lt } } }),
     ]);
-    const autonomy = (a: { conv: number; handoffs: number } | undefined) => (a && a.conv ? pct(a.conv - a.handoffs, a.conv) : null);
+    // owner 26/11: the one formula of « Autonomie de l'IA » (`@djaber/shared` `autonomyPct`), with the decimal this tab shows
+    const autonomy = (a: { conv: number; handoffs: number } | undefined) => (a ? autonomyPct(a.conv, a.handoffs, 1) : null);
     const avgAutonomy = (m: DayMetrics | null) => {
       if (!m) return null;
       const vals = Object.values(m.agents).map(autonomy).filter((v): v is number => v !== null);
@@ -444,7 +456,10 @@ export class AnalyticsService {
     const sold = (m: DayMetrics) => Object.values(m.products).reduce((s, p) => s + p.sold, 0);
     const rev = (m: DayMetrics) => Object.values(m.products).reduce((s, p) => s + p.revenue, 0);
     const cogs = (m: DayMetrics) => Object.values(m.products).reduce((s, p) => s + p.cogs, 0);
-    const margin = (m: DayMetrics | null) => (m && t.stockMode === 'advanced' ? pct(rev(m) - cogs(m), rev(m)) : null);
+    // journeys 16/11 J11-2 / J11-3 — one « Marge moyenne » everywhere (= Ventes par produit, 04 §4): gross line amounts with a
+    // known cost price only; a line sold without a cost price has no margin (it counted as « 100 % » here)
+    const known = (m: DayMetrics) => rev(m) - Object.values(m.products).reduce((s, p) => s + (p.unknownCost ?? 0), 0);
+    const margin = (m: DayMetrics | null) => (m && t.stockMode === 'advanced' && known(m) > 0 ? pct(known(m) - cogs(m), known(m)) : null);
     const best = Object.entries(cur.products).sort((a, b) => b[1].revenue - a[1].revenue)[0];
     const bestName = best && best[1].revenue > 0 ? (products.find((p) => p.productId === best[0])?.name ?? null) : null;
     // categories: the 3 best by revenue + "other"
@@ -459,11 +474,12 @@ export class AnalyticsService {
     return {
       ...this.base(ctx),
       kpis: {
-        activeProducts: snap('count', active, { hint: { lowStock: overview.lowStockCount } }),
+        // journey J02-5: « stock faible » = products at or under their threshold, out of stock included (as every other screen)
+        activeProducts: snap('count', active, { hint: { lowStock: overview.lowStockCount + overview.outOfStockCount } }),
         unitsSold: kpi(ctx, 'count', sold(cur), prev ? sold(prev) : null, { hint: { distinct: Object.values(cur.products).filter((p) => p.sold > 0).length } }),
         topProduct: kpi(ctx, 'money', best && best[1].revenue > 0 ? best[1].revenue : null, best ? (prev?.products[best[0]]?.revenue ?? 0) : null, { hint: { productId: best && best[1].revenue > 0 ? best[0] : null, name: bestName } }),
-        avgMarginPct: kpi(ctx, 'pct', margin(cur), margin(prev)),
-        deadStock: snap('count', dead.length, { hint: { valueAtCost: dead.reduce((s, l) => s + l.valueAtCost, 0), days: DEAD_STOCK_DAYS } }),
+        avgMarginPct: kpi(ctx, 'pct', margin(cur), margin(prev), { hint: { advanced: t.stockMode === 'advanced' ? 1 : 0, unknownCost: rev(cur) - known(cur) } }),
+        deadStock: snap('count', dead.length, { hint: { valueAtCost: dead.reduce((s, l) => s + (l.valueAtCost ?? 0), 0), days: DEAD_STOCK_DAYS } }),
       },
       series: this.series(ctx, keys, (m, key) =>
         Object.entries(m.products).reduce((s, [id, p]) => {
@@ -534,12 +550,14 @@ export class AnalyticsService {
           key,
           provider,
           courierAccountId: acc === 'none' ? null : acc,
-          name: (acc !== 'none' ? accName.get(acc) : undefined) ?? PROVIDER_NAMES[provider as keyof typeof PROVIDER_NAMES] ?? provider,
+          name: (acc !== 'none' ? accName.get(acc) : undefined) ?? providerName(provider, viewerLocale()),
           parcels: c.parcels,
           delivered: c.delivered,
           deliveredPct: pct(c.delivered, c.parcels || closed),
           returned: c.returned,
-          returnedPct: pct(c.returned, c.parcels || closed),
+          // journey J08r-6: one return rate in the app — returned ÷ (delivered + returned), as the Livraison tile, the orders tab
+          // and the reports (it was ÷ parcels here: 25 % next to the tile's 33 %)
+          returnedPct: pct(c.returned, closed),
           failed: c.failed,
           avgDays: c.daysCount ? round1(c.daysSum / c.daysCount) : null,
           codCollected: c.cod,
@@ -552,7 +570,7 @@ export class AnalyticsService {
       ...this.base(ctx),
       kpis: {
         shipped: kpi(ctx, 'count', cur.ship.created, prev?.ship.created, { hint: Object.fromEntries(couriers.filter((c) => c.parcels).map((c) => [c.name, c.parcels])) }),
-        avgDays: kpi(ctx, 'days', avg(cur), avg(prev), { hint: { p95: percentile('shipDays', cur.shipDays, 0.95) } }),
+        avgDays: kpi(ctx, 'days', avg(cur), avg(prev), { hint: { p95: percentile('shipDays', cur.shipDays, 0.95), p95Above: percentileAbove('shipDays', cur.shipDays, 0.95) ? 1 : 0 } }),
         firstAttemptPct: kpi(ctx, 'pct', pct(cur.ship.firstAttempt, cur.ship.delivered), prev ? pct(prev.ship.firstAttempt, prev.ship.delivered) : null, { hint: { secondAttemptPct: pct(cur.ship.secondAttempt, cur.ship.delivered) } }),
         openFailures: snap('count', openFailures, { hint: { over48h } }),
         courierFees: kpi(ctx, 'money', cur.ship.courierFees, prev?.ship.courierFees, { hint: { customerFees: cur.ship.customerFees } }),

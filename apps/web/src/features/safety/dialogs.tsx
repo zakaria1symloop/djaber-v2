@@ -15,7 +15,6 @@ import { safetyApi, safetyKeys } from './api';
 import { BLOCK_REASONS, canBlockAlso, reportReasons } from './logic';
 import { formatPhoneOnBlur, phonePreviewLine } from '@/lib/phone';
 
-const withCode = (e: unknown, text: string) => (e instanceof ApiError ? `${text} (${e.code})` : text);
 
 function ReasonSelect({ id, value, onChange, disabled }: { id: string; value: BlockReason | ''; onChange: (v: BlockReason | '') => void; disabled?: boolean }) {
   const t = useT();
@@ -31,17 +30,22 @@ function ReasonSelect({ id, value, onChange, disabled }: { id: string; value: Bl
   );
 }
 
-/** "Bloquer ce client" from the conversation menu: `POST /conversations/:id/block { reason, note? }`. */
+/**
+ * "Bloquer ce client" from the conversation menu (`POST /conversations/:id/block { reason, note? }`) or from the clients
+ * list / client sheet (`clientId`: `POST /safety/blocks { clientId, reason?, note? }`, tester report 2026-10-21 UX-015).
+ */
 export function BlockCustomerDialog({
   open,
   onClose,
   conversationId,
+  clientId,
   clientName,
   onDone,
 }: {
   open: boolean;
   onClose: () => void;
-  conversationId: string;
+  conversationId?: string;
+  clientId?: string;
   clientName: string;
   onDone?: () => void;
 }) {
@@ -51,14 +55,17 @@ export function BlockCustomerDialog({
   const [reason, setReason] = useState<BlockReason | ''>('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const block = useMutation({ mutationFn: () => safetyApi.blockConversation(conversationId, { reason: reason || 'other', note: note.trim() || undefined }) });
+  const block = useMutation({
+    mutationFn: () =>
+      clientId ? safetyApi.createBlock({ clientId, ...(reason ? { reason } : {}), ...(note.trim() ? { note: note.trim() } : {}) }) : safetyApi.blockConversation(conversationId!, { ...(reason ? { reason } : {}), note: note.trim() || undefined }),
+  });
   useEffect(() => {
     if (open) {
       setReason('');
       setNote('');
       setError(null);
     }
-  }, [open, conversationId]);
+  }, [open, conversationId, clientId]);
 
   const submit = async () => {
     setError(null);
@@ -69,7 +76,7 @@ export function BlockCustomerDialog({
       onDone?.();
       onClose();
     } catch (e) {
-      setError(withCode(e, errorMessage(e, t)));
+      setError(errorMessage(e, t));
     }
   };
   const busy = block.isPending;
@@ -149,8 +156,8 @@ export function ReportCustomerDialog({ open, onClose, target, name, onDone }: { 
     } catch (e) {
       const code = e instanceof ApiError ? e.code : null;
       if (code === 'ABUSE_REPORT_ALREADY_OPEN') return setAlreadyOpen(true);
-      if (code === 'ABUSE_REPORT_RATE_LIMITED' || code === 'ABUSE_REPORT_SELF') return void toast({ tone: 'danger', message: withCode(e, errorMessage(e, t)) });
-      setError(withCode(e, errorMessage(e, t)));
+      if (code === 'ABUSE_REPORT_RATE_LIMITED' || code === 'ABUSE_REPORT_SELF') return void toast({ tone: 'danger', message: errorMessage(e, t) });
+      setError(errorMessage(e, t));
     }
   };
   const busy = send.isPending;
@@ -180,7 +187,7 @@ export function ReportCustomerDialog({ open, onClose, target, name, onDone }: { 
     >
       {alreadyOpen ? (
         <FormAlert tone="warning">
-          <span data-testid="report-already-open">{t('safety.report.alreadyOpen')} (ABUSE_REPORT_ALREADY_OPEN)</span>
+          <span data-testid="report-already-open">{t('safety.report.alreadyOpen')}</span>
         </FormAlert>
       ) : (
         <div className="flex flex-col gap-4">
@@ -252,7 +259,8 @@ export function BlockNumberDialog({ open, onClose }: { open: boolean; onClose: (
     setError(null);
     setPhoneError(undefined);
     const parsed = CreateBlockSchema.safeParse({ phone: phone.trim() || undefined, reason: reason || undefined, note: note.trim() || undefined });
-    if (!parsed.success) return setPhoneError('validation.required');
+    // journey J09-5: one message under the field — « Champ requis » only when it is empty, else the invalid number
+    if (!parsed.success) return setPhoneError(phone.trim() ? 'validation.phone' : 'validation.required');
     try {
       await create.mutateAsync(parsed.data);
       await qc.invalidateQueries({ queryKey: safetyKeys.blocks(ws) });
@@ -261,7 +269,7 @@ export function BlockNumberDialog({ open, onClose }: { open: boolean; onClose: (
     } catch (e) {
       const field = e instanceof ApiError ? e.body.fields?.phone : undefined;
       if (field) setPhoneError(field);
-      else setError(withCode(e, errorMessage(e, t)));
+      else setError(errorMessage(e, t));
     }
   };
   const busy = create.isPending;
@@ -301,8 +309,11 @@ export function BlockNumberDialog({ open, onClose }: { open: boolean; onClose: (
             format={formatPhoneOnBlur}
             disabled={busy}
             aria-invalid={!!phoneError}
-            onChange={(e) => setPhone(e.target.value)}
-            preview={phonePreviewLine(t, phone)}
+            onChange={(e) => {
+              setPhone(e.target.value);
+              setPhoneError(undefined);
+            }}
+            preview={phoneError ? null : phonePreviewLine(t, phone)}
           />
         </Field>
         <Field label={t('safety.field.reasonOptional')} htmlFor="block-number-reason">

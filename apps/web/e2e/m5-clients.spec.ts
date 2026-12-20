@@ -6,6 +6,7 @@ import { expectNoA11yViolations } from './support/a11y';
 import { apiReady, createAccount, expectUrl, loginHome, type Account } from './support/m1';
 import { failWith, inviteOperator } from './support/m3-inbox';
 import { clientsReady, deliverOrder, getClient, nextMobile, seedClient, seedOrderFor, type E2eClient } from './support/m5-clients';
+import { errText } from './support/error-text';
 
 test.describe.configure({ mode: 'serial' });
 let owner: Account;
@@ -62,7 +63,7 @@ test('AT-CLI-04 · list paginated, filters in the URL, search by phone fragment'
 
   // panel: source + never ordered ⇒ results; reload keeps the state (URL)
   await page.getByTestId('open-filters').click();
-  await page.getByRole('checkbox', { name: 'Jamais commandé' }).click();
+  await page.getByRole('checkbox', { name: 'Jamais commandé ni acheté' }).click();
   await expect(page.getByRole('button', { name: /Afficher 1 client/ })).toBeVisible();
   await page.getByRole('button', { name: /Afficher 1 client/ }).click();
   await expectUrl(page, /neverOrdered=1/);
@@ -197,11 +198,15 @@ test('AT-CLI-06 · merge: preview (409 CUSTOMER_MERGE_IRREVERSIBLE) then confirm
   await page.getByRole('menuitem', { name: /Fusionner avec un client existant/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Fusionner les clients' });
   await dialog.getByRole('combobox').click();
-  await page.getByRole('textbox', { name: 'Nom ou téléphone (ex. 0555…)' }).fill('Amina Bel');
+  await page.getByRole('textbox', { name: 'Nom ou téléphone' }).fill('Amina Bel');
   await page.getByRole('option', { name: /Amina Belkacem/ }).click();
+  // journey J09-3: the card the merge started from is kept by default; a click on the other card swaps
+  await expect(dialog.getByRole('radio', { checked: true })).toContainText('Amina B.');
+  await dialog.getByRole('radio').filter({ hasText: 'Amina Belkacem' }).click();
   await expect(dialog.getByRole('radio', { checked: true })).toContainText('CONSERVÉ');
+  await expect(dialog.getByRole('radio', { checked: true })).toContainText('Amina Belkacem');
   await dialog.getByTestId('merge-submit').click();
-  await expect(dialog).toContainText('CUSTOMER_MERGE_IRREVERSIBLE');
+  await expect(dialog).toContainText(errText('CUSTOMER_MERGE_IRREVERSIBLE'));
   await expect(dialog.getByTestId('merge-submit')).toHaveText('Confirmer la fusion');
   await dialog.getByTestId('merge-submit').click();
   await expect(page.getByText(/Fiches fusionnées dans/)).toBeVisible();
@@ -227,21 +232,21 @@ test('AT-CLI-03 · delete a client with orders ⇒ CUSTOMER_HAS_ORDERS → Archi
   await page.getByRole('menuitem', { name: 'Supprimer (soft)' }).click();
   const dialog = page.getByRole('dialog', { name: 'Supprimer le client « Amina Belkacem » ?' });
   await dialog.getByTestId('client-delete-confirm').click();
-  await expect(dialog.getByRole('alert')).toContainText('CUSTOMER_HAS_ORDERS');
+  await expect(dialog.getByRole('alert')).toContainText(errText('CUSTOMER_HAS_ORDERS'));
   await expect(dialog.getByTestId('client-delete-confirm')).toHaveText('Archiver');
   await dialog.getByTestId('client-delete-confirm').click();
   await expect(page.getByText('Client « Amina Belkacem » archivé')).toBeVisible();
   await expect(row(page, 'Amina Belkacem')).toHaveCount(0);
 });
 
-test('row menu: risk toggle, "Commandes · n" deep link, disabled reasons in the footer', async ({ page }) => {
+test('row menu: risk toggle, "Voir ses commandes" deep link, disabled reasons in the footer', async ({ page }) => {
   await loginHome(page, owner);
   await page.goto('/fr/clients?q=Karim');
   await row(page, 'Karim Djaballah').getByRole('button', { name: 'Actions' }).click();
   await page.getByRole('menuitem', { name: 'Marquer « risque »' }).click();
   await expect(row(page, 'Karim Djaballah')).toContainText('RISQUE');
   await row(page, 'Karim Djaballah').getByRole('button', { name: 'Actions' }).click();
-  await page.getByRole('menuitem', { name: /^Commandes · / }).click();
+  await page.getByRole('menuitem', { name: /^Voir ses commandes/ }).click();
   await expectUrl(page, new RegExp(`/orders\\?clientId=${karim.id}`));
 });
 

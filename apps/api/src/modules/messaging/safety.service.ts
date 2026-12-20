@@ -4,6 +4,7 @@ import { Injectable } from '@nestjs/common';
 import {
   completeSafetyRules,
   normalizePhoneDz,
+  renderStoredTextIn,
   REPORTS_PER_DAY_MAX,
   type CreateBlockInput,
   type CreateReportInput,
@@ -12,14 +13,19 @@ import {
   type SafetyReportView,
   type SafetyRules,
 } from '@djaber/shared';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { prisma, Prisma, TenantContext, type BlockReason, type Conversation, type CustomerBlock, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockKey } from '../../core/lock';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { algiersDay, algiersDayStart } from '../../core/time/algiers';
+import { containsWord, foldText } from '../catalog/moderation-prescreen.service';
 import { conversationHead, userRef } from './messaging.presenter';
+import { AdminNotifier } from '../notifications/admin-notifier.service';
+import { viewerUserId } from '../../core/privacy/mask';
 
 const senderKey = (channelId: string, externalSenderId: string) => `${channelId}:${externalSenderId}`;
 const maskPhone = (p: string | null | undefined) => (p && p.length >= 6 ? `${p.slice(0, 2)}•• •• •• ${p.slice(-2)}` : p ? '••' : null);
@@ -62,6 +68,7 @@ export class SafetyService {
     private readonly outbox: OutboxService,
     private readonly audit: AuditService,
     private readonly mail: MailOutbox,
+    private readonly admins: AdminNotifier,
   ) {}
 
   /**
@@ -88,18 +95,25 @@ export class SafetyService {
 
   // --- blocks -----------------------------------------------------------------------------------------------------------
   private async presentBlocks(rows: Prisma.CustomerBlockGetPayload<{ include: { client: true; blockedBy: typeof userRef; report: { select: { status: true } } } }>[]): Promise<CustomerBlockView[]> {
-    return rows.map((b) => ({
+    // journey J09r-6: a number blocked before any card had it names the card created with it later (an order on that number) —
+    // the row read « (sans nom) » while the list and the card said « BLOQUÉ »
+    const loose = [...new Set(rows.filter((b) => !b.client && b.phone).map((b) => b.phone!))];
+    const byPhone = new Map((loose.length ? await prisma.client.findMany({ where: { phone: { in: loose }, deletedAt: null }, orderBy: { createdAt: 'asc' } }) : []).map((c) => [c.phone!, c]));
+    return rows.map((b) => {
+      const client = b.client ?? (b.phone ? (byPhone.get(b.phone) ?? null) : null);
+      return {
       id: b.id,
-      client: b.client ? { id: b.client.id, name: b.client.name, phone: b.client.phone, riskLevel: b.client.riskLevel, isPlaceholder: b.client.isPlaceholder, blocked: true, orderCount: b.client.orderCount, avatarUrl: null } : null,
+      client: client ? { id: client.id, name: client.name, phone: client.phone, riskLevel: client.riskLevel, isPlaceholder: client.isPlaceholder, blocked: true, orderCount: client.orderCount, avatarUrl: null } : null,
       phone: b.phone,
       reason: b.reason,
-      note: b.note,
+      note: renderStoredTextIn(b.note, viewerLocale()),
       source: b.source,
       blockedBy: b.blockedBy,
       blockedAt: b.blockedAt.toISOString(),
       reportStatus: b.report?.status ?? null,
       unblockable: b.source !== 'platform',
-    }));
+      };
+    });
   }
 
   async listBlocks(q: SafetyBlocksQuery): Promise<Page<CustomerBlockView>> {
@@ -129,6 +143,7 @@ export class SafetyService {
     if (target.clientId) or.push({ clientId: target.clientId });
     if (target.phone) or.push({ phone: target.phone });
     if (target.channelId && target.externalSenderId) or.push({ channelId: target.channelId, externalSenderId: target.externalSenderId });
+    await lockKey(tx, `${t.workspaceId}:customer-block`); // 04 §11: the same customer blocked twice in the same instant ⇒ one block
     const existing = await tx.customerBlock.findFirst({ where: { unblockedAt: null, OR: or } });
     if (existing) return existing;
     const block = await tx.customerBlock.create({
@@ -178,7 +193,7 @@ export class SafetyService {
   }
 
   /** `POST /conversations/:id/block` — keyed on the client, its phone and the sender identity of the thread. */
-  async blockConversation(conversationId: string, o: { reason: BlockReason; note?: string | null; reportId?: string | null }, tx?: Tx): Promise<CustomerBlock> {
+  async blockConversation(conversationId: string, o: { reason?: BlockReason | null; note?: string | null; reportId?: string | null }, tx?: Tx): Promise<CustomerBlock> {
     const run = async (db: Tx) => {
       const c = await db.conversation.findFirst({ where: { id: conversationId, deletedAt: null }, include: { client: true } });
       if (!c) throw notFound();
@@ -315,6 +330,9 @@ export class SafetyService {
       if (reporter) await this.mail.send({ to: reporter.email, template: 'reports/acknowledged', locale: reporter.locale, key: `reports-ack:${r.id}`, workspaceId }, tx);
       const open = await TenantContext.runSystem(() => tx.report.count({ where: { status: { in: ['open', 'reviewing'] } } }));
       await this.outbox.ws(tx, 'admin:platform', 'reports.queue', { open }, `reports.queue:${r.id}`);
+      // owner request 09/11: the Djaber team is told of every report
+      const shop = await tx.workspace.findUnique({ where: { id: workspaceId }, select: { name: true } });
+      await this.admins.notify(tx, { kind: 'report_opened', key: `report_opened:${r.id}`, params: { reason: r.reason, from: shop?.name ?? '—' }, ids: { workspaceId, reportId: r.id } });
       return r;
     });
     await this.audit.write({ workspaceId, actorType: 'user', actorId: t.userId, actorRole: t.role, action: 'report.create', entity: 'Report', entityId: created.id, after: { type: created.type, reason: created.reason, blockRequested: created.blockRequested } });
@@ -323,7 +341,7 @@ export class SafetyService {
 
   async listReports(q: { scope: 'mine' | 'workspace'; page: number; pageSize: number }): Promise<Page<SafetyReportView>> {
     const t = TenantContext.get();
-    const where: Prisma.ReportWhereInput = { workspaceId: t.workspaceId, reporterKind: 'merchant_user', ...(q.scope === 'mine' ? { reporterUserId: t.userId } : {}) };
+    const where: Prisma.ReportWhereInput = { workspaceId: t.workspaceId, reporterKind: 'merchant_user', ...(q.scope === 'mine' ? { reporterUserId: viewerUserId() } : {}) };
     const [rows, total] = await Promise.all([
       prisma.report.findMany({ where, include: { reporter: userRef }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) }),
       prisma.report.count({ where }),
@@ -371,17 +389,11 @@ export class SafetyService {
   }
 }
 
-const fold = (s: string) =>
-  s
-    .normalize('NFD')
-    .replace(/[̀-ًͯ-ْـ]/g, '')
-    .toLowerCase();
-/** 04 §13: case / diacritic-insensitive match of the workspace and platform word lists (Arabic + Latin). */
-export const containsBlockedWord = (text: string | null | undefined, words: readonly string[]): boolean => {
-  if (!text || !words.length) return false;
-  const hay = fold(text);
-  return words.some((w) => {
-    const needle = fold(w).trim();
-    return needle.length > 0 && hay.includes(needle);
-  });
-};
+/**
+ * 04 §13: case / diacritic-insensitive match of the workspace and platform word lists (Arabic + Latin), as whole words —
+ * the matching of the moderation lists (`containsWord`: a letter or digit next to it ends the match; common endings and
+ * Arabic particles count). Retest 12/11 (Badro: « the bot blocked after the phone number, again after the address »): a
+ * listed word found inside another one (« con » in « confirmez », « nique » in « technique ») no longer discards the AI
+ * reply nor flags the customer's message.
+ */
+export const containsBlockedWord = (text: string | null | undefined, words: readonly string[]): boolean => !!text && words.length > 0 && containsWord(foldText(text), words) !== null;

@@ -4,7 +4,7 @@
 // and `sched-order-reminders`. Every side effect goes through OrderEffects inside the row-locked transaction.
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { CancelReasonValues, FailureReasonValues, formatMoney, ORDER_BULK_STATUS_TARGETS, type CallLogInput, type CancelReasonName, type FailureReasonName, type OrderAddressInput, type OrderStatusName, type OrderView, type RecordPaymentInput } from '@djaber/shared';
+import { CancelReasonValues, FailureReasonValues, formatMoney, ORDER_BULK_STATUS_TARGETS, storedText, type CallLogInput, type CancelReasonName, type FailureReasonName, type OrderAddressInput, type OrderStatusName, type OrderView, type ShipmentStatusName, type RecordPaymentInput } from '@djaber/shared';
 import { prisma, TenantContext, type Order, type Prisma, type Tx } from '@djaber/db';
 import { AppException } from '../../core/errors/app.exception';
 import { runBulk, type BulkCtx } from '../../core/http/bulk';
@@ -13,10 +13,11 @@ import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import type { CancellableOrder, OrderToolContext, ToolResult } from '../ai/tools/order-tools';
 import { withinWindow } from '../messaging/window-rules';
-import { codPlan, callPlan, checkEffectiveAt, checkTransition, isTerminal, transitionPlan } from './order-rules';
+import { aiCancelNote, codPlan, callPlan, checkEffectiveAt, checkTransition, isTerminal, remainingOf, transitionPlan } from './order-rules';
 import type { Actor } from './order-effects.service';
 export type LockedOrder = Locked;
-import { hasDeliveryAddress, stateOf } from './order.presenter';
+import { addressSnapshot, hasDeliveryAddress, stateOf } from './order.presenter';
+import { attemptsAfter } from '../delivery/tracking-rules';
 import { OrderService, refuse, StaleVersion } from './order.service';
 
 export type TransitionOptions = {
@@ -77,6 +78,8 @@ export class OrderWorkflowService implements OnModuleInit {
     if (plan.confirmationStatus && o.confirmationStatus !== 'confirmed') data.confirmationStatus = plan.confirmationStatus;
     if (plan.deliveryStatus) data.deliveryStatus = plan.deliveryStatus as Order['deliveryStatus'];
     if (plan.clearCallback && o.callbackAt) data.callbackAt = null;
+    // a pending callback ends with the order's progress: no « RAPPEL » pill / reminder on a shipped or closed order (full-test ORDERS-16)
+    if (plan.clearCallback && o.confirmationStatus === 'callback' && !data.confirmationStatus) data.confirmationStatus = to === 'cancelled' ? 'rejected' : 'confirmed';
     if (to === 'cancelled') {
       data.cancelReason = (CancelReasonValues as readonly string[]).includes(opt.reason ?? '') ? (opt.reason as CancelReasonName) : 'other';
       data.cancelNote = opt.note ?? null;
@@ -88,21 +91,29 @@ export class OrderWorkflowService implements OnModuleInit {
     if (opt.shipmentHandled) {
       // courier parcels: ShipmentService / TrackingService own the Shipment rows and their events
     } else if (plan.shipment === 'create_manual') {
-      await tx.shipment.create({ data: { workspaceId: o.workspaceId, orderId: o.id, provider: 'manual', status: 'sent', trackingNumber: opt.trackingNumber ?? null, publicTrackingToken: randomBytes(12).toString('base64url'), codAmount: Math.max(0, o.total - o.amountPaid) } });
+      // full-test 15/11 PUBLIC-06: a self-delivered parcel has its history from the start (the tracking page said « Pas encore d'événement »)
+      const sent = await tx.shipment.create({ data: { workspaceId: o.workspaceId, orderId: o.id, provider: 'manual', status: 'sent', trackingNumber: opt.trackingNumber ?? null, publicTrackingToken: randomBytes(12).toString('base64url'), codAmount: remainingOf(o) } });
+      await tx.shipmentEvent.create({ data: { shipmentId: sent.id, rawStatus: 'sent', mappedStatus: 'sent', at, source: 'manual', actorId: actorUserId } });
     } else if (active && plan.shipment === 'mark_delivered') {
-      await tx.shipment.update({ where: { id: active.id }, data: { status: 'delivered' } });
+      // journey J08-6: the delivery is an attempt of its own unless the parcel was already out for delivery (« 2e tentative »
+      // after a failure); J08-12 #6: the row's « Dernier événement » is this delivery, not the failure before it
+      await tx.shipment.update({ where: { id: active.id }, data: { status: 'delivered', lastEventAt: at, deliveryAttempts: attemptsAfter(active.status as ShipmentStatusName, 'delivered', o.shipments.find((x) => x.id === active.id)?.deliveryAttempts ?? 0) } });
       await tx.shipmentEvent.create({ data: { shipmentId: active.id, rawStatus: 'delivered', mappedStatus: 'delivered', at, source: 'manual', actorId: actorUserId } });
     } else if (plan.shipment === 'mark_returned') {
       const reason = (FailureReasonValues as readonly string[]).includes(opt.reason ?? '') ? (opt.reason as FailureReasonName) : null;
       // the parcel keeps the reason (unclaimed parcels drive the auto-block rule); a self-delivered order gets a manual parcel record
       const target = active ?? o.shipments[0] ?? null;
-      if (target) await tx.shipment.update({ where: { id: target.id }, data: { status: 'returned', failureReason: reason } });
-      else await tx.shipment.create({ data: { workspaceId: o.workspaceId, orderId: o.id, provider: 'manual', status: 'returned', failureReason: reason, publicTrackingToken: randomBytes(12).toString('base64url'), codAmount: o.total } });
+      const returned = target
+        ? await tx.shipment.update({ where: { id: target.id }, data: { status: 'returned', failureReason: reason, ...(target.status !== 'returned' ? { lastEventAt: at } : {}) } })
+        : await tx.shipment.create({ data: { workspaceId: o.workspaceId, orderId: o.id, provider: 'manual', status: 'returned', failureReason: reason, publicTrackingToken: randomBytes(12).toString('base64url'), codAmount: o.total } });
+      // PUBLIC-06: the event that made the parcel « Retournée » (courier parcels get theirs from the tracking sync)
+      if (!target || target.status !== 'returned') await tx.shipmentEvent.create({ data: { shipmentId: returned.id, rawStatus: 'returned', mappedStatus: 'returned', at, source: 'manual', actorId: actorUserId } });
     } else if (active && plan.shipment === 'cancel_manual' && active.provider === 'manual') {
       await tx.shipment.update({ where: { id: active.id }, data: { status: 'cancelled', cancelledAt: new Date() } });
     }
 
-    // stock (04 §3: given back on cancel / return; a return without restock leaves a loss trail)
+    // stock (04 §3: taken when a new order is confirmed, given back on cancel / return; a return without restock leaves a loss trail)
+    if (plan.stock === 'commit') await this.effects.syncStock(tx, o, lines, 'order_cancelled', actorUserId);
     if (plan.stock === 'restore_cancel') await this.effects.syncStock(tx, o, [], 'order_cancelled', actorUserId);
     if (plan.stock === 'restore_return') await this.effects.syncStock(tx, o, [], 'order_returned', actorUserId);
     if (plan.stock === 'loss_trail') await this.effects.lossTrail(tx, o, lines, actorUserId);
@@ -112,7 +123,11 @@ export class OrderWorkflowService implements OnModuleInit {
     if (plan.cash === 'cod') {
       const cod = codPlan(o, opt.amountCollected, opt.note ?? opt.reason);
       if ('code' in cod) throw refuse(cod);
-      const label = cod.finalPaid === o.total ? `Commande #${o.number} livrée (COD)` : `Commande #${o.number} livrée (COD) — ${formatMoney(cod.finalPaid)} encaissés : ${opt.note ?? opt.reason ?? ''}`.trim();
+      // journey J08-6: the delivered parcel's COD is what was cashed at the door (« COD encaissé » of the overview, the
+      // analytics and the tracking panel = the cash register), not the amount it was sent with
+      if (to === 'delivered') await tx.shipment.updateMany({ where: { orderId: o.id, status: 'delivered' }, data: { codAmount: cod.entry } });
+      // stored as a key + values, rendered in the reader's language (UX-056 leftovers)
+      const label = cod.finalPaid === o.total ? storedText('stored.cash.orderCod', { number: o.number }) : storedText('stored.cash.orderCodPartial', { number: o.number, amount: formatMoney(cod.finalPaid), note: opt.note ?? opt.reason ?? '' });
       await this.effects.addPayment(tx, o, { amount: cod.entry, method: 'cash', paidAt: at, description: label, note: cod.finalPaid === o.total ? null : (opt.note ?? opt.reason ?? null) }, opt.actor);
       paid = await this.effects.recomputePaid(tx, o);
     } else if (plan.cash === 'clear') {
@@ -121,7 +136,13 @@ export class OrderWorkflowService implements OnModuleInit {
     } else if (plan.cash === 'clear_and_return_fee') {
       const hadPaid = o.amountPaid > 0;
       await this.effects.clearPayments(tx, o.id);
-      const fee = opt.returnFee ?? (await this.orders.fees.returnPrice(o.wilayaId, tx));
+      // journey J08r-3 (04 §5 D27): the grid return price is what a **courier** bills for a returned parcel. A self-delivered
+      // parcel (provider `manual`, or no parcel at all) has no courier to bill it: no return fee and no Caisse row unless the
+      // caller states one (a cost the merchant really paid) — the 300 DA « FRAIS · Espèces » row took money out of a drawer
+      // that never paid it
+      const parcel = active ?? o.shipments[0] ?? null;
+      const selfDelivered = !parcel || parcel.provider === 'manual';
+      const fee = opt.returnFee ?? (selfDelivered ? 0 : await this.orders.fees.returnPrice(o.wilayaId, tx));
       await this.effects.addReturnExpense(tx, o, fee, at, opt.actor);
       data.returnFee = fee;
       paid = { amountPaid: 0, paymentStatus: hadPaid ? 'refunded' : 'unpaid' };
@@ -131,10 +152,13 @@ export class OrderWorkflowService implements OnModuleInit {
     const updated = await tx.order.update({ where: { id: o.id }, data });
     await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'status', from: o.status, to, actorType: opt.actor.type, actorId: opt.actor.id, reason: [opt.reason, opt.note].filter(Boolean).join(' · ') || null, effectiveAt: opt.effectiveAt ?? null } });
     if (paid && paid.paymentStatus !== o.paymentStatus) await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'paymentStatus', from: o.paymentStatus, to: paid.paymentStatus, actorType: opt.actor.type, actorId: opt.actor.id } });
+    // journey J05v-1: a confirmation made by the status change (« Confirmer », or a `new` order moved on directly) is said in
+    // the history — « Confirmation : À appeler → Confirmée » with its actor — never written silently
+    if (data.confirmationStatus && data.confirmationStatus !== o.confirmationStatus) await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'confirmationStatus', from: o.confirmationStatus, to: data.confirmationStatus as string, actorType: opt.actor.type, actorId: opt.actor.id } });
     if (plan.aggregates) await this.effects.recomputeClient(tx, o.clientId);
 
     // outbox
-    const changed = ['status', ...(paid ? ['paymentStatus', 'amountPaid'] : []), ...(plan.deliveryStatus ? ['deliveryStatus'] : [])];
+    const changed = ['status', ...(paid ? ['paymentStatus', 'amountPaid'] : []), ...(plan.deliveryStatus ? ['deliveryStatus'] : []), ...(data.confirmationStatus && data.confirmationStatus !== o.confirmationStatus ? ['confirmationStatus'] : [])];
     await this.effects.emitUpdated(tx, updated, changed);
     await this.effects.webhook(tx, 'order.status_changed', o.id, { from: o.status, to, actorType: opt.actor.type, reason: opt.reason ?? null });
     for (const event of plan.webhooks) await this.effects.webhook(tx, event, o.id, event === 'order.delivered' ? { deliveredAt: at.toISOString() } : event === 'order.shipped' ? { shipment: { id: active?.id ?? null, provider: active?.provider ?? 'manual', trackingNumber: opt.trackingNumber ?? null } } : {});
@@ -149,12 +173,16 @@ export class OrderWorkflowService implements OnModuleInit {
       const base = { workspaceId: o.workspaceId, exceptUserId: actorUserId };
       if (to === 'shipped' && shipment) await this.effects.notify(tx, 'shipment_created', { ...base, key: `shipment_created:${shipment.id}`, data: { orderId: o.id, shipmentId: shipment.id, trackingNumber: shipment.trackingNumber, number: o.number, tracking: shipment.trackingNumber ?? '—' } });
       if (to === 'delivered') await this.effects.notify(tx, 'shipment_delivered', { ...base, key: `shipment_delivered:${o.id}:${updated.version}`, data: { orderId: o.id, shipmentId: shipment?.id ?? null, number: o.number } });
-      if (to === 'returned') await this.effects.notify(tx, 'shipment_returned', { ...base, key: `shipment_returned:${o.id}:${updated.version}`, data: { orderId: o.id, shipmentId: shipment?.id ?? null, failureReason: shipment?.failureReason ?? null, number: o.number } });
+      if (to === 'returned') await this.effects.notify(tx, 'shipment_returned', { ...base, key: `shipment_returned:${o.id}:${updated.version}`, data: { orderId: o.id, shipmentId: shipment?.id ?? null, failureReason: shipment?.failureReason ?? null, number: o.number, returned: true } });
     }
     // customer transactional texts (03 §15 "Customer message"); a manual parcel without tracking number sends nothing
     if (plan.customerText && opt.notifyCustomer !== false) {
       if (plan.customerText === 'orderShipped') {
         if (opt.trackingNumber) await this.effects.customerText(tx, o, 'orderShipped', { number: o.number, tracking: opt.trackingNumber, courier: 'Livraison' });
+      } else if (plan.customerText === 'orderDelivered') {
+        // PV-DJABER-02 D5, QA 09/12 E1: the review question asked now says « livrée » itself and is the only message — the last one,
+        // so Messenger keeps its buttons; no question (window closed, option off, already rated) ⇒ the « livrée » text as before
+        if (!(await this.effects.askReview(tx, o))) await this.effects.customerText(tx, o, 'orderDelivered', { number: o.number });
       } else await this.effects.customerText(tx, o, plan.customerText, { number: o.number });
     }
     if (to === 'cancelled') await this.effects.threadEvent(tx, o, 'order_cancelled', { orderId: o.id, number: o.number, reason: data.cancelReason });
@@ -224,7 +252,8 @@ export class OrderWorkflowService implements OnModuleInit {
       const data: Prisma.OrderUncheckedUpdateInput = { callAttempts: attempts, callbackAt: plan.callback === 'set' ? callbackAt : null, version: { increment: 1 } };
       if (plan.confirmationStatus && !plan.warning) data.confirmationStatus = plan.confirmationStatus;
       const updated = await tx.order.update({ where: { id: o.id }, data });
-      if (plan.confirmationStatus && !plan.warning && plan.confirmationStatus !== o.confirmationStatus) {
+      // journey 16/11 J05-2: every unanswered call gets its line (« Sans réponse 1/3 → Sans réponse 2/3 »), not only the first
+      if (plan.confirmationStatus && !plan.warning && (plan.confirmationStatus !== o.confirmationStatus || plan.confirmationStatus === 'no_answer')) {
         await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'confirmationStatus', from: o.confirmationStatus, to: plan.confirmationStatus, actorType: actor.type, actorId: actor.id, reason: input.notes ?? null } });
       }
       if (plan.statusTo) {
@@ -276,7 +305,7 @@ export class OrderWorkflowService implements OnModuleInit {
   /** `sched-order-reminders`: one `order.callback_due` per (order, callbackAt) — idempotency key `cb:<orderId>:<ISO>`. */
   async remindDue(now = new Date()) {
     const due = await TenantContext.runSystem(() =>
-      prisma.order.findMany({ where: { confirmationStatus: 'callback', callbackAt: { lte: now, gte: new Date(now.getTime() - DAY) } }, select: { id: true, workspaceId: true, number: true, clientName: true, assigneeId: true, callbackAt: true } }),
+      prisma.order.findMany({ where: { confirmationStatus: 'callback', status: { notIn: ['delivered', 'cancelled', 'returned'] }, callbackAt: { lte: now, gte: new Date(now.getTime() - DAY) } }, select: { id: true, workspaceId: true, number: true, clientName: true, assigneeId: true, callbackAt: true } }),
     );
     for (const o of due) {
       await TenantContext.runAs(o.workspaceId, () =>
@@ -307,7 +336,7 @@ export class OrderWorkflowService implements OnModuleInit {
   async applyAddress(tx: Tx, o: Locked, input: Omit<OrderAddressInput, 'phone2'> & { phone2?: string | null }, actor: Actor) {
     const id = o.id;
     {
-      if (isTerminal(o.status)) throw new AppException('ORDER_TERMINAL');
+      if (isTerminal(o.status) || o.status === 'delivered') throw new AppException('ORDER_TERMINAL');
       const active = this.orders.activeShipment(o);
       if (active && active.provider !== 'manual') throw new AppException('COURIER_ADDRESS_LOCKED');
       const { commune } = await this.orders.geo.checkAddress(input, tx);
@@ -327,8 +356,13 @@ export class OrderWorkflowService implements OnModuleInit {
         where: { id },
         data: { wilayaId: input.wilayaId, communeId: commune?.id ?? null, communeText: commune ? null : (input.communeText ?? null), address: input.address ?? null, isStopdesk: input.isStopdesk, stopdeskId: input.stopdeskId ?? null, ...(input.phone2 !== undefined ? { clientPhone2: input.phone2 } : {}), deliveryFee, total, ...paid, version: { increment: 1 } },
       });
-      if (active && active.provider === 'manual') await tx.shipment.update({ where: { id: active.id }, data: { codAmount: Math.max(0, total - paid.amountPaid) } });
-      await tx.orderStatusHistory.create({ data: { orderId: id, field: 'address', from: o.wilayaId ? `${o.wilayaId}` : null, to: `${input.wilayaId}`, actorType: actor.type, actorId: actor.id } });
+      if (active && active.provider === 'manual') await tx.shipment.update({ where: { id: active.id }, data: { codAmount: remainingOf({ status: o.status, total, amountPaid: paid.amountPaid }) } });
+      // UX-046 (10/11): the whole address before / after (wilaya, commune, home address or relay point), shown with names
+      const to = { wilayaId: input.wilayaId, communeId: commune?.id ?? null, communeText: commune ? null : (input.communeText ?? null), address: input.address ?? null, isStopdesk: input.isStopdesk, stopdeskId: input.stopdeskId ?? null };
+      await tx.orderStatusHistory.create({ data: { orderId: id, field: 'address', from: o.wilayaId ? addressSnapshot(o) : null, to: addressSnapshot(to), actorType: actor.type, actorId: actor.id } });
+      // journey J08-12 #12: the fee and the total the new address changed get their history lines (stop-desk 350 → home 0)
+      if (deliveryFee !== o.deliveryFee) await tx.orderStatusHistory.create({ data: { orderId: id, field: 'deliveryFee', from: String(o.deliveryFee), to: String(deliveryFee), actorType: actor.type, actorId: actor.id } });
+      if (total !== o.total) await tx.orderStatusHistory.create({ data: { orderId: id, field: 'total', from: String(o.total), to: String(total), actorType: actor.type, actorId: actor.id } });
       await this.effects.emitUpdated(tx, updated, ['address', 'deliveryFee', 'total']);
       await this.effects.sheets(tx, updated);
       // 04 §21: the customer is told through the conversation when it is open and inside 24 h (thread event for the AI and the team)
@@ -371,7 +405,7 @@ export class OrderWorkflowService implements OnModuleInit {
       if (input.amount > o.total - o.amountPaid) throw new AppException('VALIDATION_ERROR', {}, { amount: 'validation.range' });
       const paidAt = input.paidAt ? new Date(input.paidAt) : new Date();
       if (paidAt.getTime() > Date.now() + DAY) throw new AppException('VALIDATION_ERROR', {}, { paidAt: 'validation.date' });
-      await this.effects.addPayment(tx, o, { amount: input.amount, method: input.method, reference: input.reference, note: input.note, paidAt, description: `Commande #${o.number} (paiement)` }, actor);
+      await this.effects.addPayment(tx, o, { amount: input.amount, method: input.method, reference: input.reference, note: input.note, paidAt, description: storedText('stored.cash.orderPayment', { number: o.number }) }, actor);
       const paid = await this.effects.recomputePaid(tx, o);
       const updated = await tx.order.update({ where: { id }, data: { ...paid, version: { increment: 1 } } });
       if (paid.paymentStatus !== o.paymentStatus) await tx.orderStatusHistory.create({ data: { orderId: id, field: 'paymentStatus', from: o.paymentStatus, to: paid.paymentStatus, actorType: actor.type, actorId: actor.id } });
@@ -428,8 +462,11 @@ export class OrderWorkflowService implements OnModuleInit {
       await prisma.$transaction(async (db) => {
         const tx = db as Tx;
         const o = await this.orders.lock(tx, order.id);
-        if (o.clientId !== ctx.clientId || !['new', 'confirmed', 'preparing'].includes(o.status) || o.deliveryStatus !== 'not_sent') throw new AppException('ORDER_INVALID_TRANSITION', { from: o.status, to: 'cancelled' });
-        await this.transition(tx, o, 'cancelled', { actor: { type: 'ai', id: ctx.agentId }, reason: 'changed_mind', note: reason ? `IA : ${reason}` : 'IA : demande du client', system: true, notifyCustomer: false, shipmentNotice: false });
+        // A8: never an order the shop confirmed (only `new`), never a parcel already sent
+        // UX-081: the customer's own order = their client record's, or one placed in this very conversation (ordered with another phone)
+        const own = o.clientId === ctx.clientId || (!!ctx.conversationId && o.conversationId === ctx.conversationId);
+        if (!own || o.status !== 'new' || o.deliveryStatus !== 'not_sent') throw new AppException('ORDER_INVALID_TRANSITION', { from: o.status, to: 'cancelled' });
+        await this.transition(tx, o, 'cancelled', { actor: { type: 'ai', id: ctx.agentId }, reason: 'changed_mind', note: aiCancelNote(reason), system: true, notifyCustomer: false, shipmentNotice: false });
       });
     } catch (e) {
       if (e instanceof AppException && (e.code === 'ORDER_INVALID_TRANSITION' || e.code === 'ORDER_TERMINAL' || e.code === 'DELIVERY_ORDER_ALREADY_SENT' || e.code === 'NOT_FOUND')) return { ok: false, error: { code: 'ORDER_NOT_CANCELLABLE' } };

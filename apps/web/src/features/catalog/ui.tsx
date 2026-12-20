@@ -1,17 +1,18 @@
 'use client';
 // Small display pieces shared by the catalogue screens: amounts, thumbnails, the pills of Product / StockMovement
 // (colours from the `StatusPill` map, labels from `enum.*`), list pagination with its copy.
-import { formatMoney, formatNumber } from '@djaber/shared';
+import { formatNumber } from '@djaber/shared';
 import { cn, ColorPill, Ltr, Pagination, StatusPill } from '@djaber/ui';
 import { ImageOff } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import type { PageSize } from '@/lib/list-state';
+import { pctText, signedMoney } from '@/lib/money';
 import { productState, type ModerationStatus, type MovementType, type ProductListItem, type StockState } from './contracts';
 
 /** `12 500 DA`, always left-to-right; `—` when absent. */
 export function Money({ value, className, muted }: { value: number | null | undefined; className?: string; muted?: boolean }) {
   if (value === null || value === undefined) return <span className="text-text-muted">—</span>;
-  return <Ltr className={cn('tabular-nums', muted && 'text-text-secondary', className)}>{formatMoney(value)}</Ltr>;
+  return <Ltr className={cn('tabular-nums', muted && 'text-text-secondary', className)}>{signedMoney(value)}</Ltr>;
 }
 export function Num({ value, className, signed }: { value: number | null | undefined; className?: string; signed?: boolean }) {
   if (value === null || value === undefined) return <span className="text-text-muted">—</span>;
@@ -21,7 +22,7 @@ export function Num({ value, className, signed }: { value: number | null | undef
 /** `47 %` */
 export function Pct({ value, className }: { value: number | null | undefined; className?: string }) {
   if (value === null || value === undefined) return <span className="text-text-muted">—</span>;
-  const text = `${value < 0 ? '−' : ''}${String(Math.abs(Math.round(value * 10) / 10)).replace('.', ',')} %`;
+  const text = pctText(value);
   return <Ltr className={cn('tabular-nums', value < 0 ? 'text-accent-alert' : 'text-accent-money', className)}>{text}</Ltr>;
 }
 
@@ -61,6 +62,10 @@ export function ProductStatePill({ product }: { product: Pick<ProductListItem, '
   );
 }
 
+/** Journey J13r-2: a product still pending whose review asked the merchant for changes shows « MODIFICATION DEMANDÉE ». */
+export const moderationPillStatus = (m: { status: string; changesRequested?: boolean } | null | undefined): string | null =>
+  m ? (m.status === 'pending' && m.changesRequested ? 'changes_requested' : m.status) : null;
+
 /** VALIDATION DJABER pill; `not_required` renders nothing. */
 export function ModerationPill({ status, long }: { status: ModerationStatus | string | null | undefined; long?: boolean }) {
   const t = useT();
@@ -73,13 +78,43 @@ export function ModerationPill({ status, long }: { status: ModerationStatus | st
   );
 }
 
-/** PROPOSÉ / EXCLU (IA column) */
-export function AiPill({ state, long }: { state: 'proposed' | 'excluded' | string; long?: boolean }) {
+/**
+ * Why the AI does not propose a product (04 §12 « Visibility while pending »): archived, switched off, or not validated by
+ * Djaber — waiting, refused, contested. Report 12/11 (« casque »: IA « EXCLU » + « CONTESTATION » after « Ajouter à un
+ * agent », read as a bug): the screens now say it.
+ */
+export type AiExclusion = 'archived' | 'inactive' | 'pending' | 'changes_requested' | 'rejected' | 'appealed' | 'old_version';
+export function aiExclusion(p: { aiState?: string; archived?: boolean; isActive?: boolean; moderation?: { status: string; changesRequested?: boolean } | null }): AiExclusion | null {
+  // client list L71 (Houssem live 24/11): a change waiting for Djaber's review — the AI keeps selling the last validated version
+  // (04 §12 « Changed product »); the pill stays PROPOSÉ and says which version
+  if (p.aiState === 'proposed') return ['pending', 'changes_requested'].includes(moderationPillStatus(p.moderation) ?? '') ? 'old_version' : null;
+  if (p.aiState !== 'excluded') return null;
+  if (p.archived) return 'archived';
+  if (p.isActive === false) return 'inactive';
+  const s = moderationPillStatus(p.moderation);
+  return s === 'pending' || s === 'changes_requested' || s === 'rejected' || s === 'appealed' ? s : null;
+}
+
+/** PROPOSÉ / EXCLU (IA column); an excluded product says why (hover in the lists, written next to it on the product page). */
+export function AiPill({ state, long, reason }: { state: 'proposed' | 'excluded' | string; long?: boolean; reason?: AiExclusion | null }) {
   const t = useT();
-  return (
+  const why = reason ? t(`products.ai.excludedWhy.${reason}`) : null;
+  const pill = (
     <StatusPill enumKey="Product.ai" value={state} className="!rounded-[4px]">
       {t(long ? `enum.Product.ai.${state}` : `products.ai.${state}`)}
     </StatusPill>
+  );
+  if (!why) return pill;
+  return long ? (
+    <span className="inline-flex flex-wrap items-center gap-2" data-testid="ai-excluded-why">
+      {pill}
+      <span className="ts-label-meta text-text-muted">{why}</span>
+    </span>
+  ) : (
+    <span className="inline-flex" title={why} data-testid="ai-excluded-why">
+      {pill}
+      <span className="sr-only">{why}</span>
+    </span>
   );
 }
 

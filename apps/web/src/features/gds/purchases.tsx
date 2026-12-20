@@ -6,6 +6,7 @@
 import { formatDate, formatMoney, formatNumber, type AppLocale } from '@djaber/shared';
 import { ActionsMenu, ActiveFilters, Button, buttonClass, Card, cn, DataTable, FilterCheckList, FilterChips, FilterDropdown, FilterToggle, KpiTile, Ltr, SearchInput, type Column } from '@djaber/ui';
 import { useMemo } from 'react';
+import { SavedViews } from '@/features/saved-views/saved-views';
 import { AppPage } from '@/components/app-page';
 import { ListEmpty, ListFilteredEmpty, ListLoading, OfflineBanner, QueryError } from '@/components/global-states';
 import { ListPagination } from '@/features/catalog/ui';
@@ -16,10 +17,12 @@ import { filterBool, filterList, filterText, type ListSpec } from '@/lib/list-st
 import { useSession } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 import { usePurchases, usePurchaseStats, useSuppliers } from './api';
+import { supplierLabel } from './suppliers';
 import { GDS_PAYMENT_STATUSES, PURCHASE_STATUSES, type PurchaseRow } from './contracts';
 import { usePurchaseActions } from './purchase-dialogs';
 import { ListExportMenu } from './export-menu';
 import { AdvancedOnly, KpiSkeleton, PaymentPill, PeriodDropdown, PurchaseStatusPill, useDayLabel } from './ui';
+import { docRef } from '@/lib/format-message';
 
 export const PURCHASES_SPEC: ListSpec = {
   filters: { status: 'list', supplierId: 'list', paymentStatus: 'list', late: 'bool', productId: 'text', period: 'text', from: 'date', to: 'date' },
@@ -76,7 +79,7 @@ function PurchasesList() {
   const columns: Column<PurchaseRow>[] = [
     { key: 'number', header: t('purchases.col.number'), sortKey: 'number', hideable: false, cell: (r) => <Ltr className="whitespace-nowrap font-medium">{`#${r.number}`}</Ltr> },
     { key: 'supplier', header: t('purchases.col.supplier'), cell: (r) => r.supplier?.name ?? <span className="text-text-muted">—</span> },
-    { key: 'items', header: t('purchases.col.items'), hideBelow: 'lg', cell: (r) => <Ltr className="whitespace-nowrap tabular-nums">{`${formatNumber(r.itemCount)} · ${t('gds.units', { count: r.units.ordered })}`}</Ltr> },
+    { key: 'items', header: t('purchases.col.items'), hideBelow: 'lg', cell: (r) => <Ltr className="whitespace-nowrap tabular-nums">{`${formatNumber(r.itemCount)} · ${t('gds.units', { count: r.units.ordered, n: formatNumber(r.units.ordered) })}`}</Ltr> },
     { key: 'total', header: t('purchases.col.total'), sortKey: 'total', align: 'end', cell: (r) => <Ltr className="whitespace-nowrap tabular-nums">{formatMoney(r.total)}</Ltr> },
     { key: 'paid', header: t('purchases.col.paid'), align: 'end', hideBelow: 'lg', cell: (r) => (r.status === 'draft' && r.amountPaid === 0 ? <span className="text-text-muted">—</span> : <Ltr className="whitespace-nowrap tabular-nums">{formatMoney(r.amountPaid)}</Ltr>) },
     {
@@ -85,7 +88,7 @@ function PurchasesList() {
       cell: (r) => (
         <div className="flex flex-col items-start gap-1">
           <PurchaseStatusPill status={r.status} units={r.units} />
-          {r.status !== 'cancelled' && r.status !== 'draft' && r.paymentStatus !== 'paid' ? <PaymentPill status={r.paymentStatus} /> : null}
+          {(r.status !== 'cancelled' || r.remaining > 0) && r.status !== 'draft' && r.paymentStatus !== 'paid' ? <PaymentPill status={r.paymentStatus} /> : null}
         </div>
       ),
     },
@@ -145,7 +148,7 @@ function PurchasesList() {
           <FilterChips label={t('purchases.filter.status')} multiple options={PURCHASE_STATUSES.map((v) => ({ value: v, label: t(`enum.Purchase.status.${v}`) }))} value={statuses} onChange={(v) => list.setFilter('status', v)} />
         </FilterDropdown>
         <FilterDropdown label={t('purchases.filter.supplier')} count={supplierIds.length}>
-          <FilterCheckList options={(suppliers.data?.rows ?? []).map((x) => ({ value: x.id, label: x.name }))} value={supplierIds} onChange={(v) => list.setFilter('supplierId', v)} searchPlaceholder={t('purchases.filter.supplierSearch')} emptyLabel={t('suppliers.empty.title')} />
+          <FilterCheckList options={(suppliers.data?.rows ?? []).map((x) => ({ value: x.id, label: supplierLabel(x) }))} value={supplierIds} onChange={(v) => list.setFilter('supplierId', v)} searchPlaceholder={t('purchases.filter.supplierSearch')} emptyLabel={t('suppliers.empty.title')} />
         </FilterDropdown>
         <FilterDropdown label={t('purchases.filter.payment')} count={payments.length}>
           <FilterChips label={t('purchases.filter.payment')} multiple options={GDS_PAYMENT_STATUSES.map((v) => ({ value: v, label: t(`enum.Purchase.paymentStatus.${v}`) }))} value={payments} onChange={(v) => list.setFilter('paymentStatus', v)} />
@@ -159,6 +162,7 @@ function PurchasesList() {
             {t('purchases.count', { count: total })}
           </span>
         ) : null}
+        <SavedViews page="purchases" list={list} spec={PURCHASES_SPEC} columnKeys={columns.map((c) => c.key)} />
       </div>
       <ActiveFilters items={chips} label={t('list.activeFilters')} clearLabel={t('action.clearAll')} onClear={chips.length > 1 ? list.clear : undefined} removeLabel={(label) => t('list.removeFilter', { label })} />
 
@@ -187,7 +191,7 @@ function PurchasesList() {
           density={list.density}
           onRowClick={(r) => router.push(`/purchases/${r.id}`)}
           actionsLabel={t('action.actions')}
-          rowActions={(r) => <ActionsMenu label={t('action.actions')} heading={`#${r.number} · ${t(`enum.Purchase.status.${r.status}`)}`} actions={actions.menu(r)} />}
+          rowActions={(r) => <ActionsMenu label={t('action.actions')} heading={`${docRef(t, r.number)} · ${t(`enum.Purchase.status.${r.status}`)}`} actions={actions.menu(r)} />}
           card={(r) => (
             <div className="flex items-center gap-3 px-3 py-3">
               <Link href={`/purchases/${r.id}`} className="min-w-0 flex-1">

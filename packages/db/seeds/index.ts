@@ -143,7 +143,8 @@ async function plans() {
       where: { slug: p.slug },
       create: {
         ...p,
-        name: { fr: `${n} crédits`, ar: `${p.credits} رصيد`, en: `${p.credits.toLocaleString('en-US')} credits` },
+        // UX-154: one thousands format in every language (« 2 000 », never « 2,000 » / « 2000 »)
+        name: { fr: `${n} crédits`, ar: `${n} رصيد`, en: `${n} credits` },
         googleProductId: `djaber.credits.${p.slug}`,
         appleProductId: `djaber.credits.${p.slug}`,
       },

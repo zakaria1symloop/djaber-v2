@@ -4,9 +4,11 @@
 // DLG GDS II "Ventes — verrous & confirmations" (modifier le paiement · mode, Supprimer: brouillon ou non payée
 // uniquement `SALE_DELETE_PAID` → Annuler la vente) and "Lier à un client" (GDS-07 fix). Menu items come from the
 // server descriptors (`actions`), greyed with their code.
-import { formatMoney, formatPhoneDz } from '@djaber/shared';
-import { Checkbox, ConfirmDialog, Dialog, Field, FormAlert, Input, Ltr, MoneyInput, Pill, PickerSearch, Select, Textarea, toast, type MenuAction } from '@djaber/ui';
+import { formatMoney, formatPhoneDz, storedText } from '@djaber/shared';
+import { Checkbox, ConfirmDialog, Dialog, Field, focusSoon, FormAlert, Input, Ltr, MoneyInput, Pill, PickerSearch, Select, Textarea, toast, useComboboxList, type MenuAction } from '@djaber/ui';
 import { useState } from 'react';
+import { ClosedDayHint } from '@/components/closed-day-hint';
+import { ApiError } from '@/lib/api';
 import type { ClientListItem } from '@/features/clients/contracts';
 import { DialogFooter, refusal, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
 import { useClientSearch } from '@/features/orders/form/api';
@@ -39,36 +41,62 @@ export function useSaleActions(o: { onDeleted?: () => void; onEditDraft?: (id: s
     }
   };
   const [validating, setValidating] = useState(false);
+  // CLAUDE rule 8 (journeys 16/11 J06-2): a refused validate / delete stays inside its confirm dialog, with the way out
+  const [dlgError, setDlgError] = useState<{ message: string; code: string | null } | null>(null);
+  const refused = (e: unknown) => setDlgError({ message: refusal(e, t), code: e instanceof ApiError ? e.code : null });
   // validating a draft takes the stock out and the money in: confirmed first (cancel / delete confirm too)
   const validate = async (s: { id: string }) => {
     setValidating(true);
+    setDlgError(null);
     try {
       const r = await gdsApi.updateSale(s.id, { status: 'completed' });
       await refresh();
       toast(t('sales.validated', { number: r.number }));
       setDlg(null);
     } catch (e) {
-      toast({ tone: 'danger', message: refusal(e, t) });
+      refused(e);
     } finally {
       setValidating(false);
     }
+  };
+  const open = (d: Dlg) => {
+    setDlgError(null);
+    setDlg(d);
+  };
+  const close = () => {
+    setDlgError(null);
+    setDlg(null);
   };
   const menu = (s: SaleRef): MenuAction[] =>
     offlineMenu(toMenuActions(
       s.actions,
       {
-        validate: { label: t('sales.action.validate'), hint: t('gds.hint.dialog'), onSelect: () => setDlg({ kind: 'validate', id: s.id, number: s.number }) },
-        collect: { label: t('sales.action.collect'), hint: t('gds.hint.dialog'), onSelect: () => setDlg({ kind: 'collect', id: s.id, number: s.number }) },
+        validate: { label: t('sales.action.validate'), hint: t('gds.hint.dialog'), onSelect: () => open({ kind: 'validate', id: s.id, number: s.number }) },
+        collect: { label: t('sales.action.collect'), hint: t('gds.hint.dialog'), onSelect: () => open({ kind: 'collect', id: s.id, number: s.number }) },
         open: { label: t('action.open'), hint: t('gds.hint.page'), onSelect: () => router.push(`/sales/${s.id}`) },
         receipt: { label: t('sales.action.receipt'), onSelect: () => void receipt(s.id) },
-        link_client: { label: t('sales.action.linkClient'), hint: t('gds.hint.dialog'), onSelect: () => setDlg({ kind: 'link', id: s.id, number: s.number }) },
-        edit: { label: s.status === 'draft' ? t('action.edit') : t('sales.action.editPayment'), onSelect: () => (s.status === 'draft' && o.onEditDraft ? o.onEditDraft(s.id) : setDlg({ kind: 'edit', id: s.id, number: s.number })) },
-        cancel: { label: t('sales.action.cancel'), separated: true, destructive: true, onSelect: () => setDlg({ kind: 'cancel', id: s.id, number: s.number }) },
-        delete: { label: t('action.delete'), destructive: true, onSelect: () => setDlg({ kind: 'delete', id: s.id, number: s.number }) },
+        link_client: { label: t('sales.action.linkClient'), hint: t('gds.hint.dialog'), onSelect: () => open({ kind: 'link', id: s.id, number: s.number }) },
+        edit: { label: s.status === 'draft' ? t('action.edit') : t('sales.action.editPayment'), onSelect: () => (s.status === 'draft' && o.onEditDraft ? o.onEditDraft(s.id) : open({ kind: 'edit', id: s.id, number: s.number })) },
+        cancel: { label: t('sales.action.cancel'), separated: true, destructive: true, onSelect: () => open({ kind: 'cancel', id: s.id, number: s.number }) },
+        delete: { label: t('action.delete'), destructive: true, onSelect: () => open({ kind: 'delete', id: s.id, number: s.number }) },
       },
       t,
     ), offline ? t('banner.offline') : undefined, ['open', 'receipt']);
-  const close = () => setDlg(null);
+  // the partial walk-in draft is finished from the sheet, where the client is added (04 §20 « Draft sale client »)
+  const editDraft = dlgError?.code === 'SALE_PARTIAL_REQUIRES_CUSTOMER' && dlg && o.onEditDraft ? dlg.id : null;
+  const errorBox = dlgError ? (
+    <FormAlert>
+      {dlgError.message}
+      {editDraft ? (
+        <>
+          {' '}
+          <button type="button" className="font-semibold underline" onClick={() => { close(); o.onEditDraft!(editDraft); }}>
+            {t('action.edit')}
+          </button>
+        </>
+      ) : null}
+    </FormAlert>
+  ) : null;
   const element = (
     <>
       <CollectDialog saleId={dlg?.kind === 'collect' ? dlg.id : null} onClose={close} />
@@ -85,7 +113,9 @@ export function useSaleActions(o: { onDeleted?: () => void; onEditDraft?: (id: s
         closeLabel={t('action.close')}
         loading={validating}
         onConfirm={() => dlg?.kind === 'validate' && void validate(dlg)}
-      />
+      >
+        {dlg?.kind === 'validate' ? errorBox : null}
+      </ConfirmDialog>
       <ConfirmDialog
         open={dlg?.kind === 'delete'}
         onOpenChange={(v) => !v && close()}
@@ -105,15 +135,16 @@ export function useSaleActions(o: { onDeleted?: () => void; onEditDraft?: (id: s
               close();
               o.onDeleted?.();
             } catch (e) {
-              close();
-              toast({ tone: 'danger', message: refusal(e, t) });
+              refused(e);
             }
           })()
         }
-      />
+      >
+        {dlg?.kind === 'delete' ? errorBox : null}
+      </ConfirmDialog>
     </>
   );
-  return { menu, element, open: setDlg, receipt };
+  return { menu, element, open, receipt };
 }
 
 function useSaleFor(id: string | null) {
@@ -145,19 +176,24 @@ export function CollectDialog({ saleId, onClose }: { saleId: string | null; onCl
   const [note, setNote] = useState('');
   const [touched, setTouched] = useState(false);
   const [filled, setFilled] = useState<string | null>(null);
+  // journeys 16/11 J06-3: the prefill (remaining, the sale's method) arrives with the sale; a field the seller already
+  // typed in or picked before that moment keeps what they chose (« 3400 » became « 3 400 400 »)
+  const [edited, setEdited] = useState({ amount: false, method: false });
   useOnOpen(!!saleId, () => {
     setAmount('');
     setNote('');
     setTouched(false);
     setFilled(null);
+    setEdited({ amount: false, method: false });
   });
   if (s && filled !== s.id) {
     setFilled(s.id);
-    setAmount(moneyDigits(s.remaining));
-    setMethod(s.paymentMethod);
+    if (!edited.amount) setAmount(moneyDigits(s.remaining));
+    if (!edited.method) setMethod(s.paymentMethod);
   }
   const value = digitsToInt(amount);
-  const err = !value ? 'validation.required' : s && value > s.remaining ? 'suppliers.payment.overDue' : null;
+  // full-test 15/11 SALES-CASH-22: « 0 » is not « empty »: it says the amount must be above 0
+  const err = value === null ? 'validation.required' : value === 0 ? 'validation.amount_positive' : s && value > s.remaining ? 'suppliers.payment.overDue' : null;
   const sub = useDialogSubmit((key) => gdsApi.salePayment(saleId!, { amount: value!, method, note: note.trim() || null }, key));
   const submit = async () => {
     setTouched(true);
@@ -176,19 +212,33 @@ export function CollectDialog({ saleId, onClose }: { saleId: string | null; onCl
       description={s ? t('sales.collect.context', { number: s.number, amount: formatMoney(s.remaining) }) : undefined}
       closeLabel={t('action.close')}
       size="md"
-      footer={<DialogFooter onClose={onClose} busy={sub.busy} onSubmit={() => void submit()} label={t('sales.collect.submit')} disabled={!s} note={t('sales.collect.note')} />}
+      footer={<DialogFooter onClose={onClose} busy={sub.busy} onSubmit={() => void submit()} label={t('sales.collect.submit')} disabled={!s} note={s && value !== null && value > 0 && value < s.remaining ? t('sales.collect.notePartial', { amount: formatMoney(s.remaining - value) }) : t('sales.collect.note')} />}
     >
       <div className="flex flex-col gap-4" data-testid="collect-dialog">
         {loadError ? <FormAlert>{loadError}</FormAlert> : null}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t('gds.amount')} htmlFor="col-amount" error={touched && err ? t(err, { amount: formatMoney(s?.remaining ?? 0) }) : sub.fieldError('amount')}>
-            <MoneyInput id="col-amount" value={amount} onValueChange={setAmount} />
+          <Field label={t('gds.amount')} htmlFor="col-amount" error={(touched || err === 'suppliers.payment.overDue') && err ? t(err, { amount: formatMoney(s?.remaining ?? 0) }) : sub.fieldError('amount')}>
+            <MoneyInput
+              id="col-amount"
+              value={amount}
+              onValueChange={(v) => {
+                setAmount(v);
+                setEdited((x) => (x.amount ? x : { ...x, amount: true }));
+              }}
+            />
           </Field>
           <Field label={t('gds.method')} htmlFor="col-method">
-            <Select id="col-method" value={method} onChange={(e) => setMethod(e.target.value as CashMethod)}>
+            <Select
+              id="col-method"
+              value={method}
+              onChange={(e) => {
+                setMethod(e.target.value as CashMethod);
+                setEdited((x) => (x.method ? x : { ...x, method: true }));
+              }}
+            >
               {PAYMENT_METHODS.map((m) => (
                 <option key={m} value={m}>
-                  {t(`orders.payment.method.${m}`)}
+                  {t(`sales.method.${m}`)}
                 </option>
               ))}
             </Select>
@@ -197,7 +247,12 @@ export function CollectDialog({ saleId, onClose }: { saleId: string | null; onCl
         <Field label={t('common.note')} htmlFor="col-note">
           <Input id="col-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
         </Field>
-        {sub.error ? <FormAlert>{sub.error}</FormAlert> : null}
+        {sub.error ? (
+          <FormAlert>
+            {sub.error}
+            <ClosedDayHint day={sub.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -220,7 +275,9 @@ export function CancelSaleDialog({ saleId, onClose }: { saleId: string | null; o
     setRefund(true);
     setTouched(false);
   });
-  const text = reason === 'other' ? other.trim() : t(`sales.cancel.reason.${reason}`);
+  // full-test 15/11 SALES-CASH-14: a reason picked in the list is stored as its key (read in each viewer's language);
+  // « Autre motif » stays as typed
+  const text = reason === 'other' ? other.trim() : storedText(`sales.cancel.reason.${reason}`);
   const invalid = text.length < 2;
   const sub = useDialogSubmit(() => gdsApi.cancelSale(saleId!, { reason: text, restoreStock: restock, refund: refund && (s?.amountPaid ?? 0) > 0 }));
   const submit = async () => {
@@ -268,7 +325,12 @@ export function CancelSaleDialog({ saleId, onClose }: { saleId: string | null; o
             {t('sales.cancel.refund', { amount: formatMoney(s.amountPaid) })}
           </label>
         ) : null}
-        {sub.error ? <FormAlert>{sub.error}</FormAlert> : null}
+        {sub.error ? (
+          <FormAlert>
+            {sub.error}
+            <ClosedDayHint day={sub.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -280,29 +342,43 @@ export function ClientPicker({ value, onPick, id = 'client-picker' }: { value: C
   const [q, setQ] = useState('');
   const search = useClientSearch(q);
   const rows = search.data ?? [];
+  const open = !value && q.trim().length >= 2;
+  // journeys J14-2 / J14-3: ↓ ↑ Enter in the search, Esc closes the list only; the focus follows search ⇄ picked card
+  const pick = (c: ClientListItem | null) => {
+    setQ('');
+    onPick(c);
+    focusSoon(c ? '[data-testid="picked-client"] button' : `#${id}`);
+  };
+  const list = useComboboxList({ count: rows.length, open, onSelect: (i) => pick(rows[i]!), onClose: () => setQ('') });
   if (value)
     return (
       <div className="flex items-center gap-2 rounded-card border border-line-edge px-3 py-2 text-[13px]" data-testid="picked-client">
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-0 flex-1 truncate [text-align:match-parent]" dir="auto">
           {value.name}
-          {value.phone ? <Ltr className="text-text-muted">{` · ${formatPhoneDz(value.phone)}`}</Ltr> : null}
+          {/* the « · » outside the left-to-right number, so it keeps its spaces in Arabic (SALES-CASH-22) */}
+          {value.phone ? (
+            <span className="text-text-muted">
+              {' · '}
+              <Ltr>{formatPhoneDz(value.phone)}</Ltr>
+            </span>
+          ) : null}
         </span>
-        <button type="button" className="ts-label-meta text-text-muted hover:text-text-primary" onClick={() => onPick(null)}>
+        <button type="button" className="ts-label-meta text-text-muted hover:text-text-primary" onClick={() => pick(null)}>
           {t('action.remove')}
         </button>
       </div>
     );
   return (
     <div className="flex flex-col gap-2">
-      <PickerSearch id={id} value={q} onChange={setQ} placeholder={t('sales.client.search')} label={t('sales.client.search')} active={q.trim().length >= 2} />
-      {q.trim().length >= 2 ? (
-        <ul className="max-h-56 divide-y divide-line-hairline overflow-y-auto rounded-card border border-line-edge bg-ink-surface" data-testid="client-results">
-          {search.isPending ? <li className="px-3 py-2 text-[13px] text-text-muted">{t('common.loading')}</li> : null}
-          {!search.isPending && rows.length === 0 ? <li className="px-3 py-2 text-[13px] text-text-muted">{t('sales.client.none')}</li> : null}
-          {rows.map((c) => (
-            <li key={c.id}>
-              <button type="button" className="flex w-full items-center gap-3 px-3 py-2 text-start text-[13px] hover:bg-ink-raised" onClick={() => (setQ(''), onPick(c))}>
-                <span className="min-w-0 flex-1 truncate">{c.name}</span>
+      <PickerSearch id={id} value={q} onChange={setQ} placeholder={t('sales.client.search')} label={t('sales.client.search')} active={open} combobox={list.comboboxProps} onKeyDown={list.onKeyDown} />
+      {open ? (
+        <ul id={list.listId} role="listbox" tabIndex={-1} aria-label={t('sales.client.search')} className="max-h-56 divide-y divide-line-hairline overflow-y-auto rounded-card border border-line-edge bg-ink-surface" data-testid="client-results">
+          {search.isPending ? <li role="option" aria-disabled="true" aria-selected={false} className="px-3 py-2 text-[13px] text-text-muted">{t('common.loading')}</li> : null}
+          {!search.isPending && rows.length === 0 ? <li role="option" aria-disabled="true" aria-selected={false} className="px-3 py-2 text-[13px] text-text-muted">{t('sales.client.none')}</li> : null}
+          {rows.map((c, i) => (
+            <li key={c.id} role="none">
+              <button type="button" {...list.optionProps(i)} className="flex w-full items-center gap-3 px-3 py-2 text-start text-[13px] hover:bg-ink-raised aria-selected:bg-ink-raised" onClick={() => pick(c)}>
+                <span className="min-w-0 flex-1 truncate [text-align:match-parent]" dir="auto">{c.name}</span>
                 {c.phone ? <Ltr className="ts-label-micro text-text-muted">{formatPhoneDz(c.phone)}</Ltr> : null}
               </button>
             </li>
@@ -339,7 +415,12 @@ export function LinkClientDialog({ saleId, number, onClose }: { saleId: string |
     >
       <div className="flex flex-col gap-4" data-testid="link-client-dialog">
         <ClientPicker id="link-client" value={client} onPick={setClient} />
-        {sub.error ? <FormAlert>{sub.error}</FormAlert> : null}
+        {sub.error ? (
+          <FormAlert>
+            {sub.error}
+            <ClosedDayHint day={sub.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -380,19 +461,24 @@ export function EditSaleDialog({ saleId, onClose }: { saleId: string | null; onC
       <div className="flex flex-col gap-4" data-testid="edit-sale-dialog">
         {loadError ? <FormAlert>{loadError}</FormAlert> : null}
         <Field label={t('gds.method')} htmlFor="es-method">
-          <Select id="es-method" value={method} onChange={(e) => setMethod(e.target.value as CashMethod)}>
+          <Select id="es-method" value={method} disabled={!s} onChange={(e) => setMethod(e.target.value as CashMethod)}>
             {PAYMENT_METHODS.map((m) => (
               <option key={m} value={m}>
-                {t(`orders.payment.method.${m}`)}
+                {t(`sales.method.${m}`)}
               </option>
             ))}
           </Select>
         </Field>
         <Field label={t('common.noteOptional')} htmlFor="es-notes">
-          <Textarea id="es-notes" value={notes} maxLength={2000} onChange={(e) => setNotes(e.target.value)} className="min-h-14" />
+          <Textarea id="es-notes" value={notes} maxLength={2000} disabled={!s} onChange={(e) => setNotes(e.target.value)} className="min-h-14" />
         </Field>
         <p className="ts-label-micro !normal-case text-text-muted">{t('sales.edit.immutable')}</p>
-        {sub.error ? <FormAlert>{sub.error}</FormAlert> : null}
+        {sub.error ? (
+          <FormAlert>
+            {sub.error}
+            <ClosedDayHint day={sub.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );

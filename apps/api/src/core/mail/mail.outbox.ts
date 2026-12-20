@@ -38,8 +38,9 @@ export class MailOutbox implements OnModuleInit {
 
   onModuleInit() {
     this.registry.onOutbox('mail', async (row) => {
+      // UX-115: a provider that refuses for a while (Gmail « Too many login attempts ») is outlived: 8 tries over about 2 hours
       await this.queue.add('outbox', 'email-send', row.payload, `mail:${row.key}`, {
-        attempts: 5,
+        attempts: 8,
         backoff: { type: 'exponential', delay: 30_000 },
       });
     });

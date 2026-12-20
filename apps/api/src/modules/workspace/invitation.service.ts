@@ -8,6 +8,7 @@ import { ConfigService } from '../../core/config/config.service';
 import { CryptoService } from '../../core/crypto/crypto.service';
 import { dbOf } from '../../core/db';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { lockRowById } from '../../core/lock';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
@@ -65,7 +66,7 @@ export class InvitationService {
 
   /** `GET /workspace/invitations` — pending invitations (expired ones stay listed so they can be resent or revoked). */
   async list() {
-    const rows = await prisma.invitation.findMany({ where: { acceptedAt: null }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    const rows = await prisma.invitation.findMany({ where: { acceptedAt: null, revokedAt: null }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
     return rows.map(toInvitationDto);
   }
 
@@ -75,9 +76,10 @@ export class InvitationService {
     const now = new Date();
     const token = this.crypto.randomToken(32);
     const inv = await prisma.$transaction(async (tx) => {
+      await lockRowById(tx as Tx, 'Workspace', t.workspaceId); // the member limit and the pending invitation are checked one at a time
       const [existingMember, pending, members, workspace, inviter] = await Promise.all([
         tx.membership.findFirst({ where: { user: { email: input.email } } }),
-        tx.invitation.findFirst({ where: { email: input.email, acceptedAt: null } }),
+        tx.invitation.findFirst({ where: { email: input.email, acceptedAt: null, revokedAt: null } }),
         tx.membership.count(),
         tx.workspace.findUniqueOrThrow({ where: { id: t.workspaceId } }),
         tx.user.findUniqueOrThrow({ where: { id: t.userId! } }),
@@ -87,7 +89,7 @@ export class InvitationService {
       if (pending) await tx.invitation.delete({ where: { id: pending.id } });
       const max = t.limits.maxMembers;
       if (max !== -1) {
-        const open = await tx.invitation.count({ where: { acceptedAt: null, expiresAt: { gt: now } } });
+        const open = await tx.invitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } });
         if (members + open >= max) throw new AppException('PLAN_LIMIT', { resource: 'members', limit: max, current: members + open });
       }
       const row = await tx.invitation.create({
@@ -128,7 +130,7 @@ export class InvitationService {
   }
 
   private async pendingById(tx: Tx, id: string) {
-    const inv = await tx.invitation.findFirst({ where: { id, acceptedAt: null } });
+    const inv = await tx.invitation.findFirst({ where: { id, acceptedAt: null, revokedAt: null } });
     if (!inv) throw notFound();
     return inv;
   }
@@ -138,10 +140,17 @@ export class InvitationService {
     const t = TenantContext.get();
     const token = this.crypto.randomToken(32);
     const inv = await prisma.$transaction(async (tx) => {
+      await lockRowById(tx as Tx, 'Workspace', t.workspaceId); // two clicks sent two links
       const current = await this.pendingById(tx, id);
       const waitMs = current.lastSentAt.getTime() + RESEND_COOLDOWN_S * 1000 - Date.now();
       if (waitMs > 0) throw new AppException('RATE_LIMITED', { retryAfter: Math.ceil(waitMs / 1000) });
       const now = new Date();
+      // an expired invitation takes a seat again: the same plan limit as a new one
+      const max = t.limits.maxMembers;
+      if (max !== -1 && current.expiresAt <= now) {
+        const [members, open] = await Promise.all([tx.membership.count({ where: { workspaceId: t.workspaceId } }), tx.invitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } })]);
+        if (members + open >= max) throw new AppException('PLAN_LIMIT', { resource: 'members', limit: max, current: members + open });
+      }
       const row = await tx.invitation.update({
         where: { id },
         data: { tokenHash: this.crypto.sha256(token), lastSentAt: now, expiresAt: new Date(now.getTime() + INVITE_TTL_MS) },
@@ -172,8 +181,10 @@ export class InvitationService {
   async revoke(id: string, client: ClientInfo) {
     const t = TenantContext.get();
     const inv = await prisma.$transaction(async (tx) => {
+      await lockRowById(tx as Tx, 'Workspace', t.workspaceId);
       const current = await this.pendingById(tx, id);
-      await tx.invitation.delete({ where: { id } });
+      // UX-103 (tester 25/11): the revoked link read « Invitation invalide » because the row was gone — it is kept, marked revoked
+      await tx.invitation.update({ where: { id }, data: { revokedAt: new Date() } });
       return current;
     });
     await this.audit.write({
@@ -199,7 +210,11 @@ export class InvitationService {
       }),
     );
     if (!inv || inv.workspace.deletedAt) throw notFound();
-    if (inv.acceptedAt || inv.expiresAt <= new Date()) throw new AppException('INVITATION_EXPIRED');
+    // Houssem live 24/11 (B2): the link of an invitation already accepted read « expirée (7 jours) ou révoquée » — the same code, with
+    // the reason in `details` so the page can say « déjà acceptée : connectez-vous »
+    if (inv.acceptedAt) throw new AppException('INVITATION_EXPIRED', {}, {}, { reason: 'accepted' });
+    if (inv.revokedAt) throw new AppException('INVITATION_EXPIRED', {}, {}, { reason: 'revoked' });
+    if (inv.expiresAt <= new Date()) throw new AppException('INVITATION_EXPIRED');
     return inv;
   }
 
@@ -210,6 +225,9 @@ export class InvitationService {
       const user = await TenantContext.runSystem(() => prisma.user.findUnique({ where: { id: currentUserId } }));
       if (user && user.email !== inv.email) throw new AppException('INVITATION_EMAIL_MISMATCH', { email: inv.email });
     }
+    // tester report 25/10: the invited e-mail may already have an account (it owns a shop) — the page then asks to sign in
+    // and accept instead of offering a sign-up that ends in AUTH_EMAIL_TAKEN. Only the holder of the token learns it.
+    const accountExists = !!(await TenantContext.runSystem(() => prisma.user.findFirst({ where: { email: inv.email, deletedAt: null }, select: { id: true } })));
     return {
       workspaceName: inv.workspace.name,
       workspaceLogoUrl: inv.workspace.logoUrl,
@@ -217,6 +235,7 @@ export class InvitationService {
       email: inv.email,
       role: inv.role,
       expiresAt: inv.expiresAt.toISOString(),
+      accountExists,
     };
   }
 
@@ -226,6 +245,10 @@ export class InvitationService {
    */
   async acceptInTx(tx: Tx, inv: Invitation, user: Pick<User, 'id' | 'email' | 'emailVerifiedAt'>) {
     if (user.email !== inv.email) throw new AppException('INVITATION_EMAIL_MISMATCH', { email: inv.email });
+    await lockRowById(tx, 'Workspace', inv.workspaceId);
+    // revoked while the invitee was accepting
+    const live = await tx.invitation.findUnique({ where: { id: inv.id }, select: { revokedAt: true } });
+    if (!live || live.revokedAt) throw new AppException('INVITATION_EXPIRED', {}, {}, { reason: 'revoked' });
     const existing = await tx.membership.findUnique({ where: { workspaceId_userId: { workspaceId: inv.workspaceId, userId: user.id } } });
     await tx.invitation.update({ where: { id: inv.id }, data: { acceptedAt: new Date() } });
     if (existing) return { membership: existing, created: false };

@@ -3,6 +3,7 @@
 // is an API integration test; its UI side is the localized 404 of e2e/shell.spec.ts.
 import { expect, test, type Page } from '@playwright/test';
 import { API, apiReady, authHeaders, createAccount, expectUrl, freshTotp, login, loginHome, logout, mailLink, PASSWORD, uniqueEmail, waitForMail, type Account } from './support/m1';
+import { errText } from './support/error-text';
 
 test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({ request }) => {
@@ -50,8 +51,9 @@ test.describe('sign-up and login', () => {
     expect(Object.keys(w.systemMessages).sort()).toEqual(['handoff', 'out_of_hours', 'out_of_stock', 'welcome']);
     for (const k of Object.keys(w.systemMessages)) expect(Object.keys(w.systemMessages[k]!).sort()).toEqual(['ar', 'en', 'fr']);
 
-    // "Passer la configuration" → Home with the checklist at 0 / 4
-    await page.getByRole('button', { name: 'Passer la configuration' }).click();
+    // "Passer la configuration" (confirmed, full-test 15/11 ONBOARDING-10) → Home with the checklist at 0 / 4
+    await page.getByTestId('onboarding-skip').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Passer la configuration' }).click();
     await expectUrl(page, '**/fr/home');
     await expect(page.getByTestId('checklist-count')).toHaveText('0 / 4');
   });
@@ -359,7 +361,8 @@ test.describe('members, ownership and deletion', () => {
     await page.locator('#name').fill('Atelier E2E');
     await page.getByRole('button', { name: 'Créer et démarrer l’onboarding' }).click();
     await expectUrl(page, '**/fr/onboarding/welcome');
-    await page.getByRole('button', { name: 'Passer la configuration' }).click();
+    await page.getByTestId('onboarding-skip').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Passer la configuration' }).click();
     await expectUrl(page, '**/fr/home');
     // two memberships ⇒ the switcher appears; the menu no longer offers a creation
     await expect(page.getByRole('button', { name: 'Changer d’espace' })).toContainText('Atelier E2E');
@@ -381,6 +384,9 @@ test.describe('members, ownership and deletion', () => {
     await dialog.locator('#confirm-name').fill('atelier e2e');
     await dialog.locator('#delete-ws-password').fill(operator.password);
     await expect(submit).toBeDisabled(); // the name must match exactly
+    // tester report 25/10: the hint names the workspace; no debt note unless the API answers WORKSPACE_HAS_DEBT
+    await expect(dialog.getByText('Tapez « Atelier E2E » exactement : le nom de l'espace, pas votre e-mail.')).toBeVisible();
+    await expect(dialog.getByText(errText('WORKSPACE_HAS_DEBT'))).toHaveCount(0);
     await dialog.locator('#confirm-name').fill('Atelier E2E');
     await dialog.locator('#delete-ws-password').fill('Wrong-pass1');
     await submit.click();

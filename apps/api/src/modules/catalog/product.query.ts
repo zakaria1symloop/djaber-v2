@@ -4,6 +4,7 @@ import { prisma, Prisma, TenantContext } from '@djaber/db';
 import { AppException } from '../../core/errors/app.exception';
 import { algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
 import { likePattern } from './catalog.util';
+import { MARGIN_SOLD_ORDER_STATUS, marginSince } from './margin.calculator';
 import type { ProductsQuery } from './dto';
 
 const VARIANT_LOW = Prisma.sql`EXISTS (SELECT 1 FROM "ProductVariant" v WHERE v."productId" = p."id" AND v."deletedAt" IS NULL AND v."isActive" AND v."stock" <= v."minStock")`;
@@ -68,14 +69,33 @@ export const productWhere = (q: Partial<ProductsQuery>): Prisma.Sql => {
   if (q.maxPrice !== undefined) and.push(Prisma.sql`p."price" <= ${q.maxPrice}`);
   if (q.minCost !== undefined) and.push(Prisma.sql`p."costPrice" >= ${q.minCost}`);
   if (q.maxCost !== undefined) and.push(Prisma.sql`p."costPrice" <= ${q.maxCost}`);
-  const margin = Prisma.sql`((p."price" - p."costPrice") * 100.0 / p."price")`;
+  // the margin of the list and of the product page: true cost = cost + per-unit expenses + the 30-day fixed expenses
+  // shared over the units sold in 30 days (margin.calculator, EXP-02). Every sub-select is bound to the product's workspace:
+  // without it the planner scanned the whole Order table once per product row (07 §perf: p95 < 500 ms at 10 000 products,
+  // a minutes-long query once the shared tables held 100 000 orders of other shops)
+  const since = marginSince();
+  const perUnit = Prisma.sql`COALESCE((SELECT sum(e."amount") FROM "ProductExpense" e WHERE e."workspaceId" = p."workspaceId" AND e."productId" = p."id" AND e."isPerUnit"), 0)`;
+  const fixed = Prisma.sql`COALESCE((SELECT sum(e."amount") FROM "ProductExpense" e WHERE e."workspaceId" = p."workspaceId" AND e."productId" = p."id" AND NOT e."isPerUnit" AND e."date" >= ${since}), 0)`;
+  const sold = Prisma.sql`((SELECT COALESCE(sum(i."quantity"), 0) FROM "OrderItem" i JOIN "Order" o ON o."id" = i."orderId" WHERE i."productId" = p."id" AND o."workspaceId" = p."workspaceId" AND o."status"::text = ${MARGIN_SOLD_ORDER_STATUS} AND o."deliveredAt" >= ${since})
+    + (SELECT COALESCE(sum(i."quantity"), 0) FROM "SaleItem" i JOIN "Sale" s ON s."id" = i."saleId" WHERE i."productId" = p."id" AND s."workspaceId" = p."workspaceId" AND s."status" = 'completed' AND s."soldAt" >= ${since}))`;
+  const margin = Prisma.sql`((p."price" - (p."costPrice" + ${perUnit} + round(${fixed}::numeric / GREATEST(${sold}, 1)))) * 100.0 / NULLIF(p."price", 0))`;
   if (q.minMargin !== undefined) and.push(Prisma.sql`(p."costPrice" IS NOT NULL AND ${margin} >= ${q.minMargin})`);
   if (q.maxMargin !== undefined) and.push(Prisma.sql`(p."costPrice" IS NOT NULL AND ${margin} <= ${q.maxMargin})`);
 
-  if (q.agentId?.length) and.push(Prisma.sql`EXISTS (SELECT 1 FROM "AgentProduct" ap WHERE ap."productId" = p."id" AND ap."agentId" = ANY(${q.agentId}::uuid[]))`);
-  if (q.noAgent) and.push(Prisma.sql`NOT EXISTS (SELECT 1 FROM "AgentProduct" ap WHERE ap."productId" = p."id")`);
+  // client list L60 (Boutique de Lalla 22/11): « Utilisé par un agent » was empty — it only read the one-by-one links, while most
+  // agents sell the whole catalogue or some categories. Same scope as `agentProductScope` (an archived product is sold by none).
+  // Houssem live 24/11 UX-086: the filter listed 32 products, 4 refused and 16 waiting for their first review among them — an agent
+  // only sells what the AI may show (04 §12, `CatalogueService` VISIBLE): an active product that is approved, or changed since its
+  // last approved version. The others belong to « Aucun agent ».
+  const sellingAgent = Prisma.sql`SELECT 1 FROM "Agent" a WHERE a."workspaceId" = p."workspaceId" AND a."deletedAt" IS NULL AND p."deletedAt" IS NULL AND p."isActive"
+    AND (p."moderationStatus"::text IN ('approved', 'not_required') OR (p."moderationStatus"::text = 'pending' AND p."approvedSnapshot" IS NOT NULL AND p."approvedSnapshot" <> 'null'::jsonb)) AND (
+    (a."sellAllProducts" AND a."catalogScope"::text = 'all')
+    OR (a."sellAllProducts" AND a."catalogScope"::text = 'categories' AND p."categoryId"::text = ANY(a."scopeCategoryIds"))
+    OR EXISTS (SELECT 1 FROM "AgentProduct" ap WHERE ap."productId" = p."id" AND ap."agentId" = a."id" AND (NOT a."sellAllProducts" OR a."catalogScope"::text = 'categories')))`;
+  if (q.agentId?.length) and.push(Prisma.sql`EXISTS (${sellingAgent} AND a."id" = ANY(${q.agentId}::uuid[]))`);
+  if (q.noAgent) and.push(Prisma.sql`NOT EXISTS (${sellingAgent})`);
   // same set as the supplier sheet's `productCount` (purchases of any status but cancelled)
-  if (q.supplierId) and.push(Prisma.sql`EXISTS (SELECT 1 FROM "PurchaseItem" pi JOIN "Purchase" pu ON pu."id" = pi."purchaseId" WHERE pi."productId" = p."id" AND pu."workspaceId" = ${ws}::uuid AND pu."supplierId" = ${q.supplierId}::uuid AND pu."status" <> 'cancelled')`);
+  if (q.supplierId) and.push(Prisma.sql`EXISTS (SELECT 1 FROM "PurchaseItem" pi JOIN "Purchase" pu ON pu."id" = pi."purchaseId" WHERE pi."productId" = p."id" AND pu."workspaceId" = ${ws}::uuid AND pu."supplierId" = ${q.supplierId}::uuid AND (pu."status" <> 'cancelled' OR pi."receivedQty" > 0))`);
   if (q.moderationStatus?.length) and.push(Prisma.sql`p."moderationStatus"::text = ANY(${q.moderationStatus}::text[])`);
 
   if (q.createdFrom) and.push(Prisma.sql`p."createdAt" >= ${algiersDayStart(q.createdFrom)}`);
@@ -123,8 +143,10 @@ export const productStats = async (q: Partial<ProductsQuery>, advanced: boolean)
   const where = productWhere(q);
   const qty = Prisma.sql`CASE WHEN p."hasVariants" THEN COALESCE((SELECT sum(GREATEST(v."stock", 0)) FROM "ProductVariant" v WHERE v."productId" = p."id" AND v."deletedAt" IS NULL AND v."isActive"), 0) ELSE GREATEST(COALESCE(p."stock", 0), 0) END`;
   const cost = Prisma.sql`CASE WHEN p."hasVariants" THEN COALESCE((SELECT sum(GREATEST(v."stock", 0)::bigint * COALESCE(v."costPrice", p."costPrice", 0)) FROM "ProductVariant" v WHERE v."productId" = p."id" AND v."deletedAt" IS NULL AND v."isActive"), 0) ELSE GREATEST(COALESCE(p."stock", 0), 0)::bigint * COALESCE(p."costPrice", 0) END`;
+  // J11-3: units in stock whose cost price is unknown (counted at nothing in `cost`, named by the header)
+  const unknown = Prisma.sql`CASE WHEN p."hasVariants" THEN COALESCE((SELECT sum(GREATEST(v."stock", 0)) FROM "ProductVariant" v WHERE v."productId" = p."id" AND v."deletedAt" IS NULL AND v."isActive" AND COALESCE(v."costPrice", p."costPrice") IS NULL), 0) WHEN p."costPrice" IS NULL THEN GREATEST(COALESCE(p."stock", 0), 0) ELSE 0 END`;
   const retail = Prisma.sql`CASE WHEN p."hasVariants" THEN COALESCE((SELECT sum(GREATEST(v."stock", 0)::bigint * v."price") FROM "ProductVariant" v WHERE v."productId" = p."id" AND v."deletedAt" IS NULL AND v."isActive"), 0) ELSE GREATEST(COALESCE(p."stock", 0), 0)::bigint * p."price" END`;
-  const [r] = await prisma.$queryRaw<{ total: number; active: number; inactive: number; archived: number; services: number; low: number; out: number; items: number; cost: number; retail: number }[]>`
+  const [r] = await prisma.$queryRaw<{ total: number; active: number; inactive: number; archived: number; services: number; low: number; out: number; items: number; cost: number; retail: number; unknown: number }[]>`
     SELECT count(*)::int AS total,
       (count(*) FILTER (WHERE p."deletedAt" IS NULL AND p."isActive"))::int AS active,
       (count(*) FILTER (WHERE p."deletedAt" IS NULL AND NOT p."isActive"))::int AS inactive,
@@ -134,7 +156,8 @@ export const productStats = async (q: Partial<ProductsQuery>, advanced: boolean)
       (count(*) FILTER (WHERE ${OUT}))::int AS out,
       COALESCE(sum(${qty}) FILTER (WHERE p."trackStock"), 0)::int AS items,
       COALESCE(sum(${cost}) FILTER (WHERE p."trackStock"), 0)::float8 AS cost,
-      COALESCE(sum(${retail}) FILTER (WHERE p."trackStock"), 0)::float8 AS retail
+      COALESCE(sum(${retail}) FILTER (WHERE p."trackStock"), 0)::float8 AS retail,
+      COALESCE(sum(${unknown}) FILTER (WHERE p."trackStock"), 0)::int AS unknown
     FROM "Product" p WHERE ${where}`;
   return {
     total: r?.total ?? 0,
@@ -147,6 +170,7 @@ export const productStats = async (q: Partial<ProductsQuery>, advanced: boolean)
     totalItems: r?.items ?? 0,
     // simple mode has no cost price (ONB-03)
     valueAtCost: advanced ? Math.round(r?.cost ?? 0) : null,
+    unknownCostUnits: advanced ? (r?.unknown ?? 0) : null,
     valueAtRetail: Math.round(r?.retail ?? 0),
   };
 };

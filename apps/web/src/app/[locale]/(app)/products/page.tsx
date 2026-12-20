@@ -9,6 +9,7 @@ import { ActionsMenu, Banner, Button, buttonClass, Card, cn, DataTable, Ltr, Tab
 import { useMutation } from '@tanstack/react-query';
 import { Package } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { SavedViews } from '@/features/saved-views/saved-views';
 import { AppPage } from '@/components/app-page';
 import { ListFilteredEmpty, ListLoading, QueryError } from '@/components/global-states';
 import { AdjustStockDialog } from '@/features/catalog/adjust-stock-dialog';
@@ -21,12 +22,11 @@ import { AddToAgentDialog, ProductsBulkBar, useProductsExport } from '@/features
 import { ProductsActiveFilters, ProductsFilterBar, ProductsFilterPanel, useCategoryOptions } from '@/features/catalog/products-list/filters';
 import { QuickEditSheet } from '@/features/catalog/products-list/quick-edit-sheet';
 import { PRODUCTS_LIST, productsQuery } from '@/features/catalog/products-list/spec';
-import { AiPill, CategoryPill, ListPagination, ModerationPill, Money, Num, Pct, ProductStatePill, ProductThumb, StockPill, stockTone } from '@/features/catalog/ui';
+import { AiPill, aiExclusion, CategoryPill, ListPagination, ModerationPill, moderationPillStatus, Money, Num, Pct, ProductStatePill, ProductThumb, StockPill, stockTone } from '@/features/catalog/ui';
 import { Link, useRouter } from '@/i18n/navigation';
-import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
-import { compactAmount } from '@/lib/money';
+import { compactAmount, priceRangeOf } from '@/lib/money';
 import { useSession } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 
@@ -74,7 +74,7 @@ export default function ProductsPage() {
       await refresh({ productId: row.id });
       toast(t(r.data.isActive ? 'products.toast.activated' : 'products.toast.deactivated', { name: row.name }));
     } catch (e) {
-      toast({ tone: 'danger', message: e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t) });
+      toast({ tone: 'danger', message: errorMessage(e, t) });
     }
   };
 
@@ -86,7 +86,8 @@ export default function ProductsPage() {
         quickEdit: () => list.openSheet(row.id),
         edit: () => router.push(`/products/${row.id}/edit`),
         adjustStock: () => setDialog({ kind: 'adjust', product: row }),
-        variants: () => router.push(`/products/${row.id}/edit#variants`),
+        // client list L58: « Gérer les variantes » shows them on the product page (the edit form only when asked)
+        variants: () => router.push(`/products/${row.id}#variants`),
         movements: () => router.push(`/movements?productId=${row.id}`),
         orders: can('orders.read') ? () => router.push(`/orders?productId=${row.id}`) : undefined,
         duplicate: () => setDialog({ kind: 'duplicate', product: row }),
@@ -109,10 +110,23 @@ export default function ProductsPage() {
           <span className="truncate text-[14px] font-medium">{r.name}</span>
           {r.archived || !r.isActive ? <ProductStatePill product={r} /> : null}
         </div>
-        {r.hasVariants || !r.trackStock ? <div className="truncate ts-label-meta text-text-muted">{r.trackStock ? (r.variantSummary ?? t('products.list.variants')) : t('products.list.serviceLine')}</div> : null}
+        {r.hasVariants || !r.trackStock ? <div className="truncate ts-label-meta text-text-muted">{r.trackStock ? r.variantSummary ? <bdi>{r.variantSummary}</bdi> : t('products.list.variants') : t('products.list.serviceLine')}</div> : null}
       </div>
     </div>
   );
+  // a product with variants is sold at its variants' prices: their range, not the base price (tester report 2026-10-20) — the
+  // same text in the table, the grid and the phone card (journey J02-4)
+  const priceCell = (r: ProductListItem, className?: string) => {
+    const range = priceRangeOf(r);
+    return range.min !== range.max ? (
+      // journey J02r-4: one left-to-right island — in Arabic the range read « 4 800 DA – 4 500 DA »
+      <bdi dir="ltr" className="whitespace-nowrap" data-price-range>
+        <Money value={range.min} className={className} /> – <Money value={range.max} className={className} />
+      </bdi>
+    ) : (
+      <Money value={range.min} className={className} />
+    );
+  };
   const stockCell = (r: ProductListItem) => (
     <span className="inline-flex items-center gap-2">
       {r.stock === null ? <span className="text-text-muted">—</span> : <Num value={r.stock} className={cn('ts-numeral-m', stockTone(r.stockState))} />}
@@ -123,21 +137,36 @@ export default function ProductsPage() {
     { key: 'name', header: t('products.col.product'), sortKey: 'name', hideable: false, cell: nameCell, className: 'max-w-[320px]' },
     { key: 'sku', header: t('products.col.sku'), sortKey: 'sku', hideBelow: 'lg', cell: (r) => <Ltr className="whitespace-nowrap ts-label-meta text-text-secondary">{r.sku}</Ltr> },
     { key: 'category', header: t('products.col.category'), hideBelow: 'lg', cell: (r) => <CategoryPill category={r.category} /> },
-    { key: 'price', header: t('common.price'), sortKey: 'price', cell: (r) => <Money value={r.price} className="ts-numeral-m" /> },
+    { key: 'price', header: t('common.price'), sortKey: 'price', cell: (r) => priceCell(r, 'ts-numeral-m') },
     ...(advanced
       ? ([
-          { key: 'cost', header: t('products.col.cost'), sortKey: 'cost', hideBelow: 'xl', cell: (r) => <Money value={r.costPrice} muted /> },
-          { key: 'margin', header: t('products.col.margin'), hideBelow: 'xl', cell: (r) => <Pct value={r.marginPct} className="whitespace-nowrap" /> },
+          { key: 'cost', header: t('products.col.cost'), sortKey: 'cost', hideBelow: '2xl', cell: (r) => <Money value={r.costPrice} muted /> },
+          {
+            key: 'margin',
+            header: t('products.col.margin'),
+            hideBelow: '2xl',
+            // PV 26/10 P4: a product with variants shows the margins of its variants (each on its own price)
+            cell: (r) =>
+              r.marginRange && r.marginRange.min !== r.marginRange.max ? (
+                <span className="whitespace-nowrap">
+                  <Pct value={r.marginRange.min} /> – <Pct value={r.marginRange.max} />
+                </span>
+              ) : (
+                <Pct value={r.marginPct} className="whitespace-nowrap" />
+              ),
+          },
         ] satisfies Column<ProductListItem>[])
       : []),
+    // full-test 15/11 PRODUCTS-02: below 1536 px the secondary columns (cost, margin, unit, IA, validation) give way, so STOCK is
+    // never under the sticky « Actions » column (they stay on the product page and on wide screens)
     { key: 'stock', header: t('action.stock'), sortKey: 'stock', cell: stockCell },
-    { key: 'unit', header: t('products.col.unit'), hideBelow: 'xl', cell: (r) => <span className="ts-label-meta text-text-muted">{r.unit?.abbreviation ?? '—'}</span> },
-    { key: 'ai', header: t('products.col.ai'), hideBelow: 'xl', cell: (r) => <AiPill state={r.aiState} /> },
+    { key: 'unit', header: t('products.col.unit'), hideBelow: '2xl', cell: (r) => <span className="ts-label-meta text-text-muted">{r.unit?.abbreviation ?? '—'}</span> },
+    { key: 'ai', header: t('products.col.ai'), hideBelow: '2xl', cell: (r) => <AiPill state={r.aiState} reason={aiExclusion(r)} /> },
     {
       key: 'moderation',
       header: t('products.col.moderation'),
-      hideBelow: 'xl',
-      cell: (r) => (r.moderation && r.moderation.status !== 'not_required' ? <ModerationPill status={r.moderation.status} /> : <span className="text-text-muted">—</span>),
+      hideBelow: '2xl',
+      cell: (r) => (r.moderation && r.moderation.status !== 'not_required' ? <ModerationPill status={moderationPillStatus(r.moderation)} /> : <span className="text-text-muted">—</span>),
     },
   ];
   // IA and validation columns only matter while something is under review or excluded
@@ -153,6 +182,8 @@ export default function ProductsPage() {
         list.filtered ? t('products.list.results', { count: total }) : t('products.list.count', { count: st.total }),
         t('products.list.lowCount', { count: st.lowStock + st.outOfStock }),
         advanced && st.valueAtCost !== null ? t('products.list.valueAtCost', { amount: st.valueAtCost < 1_000_000 ? formatMoney(st.valueAtCost) : `${compactAmount(st.valueAtCost, locale)} ${t('common.currency')}` }) : null,
+        // J11-3: the value at cost says which units it leaves out (no cost price)
+        advanced && st.unknownCostUnits ? t('products.list.unknownCost', { count: st.unknownCostUnits }) : null,
       ]
         .filter(Boolean)
         .join(' · ')
@@ -165,6 +196,7 @@ export default function ProductsPage() {
           t('products.list.count', { count: o.totalProducts }),
           t('products.list.lowCount', { count: o.lowStockCount + o.outOfStockCount }),
           advanced && o.valueAtCost !== null ? t('products.list.valueAtCost', { amount: o.valueAtCost < 1_000_000 ? formatMoney(o.valueAtCost) : `${compactAmount(o.valueAtCost, locale)} ${t('common.currency')}` }) : null,
+          advanced && o.unknownCostUnits ? t('products.list.unknownCost', { count: o.unknownCostUnits }) : null,
         ]
           .filter(Boolean)
           .join(' · ')
@@ -210,7 +242,8 @@ export default function ProductsPage() {
       ) : null}
       {moderation.data && moderation.data.pending > 0 && s.tab !== 'pending' ? (
         <Banner tone="info" action={{ label: t('action.view'), onClick: () => list.set({ tab: 'pending' }) }}>
-          {t('products.banner.pending', { count: moderation.data.pending })}
+          {/* journey J02-8: « the rest keeps selling » only when something is validated; else the AI offers nothing meanwhile */}
+          {t(moderation.data.sellable === 0 ? 'products.banner.pendingNone' : 'products.banner.pending', { count: moderation.data.pending })}
         </Banner>
       ) : null}
 
@@ -237,6 +270,7 @@ export default function ProductsPage() {
         <div className="min-w-0 flex-1">
           <ProductsFilterBar list={list} categories={categoryOptions} lowStockCount={o ? o.lowStockCount + o.outOfStockCount : null} onOpenPanel={() => setPanel(true)} />
         </div>
+        <SavedViews page="products" list={list} spec={PRODUCTS_LIST} columnKeys={columns.map((c) => c.key)} />
         <TableViewMenu
           label={t('list.view')}
           density={list.density}
@@ -276,7 +310,7 @@ export default function ProductsPage() {
           ) : null}
         </Card>
       ) : empty ? (
-        <ListFilteredEmpty entity={t('products.entity')} filters={t('products.list.currentFilters')} onClear={list.clear} />
+        <ListFilteredEmpty entity={t('products.entity')} filters={list.state.q} onClear={list.clear} />
       ) : s.layout === 'grid' ? (
         <div className={cn('flex flex-col gap-3', products.isPlaceholderData && 'opacity-60')}>
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" data-testid="products-grid">
@@ -288,10 +322,19 @@ export default function ProductsPage() {
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[14px] font-medium">{r.name}</div>
                       <Ltr className="ts-label-meta text-text-muted">{r.sku}</Ltr>
+                      {/* journey J02r-2: the grid card carries the state pills of the table and the phone card (MASQUÉ /
+                          ARCHIVÉ, the validation state while the moderation columns are shown) */}
+                      {r.archived || !r.isActive || (reviewing && r.moderation && r.moderation.status !== 'approved') ? (
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="grid-pills">
+                          {r.archived || !r.isActive ? <ProductStatePill product={r} /> : null}
+                          {reviewing && r.moderation && r.moderation.status !== 'approved' ? <ModerationPill status={moderationPillStatus(r.moderation)} /> : null}
+                        </div>
+                      ) : null}
                     </div>
                   </Link>
                   <div className="flex items-center gap-2">
-                    <Money value={r.price} className="ts-numeral-m" />
+                    {/* full-test 15/11 PRODUCTS-03 / J02-4: the variants' price range, as in the table and as the AI quotes it */}
+                    {priceCell(r, 'ts-numeral-m')}
                     <span className="flex-1" />
                     {stockCell(r)}
                   </div>
@@ -329,10 +372,16 @@ export default function ProductsPage() {
               <Link href={`/products/${r.id}`} className="flex min-w-0 flex-1 items-center gap-3">
                 <ProductThumb src={r.primaryImageUrl} name={r.name} />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[14px] font-medium">{r.name}</div>
+                  {/* journey J02-7: the phone card carries the state pills of the table (MASQUÉ / ARCHIVÉ, and the validation
+                      state while the moderation columns are shown) */}
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-[14px] font-medium">{r.name}</span>
+                    {r.archived || !r.isActive ? <ProductStatePill product={r} /> : null}
+                    {reviewing && r.moderation && r.moderation.status !== 'approved' ? <ModerationPill status={moderationPillStatus(r.moderation)} /> : null}
+                  </div>
                   <div className="flex flex-wrap items-center gap-x-2 ts-label-meta text-text-muted">
                     <Ltr>{r.sku}</Ltr>
-                    <Money value={r.price} />
+                    {priceCell(r)}
                     {r.stock !== null ? <Num value={r.stock} className={stockTone(r.stockState)} /> : null}
                     <StockPill state={r.stockState} />
                   </div>

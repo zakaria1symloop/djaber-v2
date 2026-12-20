@@ -10,7 +10,7 @@
 //     expense row, `paymentStatus=refunded`.
 //   AI tool `create_payment_link` (worker): same link, created synchronously, returned to the model.
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { formatMoney, PAYMENT_LINK_MINUTES, type OrderPaymentLinkDto } from '@djaber/shared';
+import { formatMoney, PAYMENT_LINK_MINUTES, storedText, type OrderPaymentLinkDto } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type OrderPayment, type PaymentMethod, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
@@ -18,8 +18,9 @@ import { AppException, notFound } from '../../core/errors/app.exception';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
+import { aiDateTime } from '../../core/time/algiers';
 import { OrderEffects } from '../orders/order-effects.service';
-import { isTerminal } from '../orders/order-rules';
+import { paymentLinkRefusal, refundRefusal } from '../orders/order-rules';
 import { OrderService } from '../orders/order.service';
 import { PAYMENT_GATEWAY, PaymentProviderError, type CheckoutStatus, type PaymentGateway } from './gateway/payment-gateway';
 import { PaymentService } from './payment.service';
@@ -61,7 +62,9 @@ export class OrderPaymentService implements OnModuleInit {
   private async open(tx: Tx, orderId: string, raw: Raw) {
     const o = await this.orders.lock(tx, orderId);
     const remaining = o.total - o.amountPaid;
-    if (isTerminal(o.status) || remaining <= 0 || o.paymentStatus === 'refunded') throw new AppException('ORDER_PAYMENT_LOCKED');
+    // UX-060: closed order ⇒ ORDER_PAYMENT_LOCKED; refunded ⇒ ORDER_ALREADY_REFUNDED; nothing left ⇒ ORDER_ALREADY_PAID
+    const refused = paymentLinkRefusal(o);
+    if (refused) throw new AppException(refused.code);
     await tx.orderPayment.updateMany({ where: { orderId, status: 'pending' }, data: { status: 'expired' } });
     const p = await tx.orderPayment.create({ data: { workspaceId: o.workspaceId, orderId, provider: 'chargily', amount: remaining, status: 'pending', raw: raw as Prisma.InputJsonValue } });
     const updated = await tx.order.update({ where: { id: orderId }, data: { paymentStatus: 'pending_link', version: { increment: 1 } } });
@@ -213,9 +216,11 @@ export class OrderPaymentService implements OnModuleInit {
     let refundId = '';
     await this.orders.inTx(async (tx) => {
       const o = await this.orders.lock(tx, orderId);
-      if (o.amountPaid <= 0 || o.paymentStatus === 'refunded') throw new AppException('ORDER_PAYMENT_LOCKED');
+      // UX-060: nothing paid ⇒ ORDER_NOTHING_TO_REFUND, already refunded ⇒ ORDER_ALREADY_REFUNDED (not « commande clôturée »)
+      const refused = refundRefusal(o);
+      if (refused) throw new AppException(refused.code);
       if (input.amount > o.amountPaid) throw new AppException('VALIDATION_ERROR', { max: o.amountPaid }, { amount: 'validation.range' });
-      const entry = await this.effects.addPayment(tx, o, { amount: -input.amount, method: input.method ?? o.paymentMethod, reference: 'refund', note: input.reason, description: `Commande #${o.number} (remboursement)` }, actor);
+      const entry = await this.effects.addPayment(tx, o, { amount: -input.amount, method: input.method ?? o.paymentMethod, reference: 'refund', note: input.reason, description: storedText('stored.cash.orderRefund', { number: o.number }) }, actor);
       refundId = entry?.id ?? '';
       const paid = await this.effects.recomputePaid(tx, o);
       const updated = await tx.order.update({ where: { id: orderId }, data: { amountPaid: paid.amountPaid, paymentStatus: 'refunded', version: { increment: 1 } } });
@@ -246,22 +251,24 @@ export class OrderPaymentService implements OnModuleInit {
     if (!order) return { ok: false, error: { code: 'ORDER_NOT_FOUND' } };
     if (ctx.dryRun) return { ok: true, simulated: true, url: 'https://pay.chargily.net/test/checkout/simulated', amount: order.total - order.amountPaid, minutes: PAYMENT_LINK_MINUTES };
     const open = await prisma.orderPayment.findFirst({ where: { orderId: order.id, status: 'pending', checkoutUrl: { not: null }, expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' } });
-    if (open) return { ok: true, orderNumber: order.number, url: open.checkoutUrl, amount: open.amount, expiresAt: open.expiresAt!.toISOString(), minutes: PAYMENT_LINK_MINUTES };
+    if (open) return { ok: true, orderNumber: order.number, url: open.checkoutUrl, amount: open.amount, expiresAt: aiDateTime(open.expiresAt!), minutes: PAYMENT_LINK_MINUTES };
     let p: OrderPayment;
     try {
       p = await prisma.$transaction(async (db) => (await this.open(db as Tx, order.id, { send: false, source: 'ai', createdBy: null })).payment);
     } catch (e) {
-      if (e instanceof AppException && e.code === 'ORDER_PAYMENT_LOCKED') return { ok: false, error: { code: 'ORDER_PAYMENT_LOCKED' }, orderNumber: order.number };
+      // the AI tool keeps its one answer for « no link possible on this order » (04-ai-pipeline §4.2)
+      if (e instanceof AppException && ['ORDER_PAYMENT_LOCKED', 'ORDER_ALREADY_PAID', 'ORDER_ALREADY_REFUNDED'].includes(e.code)) return { ok: false, error: { code: 'ORDER_PAYMENT_LOCKED' }, orderNumber: order.number };
       throw e;
     }
     try {
+      // the payment page is the customer's: shop language, not the member's screen language (07 §4 Language source)
       const created = await this.checkout(p, order.number, TenantContext.get().locale);
       await prisma.orderPayment.update({ where: { id: p.id }, data: { checkoutUrl: created.url, providerRef: created.checkoutId, expiresAt: created.expiresAt } });
       await prisma.$transaction(async (db) => {
         const o = await (db as Tx).order.update({ where: { id: order.id }, data: { version: { increment: 1 } } });
         await this.effects.emitUpdated(db as Tx, o, ['paymentLink']);
       });
-      return { ok: true, orderNumber: order.number, url: created.url, amount: p.amount, expiresAt: created.expiresAt.toISOString(), minutes: PAYMENT_LINK_MINUTES };
+      return { ok: true, orderNumber: order.number, url: created.url, amount: p.amount, expiresAt: aiDateTime(created.expiresAt), minutes: PAYMENT_LINK_MINUTES };
     } catch (e) {
       await prisma.$transaction(async (db) => {
         await (db as Tx).orderPayment.update({ where: { id: p.id }, data: { status: 'failed' } });

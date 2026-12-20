@@ -9,8 +9,9 @@ import { CryptoService } from '../../core/crypto/crypto.service';
 import { AppException } from '../../core/errors/app.exception';
 import { RedisService } from '../../core/redis/redis.provider';
 import { WsEmitter } from '../../core/ws/ws.emitter';
-import { BREAKER_MIN_CALLS, BREAKER_OPEN_S, BREAKER_WINDOW_S, DEFAULT_CALL_TIMEOUT_S, VOICE_FALLBACK, VOICE_PRIMARY } from './ai.constants';
+import { BREAKER_MIN_CALLS, BREAKER_MIN_ERRORS, BREAKER_OPEN_S, BREAKER_WINDOW_S, DEFAULT_CALL_TIMEOUT_S, VOICE_FALLBACK, VOICE_PRIMARY } from './ai.constants';
 import { AI_GATEWAY, AiProviderError, type AiGateway, type AiModelRef, type AiProviderName } from './provider/ai.gateway';
+import { AdminNotifier } from '../notifications/admin-notifier.service';
 
 export type RoutedModel = {
   id: string;
@@ -28,7 +29,13 @@ export type Route = { capability: AiCapability; primary: RoutedModel; fallback: 
 export type Routed<T> = { value: T; model: RoutedModel; usedFallback: boolean };
 type ModelRow = AiModel & { provider: AiProvider };
 
-const ENV_KEYS = { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', google: 'GOOGLE_AI_API_KEY', groq: 'GROQ_API_KEY' } as const;
+/**
+ * §6 circuit breaker: opens when the error rate of the 10-minute window passes the route's threshold — read only from
+ * BREAKER_MIN_CALLS calls and BREAKER_MIN_ERRORS failures (journey retest R1-1: 2 errors in 15 calls opened it).
+ */
+export const breakerTrips = (total: number, errors: number, thresholdPct: number): boolean => total >= BREAKER_MIN_CALLS && errors >= BREAKER_MIN_ERRORS && (errors / total) * 100 > thresholdPct;
+
+const ENV_KEYS ={ openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', google: 'GOOGLE_AI_API_KEY', groq: 'GROQ_API_KEY' } as const;
 
 @Injectable()
 export class RoutingService {
@@ -39,6 +46,7 @@ export class RoutingService {
     private readonly crypto: CryptoService,
     private readonly redis: RedisService,
     private readonly ws: WsEmitter,
+    private readonly admins: AdminNotifier,
   ) {}
 
   /** Ciphertext stored in `AiProvider.apiKey` (ADM-06 writes it in M10; the seed never does). */
@@ -121,11 +129,13 @@ export class RoutingService {
     if (ok) return;
     const errors = await c.incr(this.k(model.id, 'err'));
     if (errors === 1) await c.expire(this.k(model.id, 'err'), BREAKER_WINDOW_S);
-    if (total >= BREAKER_MIN_CALLS && (errors / total) * 100 > thresholdPct) {
+    if (breakerTrips(total, errors, thresholdPct)) {
       const opened = await c.set(this.k(model.id, 'open'), '1', 'EX', BREAKER_OPEN_S, 'NX');
       if (opened) {
         this.log.warn({ model: model.modelId, provider: model.provider, errors, total }, 'ai circuit breaker opened');
         this.ws.emit('admin:platform', 'platform.alert', { kind: 'ai_error_rate', payload: { provider: model.provider, model: model.modelId, errors, total } });
+        // owner request 09/11: in the admins' bell too (one per model and hour)
+        await this.admins.notify(prisma, { kind: 'alert_ai_errors', key: `alert_ai_errors:${model.id}:${new Date().toISOString().slice(0, 13)}`, params: { provider: model.provider, model: model.modelId, errors, total } }).catch((e) => this.log.warn({ err: String(e) }, 'admin notification failed'));
       }
     }
   }
@@ -159,20 +169,32 @@ export class RoutingService {
       } catch (e) {
         if (!(e instanceof AiProviderError)) throw e;
         last = e;
-        await this.record(model, false, route.errorThresholdPct);
-        this.log.warn({ provider: model.provider, model: model.modelId, kind: e.kind, status: e.status, detail: e.detail }, 'ai provider call failed');
-        if (e.kind === 'provider_rejected') this.ws.emit('admin:platform', 'platform.alert', { kind: 'provider_down', payload: { provider: model.provider, code: 'AI_PROVIDER_KEY_REJECTED' } });
+        // journey retest R1-1: a failure of this process (the SDK refused the request or the step) is not the provider's
+        if (!e.local) await this.record(model, false, route.errorThresholdPct);
+        this.log.warn({ provider: model.provider, model: model.modelId, kind: e.kind, status: e.status ?? null, detail: e.detail ?? null, local: e.local }, 'ai provider call failed');
+        if (e.kind === 'provider_rejected') {
+          this.ws.emit('admin:platform', 'platform.alert', { kind: 'provider_down', payload: { provider: model.provider, code: 'AI_PROVIDER_KEY_REJECTED' } });
+          // a key the provider refuses (revoked, or a user key without its workspace): once per provider and hour
+          await this.admins.notify(prisma, { kind: 'alert_ai_key', key: `alert_ai_key:${model.provider}:${new Date().toISOString().slice(0, 13)}`, params: { provider: model.provider, model: model.modelId } }).catch((err) => this.log.warn({ err: String(err) }, 'admin notification failed'));
+        }
       }
     }
     throw last;
   }
 
-  /** `GET /ai/routes`: capability → model label of the read-only model badge. */
+  /**
+   * `GET /ai/routes`: capability → model label of the read-only model badge (R-H « refreshed at run time on fallback »). QA 10/12 R3: the
+   * model that answers now — the fallback when the failover is forced, the primary (or its provider) is off, or its breaker is open.
+   */
   async badges() {
     const rows = await TenantContext.runSystem(() => prisma.aiRoute.findMany({ include: { primaryModel: { include: { provider: true } }, fallbackModel: { include: { provider: true } } }, orderBy: { capability: 'asc' } }));
-    return rows.map((r) => {
-      const m = r.failoverActive && r.fallbackModel ? r.fallbackModel : r.primaryModel;
-      return { capability: r.capability, model: { id: m.id, label: m.displayName, provider: m.provider.displayName }, failover: r.failoverActive };
-    });
+    return Promise.all(
+      rows.map(async (r) => {
+        const usable = (m: ModelRow | null) => !!m && m.isActive && m.provider.isActive;
+        const failover = r.failoverActive || (usable(r.fallbackModel) && (!usable(r.primaryModel) || (await this.isOpen(r.primaryModelId))));
+        const m = failover && r.fallbackModel ? r.fallbackModel : r.primaryModel;
+        return { capability: r.capability, model: { id: m.id, label: m.displayName, provider: m.provider.displayName }, failover };
+      }),
+    );
   }
 }

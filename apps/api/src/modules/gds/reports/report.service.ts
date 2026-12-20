@@ -3,6 +3,7 @@
 // 7 days); PDF = current page + totals with the shop logo. Same period rules as the analytics tabs (11 §7).
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import {
+  formatDate,
   REPORT_CSV_IMMEDIATE_MAX_ROWS,
   REPORT_DEFINITIONS,
   REPORT_GROUPS,
@@ -27,13 +28,17 @@ import { StorageService } from '../../../core/storage/storage.service';
 import { TenantResolver } from '../../../core/tenancy/tenant.resolver';
 import { DailyStatsService } from '../../analytics/daily-stats.service';
 import { deltaPct, resolveRange, type DayRange } from '../../analytics/range';
+import { algiersDay } from '../../../core/time/algiers';
+import { exportDate, exportDateTime } from '../../jobs/export-cells';
 import { ExportService, type ExportFormat, type ExportTable } from '../../jobs/export.service';
 import { money } from '../gds-document.pdf';
 import type { TableColumn } from '../../jobs/table-file';
 import { REPORT_PRODUCERS, type ReportCtx } from './definitions';
 import { ReportScheduleService } from './report-schedule.service';
+import { viewerUserId } from '../../../core/privacy/mask';
 
 const FILE_URL_TTL_S = 24 * 3600;
+const FILE_LINK_TTL_S = 3600;
 const FILTER_KEYS: ReportFilterKey[] = ['categoryId', 'productId', 'supplierId', 'clientId', 'days', 'q', 'source', 'channelId', 'groupBy'];
 /** Export job filters: the period is stored resolved, so a retry exports the same days. */
 export type ReportExportFilters = { key: ReportKey; from: string | null; to: string | null; sort?: string; filters: Partial<Record<ReportFilterKey, string | number>> };
@@ -68,7 +73,7 @@ export class ReportService implements OnModuleInit {
   async hub(): Promise<ReportsHubView> {
     const t = TenantContext.get();
     const [user, schedules, feature] = await Promise.all([
-      t.userId ? prisma.user.findUnique({ where: { id: t.userId }, select: { prefs: true } }) : null,
+      viewerUserId() ? prisma.user.findUnique({ where: { id: viewerUserId() }, select: { prefs: true } }) : null, // J13r-1
       prisma.reportSchedule.groupBy({ by: ['reportKey'], _count: { _all: true } }),
       this.tenants.hasFeature(t.workspaceId, 'scheduled_reports'),
     ]);
@@ -187,7 +192,8 @@ export class ReportService implements OnModuleInit {
       for (const y of ch.y) v[y] = (v[y] ?? 0) + (Number(r[y]) || 0);
       by.set(x, v);
     }
-    const sorted = [...by.entries()].sort((a, b) => (b[1][ch.y[0]!] ?? 0) - (a[1][ch.y[0]!] ?? 0));
+    // a donut slice of 0 says nothing (Paiements: a mode used only to pay suppliers is not a part of the money collected, J11-1)
+    const sorted = [...by.entries()].filter(([, v]) => ch.type !== 'donut' || (v[ch.y[0]!] ?? 0) !== 0).sort((a, b) => (b[1][ch.y[0]!] ?? 0) - (a[1][ch.y[0]!] ?? 0));
     return { type: ch.type, points: sorted.slice(0, 10).map(([x, values]) => ({ x, label: this.label(locale, xCol, x === '—' ? null : x) || '—', values })) };
   }
 
@@ -209,11 +215,11 @@ export class ReportService implements OnModuleInit {
           value,
           unit: k.unit,
           ...(k.figure ? { figure: k.figure } : {}),
-          ...(run.previousKpis ? { previous: run.previousKpis[k.key] ?? null, deltaPct: deltaPct(value, run.previousKpis[k.key] ?? null) } : {}),
+          ...(run.previousKpis && !k.snapshot ? { previous: run.previousKpis[k.key] ?? null, deltaPct: deltaPct(value, run.previousKpis[k.key] ?? null) } : {}),
         };
       }),
       chart: this.chart(run, locale),
-      rows: run.rows.slice(start, start + q.pageSize),
+      rows: this.signFiles(run.def, run.rows.slice(start, start + q.pageSize)),
       totals: this.totals(run.def, run.rows),
       totalRows: run.rows.length,
       csvMode: run.rows.length <= REPORT_CSV_IMMEDIATE_MAX_ROWS ? 'immediate' : 'job',
@@ -223,10 +229,18 @@ export class ReportService implements OnModuleInit {
     return { data: view, page: q.page, pageSize: q.pageSize, total: run.rows.length };
   }
 
+  /** `file` cells hold a storage key: the page gets a signed link (1 h), never the key. */
+  private signFiles(def: ReportDefinition, rows: ReportRow[]): ReportRow[] {
+    const files = def.columns.filter((c) => c.type === 'file').map((c) => c.key);
+    if (!files.length) return rows;
+    return rows.map((r) => ({ ...r, ...Object.fromEntries(files.map((k) => [k, typeof r[k] === 'string' ? this.storage.signedUrl(r[k] as string, FILE_LINK_TTL_S) : null])) }));
+  }
+
   // --- files --------------------------------------------------------------------------------------------------------------
+  /** Columns of the exported files: the stock mode's columns, without the attached-file links. */
   private columnsFor(def: ReportDefinition) {
     const advanced = TenantContext.get().stockMode === 'advanced';
-    return def.columns.filter((c) => advanced || !c.advanced);
+    return def.columns.filter((c) => (advanced || !c.advanced) && c.type !== 'file');
   }
 
   private table(run: ReportRun, rows: ReportRow[], locale: Lang): ExportTable<ReportRow> {
@@ -239,22 +253,33 @@ export class ReportService implements OnModuleInit {
         if (v === null || v === undefined) return null;
         if (c.type === 'enum') return this.label(locale, c, v);
         if (typeof v === 'object') return null;
+        // UX-058: Algiers wall-clock date cells (« 11/11/2026 15:38 » / « 11/11/2026 »), not the ISO text
+        if (c.type === 'datetime' && typeof v === 'string') return exportDateTime(v) ?? v;
+        if (c.type === 'date' && typeof v === 'string') return exportDate(v) ?? v;
         return v;
       },
       kind: c.type === 'money' ? 'money' : c.type === 'int' || c.type === 'pct' || c.type === 'days' ? 'number' : 'text',
       width: c.type === 'text' ? 3 : c.type === 'datetime' ? 2.4 : 2,
     }));
     const totals = this.totals(run.def, run.rows);
-    const period = run.range ? `${run.range.from} → ${run.range.to}` : this.i18n.t(locale, 'report.snapshot', { date: new Date().toISOString().slice(0, 10) });
+    // journeys 18/11 J11r-2: the XLSX ends with the totals row of the screen (label in the first column that is not summed)
+    const labelAt = cols.findIndex((c) => !c.sum);
+    const footer = cols.some((c) => c.sum) ? [cols.map((c, i) => (c.sum ? (totals[c.key] ?? 0) : i === labelAt ? this.i18n.t(locale, 'report.totals') : null))] : [];
+    // J11-6: dates in words of the reader (« 16 nov. 2026 »); « – » because the PDF fonts have no « → » (it printed « ? »)
+    const day = (d: string) => formatDate(`${d}T12:00:00Z`, locale);
+    const period = run.range ? (run.range.from === run.range.to ? day(run.range.from) : `${day(run.range.from)} – ${day(run.range.to)}`) : this.i18n.t(locale, 'report.snapshot', { date: day(algiersDay()) });
     return {
       sheetName: title.slice(0, 31),
-      fileName: `${run.def.key.replace(/_/g, '-')}-${run.range ? `${run.range.from}_${run.range.to}` : new Date().toISOString().slice(0, 10)}`,
+      fileName: `${run.def.key.replace(/_/g, '-')}-${run.range ? `${run.range.from}_${run.range.to}` : algiersDay()}`,
       columns,
       rows,
+      footer,
       pdf: {
         title,
         subtitle: '',
         meta: [{ label: this.i18n.t(locale, 'report.period'), value: period }],
+        // D62 / the export menu: « A4 paysage » for every report PDF (it was portrait up to 7 columns, J11-6)
+        landscape: true,
         totals: cols
           .filter((c) => c.sum)
           .map((c) => ({ label: this.i18n.t(locale, `report.col.${c.key}`), value: c.type === 'money' ? money(totals[c.key] ?? 0) : String(totals[c.key] ?? 0) })),

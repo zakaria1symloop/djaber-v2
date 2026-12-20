@@ -33,4 +33,4 @@ export type OrderActionKey = (typeof ORDER_ACTION)[keyof typeof ORDER_ACTION];
 export const ORDER_BULK = { status: 'status', assign: 'assign', print: 'print' } as const;
 
 /** WebSocket events of the orders module (03-events §2). */
-export const ORDER_EVENTS = { created: 'order.created', updated: 'order.updated', deleted: 'order.deleted' } as const;
+export const ORDER_EVENTS = { created: 'order.created', updated: 'order.updated', deleted: 'order.deleted', unfinished: 'order.unfinished' } as const;

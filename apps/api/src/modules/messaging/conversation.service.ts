@@ -25,16 +25,23 @@ import {
 import { prisma, Prisma, TenantContext, type BlockReason, type Conversation, type ConversationStatus, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
+import { CreditService } from '../credits/credit.service';
+import { impersonating, maskName, viewerUserId } from '../../core/privacy/mask';
+import { loadPersonal, maskPersonal, type Personal } from '../../core/privacy/personal';
 import type { BulkResult, CursorPage } from '../../core/http/pagination';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
-import { can } from '../../core/rbac/permission-matrix';
+import { QueueOutbox } from '../../core/queue/queue.outbox';
+import { memberRefusal, sectionVisible } from '../../core/rbac/member-can';
 import { algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
+import { providerName } from '../delivery/adapters/courier-adapter';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { contextOf, conversationHead, conversationInclude, messageInclude, presentConversation, presentMessage, userRef, type ConversationContext, type ConversationRow, type StoredAttachment } from './messaging.presenter';
 import { OutboundSendService } from './outbound-send.service';
 import { BlockIndex, SafetyService } from './safety.service';
+import { isGreetingOnly } from './greeting';
+import { LEARN_DELAY_MS, LEARN_JOB, LEARN_QUEUE, learnableHandoffAt, learnJobId, type LearnJob } from './learning-trigger';
 import { decideWindow, withinWindow } from './window-rules';
 
 type Changes = { status?: ConversationStatus; aiPaused?: boolean; assigneeId?: string | null };
@@ -51,6 +58,30 @@ const dec = <T>(cursor: string | undefined): T | null => {
   }
 };
 
+/** A3: how long a thread handed off by an AI failure waits before the next customer message gives it back to the AI. */
+export const AI_ERROR_RETRY_AFTER_MS = 2 * 60_000;
+/** Retest 12/11: a thread the AI handed off, left unanswered by the team this long, goes back to the AI with the next customer message. */
+export const HANDOFF_IDLE_RESUME_MS = 30 * 60_000;
+/**
+ * Client (Boutique de Lalla) 25/11: « agent actif, page connectée, mais il ne répond pas » — the AI had been paused on her
+ * conversations for 9 days (a member's pause, a manual hand-off, the pause of the agent) and such a pause never ended. It now
+ * ends when the customer writes again and nobody of the team has written in that conversation for this long.
+ */
+export const MEMBER_PAUSE_IDLE_MS = 24 * 3_600_000;
+/** The moment a member's pause counts from: the latest of the pause itself, the hand-off, the team's last message, the AI's last message. */
+export const memberPauseSince = (ctx: ConversationContext, lastTeamAt: Date | null, lastAiAt: Date | null): number =>
+  Math.max(ctx.aiPausedAt ? Date.parse(ctx.aiPausedAt) || 0 : 0, ctx.handoffAt ? Date.parse(ctx.handoffAt) || 0 : 0, lastTeamAt?.getTime() ?? 0, lastAiAt?.getTime() ?? 0);
+/**
+ * Handoffs the next customer message never undoes: decided by a member (`manual`, AGV-07 pause), the flood guard, the
+ * credits / quota gate (the AI cannot answer until they are back) or a blocked / risky customer the shop sends to the team.
+ */
+const HANDOFF_KEPT = new Set(['manual', 'abuse_guard', 'credits_exhausted', 'quota_exceeded', 'risky_client']);
+/** The customer (or a shop rule) asked for the team: a greeting does not undo it, only the idle delay does. */
+const HANDOFF_ASKED = new Set(['customer_request', 'human_request', 'refund', 'complaint', 'angry', 'anger', 'keyword', 'order_limits', 'over_limits']);
+
+/** A quantity in a customer message: digits (Latin or Arabic) or a number word (fr / darija / Arabic script / en, 1 to 10). */
+export const QUANTITY_SAID = /[0-9٠-٩]|(?<![\p{L}])(?:une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|wa7ed|wahed|wa7da|wahda|zou?d?j|tlata|rab3a|khamsa|setta|sab3a|tmanya|tes3a|3achra|واحد|وحدة|زوج|ثلاثة|تلاتة|ربعة|أربعة|خمسة|ستة|سبعة|ثمانية|تسعة|عشرة|one|two|three|four|five|six|seven|eight|nine|ten)(?![\p{L}])/iu;
+
 @Injectable()
 export class ConversationService implements OnModuleInit {
   constructor(
@@ -61,6 +92,8 @@ export class ConversationService implements OnModuleInit {
     private readonly notifications: NotificationProducer,
     private readonly outbound: OutboundSendService,
     private readonly safety: SafetyService,
+    private readonly credits: CreditService,
+    private readonly queue: QueueOutbox,
   ) {}
 
   onModuleInit() {
@@ -75,7 +108,6 @@ export class ConversationService implements OnModuleInit {
   }
 
   private filters(q: InboxQuery, index: BlockIndex, now: Date): Prisma.ConversationWhereInput[] {
-    const t = TenantContext.get();
     const and: Prisma.ConversationWhereInput[] = [{ deletedAt: null }];
     const channel = this.channelFilter(q);
     if (channel) and.push(channel);
@@ -91,7 +123,7 @@ export class ConversationService implements OnModuleInit {
     // page it is linked to (agent page "Conversations" link, M11)
     if (q.agentId?.length) and.push({ OR: [{ agentId: { in: q.agentId } }, { agentId: null, channel: { agentChannels: { some: { agentId: { in: q.agentId } } } } }] });
     if (q.unread !== undefined) and.push({ unreadCount: q.unread ? { gt: 0 } : 0 });
-    if (q.assigneeId === 'me') and.push({ assigneeId: t.userId ?? null });
+    if (q.assigneeId === 'me') and.push({ assigneeId: viewerUserId() ?? null }); // J13r-1 owner under impersonation
     else if (q.assigneeId === 'none') and.push({ assigneeId: null });
     else if (q.assigneeId) and.push({ assigneeId: q.assigneeId });
     if (q.order === 'with') and.push({ orders: { some: {} } });
@@ -152,7 +184,8 @@ export class ConversationService implements OnModuleInit {
     if (rows.length > q.limit && last) {
       nextCursor = q.sort === 'lastMessageAt' ? enc([(last.lastMessageAt ?? last.createdAt).toISOString(), last.id]) : q.sort === 'oldestWaiting' ? enc([last.lastCustomerMessageAt!.toISOString(), last.id]) : enc({ o: skip + q.limit });
     }
-    return { data: pageRows.map((c) => presentConversation(c, index.has(c, c.client?.phone), now)), nextCursor };
+    const personal = impersonating() ? await loadPersonal(pageRows.map((c) => c.id)) : new Map<string, Personal>();
+    return { data: pageRows.map((c) => presentConversation(c, index.has(c, c.client?.phone), now, personal.get(c.id))), nextCursor };
   }
 
   /** INB-01: tab counts computed by the server (they follow the channel switcher only). */
@@ -181,7 +214,7 @@ export class ConversationService implements OnModuleInit {
 
   composer(c: ConversationRow, now = new Date(), blocked = false): ComposerState {
     const t = TenantContext.get();
-    const decision = decideWindow({ platform: c.channel.platform, kind: 'human', lastCustomerMessageAt: c.lastCustomerMessageAt, now });
+    const decision = decideWindow({ platform: c.channel.platform, kind: 'human', lastCustomerMessageAt: c.lastCustomerMessageAt, now, humanAgent: this.outbound.humanAgentTag });
     const within24h = withinWindow(c.lastCustomerMessageAt, now);
     // 04 §13: a blocked customer is not written to (unblock first, Admin+)
     const reasonCode = t.readOnly ? 'READ_ONLY_MEMBER' : c.channel.status !== 'active' ? 'REPLY_CHANNEL_INACTIVE' : blocked ? 'CUSTOMER_BLOCKED' : decision.action === 'reject' ? 'REPLY_OUTSIDE_WINDOW' : null;
@@ -195,11 +228,11 @@ export class ConversationService implements OnModuleInit {
     };
   }
 
-  private actions(c: ConversationRow, blocked: boolean, unblockable: boolean): ActionDescriptor[] {
+  private actions(c: ConversationRow, blocked: boolean, unblockable: boolean, creditsOut = false): ActionDescriptor[] {
     const t = TenantContext.get();
     const write = !t.readOnly;
     const a = (key: string, enabled: boolean, reasonCode?: string): ActionDescriptor => ({ key, enabled: write && enabled, ...(!write ? { reasonCode: 'READ_ONLY_MEMBER' } : !enabled && reasonCode ? { reasonCode } : {}) });
-    const admin = can(t.role, 'inbox.delete');
+    const admin = !memberRefusal('inbox.delete');
     const hasAgent = c.channel.agentChannels.length > 0 || !!c.agentId;
     return [
       a('resolve', c.status !== 'resolved'),
@@ -207,11 +240,12 @@ export class ConversationService implements OnModuleInit {
       a('archive', c.status !== 'archived'),
       // no agent on the page (and none answered this conversation): there is no AI to pause or resume
       a('pauseAi', !c.aiPaused && hasAgent, hasAgent ? undefined : 'CONVERSATION_NO_AGENT'),
-      a('resumeAi', (c.aiPaused || c.status === 'needs_human') && hasAgent, hasAgent ? undefined : 'CONVERSATION_NO_AGENT'),
+      // recette 11/11 (Badro): no credit left ⇒ the AI cannot answer, « Reprendre l'IA » waits for a top-up / the renewal
+      a('resumeAi', (c.aiPaused || c.status === 'needs_human') && hasAgent && !creditsOut, !hasAgent ? 'CONVERSATION_NO_AGENT' : creditsOut ? 'INSUFFICIENT_CREDITS' : undefined),
       a('assign', true),
       a('markUnread', c.unreadCount === 0),
       a('block', !blocked),
-      a('unblock', blocked && can(t.role, 'safety.manage') && unblockable, blocked && !unblockable ? 'CUSTOMER_BLOCKED_BY_PLATFORM' : 'FORBIDDEN'),
+      a('unblock', blocked && !memberRefusal('safety.manage') && unblockable, blocked && !unblockable ? 'CUSTOMER_BLOCKED_BY_PLATFORM' : 'FORBIDDEN'),
       a('report', true),
       a('delete', admin, 'FORBIDDEN'),
     ];
@@ -224,14 +258,16 @@ export class ConversationService implements OnModuleInit {
     const ctx = contextOf(c);
     const [notesCount, orders, identity, address, pausedBy, blockedBy, mergedInto] = await Promise.all([
       prisma.conversationNote.count({ where: { conversationId: c.id } }),
-      c.clientId ? prisma.order.findMany({ where: { clientId: c.clientId }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, number: true, status: true, total: true, orderedAt: true, createdAt: true } }) : [],
+      // the orders of the client panel follow the « Commandes » section (hidden ⇒ none)
+      c.clientId && sectionVisible('orders.read') ? prisma.order.findMany({ where: { clientId: c.clientId }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, number: true, status: true, total: true, orderedAt: true, createdAt: true } }) : [],
       prisma.clientIdentity.findUnique({ where: { channelId_externalSenderId: { channelId: c.channelId, externalSenderId: c.externalSenderId } } }),
       c.clientId ? prisma.clientAddress.findFirst({ where: { clientId: c.clientId }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }] }) : null,
       c.aiPaused && ctx.aiPausedById ? prisma.user.findUnique({ where: { id: ctx.aiPausedById }, ...userRef }) : null,
       block?.blockedById ? prisma.user.findUnique({ where: { id: block.blockedById }, ...userRef }) : null,
       c.client?.mergedIntoId ? prisma.client.findFirst({ where: { id: c.client.mergedIntoId }, select: { id: true, name: true } }) : null,
     ]);
-    const item = presentConversation(c, !!block, now);
+    const personal = impersonating() ? (await loadPersonal([c.id])).get(c.id) : undefined;
+    const item = presentConversation(c, !!block, now, personal);
     return {
       ...item,
       firstInboundAt: c.firstInboundAt?.toISOString() ?? null,
@@ -252,18 +288,18 @@ export class ConversationService implements OnModuleInit {
           ? {
               ...item.client,
               tags: c.client.tags,
-              notes: c.client.notes,
+              notes: impersonating() ? maskPersonal(c.client.notes, personal) : c.client.notes,
               totalSpent: c.client.totalSpent,
               lastOrderAt: c.client.lastOrderAt?.toISOString() ?? null,
               mergedIntoId: c.client.mergedIntoId,
-              defaultAddress: address ? { wilayaId: address.wilayaId, communeText: address.communeText, address: address.address } : null,
+              defaultAddress: address ? { wilayaId: address.wilayaId, communeText: address.communeText, address: impersonating() ? '••••' : address.address } : null,
             }
           : null,
-        identity: { displayName: identity?.displayName ?? ctx.displayName ?? null, avatarUrl: identity?.avatarUrl ?? ctx.avatarUrl ?? null, externalSenderId: c.externalSenderId },
+        identity: { displayName: ((n) => (n && impersonating() ? maskName(n) : n))(identity?.displayName ?? ctx.displayName ?? null), avatarUrl: identity?.avatarUrl ?? ctx.avatarUrl ?? null, externalSenderId: c.externalSenderId },
         orders: orders.map((o) => ({ id: o.id, number: o.number, status: o.status, total: o.total, orderedAt: (o.orderedAt ?? o.createdAt).toISOString() })),
         block: block ? { id: block.id, reason: block.reason, source: block.source, blockedAt: block.blockedAt.toISOString(), unblockable: block.source !== 'platform' } : null,
       },
-      actions: this.actions(c, !!block, block ? block.source !== 'platform' : true),
+      actions: this.actions(c, !!block, block ? block.source !== 'platform' : true, (c.aiPaused || c.status === 'needs_human') && (await this.creditsOut(c.workspaceId))),
     };
   }
 
@@ -295,7 +331,11 @@ export class ConversationService implements OnModuleInit {
     if (aiPaused !== c.aiPaused) {
       data.aiPaused = aiPaused;
       ctx.aiPausedById = aiPaused ? (t.userId ?? null) : null;
+      ctx.aiPausedAt = aiPaused ? new Date().toISOString() : null;
     }
+    // retest 12/11 (« once confused it keeps behaving abnormally »): given back to the AI (« Reprendre l'IA »), the next
+    // customer message starts afresh for the model (RESUMED note in its history, unclear streak reset)
+    if ((c.status === 'needs_human' || c.aiPaused) && status !== 'needs_human' && !aiPaused) Object.assign(ctx, { resumedAt: new Date().toISOString(), unclearStreak: 0 });
     let assigned: string | null | undefined;
     if (ch.assigneeId !== undefined && ch.assigneeId !== c.assigneeId) {
       if (ch.assigneeId) {
@@ -325,6 +365,16 @@ export class ConversationService implements OnModuleInit {
     await this.outbox.ws(tx, `ws:${c.workspaceId}`, 'conversation.updated', { id: c.id, conversation: conversationHead(c, blocked ?? false) }, `conversation.updated:${c.id}:${c.version}:${Date.now()}`);
   }
 
+  /** The workspace has no credit left (plan + packs; never for an unlimited plan): the AI cannot answer. */
+  private async creditsOut(workspaceId: string): Promise<boolean> {
+    return (await this.credits.balance(workspaceId)).exhausted;
+  }
+
+  /** Recette 11/11 (Badro): resuming the AI is refused while the credits are exhausted (`402 INSUFFICIENT_CREDITS`). */
+  private async assertCanResume(c: Pick<Conversation, 'workspaceId' | 'aiPaused' | 'status'>) {
+    if ((c.aiPaused || c.status === 'needs_human') && (await this.creditsOut(c.workspaceId))) throw new AppException('INSUFFICIENT_CREDITS');
+  }
+
   /** `PATCH /conversations/:id` — optimistic concurrency: a stale `version` answers 409 with the current resource (FL-06 F-3). */
   async update(id: string, dto: UpdateConversationInput): Promise<ConversationView> {
     await prisma.$transaction(async (db) => {
@@ -334,6 +384,7 @@ export class ConversationService implements OnModuleInit {
       const c = await tx.conversation.findFirst({ where: { id, deletedAt: null } });
       if (!c) throw notFound();
       if (c.version !== dto.version) throw conflict({ changedBy: null, changedAt: c.updatedAt.toISOString(), current: await this.view(await this.row(id, tx)) });
+      if (dto.aiPaused === false) await this.assertCanResume(c);
       await this.apply(tx, c, { status: dto.status, aiPaused: dto.aiPaused, assigneeId: dto.assigneeId });
     });
     return this.get(id);
@@ -394,6 +445,7 @@ export class ConversationService implements OnModuleInit {
             const c = await tx.conversation.findFirst({ where: { id, deletedAt: null } });
             if (!c) throw notFound();
             const changes: Changes = action === 'resolve' ? { status: 'resolved' } : action === 'archive' ? { status: 'archived' } : action === 'assign' ? { assigneeId: o.assigneeId ?? null } : { aiPaused: false };
+            if (changes.aiPaused === false) await this.assertCanResume(c);
             await this.apply(tx, c, changes);
           });
         }
@@ -416,7 +468,8 @@ export class ConversationService implements OnModuleInit {
     const rows = await prisma.message.findMany({ where: { AND: and }, include: messageInclude, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: q.limit + 1 });
     const pageRows = rows.slice(0, q.limit);
     const last = pageRows[pageRows.length - 1];
-    return { data: pageRows.map((m) => presentMessage(m, c.agent)), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
+    const personal = impersonating() ? (await loadPersonal([id])).get(id) : undefined;
+    return { data: pageRows.map((m) => presentMessage(m, c.agent, personal)), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
   }
 
   /** `GET /channels/:id/messages?direction&from&to` (CHN-07 message history of a page). */
@@ -432,7 +485,8 @@ export class ConversationService implements OnModuleInit {
     const rows = await prisma.message.findMany({ where: { AND: and }, include: messageInclude, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: q.limit + 1 });
     const pageRows = rows.slice(0, q.limit);
     const last = pageRows[pageRows.length - 1];
-    return { data: pageRows.map((m) => presentMessage(m)), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
+    const personal = impersonating() ? await loadPersonal(pageRows.map((m) => m.conversationId)) : new Map<string, Personal>();
+    return { data: pageRows.map((m) => presentMessage(m, null, personal.get(m.conversationId))), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
   }
 
   // --- composer (INB-03, INB-04, FL-06 step 3) ----------------------------------------------------------------------------
@@ -446,8 +500,8 @@ export class ConversationService implements OnModuleInit {
     const locale = isAppLocale(lang) ? lang : ws.locale;
     const time = order.callbackAt ? new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Algiers', hour: '2-digit', minute: '2-digit', hour12: false }).format(order.callbackAt) : '';
     if (key === 'reminderScheduled' && !time) throw validationError({ templateKey: 'validation.invalid' });
-    const params = { number: order.number.replace(/^#/, ''), tracking: shipment?.trackingNumber ?? '', courier: shipment?.provider ?? '', reason: shipment?.failureReason ?? '', time };
-    return formatMessage(getMessages(locale)[`customer.${key}`] ?? '', params);
+    const params = { number: order.number.replace(/^#/, ''), tracking: shipment?.trackingNumber ?? '', courier: shipment ? providerName(shipment.provider, locale) : '', reason: shipment?.failureReason ?? '', time };
+    return formatMessage(getMessages(locale)[`customer.${key}`] ?? '', params, locale);
   }
 
   /** `POST /conversations/:id/messages` — stored `pending`, sent by the `meta-send` job; the reply pauses the AI (D19). */
@@ -494,6 +548,7 @@ export class ConversationService implements OnModuleInit {
         if (!fresh.aiPaused) {
           patch.aiPaused = true;
           ctx.aiPausedById = t.userId ?? null;
+          ctx.aiPausedAt = new Date().toISOString();
           changed = true;
         }
       } else if (fresh.status === 'needs_human') {
@@ -504,11 +559,31 @@ export class ConversationService implements OnModuleInit {
       }
       if (changed) patch.version = { increment: 1 };
       patch.context = ctx as Prisma.InputJsonValue;
+      // owner 26/11: a member answers a thread the AI handed off — the exchange is read later to propose an FAQ entry
+      // (`fresh` = the state before this reply: with the auto-pause off the reply itself gives the thread back to the AI;
+      // a picture alone teaches nothing and does not use the hand-off's only job)
+      if (text) await this.queueLearning(tx, fresh);
       const out = await this.outbound.store(tx, id, { author: 'human', kind: 'human', text, attachments, payload, authorUserId: t.userId ?? null }, { patch });
       if (changed || fresh.unreadCount > 0) await this.emitUpdated(tx, out.conversation);
       return out.message;
     });
     return presentMessage(message, c.agent);
+  }
+
+  /**
+   * Owner decision 26/11 (« let the AI learn from human intervention »): a team member answers a conversation the AI handed off
+   * (`needs_human`, any reason but `manual`) ⇒ the job `jobs / learn-from-reply` is queued in the caller's transaction, delayed
+   * 10 minutes, once per hand-off (`learn:<conversationId>:<handoffAt>` — a second reply is a no-op on the outbox key).
+   * Nothing for a hand-off by hand, a thread a member only paused, or a page without an agent. Returns true when queued.
+   */
+  async queueLearning(tx: Tx, c: Pick<Conversation, 'id' | 'workspaceId' | 'channelId' | 'status' | 'context'>): Promise<boolean> {
+    const handoffAt = learnableHandoffAt(c);
+    if (!handoffAt) return false;
+    const link = await tx.agentChannel.findUnique({ where: { channelId: c.channelId }, select: { agent: { select: { deletedAt: true } } } });
+    if (!link || link.agent.deletedAt) return false;
+    const data: LearnJob = { workspaceId: c.workspaceId, conversationId: c.id, handoffAt };
+    await this.queue.add(tx, LEARN_QUEUE, LEARN_JOB, data, learnJobId(c.id, handoffAt), { delay: LEARN_DELAY_MS, attempts: 3, backoff: { type: 'exponential', delay: 60_000 } });
+    return true;
   }
 
   // --- notes (INB-06) ---------------------------------------------------------------------------------------------------
@@ -526,6 +601,79 @@ export class ConversationService implements OnModuleInit {
     return { id: n.id, body: n.body, author: n.author, createdAt: n.createdAt.toISOString() };
   }
 
+  /**
+   * Is a handed-off thread given back to the AI by this customer message? Only while nobody of the team has written since
+   * the handoff and no member paused the AI, and:
+   * - A3 (tester report 2026-10-20: the bot "stopped answering"): a handoff only because the AI failed (`ai_error`) — once
+   *   the failure is `AI_ERROR_RETRY_AFTER_MS` old;
+   * - retest 12/11 (Badro: « after a handoff the bot never recovers; even a "hello" meant as a new conversation goes to a
+   *   team member »): another handoff the AI decided — when the message only greets (a new conversation), or once the
+   *   handoff is `HANDOFF_IDLE_RESUME_MS` old (the team did not answer, the customer comes back). When the customer asked
+   *   for the team (`HANDOFF_ASKED`) only the delay counts. `HANDOFF_KEPT` reasons never come back on their own.
+   */
+  resumableAfterHandoff(ctx: ConversationContext, text: string | null, now: Date): boolean {
+    const reason = ctx.handoffReason ?? null;
+    const at = ctx.handoffAt ? new Date(ctx.handoffAt) : null;
+    if (!reason || !at || Number.isNaN(at.getTime()) || HANDOFF_KEPT.has(reason) || ctx.aiPausedById) return false;
+    const age = now.getTime() - at.getTime();
+    if (reason === 'ai_error') return age >= AI_ERROR_RETRY_AFTER_MS;
+    if (age >= HANDOFF_IDLE_RESUME_MS) return true;
+    // client list L39 (Houssem live 23/11 13:51): « je veux 50 » → handed to the team (limit 10), then « ok 5 » got no answer until a
+    // member clicked « Reprendre ». A new quantity in the customer's message gives the thread back to the AI: it takes the order when
+    // the quantity fits, and hands off again (the limit sentence) when it still does not.
+    if ((reason === 'order_limits' || reason === 'over_limits') && QUANTITY_SAID.test(text ?? '')) return true;
+    return !HANDOFF_ASKED.has(reason) && isGreetingOnly(text);
+  }
+
+  /**
+   * Gives the thread back to the AI when `resumableAfterHandoff` says so: `active`, AI on, the handoff marks cleared (the
+   * next handoff is a new episode with its own handoff text), the unclear streak reset, the thread event « IA reprise »
+   * for the team. Returns true when the AI may answer this message.
+   */
+  async resumeAfterHandoff(conversationId: string, text: string | null, now = new Date(), messageAt?: Date): Promise<boolean> {
+    return prisma.$transaction(async (db) => {
+      const tx = db as Tx;
+      const c = await tx.conversation.findFirst({ where: { id: conversationId, deletedAt: null } });
+      if (!c || c.status !== 'needs_human') return false;
+      const ctx = contextOf(c);
+      if (!this.resumableAfterHandoff(ctx, text, now)) return false;
+      if (await tx.message.count({ where: { conversationId: c.id, author: 'human', createdAt: { gt: new Date(ctx.handoffAt!) } } })) return false;
+      const context: ConversationContext = { ...ctx, handoffAt: null, handoffReason: null, handoffRemindedAt: null, handoffMessageSentAt: null, aiPausedById: null, aiUnavailable: null, unclearStreak: 0, ...(ctx.handoffReason !== 'ai_error' ? { resumedAt: (messageAt ?? now).toISOString() } : {}) };
+      const updated = await tx.conversation.update({ where: { id: c.id }, data: { status: 'active', aiPaused: false, version: { increment: 1 }, context: context as Prisma.InputJsonValue } });
+      await this.outbound.addThreadEvent(tx, updated, 'ai_resumed', { reason: ctx.handoffReason });
+      await this.emitUpdated(tx, updated);
+      return true;
+    });
+  }
+
+  /**
+   * Client 25/11: gives the thread back to the AI when the pause was put by the team (a member's pause on the conversation, a
+   * manual reply, a hand-off by hand, the pause of the agent) and nobody of the team has written for `MEMBER_PAUSE_IDLE_MS`.
+   * The pauses the system decided (abuse guard, credits, quota, risky customer) and the hand-offs the AI decided keep their own
+   * rules (`resumeAfterHandoff`). Returns true when the AI may answer this message.
+   */
+  async resumeAfterIdlePause(conversationId: string, now = new Date(), messageAt?: Date): Promise<boolean> {
+    return prisma.$transaction(async (db) => {
+      const tx = db as Tx;
+      const c = await tx.conversation.findFirst({ where: { id: conversationId, deletedAt: null } });
+      if (!c) return false;
+      const ctx = contextOf(c);
+      const byTeam = c.status === 'needs_human' ? ctx.handoffReason === 'manual' : c.status === 'active' && c.aiPaused;
+      if (!byTeam) return false;
+      const [team, ai] = await Promise.all([
+        tx.message.findFirst({ where: { conversationId: c.id, author: 'human' }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
+        tx.message.findFirst({ where: { conversationId: c.id, author: 'ai' }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
+      ]);
+      const since = memberPauseSince(ctx, team?.createdAt ?? null, ai?.createdAt ?? null);
+      if (!since || now.getTime() - since < MEMBER_PAUSE_IDLE_MS) return false;
+      const context: ConversationContext = { ...ctx, handoffAt: null, handoffReason: null, handoffRemindedAt: null, handoffMessageSentAt: null, aiPausedById: null, aiPausedAt: null, pausedWithAgent: null, aiUnavailable: null, unclearStreak: 0, resumedAt: (messageAt ?? now).toISOString() };
+      const updated = await tx.conversation.update({ where: { id: c.id }, data: { status: 'active', aiPaused: false, version: { increment: 1 }, context: context as Prisma.InputJsonValue } });
+      await this.outbound.addThreadEvent(tx, updated, 'ai_resumed', { reason: 'manual' });
+      await this.emitUpdated(tx, updated);
+      return true;
+    });
+  }
+
   // --- handoff (FL-03) ----------------------------------------------------------------------------------------------------
   /**
    * Hands a conversation to the team: `needs_human`, AI paused, the workspace `handoff` text once per episode, members
@@ -535,10 +683,14 @@ export class ConversationService implements OnModuleInit {
     const run = async (tx: Tx) => {
       const c = await tx.conversation.findFirst({ where: { id: conversationId, deletedAt: null }, include: { client: true } });
       if (!c || c.status === 'needs_human') return false;
-      const ctx: ConversationContext = { ...contextOf(c), ...(o.context ?? {}), handoffAt: new Date().toISOString(), handoffReason: reason, handoffRemindedAt: null, aiPausedById: null };
+      const prev = contextOf(c);
+      // 04-ai-pipeline §10: one handoff message per episode — the episode ends when the AI is given the thread back (the
+      // mark is cleared then). It was « never twice in 24 h »: an edited text was not seen again that day (tester notes 25/10)
+      const sendText = !o.silent && !prev.handoffMessageSentAt;
+      const at = new Date().toISOString();
+      const ctx: ConversationContext = { ...prev, ...(o.context ?? {}), handoffAt: at, handoffReason: reason, handoffRemindedAt: null, aiPausedById: null, ...(sendText ? { handoffMessageSentAt: at } : {}) };
       const updated = await tx.conversation.update({ where: { id: c.id }, data: { status: 'needs_human', aiPaused: true, version: { increment: 1 }, context: ctx as Prisma.InputJsonValue } });
-      // 04-ai-pipeline §10: one handoff message per episode — never twice in 24 h for the same conversation
-      if (!o.silent) await this.outbound.sendSystemText(c.id, 'handoff', {}, { tx, kind: 'system', oncePer24h: true });
+      if (sendText) await this.outbound.sendSystemText(c.id, 'handoff', {}, { tx, kind: 'system' });
       await this.emitUpdated(tx, updated);
       await this.notifications.emit(tx, {
         type: 'conversation_handoff',

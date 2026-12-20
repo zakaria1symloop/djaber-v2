@@ -3,36 +3,51 @@
 // `GET /delivery/overview` (KPI tiles, tab counts, the first failures and "Sans mouvement" rows, per-courier figures —
 // also the data source of Analytics › Livraison, DLV-11). Raw SQL with the workspace filter written explicitly.
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import { DELIVERY_TABS, SHIPMENT_STALE_AFTER_DAYS, type ActionDescriptor, type DeliveryOverviewView, type DeliveryRowView, type DeliveryTab, type ShipmentsQuery } from '@djaber/shared';
+import { communeNameOf, DELIVERY_TABS, orderRemaining, parcelStatusKey, failureHandledAs, isNotOffered, ORDER_SEND_CLOSED_STATUSES, sendClosedCode, SHIPMENT_STALE_AFTER_DAYS, type ActionDescriptor, type DeliveryOverviewView, type DeliveryRowView, type DeliveryTab, type ShipmentsQuery } from '@djaber/shared';
 import { Prisma, prisma, TenantContext, type Shipment } from '@djaber/db';
 import { AppException } from '../../core/errors/app.exception';
+import { RedisService } from '../../core/redis/redis.provider';
 import { page, type Page } from '../../core/http/pagination';
 import { algiersDay, algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
 import { can } from '../../core/rbac/permission-matrix';
 import { checkTransition } from '../orders/order-rules';
 import { clientRefOf, stateOf } from '../orders/order.presenter';
 import { SafetyService } from '../messaging/safety.service';
+import { exportDateTime, exportLabel } from '../jobs/export-cells';
 import { ExportService } from '../jobs/export.service';
-import { PROVIDER_NAMES, type CourierProvider } from './adapters/courier-adapter';
+import { providerName } from './adapters/courier-adapter';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { isNoMovement, isReturnPending, parseShipmentError, shipmentActions, errorCodeOf } from './shipment.presenter';
+import { syncAvailability } from './sync-cooldown';
 
 const DAY = 86_400_000;
 const ACTIVE = Prisma.sql`('pending','sent','picked_up','in_transit','out_for_delivery','delivered')`;
 const LATEST = Prisma.sql`LEFT JOIN LATERAL (SELECT x.* FROM "Shipment" x WHERE x."orderId" = o."id" ORDER BY x."createdAt" DESC, x."id" DESC LIMIT 1) s ON true`;
-const NOT_SENT = Prisma.sql`(o."status" IN ('confirmed','preparing') AND NOT EXISTS (SELECT 1 FROM "Shipment" y WHERE y."orderId" = o."id" AND y."status" IN ${ACTIVE}))`;
+// row 107: an order that is not delivered (services only) is never « à envoyer »
+const NOT_SENT = Prisma.sql`(o."status" IN ('confirmed','preparing') AND NOT o."noDelivery" AND NOT EXISTS (SELECT 1 FROM "Shipment" y WHERE y."orderId" = o."id" AND y."status" IN ${ACTIVE}))`;
 const lastEvent = Prisma.sql`COALESCE(s."lastEventAt", s."createdAt")`;
+/** « Sans mouvement » > 5 days — row 107: a parcel stopped after 30 days (`stale`) stays there (it was in no tab but « Toutes »). */
+const NO_MOVEMENT = (before: Date) => Prisma.sql`(s."status" = 'stale' OR (s."status" IN ('sent','picked_up','in_transit') AND ${lastEvent} < ${before}))`;
 const SORTS: Record<string, Prisma.Sql> = {
+  // full-test DELIVERY-11: the list default — newest activity first (an order not sent yet counts from its confirmation)
+  lastEventAt: Prisma.sql`COALESCE(s."lastEventAt", s."createdAt", o."confirmedAt", o."orderedAt")`,
   lastSyncedAt: Prisma.sql`s."lastSyncedAt"`,
   createdAt: Prisma.sql`COALESCE(s."createdAt", o."confirmedAt", o."orderedAt")`,
   orderNumber: Prisma.sql`o."number"`,
 };
 const list = <T>(values: readonly T[], cast: string) => Prisma.join(values.map((v) => Prisma.sql`${v}::${Prisma.raw(cast)}`));
+/**
+ * UX-064: a `failed` parcel is a failure to handle only while its order can still be sent — once the order is delivered,
+ * cancelled or returned it leaves « Échecs » (tab, count, filter) and the overview failures (derived, no migration).
+ */
+const FAILED_OPEN = Prisma.sql`(s."status" = 'failed' AND o."status" NOT IN (${list(ORDER_SEND_CLOSED_STATUSES, '"OrderStatus"')}))`;
 
 @Injectable()
 export class DeliveryOverviewService implements OnModuleInit {
   constructor(
     private readonly safety: SafetyService,
     private readonly exports: ExportService,
+    private readonly redis: RedisService,
   ) {}
 
   onModuleInit() {
@@ -56,27 +71,33 @@ export class DeliveryOverviewService implements OnModuleInit {
         { header: h.phone, value: (r: R) => r.client.phone ?? '' },
         { header: h.wilaya, value: (r: R) => r.wilaya?.name ?? '' },
         { header: h.commune, value: (r: R) => r.communeName ?? '' },
-        { header: h.stopdesk, value: (r: R) => (r.isStopdesk ? 1 : 0) },
-        { header: h.courier, value: (r: R) => r.shipment?.courierAccount?.displayName ?? (r.shipment ? PROVIDER_NAMES[r.shipment.provider as CourierProvider] ?? r.shipment.provider : '') },
+        // full-test DELIVERY-14: « Oui » / « Non », like the other human-readable columns
+        { header: h.stopdesk, value: (r: R) => (r.isStopdesk ? h.yes : h.no) },
+        { header: h.courier, value: (r: R) => r.shipment?.courierAccount?.displayName ?? (r.shipment ? providerName(r.shipment.provider, locale) : '') },
         { header: h.tracking, value: (r: R) => r.shipment?.trackingNumber ?? '' },
-        { header: h.status, value: (r: R) => r.shipment?.status ?? 'not_sent' },
+        // journey J08-12 #8: a sent self-delivery reads « ENVOYÉE » like on every screen (parcel.manual.sent), not « CRÉÉE »
+        // (journey J08v-1: the shared `parcelStatusKey`)
+        { header: h.status, value: (r: R) => (r.shipment && parcelStatusKey(r.shipment.status, r.shipment.provider) === 'parcel.manual.sent' ? exportLabel(locale, 'parcel.manual', 'sent') : exportLabel(locale, ['enum.Shipment.status', 'enum.Order.deliveryStatus'], r.shipment?.status ?? 'not_sent')) },
         { header: h.attempts, value: (r: R) => r.shipment?.deliveryAttempts ?? 0 },
-        { header: h.failure, value: (r: R) => r.shipment?.failureReason ?? '' },
-        { header: h.cod, value: (r: R) => r.shipment?.codAmount ?? r.remaining },
+        { header: h.failure, value: (r: R) => exportLabel(locale, 'enum.Shipment.failureReason', r.shipment?.failureReason) },
+        // journey J08v-4: what is still to collect, the figure of the order pages (shared `orderRemaining`: 0 on a returned /
+        // cancelled order, the balance otherwise) — not the parcel's COD (a delivered parcel stores what was collected)
+        { header: h.cod, value: (r: R) => r.remaining },
         { header: h.total, value: (r: R) => r.total },
-        { header: h.sentAt, value: (r: R) => (r.shipment?.createdAt ? algiersDay(new Date(r.shipment.createdAt)) : '') },
-        { header: h.lastEventAt, value: (r: R) => (r.shipment?.lastEventAt ? algiersDay(new Date(r.shipment.lastEventAt)) : '') },
+        { header: h.sentAt, value: (r: R) => exportDateTime(r.shipment?.createdAt) },
+        { header: h.lastEventAt, value: (r: R) => exportDateTime(r.shipment?.lastEventAt) },
       ],
     };
   }
 
   private where(q: Partial<ShipmentsQuery>, now = new Date()): Prisma.Sql {
     const ws = TenantContext.workspaceId();
-    const and: Prisma.Sql[] = [Prisma.sql`o."workspaceId" = ${ws}::uuid`, Prisma.sql`(s."id" IS NOT NULL OR o."status" IN ('confirmed','preparing'))`];
+    const and: Prisma.Sql[] = [Prisma.sql`o."workspaceId" = ${ws}::uuid`, Prisma.sql`(s."id" IS NOT NULL OR (o."status" IN ('confirmed','preparing') AND NOT o."noDelivery"))`];
     if (q.shipmentStatus?.length) {
-      const statuses = q.shipmentStatus.filter((x) => x !== 'not_sent');
+      const statuses = q.shipmentStatus.filter((x) => x !== 'not_sent' && x !== 'failed');
       const or: Prisma.Sql[] = [];
       if (q.shipmentStatus.includes('not_sent')) or.push(NOT_SENT);
+      if (q.shipmentStatus.includes('failed')) or.push(FAILED_OPEN);
       if (statuses.length) or.push(Prisma.sql`s."status" IN (${list(statuses, '"ShipmentStatus"')})`);
       and.push(Prisma.sql`(${Prisma.join(or, ' OR ')})`);
     }
@@ -88,7 +109,7 @@ export class DeliveryOverviewService implements OnModuleInit {
     if (q.orderStatus?.length) and.push(Prisma.sql`o."status" IN (${list(q.orderStatus, '"OrderStatus"')})`);
     if (q.lastEvent === 'lt24h') and.push(Prisma.sql`s."id" IS NOT NULL AND ${lastEvent} >= ${new Date(now.getTime() - DAY)}`);
     if (q.lastEvent === '2_5d') and.push(Prisma.sql`s."id" IS NOT NULL AND ${lastEvent} < ${new Date(now.getTime() - 2 * DAY)} AND ${lastEvent} >= ${new Date(now.getTime() - 5 * DAY)}`);
-    if (q.lastEvent === 'gt5d_stale') and.push(Prisma.sql`s."status" IN ('sent','picked_up','in_transit') AND ${lastEvent} < ${new Date(now.getTime() - SHIPMENT_STALE_AFTER_DAYS * DAY)}`);
+    if (q.lastEvent === 'gt5d_stale') and.push(NO_MOVEMENT(new Date(now.getTime() - SHIPMENT_STALE_AFTER_DAYS * DAY)));
     if (q.failureReason?.length) and.push(Prisma.sql`s."failureReason" IN (${list(q.failureReason, '"FailureReason"')})`);
     if (q.lastError?.length) and.push(Prisma.sql`split_part(s."lastError", '|', 1) IN (${Prisma.join(q.lastError)})`);
     if (q.from) and.push(Prisma.sql`COALESCE(s."createdAt", o."confirmedAt", o."orderedAt") >= ${algiersDayStart(q.from)}`);
@@ -125,14 +146,17 @@ export class DeliveryOverviewService implements OnModuleInit {
   /** Rows of the list / overview for (order id, latest shipment id) pairs, in the given order. */
   async rows(pairs: { id: string; sid: string | null }[], locale: string): Promise<DeliveryRowView[]> {
     if (!pairs.length) return [];
-    const [orders, shipments, couriers, index] = await Promise.all([
+    // UX-056 leftovers: the rows carry the « Actualiser » wait like the tracking panel (greyed item + live countdown)
+    const sids = pairs.map((p) => p.sid).filter((x): x is string => !!x);
+    const [orders, shipments, couriers, index, waits] = await Promise.all([
       prisma.order.findMany({
         where: { id: { in: pairs.map((p) => p.id) } },
         include: { client: { select: { id: true, name: true, phone: true, riskLevel: true, isPlaceholder: true, orderCount: true } }, wilaya: { select: { id: true, nameFr: true, nameAr: true } }, commune: { select: { nameFr: true, nameAr: true } }, shipments: { where: { status: { in: ['pending', 'sent', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered'] } }, select: { id: true, provider: true, status: true } } },
       }),
-      prisma.shipment.findMany({ where: { id: { in: pairs.map((p) => p.sid).filter((x): x is string => !!x) } }, include: { courierAccount: { select: { id: true, displayName: true } } } }),
+      prisma.shipment.findMany({ where: { id: { in: pairs.map((p) => p.sid).filter((x): x is string => !!x) } }, include: { courierAccount: { select: { id: true, displayName: true, baseUrl: true } }, events: { orderBy: [{ at: 'desc' }, { id: 'desc' }], take: 1, select: { source: true } } } }),
       prisma.courierAccount.count({ where: { isActive: true } }),
       this.safety.index(),
+      syncAvailability(this.redis, sids),
     ]);
     const byOrder = new Map(orders.map((o) => [o.id, o]));
     const byShip = new Map(shipments.map((s) => [s.id, s]));
@@ -147,10 +171,15 @@ export class DeliveryOverviewService implements OnModuleInit {
       const state = stateOf(o, active);
       const sendable = ['confirmed', 'preparing'].includes(o.status) && !active;
       const orderActs: ActionDescriptor[] = [];
-      const push = (key: string, permitted: boolean, reasonCode: string | null, primary = false) => orderActs.push({ key, enabled: permitted && !reasonCode, ...(!permitted ? { reasonCode: 'FORBIDDEN' } : reasonCode ? { reasonCode } : {}), ...(primary ? { primary: true } : {}) });
-      push('send_courier', can(role, 'delivery.send'), active && active.status !== 'delivered' ? 'DELIVERY_ORDER_ALREADY_SENT' : o.status === 'new' ? 'DELIVERY_ORDER_NOT_CONFIRMED' : !sendable ? 'ORDER_INVALID_TRANSITION' : couriers ? null : 'DELIVERY_NO_COURIER', sendable && couriers > 0);
+      // UX-060: a transition the state machine refuses is not offered (12 GLOBAL), whatever the member's permission
+      const push = (key: string, permitted: boolean, reasonCode: string | null, primary = false) => {
+        if (reasonCode && isNotOffered({ enabled: false, reasonCode })) return;
+        orderActs.push({ key, enabled: permitted && !reasonCode, ...(!permitted ? { reasonCode: 'FORBIDDEN' } : reasonCode ? { reasonCode, ...(reasonCode === 'DELIVERY_ORDER_ALREADY_SENT' && active ? { reasonParams: { provider: active.provider } } : {}) } : {}), ...(primary ? { primary: true } : {}) });
+      };
+      push('send_courier', can(role, 'delivery.send'), sendClosedCode(o.status) ?? (active && active.status !== 'delivered' ? 'DELIVERY_ORDER_ALREADY_SENT' : o.status === 'new' ? 'DELIVERY_ORDER_NOT_CONFIRMED' : !sendable ? 'ORDER_INVALID_TRANSITION' : couriers ? null : 'DELIVERY_NO_COURIER'), sendable && couriers > 0);
       push('ship_manual', can(role, 'orders.write'), checkTransition(state, 'shipped', { role })?.code ?? null);
-      const shipActs = s ? shipmentActions(s, o, { now }) : [];
+      const syncAvailableAt = s ? (waits.get(s.id) ?? null) : null;
+      const shipActs = s ? shipmentActions(s, o, { now, syncAvailableAt, hasCourier: couriers > 0 }) : [];
       if (!s) {
         push('open_order', can(role, 'orders.read'), null);
         push('call_client', can(role, 'orders.write'), null);
@@ -166,24 +195,25 @@ export class DeliveryOverviewService implements OnModuleInit {
         orderVersion: o.version,
         client: clientRefOf({ ...o.client, name: o.clientName || o.client.name }, index.has({ clientId: o.clientId, channelId: '', externalSenderId: '' }, o.client.phone ?? o.clientPhone)),
         total: o.total,
-        remaining: Math.max(0, o.total - o.amountPaid),
+        remaining: orderRemaining(o),
         wilaya: o.wilaya ? { id: o.wilaya.id, name: locale === 'ar' ? o.wilaya.nameAr : o.wilaya.nameFr } : null,
-        communeName: o.communeText ?? (o.commune ? (locale === 'ar' ? o.commune.nameAr : o.commune.nameFr) : null),
+        communeName: communeNameOf(o, locale),
         isStopdesk: o.isStopdesk,
         confirmedAt: o.confirmedAt?.toISOString() ?? null,
         labelPrintedAt: o.labelPrintedAt?.toISOString() ?? null,
-        shipment: s ? this.head(s, o.status, now) : null,
+        shipment: s ? this.head(s, o.status, now, syncAvailableAt) : null,
         actions,
       });
     }
     return out;
   }
 
-  private head(s: Shipment & { courierAccount: { id: string; displayName: string } | null }, orderStatus: string, now: number): DeliveryRowView['shipment'] {
+  private head(s: Shipment & { courierAccount: { id: string; displayName: string } | null; events?: { source: string }[] }, orderStatus: string, now: number, syncAvailableAt: string | null = null): DeliveryRowView['shipment'] {
+    const lastSource = s.events?.[0]?.source;
     return {
       id: s.id,
       provider: s.provider,
-      courierAccount: s.courierAccount,
+      courierAccount: s.courierAccount ? { id: s.courierAccount.id, displayName: s.courierAccount.displayName } : null,
       status: s.status,
       trackingNumber: s.trackingNumber,
       failureReason: s.failureReason,
@@ -193,9 +223,13 @@ export class DeliveryOverviewService implements OnModuleInit {
       codAmount: s.codAmount,
       courierCost: s.courierCost,
       lastEventAt: (s.lastEventAt ?? s.createdAt).toISOString(),
+      // full-test DELIVERY-07: who made the last event (courier webhook / poll, or a member / the system in Djaber), as in the panel
+      lastEventSource: lastSource === 'webhook' || lastSource === 'poll' ? 'courier' : 'djaber',
       lastSyncedAt: s.lastSyncedAt?.toISOString() ?? null,
+      syncAvailableAt,
       noMovement: isNoMovement(s, now),
       returnPending: isReturnPending(s, orderStatus),
+      failureHandled: failureHandledAs(s.status, orderStatus),
       createdAt: s.createdAt.toISOString(),
     };
   }
@@ -208,17 +242,20 @@ export class DeliveryOverviewService implements OnModuleInit {
     const today = algiersDayStart(algiersDay(now));
     const stale5 = new Date(now.getTime() - SHIPMENT_STALE_AFTER_DAYS * DAY);
     const base = this.where({}, now);
+    // journey J08-8: a self-delivered parcel (`provider=manual`) never waits for a courier pickup — once sent it is on its
+    // way (« En transit », like its tab), not « En attente de ramassage · Créées ». J08-4: a failed self-delivery without a
+    // tracking number is a failed attempt of the day (only a courier parcel without tracking is a failed send)
     const [tabs] = await prisma.$queryRaw<Record<string, bigint>[]>`
       SELECT
-        count(*) FILTER (WHERE s."status" = 'failed') AS failed,
-        count(*) FILTER (WHERE s."status" IN ('sent','picked_up','in_transit') AND ${lastEvent} < ${stale5}) AS no_movement,
+        count(*) FILTER (WHERE ${FAILED_OPEN}) AS failed,
+        count(*) FILTER (WHERE ${NO_MOVEMENT(stale5)}) AS no_movement,
         count(*) FILTER (WHERE ${NOT_SENT}) AS to_send,
         count(*) FILTER (WHERE s."status" IN ('pending','sent','picked_up','in_transit','out_for_delivery')) AS in_transit,
         count(*) FILTER (WHERE s."status" = 'returned') AS returns,
         count(*) AS "all",
-        count(*) FILTER (WHERE s."status" IN ('pending','sent')) AS pending_pickup,
-        count(*) FILTER (WHERE s."status" IN ('picked_up','in_transit','out_for_delivery')) AS moving,
-        count(*) FILTER (WHERE s."status" = 'failed' AND s."trackingNumber" IS NOT NULL AND s."updatedAt" >= ${today}) AS failed_today
+        count(*) FILTER (WHERE s."status" IN ('pending','sent') AND s."provider" <> 'manual') AS pending_pickup,
+        count(*) FILTER (WHERE s."status" IN ('picked_up','in_transit','out_for_delivery') OR (s."status" = 'sent' AND s."provider" = 'manual')) AS moving,
+        count(*) FILTER (WHERE ${FAILED_OPEN} AND (s."trackingNumber" IS NOT NULL OR s."provider" = 'manual') AND s."updatedAt" >= ${today}) AS failed_today
       FROM "Order" o ${LATEST} WHERE ${base}`;
     const [closed] = await prisma.$queryRaw<{ delivered: bigint; returned: bigint; avg_days: number | null }[]>`
       SELECT count(*) FILTER (WHERE "status" = 'delivered') AS delivered,
@@ -260,7 +297,7 @@ export class DeliveryOverviewService implements OnModuleInit {
         returned30d,
         returnedPct30d: closedTotal ? Math.round((returned30d / closedTotal) * 100) : 0,
         avgDays: round1(closed?.avg_days),
-        byCourier: byCourier.map((r) => ({ provider: r.provider as DeliveryOverviewView['kpis']['byCourier'][number]['provider'], courierAccountId: r.account, displayName: r.name ?? PROVIDER_NAMES[r.provider as CourierProvider] ?? r.provider, sent: n(r.sent), delivered: n(r.delivered), failed: n(r.failed), returned: n(r.returned), avgDays: round1(r.avg_days), codCollected: n(r.cod) })),
+        byCourier: byCourier.map((r) => ({ provider: r.provider as DeliveryOverviewView['kpis']['byCourier'][number]['provider'], courierAccountId: r.account, displayName: r.name ?? providerName(r.provider, viewerLocale()), sent: n(r.sent), delivered: n(r.delivered), failed: n(r.failed), returned: n(r.returned), avgDays: round1(r.avg_days), codCollected: n(r.cod) })),
       },
       tabs: tabCounts,
       failures: await this.rows(failures, locale),
@@ -271,7 +308,7 @@ export class DeliveryOverviewService implements OnModuleInit {
 }
 
 const EXPORT_HEADERS = {
-  fr: { sheet: 'Livraisons', order: 'Commande', client: 'Client', phone: 'Téléphone', wilaya: 'Wilaya', commune: 'Commune', stopdesk: 'Point relais', courier: 'Transporteur', tracking: 'Suivi', status: 'Statut colis', attempts: 'Tentatives', failure: 'Motif d’échec', cod: 'Montant à encaisser', total: 'Total', sentAt: 'Envoyé le', lastEventAt: 'Dernier événement' },
-  en: { sheet: 'Deliveries', order: 'Order', client: 'Client', phone: 'Phone', wilaya: 'Wilaya', commune: 'Commune', stopdesk: 'Stop-desk', courier: 'Courier', tracking: 'Tracking', status: 'Parcel status', attempts: 'Attempts', failure: 'Failure reason', cod: 'Cash to collect', total: 'Total', sentAt: 'Sent on', lastEventAt: 'Last event' },
-  ar: { sheet: 'التوصيلات', order: 'الطلب', client: 'العميل', phone: 'الهاتف', wilaya: 'الولاية', commune: 'البلدية', stopdesk: 'نقطة الاستلام', courier: 'الناقل', tracking: 'التتبع', status: 'حالة الطرد', attempts: 'المحاولات', failure: 'سبب الفشل', cod: 'المبلغ المستحق', total: 'المجموع', sentAt: 'أُرسل في', lastEventAt: 'آخر حدث' },
+  fr: { sheet: 'Livraisons', order: 'Commande', client: 'Client', phone: 'Téléphone', wilaya: 'Wilaya', commune: 'Commune', stopdesk: 'Bureau', courier: 'Transporteur', tracking: 'Suivi', status: 'Statut colis', attempts: 'Tentatives', failure: 'Motif d’échec', cod: 'Montant à encaisser', total: 'Total', sentAt: 'Envoyé le', lastEventAt: 'Dernier événement', yes: 'Oui', no: 'Non' },
+  en: { sheet: 'Deliveries', order: 'Order', client: 'Client', phone: 'Phone', wilaya: 'Wilaya', commune: 'Commune', stopdesk: 'Office', courier: 'Courier', tracking: 'Tracking', status: 'Parcel status', attempts: 'Attempts', failure: 'Failure reason', cod: 'Cash to collect', total: 'Total', sentAt: 'Sent on', lastEventAt: 'Last event', yes: 'Yes', no: 'No' },
+  ar: { sheet: 'التوصيلات', order: 'الطلب', client: 'العميل', phone: 'الهاتف', wilaya: 'الولاية', commune: 'البلدية', stopdesk: 'المكتب', courier: 'الناقل', tracking: 'التتبع', status: 'حالة الطرد', attempts: 'المحاولات', failure: 'سبب الفشل', cod: 'المبلغ المستحق', total: 'المجموع', sentAt: 'أُرسل في', lastEventAt: 'آخر حدث', yes: 'نعم', no: 'لا' },
 } as const;

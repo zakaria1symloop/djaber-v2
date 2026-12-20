@@ -1,6 +1,6 @@
 // 04-ai-pipeline §3 — every prompt section is a pure function with a snapshot; the builder keeps their order and the
 // token budget. A change of wording shows up here as a snapshot diff (and triggers the evals in CI).
-import { PromptBuilder, SECTION_ORDER, isOutOfHours, estimateTokens, type HistoryMessage } from './prompt-builder';
+import { PromptBuilder, SECTION_ORDER, isOutOfHours, estimateTokens, promptAgentOf, type HistoryMessage } from './prompt-builder';
 import type { PromptContext } from './prompt.types';
 import { cardTemplateSection, closingSection, crossSellSection, handoffSection, imageRuleSection } from './sections/behaviour';
 import { catalogueSection, productBlock } from './sections/catalogue';
@@ -47,8 +47,8 @@ const ctx = (over: Partial<PromptContext> = {}, agent: Partial<PromptContext['ag
     count: 2,
     full: true,
     products: [
-      { id: P1, name: 'Robe satin bordeaux', sku: 'ROB-001', price: 4500, oldPrice: 5200, stock: 7, description: 'Robe longue en satin,\n  coupe droite.', hasVariants: true, variants: [{ id: V1, name: 'S', price: 4500, stock: 4 }, { id: V2, name: 'M', price: 4500, stock: 3 }], imageUrl: null, imageKey: null, category: 'Robes', also: [{ id: P2, name: 'Ceinture dorée', price: 900, reason: 'assortie à la robe' }] },
-      { id: P2, name: 'Ceinture dorée', sku: 'CEI-002', price: 900, oldPrice: null, stock: null, description: null, hasVariants: false, variants: [], imageUrl: null, imageKey: null, category: null, also: [] },
+      { id: P1, name: 'Robe satin bordeaux', sku: 'ROB-001', price: 4500, oldPrice: 5200, stock: 7, description: 'Robe longue en satin,\n  coupe droite.', hasVariants: true, variants: [{ id: V1, name: 'S', price: 4500, stock: 4 }, { id: V2, name: 'M', price: 4500, stock: 3 }], imageUrl: null, imageKey: null, sellOutOfStock: false, category: 'Robes', also: [{ id: P2, name: 'Ceinture dorée', price: 900, reason: 'assortie à la robe' }] },
+      { id: P2, name: 'Ceinture dorée', sku: 'CEI-002', price: 900, oldPrice: null, stock: null, description: null, hasVariants: false, variants: [], imageUrl: null, imageKey: null, sellOutOfStock: false, category: null, also: [] },
     ],
   },
   lang: 'fr',
@@ -64,6 +64,16 @@ describe('prompt sections (04-ai-pipeline §3)', () => {
   it('§3.1 identity & personality', () => {
     expect(identitySection(ctx())).toMatchSnapshot();
     expect(identitySection(ctx({}, { displayName: null, personality: 'technical' }))).toContain('You are "Vendeur Pro", the sales assistant of "Boutique Yasmine". Personality: technical');
+    // owner request 11/11: no approved name yet ⇒ no personal name
+    const unnamed = identitySection(ctx({}, { name: '', displayName: null }));
+    expect(unnamed).toContain('You are the sales assistant of "Boutique Yasmine". You have no personal name');
+    expect(unnamed).not.toContain('Vendeur Pro');
+  });
+
+  it('owner request 11/11: the prompt carries the approved names only (promptAgentOf)', () => {
+    const row = { name: 'Nouveau nom', displayName: 'Sara', approvedName: 'Vendeur Pro', approvedDisplayName: 'Lina' } as unknown as Parameters<typeof promptAgentOf>[0];
+    expect(promptAgentOf({ ...row, policies: null, capabilities: null, orderFields: null, handoffRules: null, businessHours: null } as never)).toMatchObject({ name: 'Vendeur Pro', displayName: 'Lina' });
+    expect(promptAgentOf({ ...row, approvedName: null, approvedDisplayName: null, policies: null, capabilities: null, orderFields: null, handoffRules: null, businessHours: null } as never)).toMatchObject({ name: '', displayName: null });
   });
 
   it('§3.2 shop policies (empty ⇒ omitted; out of hours appended)', () => {
@@ -97,13 +107,32 @@ describe('prompt sections (04-ai-pipeline §3)', () => {
 
   it('§3.6 delivery and §3.7 order-taking rules', () => {
     expect(deliverySection(ctx())).toMatchSnapshot();
-    expect(deliverySection(ctx({ workspace: { ...ctx().workspace, freeDeliveryThreshold: null, senderWilaya: null } }))).toBe('DELIVERY FEES: use quote_delivery.\nNever state a delivery fee that did not come from the tool.');
+    expect(deliverySection(ctx({ workspace: { ...ctx().workspace, freeDeliveryThreshold: null, senderWilaya: null } }))).toBe("DELIVERY FEES: use quote_delivery.\nNever state a delivery fee that did not come from the tool.\nWhen quote_delivery answers, your reply gives its fee for that wilaya (home, and stop-desk when known) in the customer's language — that is the answer.\nA question whether you deliver to a place (« vous livrez à Blida ? », « twasslou l Oran ? », « واش توصلو لوهران ؟ ») is answered with quote_delivery: yes or no, the fee (home and stop-desk) and the delay — never only « oui, on livre » from the delivery policy (on a turn whose create_order returns the recap, the recap shows the fee: one short sentence is enough).");
     expect(orderRulesSection(ctx())).toMatchSnapshot();
     const custom = orderRulesSection(ctx({}, { maxQtyPerOrder: 3, maxAmountPerOrder: 20000, riskyClientBehavior: 'handoff', recapMode: 'when_unsure', orderFields: [{ key: 'product', required: true, locked: true }, { key: 'quantity', required: true, locked: true }, { key: 'name', required: true, locked: true }, { key: 'phone', required: true, locked: true }, { key: 'wilaya', required: true, locked: true }, { key: 'commune', required: false, locked: false }, { key: 'address', required: true, locked: false }, { key: 'note', required: false, locked: false }] }));
-    expect(custom).toContain('Required fields, in this order: product+variant → quantity → name → phone (10 digits, 05/06/07) → wilaya → address or stop-desk');
+    expect(custom).toContain('Required fields, in this order: product+variant → quantity (1 when the customer names the product without a number) → name → phone (10 digits, 05/06/07) → wilaya → address or stop-desk');
     expect(custom).toContain('Optional fields: commune, note');
     expect(custom).toContain('MAX_QTY_PER_ORDER=3\nMAX_AMOUNT=20000 DA');
-    expect(custom).toContain('RISKY_CLIENT_POLICY=handoff\nRECAP=when_unsure');
+    // journey 16/11 J03-12: 04 §5 — the recap is always asked, an old `when_unsure` setting is not passed to the model
+    expect(custom).toContain('RISKY_CLIENT_POLICY=handoff\nRECAP=always');
+    expect(custom).not.toContain('when_unsure');
+  });
+
+  it('full-test 15/11 AI-CHAT-05: the chosen product stays in the prompt (CURRENT ORDER); an id out of the slice is skipped', () => {
+    const chosen = orderRulesSection(ctx({ chosen: [{ productId: '11111111-1111-7111-8111-111111111111', variantId: '44444444-4444-7444-8444-444444444444', quantity: 2 }, { productId: 'not-in-slice', variantId: null, quantity: 1 }] }));
+    expect(chosen).toContain('CURRENT ORDER (chosen by the customer');
+    expect(chosen).toContain('2 × Robe satin bordeaux (M) [VID:44444444-4444-7444-8444-444444444444] [ID:11111111-1111-7111-8111-111111111111]');
+    expect(chosen).not.toContain('not-in-slice');
+    expect(orderRulesSection(ctx())).not.toContain('CURRENT ORDER');
+  });
+
+  it('journey retest R1-2: a product chosen without a number is 1 in CURRENT ORDER (never « ? » = ask again); darija numbers are given', () => {
+    const rules = orderRulesSection(ctx({ chosen: [{ productId: '11111111-1111-7111-8111-111111111111', variantId: null, quantity: null }] }));
+    expect(rules).toContain('1 × Robe satin bordeaux [ID:11111111-1111-7111-8111-111111111111]');
+    expect(rules).not.toContain('? ×');
+    expect(rules).toContain('a product named without a number counts 1');
+    expect(rules).toContain('zoudj / zouj / jouj / زوج / جوج = 2');
+    expect(rules).toContain('do not ask « combien ? »');
   });
 
   it('§3.8 image rule, §3.9 cross-sell, §3.10 card template, §3.11 closing', () => {
@@ -135,7 +164,7 @@ describe('prompt sections (04-ai-pipeline §3)', () => {
 
   it('§3.13 language rule (strict) and §3.14 output contract', () => {
     expect(languageSection(ctx({ lang: 'arabizi' }))).toMatchSnapshot();
-    expect(languageSection(ctx({ lang: 'ar' }))).toContain('DETECTED_LANGUAGE of the last customer message: Arabic script (Algerian darija)');
+    expect(languageSection(ctx({ lang: 'ar' }))).toMatch(/DETECTED_LANGUAGE of the last customer message \(automatic guess[^)]*\): Arabic script \(Algerian darija\)/);
     const out = outputContractSection(ctx());
     expect(out).toMatchSnapshot();
     expect(out.endsWith('Return only the structured output.')).toBe(true);
@@ -200,5 +229,15 @@ describe('PromptBuilder', () => {
     expect(isOutOfHours(night, new Date('2026-10-12T20:00:00Z'))).toBe(false); // Monday 21:00
     expect(isOutOfHours(night, new Date('2026-10-13T00:30:00Z'))).toBe(false); // Tuesday 01:30
     expect(isOutOfHours(night, new Date('2026-10-13T02:00:00Z'))).toBe(true); // Tuesday 03:00
+  });
+});
+
+describe('product sold at zero stock (PV 22/10)', () => {
+  const base = { id: 'p-x', name: 'Coffret parfum', sku: 'COF-1', price: 3000, oldPrice: null, description: null, hasVariants: false, variants: [], imageUrl: null, imageKey: null, category: null, also: [] };
+  it('switched on, the block tells the model to take the order whatever STOCK says (PV 09/11: it used to come at STOCK 0 only); off or a service ⇒ no line', () => {
+    expect(productBlock({ ...base, stock: 0, sellOutOfStock: true }, 1, 200)).toContain('ORDERABLE BEYOND STOCK');
+    expect(productBlock({ ...base, stock: 4, sellOutOfStock: true }, 1, 200)).toContain('ORDERABLE BEYOND STOCK');
+    expect(productBlock({ ...base, stock: 0, sellOutOfStock: false }, 1, 200)).not.toContain('ORDERABLE');
+    expect(productBlock({ ...base, stock: null, sellOutOfStock: true }, 1, 200)).not.toContain('ORDERABLE');
   });
 });

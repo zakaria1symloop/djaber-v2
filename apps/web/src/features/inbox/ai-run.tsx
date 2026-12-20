@@ -26,6 +26,11 @@ export function AiRunDialog({ messageId, agentName, onClose }: { messageId: stri
   const q = useAiRun(messageId);
   const status = q.error instanceof ApiError ? q.error.status : null;
   const run = q.data;
+  // full-test 15/11 CHANNELS-INBOX-12: the intent reads like the inbox filter (Vente / Info / … / Autre), never « OTHER »
+  const intentLabel = (v: string) => {
+    const key = `inbox.filters.intent.${v.toLowerCase()}`;
+    return t.has(key) ? t(key) : v;
+  };
   const rows: InspectorRow[] = run
     ? aiRunRows(run, locale).map((r) => ({
         key: r.key,
@@ -34,8 +39,8 @@ export function AiRunDialog({ messageId, agentName, onClose }: { messageId: stri
         value:
           r.key === 'intent'
             ? r.confidence
-              ? t('inbox.aiRun.intent', { intent: r.value, confidence: r.confidence })
-              : r.value
+              ? t('inbox.aiRun.intent', { intent: intentLabel(r.value), confidence: r.confidence })
+              : intentLabel(r.value)
             : r.key === 'model'
               ? r.fallback
                 ? t('inbox.aiRun.fallback', { model: r.value })
@@ -129,7 +134,7 @@ export function ThreadInsightsDialog({ conversationId, onClose }: { conversation
       await ignoreInsight(insight);
       toast(t('inbox.insights.ignored'));
     } catch (e) {
-      toast(isAlreadyResolved(e) ? { tone: 'info', message: `${t('error.INSIGHT_ALREADY_RESOLVED')} (INSIGHT_ALREADY_RESOLVED)` } : { tone: 'danger', message: errorMessage(e, t) });
+      toast(isAlreadyResolved(e) ? { tone: 'info', message: t('error.INSIGHT_ALREADY_RESOLVED') } : { tone: 'danger', message: errorMessage(e, t) });
     } finally {
       setBusy(null);
       void refresh();
@@ -164,7 +169,7 @@ export function ThreadInsightsDialog({ conversationId, onClose }: { conversation
                     count={`${t(`inbox.insights.status.${i.status}`)} · ${relativeTime(i.createdAt, locale)}`}
                     customer={t('inbox.insights.customer', { message: i.customerMessage || '—' })}
                     ai={i.aiResponse ? t('inbox.insights.ai', { message: i.aiResponse }) : undefined}
-                    cause={i.detail ? t('inbox.insights.cause', { detail: insightDetail(t, i.detail) ?? i.detail }) : undefined}
+                    cause={insightDetail(t, i.detail) ? t('inbox.insights.cause', { detail: insightDetail(t, i.detail)! }) : undefined}
                     actions={
                       manage && i.status === 'pending' ? (
                         <>

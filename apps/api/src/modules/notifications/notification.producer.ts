@@ -11,7 +11,7 @@ import { ConfigService } from '../../core/config/config.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { WsEmitter } from '../../core/ws/ws.emitter';
-import { missingNotificationParams, notificationDeepLink, notificationGroup, notificationSlug, renderNotification } from './notification.catalog';
+import { missingNotificationParams, notificationDeepLink, notificationGroup, notificationSections, notificationSlug, renderNotification } from './notification.catalog';
 
 export { notificationSlug };
 
@@ -33,6 +33,20 @@ export type NotificationInput = {
   data: Record<string, unknown>;
   /** deduplication key: the throttle window of 03 §5.1 is part of it (e.g. `stock_low:<productId>:<day>`) */
   key: string;
+  /**
+   * journey 16/11 J05-15: a grouped notification (« Produits validés aujourd'hui : {count} »). Each event keeps its own `key`;
+   * the first one of the `group` makes the rows, the next ones add their `data.productIds` to them and recount `count` (the
+   * title said « 1 » after three products were validated the same day — the later events were dropped as duplicates).
+   */
+  group?: string;
+};
+/** The product ids of two events of one group, without duplicates (pure — notification.catalog.spec). */
+export const mergeGroupIds = (a: unknown, b: unknown): string[] => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].filter((x): x is string => typeof x === 'string'))];
+/** The products of a group, named (UX-128): the first 10, then « … ». Ids without a known name (older rows) are left out. */
+export const groupNames = (ids: string[], nameById: unknown): string => {
+  const by = (nameById && typeof nameById === 'object' ? nameById : {}) as Record<string, string>;
+  const names = ids.map((id) => by[id]).filter((n): n is string => typeof n === 'string' && n !== '');
+  return names.slice(0, 10).join(', ') + (ids.length > Math.min(names.length, 10) && names.length ? ' …' : '');
 };
 export type FanoutRecipient = { id: string; email: string; locale: AppLocale };
 /** A delivery channel beyond the in-app row (e-mail, push): called once per notification row, after it is stored. */
@@ -87,46 +101,77 @@ export class NotificationProducer implements OnModuleInit {
       const members = await prisma.membership.findMany({ where: { workspaceId: n.workspaceId, ...(roles ? { role: { in: roles } } : {}) }, select: { userId: true } });
       ids = members.map((m) => m.userId);
     }
-    return [...new Set(ids)].filter((id) => id && id !== t.exceptUserId);
+    ids = [...new Set(ids)].filter((id) => id && id !== t.exceptUserId);
+    // a section the Owner hid from a member (owner decision 2026-10-21): what it holds is not notified to them either
+    const sections = notificationSections(n.type, n.data);
+    if (!ids.length || !sections.length) return ids;
+    const hidden = new Set((await prisma.membership.findMany({ where: { workspaceId: n.workspaceId, userId: { in: ids }, role: { not: 'owner' }, hiddenSections: { hasSome: sections } }, select: { userId: true } })).map((m) => m.userId));
+    return ids.filter((id) => !hidden.has(id));
   }
 
   /** Outbox handler (worker). Safe to run twice: rows are keyed by the outbox key stored in `data.key`. */
   async deliver(n: NotificationInput) {
     return TenantContext.runSystem(async () => {
-      const already = await prisma.notification.count({ where: { workspaceId: n.workspaceId, type: n.type, data: { path: ['key'], equals: n.key } } });
-      if (already) return 0;
       const recipients = await this.recipients(n);
       if (!recipients.length) return 0;
       const slug = notificationSlug(n.type);
-      const rows = await prisma.notification.createManyAndReturn({
-        data: recipients.map((userId) => ({
-          workspaceId: n.workspaceId,
-          userId,
-          type: n.type,
-          title: { key: `notification.${slug}.title` },
-          body: { key: `notification.${slug}.body`, params: n.data } as object,
-          data: { ...n.data, key: n.key } as object,
-        })),
+      // a grouped event takes a lock on its group: two events of the same day never make two notifications
+      const rows = await prisma.$transaction(async (db) => {
+        const tx = db as Tx;
+        if (n.group) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${n.group}, 0))`;
+        const already = await tx.notification.count({ where: { workspaceId: n.workspaceId, type: n.type, data: { path: ['key'], equals: n.key } } });
+        if (already) return null;
+        if (n.group) {
+          const grouped = await tx.notification.findMany({ where: { workspaceId: n.workspaceId, type: n.type, userId: { in: recipients }, data: { path: ['group'], equals: n.group } } });
+          if (grouped.length) {
+            // the group's rows are recounted in place (no second push / e-mail); running twice adds nothing.
+            // UX-128: a row that grew is news again — unread, back on top, live in the bell (it stayed read, hours below)
+            const grown: Notification[] = [];
+            for (const r of grouped) {
+              const prev = (r.data ?? {}) as Record<string, unknown>;
+              const productIds = mergeGroupIds(prev.productIds, n.data.productIds);
+              const nameById = { ...((prev.nameById ?? {}) as object), ...((n.data.nameById ?? {}) as object) };
+              const data = { ...prev, ...n.data, productIds: productIds.slice(0, 200), count: productIds.length, nameById, names: groupNames(productIds, nameById), key: prev.key, group: n.group };
+              const body = { ...((r.body ?? {}) as Record<string, unknown>), params: data };
+              if (productIds.length === mergeGroupIds(prev.productIds, []).length) continue;
+              grown.push(await tx.notification.update({ where: { id: r.id }, data: { data: data as object, body: body as object, readAt: null, createdAt: new Date() } }));
+            }
+            return grown.length ? { list: grown, regrouped: true } : null;
+          }
+        }
+        const list = await tx.notification.createManyAndReturn({
+          data: recipients.map((userId) => ({
+            workspaceId: n.workspaceId,
+            userId,
+            type: n.type,
+            title: { key: `notification.${slug}.title` },
+            body: { key: `notification.${slug}.body`, params: n.data } as object,
+            data: { ...n.data, key: n.key, ...(n.group ? { group: n.group } : {}) } as object,
+          })),
+        });
+        return { list, regrouped: false };
       });
+      if (!rows) return 0;
       const users = await prisma.user.findMany({ where: { id: { in: recipients } }, select: { id: true, email: true, locale: true } });
       const byId = new Map(users.map((u) => [u.id, u]));
       const unread = await prisma.notification.groupBy({ by: ['userId'], where: { userId: { in: recipients }, workspaceId: n.workspaceId, readAt: null }, _count: { _all: true } });
       const unreadBy = new Map(unread.map((u) => [u.userId, u._count._all]));
-      for (const r of rows) {
+      for (const r of rows.list) {
         const user = byId.get(r.userId!);
         const locale: AppLocale = isAppLocale(user?.locale) ? user!.locale : 'fr';
-        const rendered = renderNotification(r.type, n.data, locale);
-        const deepLink = notificationDeepLink(r.type, n.data);
+        const shown = rows.regrouped ? ((r.data ?? {}) as Record<string, unknown>) : n.data;
+        const rendered = renderNotification(r.type, shown, locale);
+        const deepLink = notificationDeepLink(r.type, shown);
         this.ws.emit(`user:${r.userId}`, 'notification.created', {
           notification: { id: r.id, type: r.type, group: notificationGroup(r.type), title: rendered.title, body: rendered.body, data: r.data, deepLink, readAt: null, createdAt: r.createdAt.toISOString() },
           unreadCount: unreadBy.get(r.userId) ?? 1,
         });
-        if (!user) continue;
+        if (!user || rows.regrouped) continue;
         for (const channel of this.channels) {
           await channel.deliver(r, { id: user.id, email: user.email, locale }, { ...rendered, path: deepLink.web }).catch((e) => this.log.error({ channel: channel.name, type: r.type, err: String(e) }, 'notification fan-out failed'));
         }
       }
-      return rows.length;
+      return rows.list.length;
     });
   }
 }

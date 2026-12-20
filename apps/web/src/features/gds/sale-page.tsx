@@ -12,6 +12,8 @@ import { withoutYear } from '@/features/catalog/stock/logic';
 import { useOffline } from '@/features/orders/offline';
 import { Link, useRouter } from '@/i18n/navigation';
 import { actionState } from '@/lib/actions';
+import { useBack } from '@/lib/back';
+import { iso, qtyLabel, docRef } from '@/lib/format-message';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSale } from './api';
 import { ActionButton } from './purchase-dialogs';
@@ -35,17 +37,18 @@ function SaleDetail({ id }: { id: string }) {
   const offline = useOffline();
   const actions = useSaleActions({ onDeleted: () => router.push('/sales'), onEditDraft: (x) => router.push(`/sales/new?draft=${x}`) });
   const day = useDayLabel();
+  const back = useBack({ href: '/sales', label: t('sales.title') });
   const s = q.data;
   if (q.isPending)
     return (
-      <AppPage title={t('sales.title')} back={{ href: '/sales', label: t('sales.title') }} permission="gds.read">
+      <AppPage title={t('sales.title')} back={back} permission="gds.read">
         <Skeleton className="h-80" />
       </AppPage>
     );
   if (q.isError || !s)
     return (
-      <AppPage title={t('sales.title')} back={{ href: '/sales', label: t('sales.title') }} permission="gds.read">
-        <QueryError error={q.error} onRetry={() => q.refetch()} backHref="/sales" />
+      <AppPage title={t('sales.title')} back={back} permission="gds.read">
+        <QueryError error={q.error} onRetry={() => q.refetch()} backHref={back.href} />
       </AppPage>
     );
   // offline: the actions this document offers are greyed with the offline reason (absent ones stay absent)
@@ -53,10 +56,12 @@ function SaleDetail({ id }: { id: string }) {
   const collect = actionState(s.actions, 'collect', t);
   const link = actionState(s.actions, 'link_client', t);
   const units = s.items.reduce((n, i) => n + i.quantity, 0);
+  // a cancelled sale with its money given back (the refund rows reverse the payments; `amountPaid` goes to 0)
+  const refunded = s.status === 'cancelled' && s.amountPaid === 0 ? s.payments.reduce((n, p) => n + p.amount, 0) : 0;
   return (
     <AppPage
-      title={t('sales.page.title', { number: s.number })}
-      back={{ href: '/sales', label: t('sales.title') }}
+      title={t('sales.page.title', { number: iso(`#${s.number}`) })}
+      back={back}
       permission="gds.read"
       badges={
         <span className="flex items-center gap-1.5" data-testid="sale-pills">
@@ -67,7 +72,7 @@ function SaleDetail({ id }: { id: string }) {
         <>
           <ActionButton action={off(collect)} label={t('sales.action.collect')} onClick={() => actions.open({ kind: 'collect', id: s.id, number: s.number })} variant="primary" testId="sale-collect" />
           <ActionButton action={off(link)} label={t('sales.action.linkClient')} onClick={() => actions.open({ kind: 'link', id: s.id, number: s.number })} testId="sale-link" />
-          <ActionsMenu label={t('action.actions')} heading={`#${s.number}`} actions={actions.menu(s)} size="md" />
+          <ActionsMenu label={t('action.actions')} heading={`${docRef(t, s.number)}`} actions={actions.menu(s)} size="md" />
         </>
       }
     >
@@ -89,23 +94,31 @@ function SaleDetail({ id }: { id: string }) {
                     {s.client.name}
                     <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden />
                   </Link>
-                  {s.client.phone ? <Ltr>{` · ${formatPhoneDz(s.client.phone)}`}</Ltr> : null}
+                  {s.client.phone ? (
+                    <>
+                      {' · '}
+                      <Ltr>{formatPhoneDz(s.client.phone)}</Ltr>
+                    </>
+                  ) : null}
                 </span>
               ) : (
                 <span className="text-text-secondary">{[s.customerName ?? t('sales.walkIn'), s.customerPhone ? formatPhoneDz(s.customerPhone) : null].filter(Boolean).join(' · ')}</span>
               ),
             },
-            { key: 'items', label: t('common.items'), value: [s.items.map((i) => `${i.productName}${i.variantName ? ` ${i.variantName}` : ''} ×${i.quantity}`).join(' · '), s.discount ? `${t('common.discount').toLowerCase()} ${formatMoney(s.discount)}` : null].filter(Boolean).join(' · ') },
+            { key: 'items', label: t('common.items'), value: [s.items.map((i) => qtyLabel(`${i.productName}${i.variantName ? ` ${i.variantName}` : ''}`, i.quantity)).join(' · '), s.discount ? `${t('common.discount').toLowerCase()} ${formatMoney(s.discount)}` : null].filter(Boolean).join(' · ') },
             {
               key: 'payments',
               label: t('sales.page.payments'),
-              value: (
-                <Ltr>
-                  {[...s.payments.map((p) => `${formatMoney(p.amount)} ${t(`orders.payment.method.${p.method}`).toLowerCase()} (${withoutYear(formatDateTime(p.paidAt, locale))})`), s.remaining > 0 ? t('sales.page.remaining', { amount: formatMoney(s.remaining) }) : null]
-                    .filter(Boolean)
-                    .join(' · ') || '—'}
-                </Ltr>
-              ),
+              // full-test 15/11 SALES-CASH-19 / -17 / -23: the method as labelled elsewhere (« CCP », not « ccp »), the refund of a
+              // cancelled sale, each value isolated so Arabic keeps « 2 000 DA » in order
+              value:
+                [
+                  ...s.payments.map((p) => `${iso(formatMoney(p.amount))} ${t(`orders.payment.method.${p.method}`)} (${iso(withoutYear(formatDateTime(p.paidAt, locale)))})`),
+                  refunded > 0 ? t('sales.page.refunded', { amount: iso(formatMoney(refunded)) }) : null,
+                  s.remaining > 0 ? t('sales.page.remaining', { amount: iso(formatMoney(s.remaining)) }) : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || '—',
             },
             {
               key: 'movements',
@@ -113,7 +126,7 @@ function SaleDetail({ id }: { id: string }) {
               value:
                 s.status === 'completed' || (s.status === 'cancelled' && s.stockRestored !== null) ? (
                   <Link href={`/movements?refType=sale&refId=${s.id}`} className="inline-flex items-center gap-1 hover:underline" data-testid="sale-movements">
-                    {t('sales.page.movementsLine', { count: s.items.length })}
+                    {s.status === 'cancelled' && s.stockRestored ? t('sales.page.movementsLineReturned', { count: s.items.length }) : t('sales.page.movementsLine', { count: s.items.length })}
                     <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden />
                   </Link>
                 ) : (
@@ -172,14 +185,15 @@ function SaleDetail({ id }: { id: string }) {
                 </tr>
               ) : null}
               <tr className="font-semibold text-text-primary">
-                <td colSpan={3} className="px-4 py-2 text-end">{t('common.total')} · <Ltr>{t('gds.units', { count: units })}</Ltr></td>
+                <td colSpan={3} className="px-4 py-2 text-end">{t('common.total')} · <Ltr>{t('gds.units', { count: units, n: formatNumber(units) })}</Ltr></td>
                 <td className="px-4 py-2 text-end"><Ltr className="tabular-nums">{formatMoney(s.total)}</Ltr></td>
               </tr>
             </tfoot>
           </table>
         </Card>
       </section>
-      <p className="ts-label-micro !normal-case text-text-muted">{t('sales.page.footnote', { date: day(s.cancellableUntil.slice(0, 10)) })}</p>
+      {/* the cancel window only means something on a validated sale (SALES-CASH-17) */}
+      {s.status === 'completed' ? <p className="ts-label-micro !normal-case text-text-muted">{t('sales.page.footnote', { date: day(s.cancellableUntil.slice(0, 10)) })}</p> : null}
       {actions.element}
     </AppPage>
   );

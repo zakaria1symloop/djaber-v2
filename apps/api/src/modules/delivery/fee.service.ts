@@ -35,12 +35,25 @@ export const quoteFee = (rule: Rule | null, o: { wilayaId: number; isStopdesk: b
   return { ...common, fee: free ? 0 : base, base, free, reason: free ? 'free_threshold' : 'grid', wilayaServed: true };
 };
 
-/** "GRILLE SÉTIF · DOMICILE 400 → OFFERTE" (OrderDto.feeExplanation) — wording assembled by the server, French labels. */
-export const feeExplanation = (q: FeeQuoteView, wilayaName: string | null) => {
-  const head = `GRILLE ${(wilayaName ?? String(q.wilayaId)).toUpperCase()} · ${q.isStopdesk ? 'POINT RELAIS' : 'DOMICILE'} ${q.base}`;
-  if (q.reason === 'free_threshold') return `${head} → OFFERTE`;
-  if (q.reason === 'override') return `${head} → ${q.fee} (MODIFIÉ)`;
-  if (q.reason === 'not_served') return `${head} → NON DESSERVIE`;
+/** Words of the fee note per app language (UX-046, 10/11: the note stayed in French on the Arabic and English pages). */
+// journey 16/11 J05-17: the stop-desk word of the screens (« Stop-desk », common.stopdesk), not « point relais »
+const FEE_NOTE = {
+  fr: { grid: (w: string, m: string, b: number) => `GRILLE ${w} · ${m} ${b}`, home: 'DOMICILE', stopdesk: 'BUREAU', free: 'OFFERTE', changed: 'MODIFIÉ', notServed: 'NON DESSERVIE', arrow: '→' },
+  en: { grid: (w: string, m: string, b: number) => `${w} FEE GRID · ${m} ${b}`, home: 'HOME', stopdesk: 'OFFICE', free: 'FREE', changed: 'CHANGED', notServed: 'NOT SERVED', arrow: '→' },
+  ar: { grid: (w: string, m: string, b: number) => `شبكة رسوم ${w} · ${m} ${b}`, home: 'توصيل للمنزل', stopdesk: 'المكتب', free: 'مجاني', changed: 'معدَّل', notServed: 'غير مخدومة', arrow: '←' },
+} as const;
+
+/**
+ * "GRILLE SÉTIF · DOMICILE 400 → OFFERTE" (OrderDto.feeExplanation) — assembled by the server in the request's language
+ * (`Accept-Language`), with the wilaya name of that language (Arabic name in Arabic).
+ */
+export const feeExplanation = (q: FeeQuoteView, wilaya: string | { nameFr: string; nameAr: string } | null, locale = 'fr') => {
+  const w = FEE_NOTE[locale === 'ar' || locale === 'en' ? locale : 'fr'];
+  const name = wilaya === null ? String(q.wilayaId) : typeof wilaya === 'string' ? wilaya : locale === 'ar' ? wilaya.nameAr || wilaya.nameFr : wilaya.nameFr;
+  const head = w.grid(name.toUpperCase(), q.isStopdesk ? w.stopdesk : w.home, q.base);
+  if (q.reason === 'free_threshold') return `${head} ${w.arrow} ${w.free}`;
+  if (q.reason === 'override') return `${head} ${w.arrow} ${q.fee} (${w.changed})`;
+  if (q.reason === 'not_served') return `${head} ${w.arrow} ${w.notServed}`;
   return head;
 };
 
@@ -88,8 +101,9 @@ export class FeeService {
       prisma.workspace.findUniqueOrThrow({ where: { id: TenantContext.workspaceId() }, select: { freeDeliveryThreshold: true, defaultCourierAccountId: true } }),
     ]);
     const by = new Map(rules.map((r) => [r.wilayaId, r]));
-    // M6: the cached home rate of the default courier (informational, D15)
-    const rates = ws.defaultCourierAccountId ? await prisma.courierRateCache.findMany({ where: { courierAccountId: ws.defaultCourierAccountId } }) : [];
+    // M6: the cached home rate of the default courier (informational, D15) — only while that courier is active: a
+    // deactivated account's cache is not « its cost » any more (full-test DELIVERY-09, DLV-07 « — » otherwise)
+    const rates = ws.defaultCourierAccountId ? await prisma.courierRateCache.findMany({ where: { courierAccountId: ws.defaultCourierAccountId, courierAccount: { isActive: true } } }) : [];
     const cost = new Map(rates.map((x) => [x.wilayaId, x.homePrice]));
     const data = wilayas.map((w) => this.view(w, by.get(w.id), cost.get(w.id) ?? null));
     return { data, meta: { freeDeliveryThreshold: ws.freeDeliveryThreshold, custom: rules.filter((r) => r.source === 'custom').length, inactive: data.filter((r) => !r.isActive).length, missing: WILAYA_COUNT - rules.length } };

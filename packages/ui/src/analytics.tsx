@@ -6,7 +6,9 @@
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown, ChevronRight, Star } from 'lucide-react';
 import * as React from 'react';
-import { Button, Card, cn, Input } from './primitives';
+import { DateInput } from './inputs';
+import { Button, Card, cn } from './primitives';
+import { onRadioGroupKeyDown, radioTabIndex } from './radio-keys';
 import { choroplethStep, wilayaGeometry } from './wilaya-geo';
 
 /* ---------- tones of the series (design tokens; validated CVD-safe pairs, see assumptions-log M8 web) ---------- */
@@ -40,18 +42,26 @@ const LEGEND: Record<ChartTone, string> = {
 };
 
 /* ---------- delta vs the previous period: "+18 %" / "−3 pts" (hidden when no comparison) ---------- */
+/**
+ * Journeys 18/11 J11r-4: the decimal mark and the points unit are the page's (« +33.3 pts » in English, « +33,3 نقطة » in
+ * Arabic) — `decimalMark` / `ptsLabel` given by the app; without them « , » and « pts » (French).
+ */
 export function DeltaBadge({
   value,
   unit = '%',
   invert,
   newLabel,
   className,
+  decimalMark = ',',
+  ptsLabel = 'pts',
 }: {
   value: number | null | undefined;
   unit?: '%' | 'pts';
   invert?: boolean;
   newLabel?: string;
   className?: string;
+  decimalMark?: string;
+  ptsLabel?: string;
 }) {
   if (value === null || value === undefined) {
     return newLabel ? (
@@ -62,7 +72,7 @@ export function DeltaBadge({
   const bad = invert ? value > 0 : value < 0;
   const sign = value > 0 ? '+' : value < 0 ? '−' : '';
   const abs = Math.abs(value);
-  const n = Number.isInteger(abs) ? String(abs) : abs.toFixed(1).replace('.', ',');
+  const n = Number.isInteger(abs) ? String(abs) : abs.toFixed(1).replace('.', decimalMark);
   return (
     <bdi
       dir="ltr"
@@ -73,7 +83,7 @@ export function DeltaBadge({
         className,
       )}
     >
-      {`${sign}${n} ${unit}`}
+      {`${sign}${n} ${unit === 'pts' ? ptsLabel : unit}`}
     </bdi>
   );
 }
@@ -102,10 +112,11 @@ export function AnaKpiTile({
 } & Omit<React.HTMLAttributes<HTMLDivElement>, 'onClick' | 'title'>) {
   const body = (
     <>
-      <div className="flex min-h-3 items-center gap-1.5 truncate ts-label-micro !normal-case text-text-muted">
+      {/* full-test 15/11 ANALYTICS-12: the hint lines carry real figures — they wrap instead of ending in « … » */}
+      <div className="flex min-h-3 flex-wrap items-center gap-x-1.5 ts-label-micro !normal-case text-text-muted">
         {delta}
         {delta && meta ? <span aria-hidden>·</span> : null}
-        {meta ? <span className="truncate">{meta}</span> : null}
+        {meta ? <span className="min-w-0 [overflow-wrap:anywhere]">{meta}</span> : null}
       </div>
       <div className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5">
         <bdi dir="ltr" className="ts-numeral-l tabular-nums">
@@ -114,7 +125,7 @@ export function AnaKpiTile({
         <span className="ts-label-micro text-text-muted">{unit}</span>
       </div>
       {sub ? (
-        <div className="mt-1 truncate ts-label-micro !normal-case text-text-muted">{sub}</div>
+        <div className="mt-1 ts-label-micro !normal-case text-text-muted [overflow-wrap:anywhere]">{sub}</div>
       ) : null}
     </>
   );
@@ -230,9 +241,17 @@ export function LegendChip({
   );
 }
 
-/* ---------- bar chart: one bucket per day / week / month, stacked series, previous period dashed ---------- */
+/* ---------- bar chart: one bucket per day / week / month, stacked (or grouped) series, previous period dashed ---------- */
 export type ChartSeries = { key: string; label: string; tone: ChartTone };
 export type ChartBucket = { key: string; label: string; values: number[] };
+
+/** 1 / 2 / 5 × 10ⁿ at or above `v`: the top of a readable scale (12 ⇒ 20, 48 ⇒ 50, 130 ⇒ 200). */
+export const niceCeil = (v: number) => {
+  if (v <= 1) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  const m = v / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+};
 
 export function BarChart({
   buckets,
@@ -247,6 +266,8 @@ export function BarChart({
   startLabel,
   endLabel,
   caption,
+  layout = 'stacked',
+  axis = false,
   className,
 }: {
   buckets: ChartBucket[];
@@ -264,12 +285,22 @@ export function BarChart({
   startLabel?: string;
   endLabel?: string;
   caption?: React.ReactNode;
+  /** `grouped`: the series side by side in each bucket (values that are not parts of one total, e.g. sign-ups and activations) */
+  layout?: 'stacked' | 'grouped';
+  /** a scale (top and half values) and dates under the bars, every few buckets (tester report 22/10 UX-007) */
+  axis?: boolean;
   className?: string;
 }) {
   const [active, setActive] = React.useState<number | null>(null);
   const totals = buckets.map((b) => b.values.reduce((s, v) => s + (v || 0), 0));
   const prev = previous ?? null;
-  const max = Math.max(1, ...totals, ...(prev ?? []).map((v) => v ?? 0));
+  const peak = Math.max(
+    1,
+    ...(layout === 'grouped' ? buckets.flatMap((b) => b.values.map((v) => v || 0)) : totals),
+    ...(prev ?? []).map((v) => v ?? 0),
+  );
+  const max = axis ? niceCeil(peak) : peak;
+  const tickEvery = Math.max(1, Math.ceil(buckets.length / 7));
   const isEmpty = totals.every((v) => !v) && !(prev ?? []).some((v) => v);
   const top = React.useMemo(() => {
     if (emphasis !== 'top') return null;
@@ -296,7 +327,7 @@ export function BarChart({
   };
   const tip = active !== null ? buckets[active] : null;
   return (
-    <div className={cn('flex flex-col gap-2', className)} data-testid="bar-chart">
+    <div className={cn('flex flex-col gap-2', axis && 'pt-3', className)} data-testid="bar-chart">
       <div
         role="img"
         aria-label={label}
@@ -322,6 +353,25 @@ export function BarChart({
               aria-hidden
               className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-line-hairline"
             />
+            {axis ? (
+              <>
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute start-0 top-0 z-[1] -translate-y-full pb-0.5 ts-label-micro tabular-nums text-text-muted"
+                  data-testid="chart-scale-max"
+                >
+                  {format(max)}
+                </span>
+                {Number.isInteger(max / 2) ? (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute start-0 top-1/2 z-[1] -translate-y-full pb-0.5 ts-label-micro tabular-nums text-text-muted"
+                  >
+                    {format(max / 2)}
+                  </span>
+                ) : null}
+              </>
+            ) : null}
             <div className="absolute inset-0 flex items-end gap-[2px]">
               {buckets.map((b, i) => {
                 const total = totals[i]!;
@@ -335,26 +385,47 @@ export function BarChart({
                     data-bucket={b.key}
                     data-value={total}
                   >
-                    <div
-                      className={cn(
-                        'mx-auto flex w-[72%] max-w-10 flex-col-reverse gap-[2px] overflow-hidden rounded-t-[3px]',
-                        on && 'brightness-125',
-                      )}
-                      style={{ height: `${h}%`, minHeight: total > 0 ? 2 : 0 }}
-                    >
-                      {series.map((s, si) => {
-                        const v = b.values[si] ?? 0;
-                        if (!v) return null;
-                        const muted = top !== null && !top.has(i);
-                        return (
-                          <div
-                            key={s.key}
-                            className={cn('w-full', muted ? 'bg-ink-raised-high' : BG[s.tone])}
-                            style={{ flexGrow: v, flexBasis: 0 }}
-                          />
-                        );
-                      })}
-                    </div>
+                    {layout === 'grouped' ? (
+                      <div
+                        className={cn(
+                          'mx-auto flex h-full w-[84%] max-w-12 items-end gap-px',
+                          on && 'brightness-125',
+                        )}
+                      >
+                        {series.map((s, si) => {
+                          const v = b.values[si] ?? 0;
+                          return (
+                            <div
+                              key={s.key}
+                              className={cn('min-w-0 flex-1 rounded-t-[2px]', BG[s.tone])}
+                              style={{ height: `${(v / max) * 100}%`, minHeight: v > 0 ? 2 : 0 }}
+                              data-series={s.key}
+                            />
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div
+                        className={cn(
+                          'mx-auto flex w-[72%] max-w-10 flex-col-reverse gap-[2px] overflow-hidden rounded-t-[3px]',
+                          on && 'brightness-125',
+                        )}
+                        style={{ height: `${h}%`, minHeight: total > 0 ? 2 : 0 }}
+                      >
+                        {series.map((s, si) => {
+                          const v = b.values[si] ?? 0;
+                          if (!v) return null;
+                          const muted = top !== null && !top.has(i);
+                          return (
+                            <div
+                              key={s.key}
+                              className={cn('w-full', muted ? 'bg-ink-raised-high' : BG[s.tone])}
+                              style={{ flexGrow: v, flexBasis: 0 }}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -415,6 +486,22 @@ export function BarChart({
           </>
         )}
       </div>
+      {axis && !isEmpty ? (
+        <div
+          aria-hidden
+          className="flex gap-[2px] ts-label-micro !normal-case text-text-muted"
+          data-testid="chart-dates"
+        >
+          {buckets.map((b, i) => (
+            <span
+              key={b.key}
+              className="min-w-0 flex-1 overflow-visible whitespace-nowrap text-center"
+            >
+              {i % tickEvery === 0 ? b.label : ''}
+            </span>
+          ))}
+        </div>
+      ) : null}
       {startLabel || endLabel || caption ? (
         <div className="flex items-center justify-between gap-3 ts-label-micro !normal-case text-text-muted">
           <span>{startLabel}</span>
@@ -450,7 +537,7 @@ export function FunnelBars({
       {rows.map((r) => (
         <li key={r.key} data-row={r.key} title={r.hint}>
           <div className="flex items-baseline justify-between gap-3 text-[13px]">
-            <span className="truncate text-text-secondary">{r.label}</span>
+            <span className="min-w-0 text-text-secondary [overflow-wrap:anywhere]">{r.label}</span>
             <bdi dir="ltr" className="tabular-nums">
               {r.formatted}
             </bdi>
@@ -508,7 +595,7 @@ export function RankPanel({
           {rows.map((r) => {
             const inner = (
               <>
-                <span className="min-w-0 flex-1 truncate">{r.label}</span>
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{r.label}</span>
                 <bdi dir="ltr" className="whitespace-nowrap tabular-nums">
                   {r.value}
                 </bdi>
@@ -599,7 +686,7 @@ export function DonutChart({
           {slices.map((s) => (
             <li key={s.key} className="flex items-center gap-2 text-[12px]" data-slice={s.key}>
               <span aria-hidden className={cn('size-2 shrink-0 rounded-[2px]', BG[s.tone])} />
-              <span className="min-w-0 flex-1 truncate text-text-secondary">{s.label}</span>
+              <span className="min-w-0 flex-1 text-text-secondary [overflow-wrap:anywhere]">{s.label}</span>
               <bdi dir="ltr" className="tabular-nums">
                 {format(s.value)}
               </bdi>
@@ -745,7 +832,7 @@ export function PeriodPresets({
   return (
     <div className={cn('flex flex-wrap gap-2', className)} data-testid="period-presets">
       <div role="radiogroup" aria-label={label} className="contents">
-        {options.map((o) => {
+        {options.map((o, i) => {
           const on = o.value === value;
           return (
             <button
@@ -754,6 +841,9 @@ export function PeriodPresets({
               role="radio"
               aria-checked={on}
               data-preset={o.value}
+              // journey J14-8 c: one Tab stop, the arrows move (Space / Enter choose: each choice reloads the figures)
+              tabIndex={radioTabIndex(i, options.findIndex((x) => x.value === value))}
+              onKeyDown={(e) => onRadioGroupKeyDown(e, { select: false })}
               onClick={() => onChange(o.value)}
               className={presetClass(on)}
             >
@@ -826,25 +916,23 @@ export function DateRangeForm({
       <div className="grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-1">
           <span className="ts-label-micro text-text-muted">{labels.from}</span>
-          <Input
-            type="date"
+          <DateInput
             name="from"
             value={from}
             max={max}
-            onChange={(e) => onChange({ from: e.target.value, to })}
-            className="!h-9 text-[13px] [color-scheme:dark]"
+            onValueChange={(v) => onChange({ from: v, to })}
+            className="!h-9 text-[13px]"
             aria-invalid={!!error || undefined}
           />
         </label>
         <label className="flex flex-col gap-1">
           <span className="ts-label-micro text-text-muted">{labels.to}</span>
-          <Input
-            type="date"
+          <DateInput
             name="to"
             value={to}
             max={max}
-            onChange={(e) => onChange({ from, to: e.target.value })}
-            className="!h-9 text-[13px] [color-scheme:dark]"
+            onValueChange={(v) => onChange({ from, to: v })}
+            className="!h-9 text-[13px]"
             aria-invalid={!!error || undefined}
           />
         </label>
@@ -921,9 +1009,9 @@ export function ReportRow({
       {renderLink(
         <>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[14px]">{name}</span>
+            <span className="block text-[14px] [overflow-wrap:anywhere]">{name}</span>
             {description ? (
-              <span className="block truncate ts-label-micro !normal-case text-text-muted">
+              <span className="block ts-label-micro !normal-case text-text-muted [overflow-wrap:anywhere]">
                 {description}
               </span>
             ) : null}
@@ -981,8 +1069,8 @@ export function ExportJobRow({
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-3" data-state={state} {...rest}>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[14px]">{title}</div>
-        <div className="mt-0.5 truncate ts-label-micro !normal-case text-text-muted">
+        <div className="text-[14px] [overflow-wrap:anywhere]">{title}</div>
+        <div className="mt-0.5 ts-label-micro !normal-case text-text-muted [overflow-wrap:anywhere]">
           {meta ?? '—'}
         </div>
         {state === 'running' && progress !== undefined ? (

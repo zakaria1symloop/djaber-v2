@@ -3,7 +3,7 @@
 // `/orders/import`): upload (CSV / XLSX ≤ 5 MB, ≤ 1 000 rows) → analysis job → column mapping when required columns are
 // missing (DLG GDS "Correspondance des colonnes") → preview with per-row errors (phone, wilaya, unknown SKU, stock) →
 // commit job (Idempotency-Key) → report (created / skipped / failed). The job id is URL state (`?job=`, `&step=import`).
-import { formatNumber, ORDER_IMPORT_FIELDS, ORDER_IMPORT_MAX_ROWS, ORDER_IMPORT_REQUIRED_FIELDS, type OrderImportField, type OrderImportPreviewResult, type OrderImportPreviewRow } from '@djaber/shared';
+import { formatDateTime, formatNumber, ORDER_IMPORT_DELIVERY_FIELDS, ORDER_IMPORT_FIELDS, ORDER_IMPORT_MAX_ROWS, ORDER_IMPORT_REQUIRED_FIELDS, type AppLocale, type OrderImportField, type OrderImportPreviewResult, type OrderImportPreviewRow } from '@djaber/shared';
 import { Button, buttonClass, Card, cn, FormAlert, KpiTile, Ltr, ProgressBar, SegmentedControl, Select, Steps, type StepItem } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, FileUp } from 'lucide-react';
@@ -11,15 +11,16 @@ import { usePathname, useRouter as useNextRouter, useSearchParams } from 'next/n
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppPage } from '@/components/app-page';
 import { QueryError } from '@/components/global-states';
-import { checkImportFile, IMPORT_ACCEPT } from '@/features/catalog/import/logic';
+import { BOM, checkImportFile, csvCell, IMPORT_ACCEPT } from '@/features/catalog/import/logic';
 import { Link } from '@/i18n/navigation';
 import { api, ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
-import { useT, type TFunction } from '@/lib/i18n';
-import { isJobRunning, jobKey, useJob, type JobDto, type JobRef } from '@/lib/jobs';
+import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
+import { downloadUrl, isJobRunning, jobKey, useJob, type JobDto, type JobRef } from '@/lib/jobs';
 import { useWorkspaceId } from '@/lib/session';
 import { uploadWithProgress } from '@/lib/upload';
 import { uuid } from '@/lib/uuid';
+import { invalidateFigures } from '@/lib/figures';
 
 type Job = JobDto<OrderImportPreviewResult>;
 export type OrderImportPhase = 'upload' | 'analysing' | 'analysisFailed' | 'mapping' | 'preview' | 'importing' | 'done' | 'importFailed' | 'loading';
@@ -35,6 +36,8 @@ export function orderImportPhase(jobId: string | null, job: Pick<Job, 'status' |
     return 'importFailed';
   }
   if (running) return 'analysing';
+  // required columns not found: the job fails with IMPORT_COLUMNS_MISSING but keeps the headers for the mapping step (as CAT-06)
+  if (job.status === 'failed' && job.result?.stage === 'mapping' && job.result.missingColumns.length) return 'mapping';
   if (job.status === 'failed' || job.status === 'cancelled' || !job.result) return 'analysisFailed';
   if (job.result.stage === 'committed') return 'done';
   return job.result.stage === 'mapping' || job.result.missingColumns.length ? 'mapping' : 'preview';
@@ -44,11 +47,42 @@ export function orderImportPhase(jobId: string | null, job: Pick<Job, 'status' |
 export const describeOrderRowError = (t: TFunction, e: OrderImportPreviewRow['errors'][number]): string => {
   const field = e.field ? t(`orderImport.field.${e.field}`) : null;
   if (e.code === 'NOT_FOUND' && e.field === 'items') return t('orderImport.error.skuUnknown', { sku: String(e.params?.sku ?? '') });
+  // L80 (22/11): the order-date column says why — unreadable form or a date still to come
+  if (e.code === 'VALIDATION_ERROR' && e.field === 'orderedAt' && (e.params?.reason === 'future' || e.params?.reason === 'format')) return t(e.params.reason === 'future' ? 'orderImport.error.dateFuture' : 'orderImport.error.dateFormat', { value: String(e.params.value ?? '') });
   if (e.code === 'VALIDATION_ERROR') return field ? t('orderImport.error.invalid', { field }) : t('error.VALIDATION_ERROR');
   const key = `error.${e.code}`;
   const text = t.has(key) ? t(key, { product: '', available: '', ...e.params }) : e.code;
   return field ? `${field} : ${text}` : text;
 };
+
+/** « Robe : 406 unités au-delà du stock » — the row is imported all the same (product sold out of stock, row 80). */
+export const describeOrderRowWarning = (t: TFunction, w: NonNullable<OrderImportPreviewRow['warnings']>[number]): string =>
+  t('orderImport.warning.beyondStock', { product: String(w.params?.product ?? ''), count: Number(w.params?.beyond ?? 0) });
+
+/** The imported orders of this import only (row 103), not every import ever made. */
+export const importedOrdersHref = (jobId: string): string => `/orders?importJobId=${jobId}`;
+
+/**
+ * Error report of an order import (02 route map « done … error report download », full-test ORDERS-21): one line per row
+ * skipped at the preview or refused at the commit — row, client, phone, wilaya, items, reasons as shown on screen and the
+ * « Code (support) » column (12 GLOBAL). `;`-separated, BOM, formula-safe (same format as the catalogue import).
+ */
+export function orderImportErrorsCsv(
+  result: Pick<OrderImportPreviewResult, 'rows' | 'report'>,
+  o: { headers: { row: string; client: string; phone: string; wilaya: string; items: string; errors: string; code: string }; describe: (e: OrderImportPreviewRow['errors'][number]) => string },
+): string {
+  const lines = [[o.headers.row, o.headers.client, o.headers.phone, o.headers.wilaya, o.headers.items, o.headers.errors, o.headers.code].map(csvCell).join(';')];
+  const failed = new Map((result.report?.failed ?? []).map((f) => [f.row, f]));
+  for (const r of result.rows) {
+    const errs: OrderImportPreviewRow['errors'] = r.ok ? [] : r.errors;
+    const late = failed.get(r.row);
+    const all = late ? [...errs, { field: null, code: late.code, params: late.params }] : errs;
+    if (!all.length) continue;
+    const v = r.values;
+    lines.push([r.row, v.clientName ?? '', v.phone ?? '', v.wilaya ?? (v.wilayaId ?? ''), v.items.map((i) => `${i.sku} × ${i.quantity}`).join(', '), all.map(o.describe).join(' | '), all.map((e) => e.code).join(' | ')].map(csvCell).join(';'));
+  }
+  return `${BOM}${lines.join('\r\n')}\r\n`;
+}
 
 const api_ = {
   upload: (file: File, o: { onProgress?: (pct: number) => void; signal?: AbortSignal }) => {
@@ -100,7 +134,7 @@ export function OrderImportWizard() {
     refreshed.current = jobId;
     void qc.invalidateQueries({ queryKey: [ws, 'orders'] });
     void qc.invalidateQueries({ queryKey: [ws, 'clients'] });
-    void qc.invalidateQueries({ queryKey: [ws, 'dashboard'] });
+    void invalidateFigures(qc, ws);
   }, [phase, jobId, qc, ws]);
 
   const commit = async () => {
@@ -116,7 +150,7 @@ export function OrderImportWizard() {
       setUrl({ job: next, step: 'import', from: next === previewJobId ? null : previewJobId, tab: null });
     } catch (e) {
       if (e instanceof ApiError && e.status < 500) attempt.current = null;
-      setError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      setError(errorMessage(e, t));
     } finally {
       setBusy(false);
     }
@@ -124,6 +158,18 @@ export function OrderImportWizard() {
   const startOver = () => {
     setError(null);
     setUrl({ job: null, step: null, from: null, tab: null });
+  };
+  const beyondStock = result ? result.rows.filter((r) => r.ok && r.warnings?.length).length : 0;
+  const errorCount = result ? result.rows.filter((r) => !r.ok).length + (result.report?.failed.length ?? 0) : 0;
+  const downloadErrors = () => {
+    if (!result) return;
+    const csv = orderImportErrorsCsv(result, {
+      headers: { row: t('import.col.row'), client: t('orderImport.field.clientName'), phone: t('orderImport.field.phone'), wilaya: t('orderImport.field.wilaya'), items: t('orderImport.field.items'), errors: t('import.col.error'), code: t('import.col.code') },
+      describe: (e) => describeOrderRowError(t, e),
+    });
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    downloadUrl(url, t('import.errors.fileName', { name: result.fileName.replace(/\.[^.]+$/, '') }));
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
 
   const step = phase === 'upload' || phase === 'analysing' || phase === 'analysisFailed' || phase === 'loading' ? 1 : phase === 'mapping' || phase === 'preview' ? 2 : 3;
@@ -177,9 +223,14 @@ export function OrderImportWizard() {
               { value: 'valid', label: t('orderImport.tab.valid', { count: result.totals.valid }) },
             ]}
           />
+          {beyondStock ? (
+            <p className="ts-label-meta text-accent-starred" data-testid="order-import-beyond">
+              {t('orderImport.warning.summary', { count: beyondStock })}
+            </p>
+          ) : null}
           <PreviewTable rows={result.rows.filter((r) => (tab === 'valid' ? r.ok : !r.ok))} />
           {error ? <FormAlert>{error}</FormAlert> : null}
-          <div className="sticky -bottom-6 z-10 -mx-4 -mb-6 flex flex-wrap items-center justify-end gap-2 border-t border-line-hairline bg-ink-base px-4 py-3 md:-mx-8 md:px-8" data-testid="order-import-footer">
+          <div className="sticky -bottom-6 z-10 -mx-4 -mb-6 flex flex-wrap items-center justify-end gap-2 border-t border-line-hairline bg-ink-base px-4 py-3 md:-mx-8 md:px-8" data-testid="order-import-footer" data-sticky-footer>
             <p className="ts-label-meta me-auto uppercase text-text-muted">{t('orderImport.footer', { count: result.totals.invalid })}</p>
             <Button variant="ghost" onClick={startOver} disabled={busy}>
               {t('action.back')}
@@ -207,14 +258,14 @@ export function OrderImportWizard() {
                   <dd className={cn('ts-numeral-l', k === 'created' && 'text-accent-money')}>
                     <Ltr>{formatNumber(result.report![k])}</Ltr>
                   </dd>
-                  <dt className="ts-label-micro mt-1.5 uppercase text-text-muted">{t(`orderImport.done.${k}`)}</dt>
+                  <dt className="ts-label-micro mt-1.5 uppercase text-text-muted">{t(`orderImport.done.${k}Label`, { count: result.report![k] })}</dt>
                 </div>
               ))}
               <div className="rounded-card border border-line-edge px-4 py-3" data-testid="order-report-failed">
                 <dd className={cn('ts-numeral-l', result.report.failed.length && 'text-accent-alert')}>
                   <Ltr>{formatNumber(result.report.failed.length)}</Ltr>
                 </dd>
-                <dt className="ts-label-micro mt-1.5 uppercase text-text-muted">{t('orderImport.done.failed')}</dt>
+                <dt className="ts-label-micro mt-1.5 uppercase text-text-muted">{t('orderImport.done.failedLabel', { count: result.report.failed.length })}</dt>
               </div>
             </dl>
           ) : null}
@@ -226,15 +277,20 @@ export function OrderImportWizard() {
             </ul>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Link href="/orders?source=import" className={buttonClass({ variant: 'primary' })}>
+            <Link href={importedOrdersHref(jobId!)} data-testid="order-import-see" className={buttonClass({ variant: 'primary' })}>
               {t('orderImport.done.see')}
             </Link>
+            {errorCount ? (
+              <Button onClick={downloadErrors} data-testid="order-import-errors">
+                {t('import.errors.download')}
+              </Button>
+            ) : null}
             <Button onClick={startOver}>{t('import.another')}</Button>
           </div>
         </Card>
       ) : (
         <Card className="flex flex-col gap-3 px-5 py-6" data-testid="order-import-failed">
-          <FormAlert>{job.data?.error ? `${job.data.error.message} (${job.data.error.code})` : t('state.list.error.title')}</FormAlert>
+          <FormAlert>{job.data?.error ? job.data.error.message : t('state.list.error.title')}</FormAlert>
           {error ? <FormAlert>{error}</FormAlert> : null}
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => void commit()} loading={busy}>
@@ -305,7 +361,7 @@ function UploadStep({ failure, onUploaded }: { failure: { code: string; message:
       </div>
       {shown ? (
         <div data-testid="order-import-error" data-code={shown.code}>
-          <FormAlert>{shown.code ? `${shown.message} (${shown.code})` : shown.message}</FormAlert>
+          <FormAlert>{shown.message}</FormAlert>
         </div>
       ) : null}
     </div>
@@ -325,7 +381,7 @@ function MappingStep({ result, jobId, onSaved, onBack }: { result: OrderImportPr
       const r = await api_.mapping(jobId, map);
       onSaved(r?.jobId ?? jobId);
     } catch (e) {
-      setError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      setError(errorMessage(e, t));
     } finally {
       setBusy(false);
     }
@@ -336,13 +392,13 @@ function MappingStep({ result, jobId, onSaved, onBack }: { result: OrderImportPr
         <h2 className="ts-title">{t('import.mapping.title')}</h2>
         <p className="ts-label-meta mt-1 text-text-muted">{t('orderImport.mapping.context', { file: result.fileName, rows: result.totals.rows })}</p>
       </div>
-      {result.missingColumns.length ? <FormAlert>{`${t('error.IMPORT_COLUMNS_MISSING', { columns: result.missingColumns.map((f) => t(`orderImport.field.${f}`)).join(', ') })} (IMPORT_COLUMNS_MISSING)`}</FormAlert> : null}
+      {result.missingColumns.length ? <FormAlert>{`${t('error.IMPORT_COLUMNS_MISSING', { columns: result.missingColumns.map((f) => t(`orderImport.field.${f}`)).join(', ') })}`}</FormAlert> : null}
       <ul className="divide-y divide-line-hairline rounded-card border border-line-edge">
         {ORDER_IMPORT_FIELDS.map((f) => (
           <li key={f} className="flex items-center gap-3 px-3 py-2 text-[13px]">
             <span className="w-40 shrink-0">
               {t(`orderImport.field.${f}`)}
-              {ORDER_IMPORT_REQUIRED_FIELDS.includes(f) ? <span className="text-accent-alert"> *</span> : null}
+              {ORDER_IMPORT_REQUIRED_FIELDS.includes(f) ? <span className="text-accent-alert"> *</span> : ORDER_IMPORT_DELIVERY_FIELDS.includes(f) ? <span className="ts-label-micro block text-text-muted">{t('orderImport.mapping.unlessServices')}</span> : null}
             </span>
             <span aria-hidden className="text-text-muted">
               ←
@@ -373,6 +429,9 @@ function MappingStep({ result, jobId, onSaved, onBack }: { result: OrderImportPr
 
 function PreviewTable({ rows }: { rows: OrderImportPreviewRow[] }) {
   const t = useT();
+  const locale = useLocaleCode() as AppLocale;
+  // L80: the date column only when the file has one (a dated row shows the date the order will carry)
+  const dated = rows.some((r) => r.values.orderedAt);
   if (!rows.length) return <p className="ts-label-meta text-text-muted">{t('orderImport.noRow')}</p>;
   return (
     <Card className="overflow-x-auto">
@@ -380,6 +439,7 @@ function PreviewTable({ rows }: { rows: OrderImportPreviewRow[] }) {
         <thead>
           <tr className="ts-label-micro text-text-muted">
             <th className="px-3 py-2 text-start font-normal">{t('import.col.row')}</th>
+            {dated ? <th className="px-3 py-2 text-start font-normal">{t('orderImport.field.orderedAt')}</th> : null}
             <th className="px-3 py-2 text-start font-normal">{t('orderImport.field.clientName')}</th>
             <th className="px-3 py-2 text-start font-normal">{t('orderImport.field.phone')}</th>
             <th className="px-3 py-2 text-start font-normal">{t('orderImport.field.wilaya')}</th>
@@ -393,15 +453,27 @@ function PreviewTable({ rows }: { rows: OrderImportPreviewRow[] }) {
               <td className="px-3 py-2">
                 <Ltr className="tabular-nums">{r.row}</Ltr>
               </td>
+              {dated ? (
+                <td className="px-3 py-2">
+                  <Ltr className="tabular-nums">{r.values.orderedAt ? formatDateTime(r.values.orderedAt, locale) : '—'}</Ltr>
+                </td>
+              ) : null}
               <td className="px-3 py-2">{r.values.clientName ?? '—'}</td>
               <td className="px-3 py-2">
                 <Ltr>{r.values.phone ?? '—'}</Ltr>
               </td>
-              <td className="px-3 py-2">{r.values.wilaya ?? '—'}</td>
+              <td className="px-3 py-2">{r.noDelivery ? t('orders.page.noDelivery') : (r.values.wilaya ?? '—')}</td>
               <td className="px-3 py-2">
                 <Ltr>{r.values.items.map((i) => `${i.sku}×${i.quantity}`).join('; ') || '—'}</Ltr>
               </td>
-              <td className="px-3 py-2 text-accent-alert">{r.errors.map((e) => describeOrderRowError(t, e)).join(' · ')}</td>
+              <td className="px-3 py-2 text-accent-alert">
+                {r.errors.map((e) => describeOrderRowError(t, e)).join(' · ')}
+                {r.warnings?.length ? (
+                  <span className="block text-accent-starred" data-testid="order-import-warning">
+                    {r.warnings.map((w) => describeOrderRowWarning(t, w)).join(' · ')}
+                  </span>
+                ) : null}
+              </td>
             </tr>
           ))}
         </tbody>

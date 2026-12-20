@@ -85,7 +85,7 @@ export async function patchAnswer(page: Page, url: RegExp, fn: (data: any) => un
   });
 }
 
-const CORS = { 'access-control-allow-origin': 'http://localhost:3010', 'access-control-allow-credentials': 'true' };
+const CORS = { 'access-control-allow-origin': process.env.PUBLIC_WEB_URL ?? 'http://localhost:3010', 'access-control-allow-credentials': 'true' };
 /** Answers a write with an error envelope of the catalogue (the page must keep its content and show it in place). */
 export async function failWith(page: Page, url: RegExp, method: string, status: number, code: string, message: string, details?: unknown) {
   await page.route(url, async (route) => {

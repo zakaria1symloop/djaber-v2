@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Credits } from './contracts';
-import { actionLabelKey, applyCreditsEvent, burnRate, creditsBanner, creditsLevel, creditsTone, isBookkeeping, levelOf, orderedRange, packsShown, pricePerCredit, signedCredits, usedPct, warningDate } from './logic';
+import { actionLabelKey, applyCreditsEvent, grantSource, rowLabelKey, burnRate, creditsBanner, creditsLevel, creditsTone, isBookkeeping, levelOf, orderedRange, packLeft, packsShown, packUsage, pricePerCredit, runningOnPacks, signedCredits, usedPct, warningDate } from './logic';
 
 const credits = (o: Partial<Credits> & { used?: number; limit?: number } = {}): Credits => {
   const { used = 3_760, limit = 5_000, ...rest } = o;
@@ -87,6 +87,15 @@ describe('ledger rows', () => {
     expect(actionLabelKey('pack_purchase')).toBe('enum.CreditLedger.action.pack_purchase');
     expect(actionLabelKey('something_new')).toBeNull();
   });
+  it('names a grant by its source (journey 16/11 J01-5)', () => {
+    expect(grantSource({ action: 'grant', detail: 'trial' })).toBe('trial');
+    expect(grantSource({ action: 'grant', detail: 'promo:BIENVENUE' })).toBe('promo');
+    expect(grantSource({ action: 'grant', detail: 'admin:commercial:geste' })).toBeNull();
+    expect(grantSource({ action: 'renewal', detail: 'trial' })).toBeNull();
+    expect(rowLabelKey({ action: 'grant', detail: 'trial' })).toBe('enum.CreditLedger.grant.trial');
+    expect(rowLabelKey({ action: 'grant', detail: 'admin:x' })).toBe('enum.CreditLedger.action.grant');
+    expect(rowLabelKey({ action: 'text_reply', detail: 'text_reply' })).toBe('enum.CreditLedger.action.text_reply');
+  });
   it('formats the price and the burn rate', () => {
     expect(pricePerCredit(0.98, 'fr')).toBe('0,98');
     expect(pricePerCredit(0.98, 'en')).toBe('0.98');
@@ -106,5 +115,28 @@ describe('packs tile (AT-PCK-03)', () => {
     expect(packsShown({ packs: { remaining: 0 }, total: -120, negative: true })).toBe(-120);
     expect(packsShown({ packs: { remaining: 500 }, total: 1200, negative: false })).toBe(500);
     expect(packsShown({ packs: { remaining: -40 }, total: -40, negative: true })).toBe(-40);
+  });
+});
+
+describe('pack credits in the top-bar pill (recette 11/11, Badro / M-31)', () => {
+  it('the bought pack credits left are shown after the plan figure, never negative', () => {
+    expect(packLeft(credits({ packs: { remaining: 5_000 } }))).toBe(5_000);
+    expect(packLeft(credits({ packs: { remaining: -40 }, negative: true }))).toBe(0);
+    expect(packLeft(null)).toBe(0);
+  });
+  it('the month is used up but packs keep the AI running: banner « crédits de packs », not « 80 % »', () => {
+    expect(runningOnPacks(credits({ used: 2_000, limit: 2_000, packs: { remaining: 5_000 }, exhausted: false }))).toBe(true);
+    expect(runningOnPacks(credits({ used: 1_200, limit: 2_000, packs: { remaining: 5_000 } }))).toBe(false);
+    expect(runningOnPacks(credits({ used: 2_000, limit: 2_000, packs: { remaining: 0 }, exhausted: true }))).toBe(false);
+  });
+});
+
+describe('packs count up like the plan (retest 11/11, Badro)', () => {
+  it('« used / bought »: what was consumed out of what was bought', () => {
+    expect(packUsage(credits({ packs: { remaining: 5_973, total: 6_000 } }))).toEqual({ used: 27, total: 6_000 });
+    expect(packUsage(credits({ packs: { remaining: 6_000, total: 6_000 } }))).toEqual({ used: 0, total: 6_000 });
+    // an API without the total: what is left is the total
+    expect(packUsage(credits({ packs: { remaining: 500 } }))).toEqual({ used: 0, total: 500 });
+    expect(packUsage(null)).toEqual({ used: 0, total: 0 });
   });
 });

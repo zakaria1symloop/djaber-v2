@@ -35,7 +35,8 @@
 | **insights**: resolve, dismiss, add to instructions | ● | ● | ● |
 | **catalog**: read (products, categories, units, services, recommendations) | ● | ● | R |
 | **catalog**: create/edit/archive, images, variants, import, export, AI from photo | ● | ● | — |
-| **stock**: adjust, movements read | ● | ● | — |
+| **stock**: adjust, reverse a movement | ● | ● | — |
+| **stock**: movements read, export (`stock.read`), inventory count (`stock.count`) | ● | ● | ● |
 | **clients**: read, create, edit | ● | ● | ● |
 | **clients**: delete, export | ● | ● | — |
 | **orders**: read, create, edit contact/notes, status change, call log, bulk status, print | ● | ● | ● |
@@ -50,7 +51,9 @@
 | **members**: invite, remove, change role | ● | — | — |
 | **workspace**: transfer ownership | ● | — | — |
 | **integrations**: API keys, outbound webhooks, Google Sheets | ● | ● | — |
-| **billing**: plans, checkout, invoices, credits ledger | ● | R | — |
+| **billing**: plans (change, cancel, renewal) | ● | R | — |
+| **billing**: credit packs checkout, invoice payment, promo codes (`billing.write`) — Owner only since 13/12 (client row 97) | ● | — | — |
+| **billing**: plan, invoices, purchases and credits ledger read (`billing.read`) | ● | R | — |
 | **workspace**: delete | ● | — | — |
 
 Footnote: `delivered → returned`, delivery-fee and discount edits are **Admin+** (04 §1.2) even though Operators may change other statuses.
@@ -87,7 +90,7 @@ Statuses: `trial, active, dunning, expired, cancelled`. Renewal = new Chargily c
 
 ### Expiry / downgrade (daily job) — single rule
 
-When the daily job finds a Subscription whose paid period is over — a `trial` at `trialEndsAt`, a `cancelled` plan at `currentPeriodEnd`, or a `dunning` plan at `currentPeriodEnd + 7 d` (04 §14) — the Subscription becomes `expired` and a new free Subscription (`provider=none`, `status=active`, `billingCycle=none`) is created the same instant; free-plan limits and credits apply; excess resources are paused per the table below; **no workspace-wide read-only** (the "Plan expiré" banner only explains the paused badges). Nothing is deleted. Channels beyond `maxPages` are set `paused` with `pausedReason=plan` (newest first: messages stored, AI silent, badge "paused by plan"); agents beyond `maxAgents` `paused` (newest first); members beyond `maxMembers` become read-only (newest first); products beyond `maxProducts` stay visible, creation blocked. Reminder 7 d before expiry (`subscription.expiring`, once — 03 §15 / 03-events §5.1, no J−1); at expiry `subscription.expired`. Restoring a plan un-pauses automatically (oldest first, up to the new limits).
+When the daily job finds a Subscription whose paid period is over — a `trial` at `trialEndsAt`, a `cancelled` plan at `currentPeriodEnd`, or a `dunning` plan at `currentPeriodEnd + 7 d` (04 §14) — the Subscription becomes `expired` and a new free Subscription (`provider=none`, `status=active`, `billingCycle=none`) is created the same instant; free-plan limits and credits apply; excess resources are paused per the table below; **no workspace-wide read-only** (the "Plan expiré" banner only explains the paused badges). Nothing is deleted. Channels beyond `maxPages` are set `paused` with `pausedReason=plan` (newest first: messages stored, AI silent, badge "paused by plan"); agents beyond `maxAgents` `paused` — the slots go first to the active agents that answer on a page still connected, then to the other active agents, then to the agents the shop paused itself, oldest first within each group (24/11: a shop falling to Free kept an agent with no page and lost the one answering its page); members beyond `maxMembers` become read-only (newest first); products beyond `maxProducts` stay visible, creation blocked. Reminder 7 d before expiry (`subscription.expiring`, once — 03 §15 / 03-events §5.1, no J−1); at expiry `subscription.expired`. Restoring a plan un-pauses automatically (oldest first, up to the new limits).
 
 ## 6. Credits `[V1 credits.service.ts][FIG Credits Pill]` (D17)
 
@@ -98,7 +101,7 @@ When the daily job finds a Subscription whose paid period is over — a `trial` 
 | Voice transcription (per turn with audio) | 3 |
 | AI order, test playground, page analysis, FAQ extraction, agent generation, recommendations | 0 (rate-limited: analysis / extraction / generation 3 per day per workspace, playground 60 turns/h) |
 
-- **Credit period = one month** starting on the subscription's `currentPeriodStart` day-of-month (yearly plans and the free plan = 12 consecutive monthly periods; the `scheduled` job opens the next period at 00:00 Africa/Algiers with a `CreditLedger` row `action=renewal, kind=credit, bucket=plan`). The same monthly period applies to `maxConversationsPerMonth`. Balance = plan part (`monthlyCredits` − Σ plan debits in the current credit period; `-1` = unlimited) + pack part (Σ `bucket=pack` credits − Σ pack debits, never expiring). Debits consume the plan part first, then packs (oldest purchase first). 80 % and "épuisés" notifications are computed on the plan part; the AI stops only when both parts are 0 (D40).
+- **Credit period = one month** starting on the subscription's `currentPeriodStart` day-of-month — a trial's period ends at `trialEndsAt` (its credits last until the trial ends; the screens say « jusqu'à la fin de l'essai le …, puis plan Gratuit », never « renouvelés le … », journey J12-1) (yearly plans and the free plan = 12 consecutive monthly periods; the `scheduled` job opens the next period at 00:00 Africa/Algiers with a `CreditLedger` row `action=renewal, kind=credit, bucket=plan`). The same monthly period applies to `maxConversationsPerMonth`. Balance = plan part (`monthlyCredits` − Σ plan debits in the current credit period; `-1` = unlimited) + pack part (Σ `bucket=pack` credits − Σ pack debits, never expiring). Debits consume the plan part first, then packs (oldest purchase first). 80 % and "épuisés" notifications are computed on the plan part; the AI stops only when both parts are 0 (D40).
 - **Per-turn cost** = the highest applicable of text 1 / voice 3 / image 5 — one charge per turn (V1).
 - **Reservation**: at `ai-reply` job start a ledger row `reserved` for the planned cost; settled to `debit` on success (text only if the reply was sent; image/voice if the run succeeded), released on provider error. Idempotent per `aiRunId`.
 - 80 % ⇒ notification once per period; 100 % ⇒ FL-01 F-4 (unavailable message once per conversation per 24 h, then silence + `needs_human`), Owner notified daily while at 0.

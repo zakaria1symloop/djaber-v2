@@ -9,11 +9,14 @@ import { formatDateTime, formatMoney, formatNumber, isPhoneDz, normalizePhoneDz,
 import {
   ActionsMenu,
   ActiveFilters,
+  Banner,
   Button,
   buttonClass,
   Card,
   cn,
+  ConfirmDialog,
   DataTable,
+  focusSoon,
   Field,
   FilterChips,
   FilterDropdown,
@@ -35,15 +38,18 @@ import {
 import { X } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SavedViews } from '@/features/saved-views/saved-views';
 import { AppPage } from '@/components/app-page';
 import { LeaveGuardDialog, ListEmpty, ListFilteredEmpty, ListLoading, OfflineBanner, QueryError } from '@/components/global-states';
 import { ListPagination } from '@/features/catalog/ui';
 import type { ClientListItem } from '@/features/clients/contracts';
+import { ClosedDayHint, closedDayOf } from '@/components/closed-day-hint';
 import { refusal } from '@/features/orders/dialogs/common';
 import { useOffline } from '@/features/orders/offline';
 import { useMembers } from '@/features/workspace/api';
 import { Link, useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
+import { iso, qtyLabel, docRef } from '@/lib/format-message';
 import { useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { filterList, filterText, type ListSpec } from '@/lib/list-state';
@@ -60,13 +66,15 @@ import { ListExportMenu } from './export-menu';
 import { AdvancedOnly, KpiSkeleton, PeriodDropdown, SaleStatusPill, shortName } from './ui';
 import { withoutYear } from '@/features/catalog/stock/logic';
 import { formatPhoneOnBlur, phoneError, phonePreviewLine } from '@/lib/phone';
+import { forbiddenReason } from '@/lib/actions';
 
 export const SALES_SPEC: ListSpec = {
   filters: { paymentStatus: 'list', status: 'list', createdById: 'list', clientId: 'text', productId: 'text', hasRemaining: 'bool', period: 'text', from: 'date', to: 'date' },
   sorts: ['soldAt', 'total', 'number'],
   defaultSort: '-soldAt',
 };
-const SALE_METHODS = ['cash', 'ccp', 'card'] as const satisfies readonly CashMethod[];
+// full-test 15/11 SALES-CASH-18: every `CashMethod` (03 GDS-07, 05 Sale.paymentMethod) — Virement and Autre included
+const SALE_METHODS = ['cash', 'ccp', 'card', 'transfer', 'other'] as const satisfies readonly CashMethod[];
 
 export function SalesPage({ creating }: { creating?: boolean }) {
   const t = useT();
@@ -93,6 +101,7 @@ function SalesList({ creating }: { creating?: boolean }) {
   const rows = useMemo(() => q.data?.rows ?? [], [q.data]);
   const total = q.data?.total ?? null;
   const k = stats.data;
+  const blockedBy = k?.blockedByInventory ?? null;
   const canWrite = can('gds.write');
   const [clientFilter, setClientFilter] = useState<ClientListItem | null>(null);
 
@@ -116,7 +125,9 @@ function SalesList({ creating }: { creating?: boolean }) {
       header: t('common.items'),
       hideBelow: 'lg',
       className: 'max-w-[240px]',
-      cell: (r) => <span className="block truncate">{r.items.map((i) => `${i.name}${i.variant ? ` ${i.variant}` : ''} ×${i.qty}`).join(' · ')}</span>,
+      // journeys 16/11 J06-9 / J14-7: each line « name ×qty » is one isolate, so « ×1 » stays after its name in Arabic
+      // journey J06r-4: name and « ×qty » are two isolates (`qtyLabel`): a mixed Latin / Arabic name kept « ×2 » in its Arabic run
+      cell: (r) => <span className="block truncate">{r.items.map((i) => qtyLabel(`${i.name}${i.variant ? ` ${i.variant}` : ''}`, i.qty)).join(' · ')}</span>,
     },
     { key: 'total', header: t('common.total'), sortKey: 'total', align: 'end', cell: (r) => <Ltr className="whitespace-nowrap tabular-nums">{formatMoney(r.total)}</Ltr> },
     { key: 'paid', header: t('sales.col.paid'), align: 'end', hideBelow: 'lg', cell: (r) => (r.status === 'cancelled' ? <span className="text-text-muted">—</span> : <Ltr className="whitespace-nowrap tabular-nums">{formatMoney(r.amountPaid)}</Ltr>) },
@@ -136,8 +147,8 @@ function SalesList({ creating }: { creating?: boolean }) {
         <>
           <ListExportMenu path="/sales/export" filters={list.filterQuery()} entity={t('sales.export.entity')} file={t('sales.export.file')} disabledReason={offline ? t('banner.offline') : undefined} />
           {canWrite ? (
-            offline ? (
-              <Button variant="primary" disabled disabledReason={t('banner.offline')} data-testid="sale-new">
+            offline || blockedBy ? (
+              <Button variant="primary" disabled disabledReason={offline ? t('banner.offline') : t('sales.blockedByInventory', { number: blockedBy!.number })} data-testid="sale-new">
                 {t('sales.new')}
               </Button>
             ) : (
@@ -150,6 +161,15 @@ function SalesList({ creating }: { creating?: boolean }) {
       }
     >
       {offline ? <OfflineBanner since={since} onRetry={() => void q.refetch()} /> : null}
+      {/* journeys 16/11 J07-7: the block of a count is announced where the seller works, before a basket is scanned */}
+      {blockedBy ? (
+        <Banner tone="warning">
+          {t('sales.blockedByInventory', { number: blockedBy.number })}{' '}
+          <Link href={`/inventory/${blockedBy.id}`} className="underline">
+            {t('sales.blockedByInventoryOpen')}
+          </Link>
+        </Banner>
+      ) : null}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label={t('sales.kpi.label')} data-testid="sale-kpis">
         {k ? (
           <>
@@ -188,6 +208,7 @@ function SalesList({ creating }: { creating?: boolean }) {
             {t('sales.count', { count: total })}
           </span>
         ) : null}
+        <SavedViews page="sales" list={list} spec={SALES_SPEC} columnKeys={columns.map((c) => c.key)} />
       </div>
       <ActiveFilters items={chips} label={t('list.activeFilters')} clearLabel={t('action.clearAll')} onClear={chips.length > 1 ? list.clear : undefined} removeLabel={(label) => t('list.removeFilter', { label })} />
 
@@ -201,7 +222,7 @@ function SalesList({ creating }: { creating?: boolean }) {
         list.filtered ? (
           <ListFilteredEmpty entity={t('sales.entity')} filters={[s.q.trim(), ...chips.map((c) => c.label)].filter(Boolean).join(' · ')} onClear={list.clear} />
         ) : (
-          <ListEmpty title={t('sales.empty.title')} description={t('sales.empty.description')} action={canWrite && !offline ? { label: t('sales.new'), onClick: () => router.push('/sales/new') } : undefined} />
+          <ListEmpty title={t('sales.empty.title')} description={t('sales.empty.description')} action={canWrite ? { label: t('sales.new'), onClick: () => router.push('/sales/new'), disabledReason: offline ? t('banner.offline') : blockedBy ? t('sales.blockedByInventory', { number: blockedBy.number }) : undefined } : undefined} />
         )
       ) : (
         <DataTable<SaleRow>
@@ -216,7 +237,7 @@ function SalesList({ creating }: { creating?: boolean }) {
           density={list.density}
           onRowClick={(r) => (r.status === 'draft' ? router.push(`/sales/new?draft=${r.id}`) : router.push(`/sales/${r.id}`))}
           actionsLabel={t('action.actions')}
-          rowActions={(r) => <ActionsMenu label={t('action.actions')} heading={`#${r.number}`} actions={actions.menu(r)} />}
+          rowActions={(r) => <ActionsMenu label={t('action.actions')} heading={`${docRef(t, r.number)}`} actions={actions.menu(r)} />}
           card={(r) => (
             <div className="flex items-center gap-3 px-3 py-3">
               <Link href={`/sales/${r.id}`} className="min-w-0 flex-1">
@@ -235,7 +256,7 @@ function SalesList({ creating }: { creating?: boolean }) {
           footer={<ListPagination page={s.page} pageSize={s.pageSize} total={total ?? rows.length} onChange={(p) => list.set(p)} note={t('sales.menuNote')} />}
         />
       )}
-      {creating ? <NewSaleSheet draftId={params.get('draft')} onClose={closeSheet} /> : null}
+      {creating ? <NewSaleSheet draftId={params.get('draft')} onClose={closeSheet} blockedBy={blockedBy} /> : null}
       {actions.element}
     </AppPage>
   );
@@ -245,7 +266,9 @@ function SalesList({ creating }: { creating?: boolean }) {
 type Line = { key: string; productId: string; name: string; hasVariants: boolean; variants: PickedProduct['variants']; variantId: string | null; trackStock: boolean; stock: number | null; quantity: number; unitPrice: string; catalogPrice: number };
 const lineOf = (p: PickedProduct): Line => {
   const v = p.variants.length === 1 ? p.variants[0]! : null;
-  return { key: uuid(), productId: p.id, name: p.name, hasVariants: p.hasVariants, variants: p.variants, variantId: v?.id ?? null, trackStock: p.trackStock, stock: v ? v.stock : p.stock, quantity: 1, unitPrice: moneyDigits(v?.price ?? p.price), catalogPrice: v?.price ?? p.price };
+  // journey J02-3: a product with several variants has no price of its own — the line is priced when a variant is chosen
+  const unpriced = p.hasVariants && !v;
+  return { key: uuid(), productId: p.id, name: p.name, hasVariants: p.hasVariants, variants: p.variants, variantId: v?.id ?? null, trackStock: p.trackStock, stock: v ? v.stock : p.stock, quantity: 1, unitPrice: unpriced ? '' : moneyDigits(v?.price ?? p.price), catalogPrice: unpriced ? 0 : (v?.price ?? p.price) };
 };
 const lineFromSale = (s: Sale): Line[] =>
   s.items.map((i) => ({
@@ -262,7 +285,7 @@ const lineFromSale = (s: Sale): Line[] =>
     catalogPrice: i.catalogPrice ?? i.unitPrice,
   }));
 
-function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: () => void }) {
+function NewSaleSheet({ draftId, onClose, blockedBy }: { draftId: string | null; onClose: () => void; blockedBy: { id: string; number: string } | null }) {
   const t = useT();
   const router = useRouter();
   const refresh = useGdsRefresh();
@@ -278,6 +301,8 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
   const [received, setReceived] = useState<string | null>(null);
   const [busy, setBusy] = useState<'draft' | 'completed' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // journey J06r-3: a sale refused on a closed day says how to reopen it, and that a draft is still accepted
+  const [closedDay, setClosedDay] = useState<string | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const key = useRef(uuid());
   const loaded = useRef<string | null>(null);
@@ -285,14 +310,20 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
   const [ready, setReady] = useState(!draftId);
   const [baseline, setBaseline] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmValidate, setConfirmValidate] = useState(false);
+  // full-test 15/11 SALES-CASH-16: a validated / cancelled sale is not a draft — its page opens instead of an editable sheet
+  useEffect(() => {
+    if (draft.data && draft.data.status !== 'draft') router.replace(`/sales/${draft.data.id}`);
+  }, [draft.data, router]);
   useEffect(() => {
     const d = draft.data;
-    if (!d || loaded.current === d.id) return;
+    if (!d || d.status !== 'draft' || loaded.current === d.id) return;
     loaded.current = d.id;
     setLines(lineFromSale(d));
     setDiscount(d.discount ? moneyDigits(d.discount) : '');
     setMethod(d.paymentMethod);
-    setReceived(d.amountPaid ? moneyDigits(d.amountPaid) : null);
+    // full-test 15/11 SALES-CASH-02: the amount typed before « Brouillon » comes back (it used to follow the total again)
+    setReceived(d.draftAmountReceived !== null && d.draftAmountReceived !== undefined ? moneyDigits(d.draftAmountReceived) : d.amountPaid ? moneyDigits(d.amountPaid) : null);
     if (d.client) setClient({ ...d.client } as ClientListItem);
     setReady(true);
   }, [draft.data]);
@@ -313,7 +344,12 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
   const hasClient = !!client || (newClient.open && newClient.name.trim().length >= 2 && isPhoneDz(normalizePhoneDz(newClient.phone.trim())));
   const partialBlocked = live.partial && !hasClient;
   const missingVariant = lines.some((l) => l.hasVariants && !l.variantId);
-  const patch = (i: number, p: Partial<Line>) => setLines((x) => x.map((l, j) => (j === i ? { ...l, ...p } : l)));
+  // full-test 15/11 SALES-CASH-08: an error goes away when its line changes (it used to stay until the next submit)
+  const patch = (i: number, p: Partial<Line>) => {
+    setLines((x) => x.map((l, j) => (j === i ? { ...l, ...p } : l)));
+    setFields((f) => Object.fromEntries(Object.entries(f).filter(([k]) => !k.startsWith(`items.${i}.`))));
+    setError(null);
+  };
   const lineErr = (i: number) => {
     const k = [`items.${i}.quantity`, `items.${i}.variantId`, `items.${i}.productId`].find((x) => fields[x]);
     return k ? (t.has(fields[k]!) ? t(fields[k]!, { max: '', min: '' }) : fields[k]) : null;
@@ -321,9 +357,11 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
 
   const save = async (status: 'draft' | 'completed') => {
     setError(null);
+    setClosedDay(null);
     setFields({});
+    if (live.discountOver) return;
     if (!lines.length || missingVariant || (status === 'completed' && partialBlocked)) {
-      setError(partialBlocked && status === 'completed' ? `${t('error.SALE_PARTIAL_REQUIRES_CUSTOMER')} (SALE_PARTIAL_REQUIRES_CUSTOMER)` : missingVariant ? `${t('error.VARIANT_REQUIRED')} (VARIANT_REQUIRED)` : t('sales.form.noLines'));
+      setError(partialBlocked && status === 'completed' ? t('error.SALE_PARTIAL_REQUIRES_CUSTOMER') : missingVariant ? t('error.VARIANT_REQUIRED') : t('sales.form.noLines'));
       return;
     }
     setBusy(status);
@@ -350,13 +388,27 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
       if (status === 'completed') router.push(`/sales/${sale.id}`);
       else onClose();
     } catch (e) {
-      setError(refusal(e, t));
-      if (e instanceof ApiError) setFields(e.body.fields ?? {});
+      const lineFields = e instanceof ApiError ? Object.keys(e.body.fields ?? {}).filter((k) => k.startsWith('items.')) : [];
+      if (e instanceof ApiError && e.code === 'SALE_INSUFFICIENT_STOCK' && lineFields.length) {
+        // journey J06r-5d: one cause, one message — « Stock insuffisant pour … (8). » under its line (it also said
+        // « Quantité invalide » there)
+        setFields(Object.fromEntries(lineFields.map((k) => [k, refusal(e, t)])));
+      } else {
+        setError(refusal(e, t));
+        setClosedDay(closedDayOf(e));
+        if (e instanceof ApiError) setFields(e.body.fields ?? {});
+      }
     } finally {
       setBusy(null);
     }
   };
-  const blocked = !can('gds.write') ? t('toast.forbidden') : offline ? t('banner.offline') : undefined;
+  const blocked = !can('gds.write') ? forbiddenReason(t) : offline ? t('banner.offline') : blockedBy ? t('sales.blockedByInventory', { number: blockedBy.number }) : live.discountOver ? t('sales.form.discountOver') : undefined;
+  if (draftId && draft.isError)
+    return (
+      <SideSheet open onClose={onClose} title={t('sales.form.title')} closeLabel={t('action.close')} width={460}>
+        <QueryError error={draft.error} onRetry={() => void draft.refetch()} />
+      </SideSheet>
+    );
   return (
     <>
     <SideSheet
@@ -373,18 +425,28 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
           <Button
             variant="primary"
             className="ms-auto"
-            onClick={() => void save('completed')}
+            // SALES-CASH-06: validating a draft is confirmed, as from the row menu (12 §158)
+            onClick={() => (draft.data ? setConfirmValidate(true) : void save('completed'))}
             loading={busy === 'completed'}
             disabled={busy !== null}
-            disabledReason={blocked ?? (partialBlocked ? `${t('error.SALE_PARTIAL_REQUIRES_CUSTOMER')} (SALE_PARTIAL_REQUIRES_CUSTOMER)` : undefined)}
+            disabledReason={blocked ?? (partialBlocked ? t('error.SALE_PARTIAL_REQUIRES_CUSTOMER') : undefined)}
             data-testid="sale-validate"
           >
-            {t('sales.form.validate', { amount: formatMoney(live.total) })}
+            {t('sales.form.validate', { amount: iso(formatMoney(live.total)) })}
           </Button>
         </div>
       }
     >
       <div className="flex flex-col gap-4" data-testid="new-sale-sheet">
+        {/* journey J07r-2: the block is said in the sheet, not only in the greyed button's hover title */}
+        {blockedBy ? (
+          <FormAlert tone="warning">
+            {t('sales.blockedByInventory', { number: blockedBy.number })}{' '}
+            <Link href={`/inventory/${blockedBy.id}`} className="underline">
+              {t('sales.blockedByInventoryOpen')}
+            </Link>
+          </FormAlert>
+        ) : null}
         <ProductPicker id="sale-product" onPick={(p) => setLines((x) => (!p.hasVariants && x.some((l) => l.productId === p.id) ? x.map((l) => (l.productId === p.id ? { ...l, quantity: l.quantity + 1 } : l)) : [...x, lineOf(p)]))} placeholder={t('sales.form.search')} />
         {lines.length ? (
           <ul className="divide-y divide-line-hairline rounded-card border border-line-edge" data-testid="sale-lines">
@@ -395,16 +457,18 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
               const err = lineErr(i);
               return (
                 <li key={l.key} className="flex flex-col gap-1 px-3 py-2.5" data-line={l.productId}>
-                  <div className="flex items-center gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[14px]">{l.name}</div>
+                  {/* full-test 15/11 SALES-CASH-03: the name has its own line (the 460 px sheet / a phone squeezed it to 0 px) */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-0 basis-full">
+                      <div className="truncate text-[14px] [text-align:match-parent]" dir="auto" title={l.name}>{l.name}</div>
                       <div className="ts-label-micro text-text-muted">
                         {[v?.name, l.trackStock && stock !== null ? t('sales.form.stock', { count: stock }) : null, priceEdited(l) ? t('sales.form.priceEdited', { from: formatNumber(l.catalogPrice), to: formatNumber(int(l.unitPrice)) }) : null].filter(Boolean).join(' · ')}
                       </div>
                     </div>
+                    <span className="flex-1" />
                     <QtyStepper value={l.quantity} onChange={(q) => patch(i, { quantity: q })} min={1} max={100000} labels={{ decrease: t('gds.qty.decrease'), increase: t('gds.qty.increase'), value: t('common.quantity') }} tone={l.trackStock && stock !== null && l.quantity > stock ? 'danger' : undefined} />
                     <MoneyInput aria-label={t('sales.form.priceFor', { name: l.name })} value={l.unitPrice} onValueChange={(x) => patch(i, { unitPrice: x })} className="!h-8 w-28 text-end" currency="" />
-                    <button type="button" aria-label={t('orderForm.items.remove', { name: l.name })} onClick={() => setLines((x) => x.filter((_, j) => j !== i))} className="p-1 text-text-muted hover:text-text-primary">
+                    <button type="button" aria-label={t('orderForm.items.remove', { name: l.name })} onClick={() => (setLines((x) => x.filter((_, j) => j !== i)), focusSoon('#sale-product'))} className="flex size-7 shrink-0 items-center justify-center rounded-[4px] text-text-muted hover:text-text-primary">
                       <X className="size-3.5" aria-hidden />
                     </button>
                   </div>
@@ -428,8 +492,8 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
         )}
 
         <div className="flex items-end gap-2">
-          <Field label={t('common.discount')} htmlFor="sale-discount" className="flex-1">
-            <MoneyInput id="sale-discount" value={discount} onValueChange={setDiscount} currency={discountMode === 'percent' ? '%' : 'DA'} />
+          <Field label={t('common.discount')} htmlFor="sale-discount" className="flex-1" error={live.discountOver ? t('sales.form.discountOver') : undefined}>
+            <MoneyInput id="sale-discount" value={discount} onValueChange={setDiscount} currency={discountMode === 'percent' ? '%' : 'DA'} aria-invalid={live.discountOver || undefined} />
           </Field>
           <SegmentedControl<DiscountMode>
             label={t('common.discount')}
@@ -469,13 +533,19 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
           )}
         </Field>
         {!client ? (
-          <button type="button" className="-mt-2 w-fit ts-label-micro text-text-muted hover:text-text-primary" onClick={() => setNewClient((x) => ({ ...x, open: !x.open }))}>
+          <button type="button" className="-mt-2 inline-flex min-h-6 w-fit items-center ts-label-micro text-text-muted hover:text-text-primary" onClick={() => setNewClient((x) => ({ ...x, open: !x.open }))}>
             {newClient.open ? t('sales.form.pickExisting') : t('sales.form.newClientHint')}
           </button>
         ) : null}
 
-        <Field label={t('sales.form.payment')}>
-          <SegmentedControl<CashMethod> label={t('sales.form.payment')} value={method} onChange={setMethod} options={SALE_METHODS.map((m) => ({ value: m, label: t(`sales.method.${m}`) }))} className="w-full [&>button]:flex-1" />
+        <Field label={t('sales.form.payment')} htmlFor="sale-method">
+          <Select id="sale-method" value={method} onChange={(e) => setMethod(e.target.value as CashMethod)} data-testid="sale-method">
+            {SALE_METHODS.map((m) => (
+              <option key={m} value={m}>
+                {t(`sales.method.${m}`)}
+              </option>
+            ))}
+          </Select>
         </Field>
         <div className="grid grid-cols-2 gap-2">
           <Field label={t('sales.form.received')} htmlFor="sale-received" hint={live.remaining > 0 ? t('sales.form.remainingHint', { amount: formatMoney(live.remaining) }) : undefined}>
@@ -490,11 +560,30 @@ function NewSaleSheet({ draftId, onClose }: { draftId: string | null; onClose: (
             {t('sales.form.partialNote')}
           </p>
         ) : null}
-        {error ? <FormAlert>{error}</FormAlert> : null}
+        {error ? (
+          <FormAlert>
+            {error}
+            <ClosedDayHint day={closedDay} draft />
+          </FormAlert>
+        ) : null}
         <p className="ts-label-micro !normal-case text-text-muted">{t('sales.form.footnote', { count: lines.length })}</p>
       </div>
     </SideSheet>
     {guard}
+    <ConfirmDialog
+      open={confirmValidate}
+      onOpenChange={(v) => !v && setConfirmValidate(false)}
+      title={t('sales.validateConfirm.title', { number: draft.data?.number ?? '' })}
+      description={t('sales.validateConfirm.description')}
+      confirmLabel={t('sales.action.validate')}
+      cancelLabel={t('action.cancel')}
+      closeLabel={t('action.close')}
+      loading={busy === 'completed'}
+      onConfirm={() => {
+        setConfirmValidate(false);
+        void save('completed');
+      }}
+    />
     <LeaveGuardDialog
       open={confirmClose}
       name={sheetName}

@@ -1,6 +1,8 @@
 // M10 ADM-10 — moderation queue, pre-screen, decisions, appeals, rules, stats, SLA job, trust levels (D36, D52, 04 §12).
 // AT-MOD-01, 02, 04, 05, 06, 07, 08 (job part), 09 (API part), 10.
-import { rawPrisma as db, TenantContext, prisma, type Tx } from '@djaber/db';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Prisma, rawPrisma as db, TenantContext, prisma, type Tx } from '@djaber/db';
 import { CatalogueService } from '../../src/modules/ai/catalogue.service';
 import { ModerationHookService } from '../../src/modules/catalog/moderation-hook.service';
 import { ModerationPrescreenService } from '../../src/modules/catalog/moderation-prescreen.service';
@@ -8,7 +10,7 @@ import { ModerationService } from '../../src/modules/admin-ops/moderation/modera
 import { TrustLevelService } from '../../src/modules/admin-ops/moderation/trust-level.service';
 import { asAdmin, asOperator, asOwner, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
-import { createProduct, testAgent } from '../support/m2';
+import { createProduct, image, testAgent, upload } from '../support/m2';
 import { auditRows, drainAll, PLATFORM_ROLES, platformUser, roomEvents, setTrust, type PlatformActorT } from '../support/m10-ops';
 
 let app: TestApp;
@@ -73,7 +75,95 @@ describe('pre-screen and auto-approval', () => {
     expect((await itemOf(phone.id)).snapshot).toMatchObject({ sensitive: true });
   });
 
-  it('AT-MOD-02 a change waiting for review keeps the last approved snapshot selling (AI quotes the old price)', async () => {
+  it('AT-MOD-11 (PV 22/10 PV1 + tester log 26/10 UX-034) a platform blocked word in a variant name or the search keywords — a whole word ⇒ rejected at once (reason, notification, hidden), inside another word ⇒ held for review', async () => {
+    const rule = await mod.post('/admin/moderation/rules', { key: 'word.pv1-interdit', kind: 'blocked_word', value: 'motinterdit' }).expect(201);
+    const owner = await merchant('trusted');
+    const v = await createProduct(owner, { name: 'Robe longue', description: 'Coton.', stock: undefined, variants: [{ name: 'Rouge', price: 3000 }, { name: 'Bleu MotInterdit', price: 3000 }] });
+    expect(v.moderation.status).toBe('rejected');
+    const vi = await itemOf(v.id);
+    expect(vi).toMatchObject({ status: 'rejected', decision: 'prohibited', reviewerId: null, reasonTemplateKey: 'auto_banned_word', rejectedFields: ['variants'] });
+    expect(vi.decidedAt).not.toBeNull();
+    expect(vi.merchantMessage).toContain('motinterdit');
+    expect(vi.aiFlags).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'blocked_word', message: 'motinterdit', field: 'variants' })]));
+    await drainAll(app, ['notification']);
+    expect((await db.notification.findMany({ where: { workspaceId: owner.workspaceId, type: 'product_rejected' } })).map((x) => x.userId)).toContain(owner.userId);
+    expect(await catalogueSees(owner.workspaceId, v.id)).toBeNull();
+    // the merchant reads the reason; nothing waits in the human queue
+    expect((await owner.get(`/products/${v.id}/moderation`).expect(200)).body.data.item).toMatchObject({ status: 'rejected', merchantMessage: expect.stringContaining('motinterdit'), rejectedFields: ['variants'] });
+    expect((await mod.get(`/admin/moderation/items?workspaceId=${owner.workspaceId}&status=pending`).expect(200)).body.data).toEqual([]);
+    const k = await createProduct(owner, { name: 'Robe courte', description: 'Coton.', keywords: ['robe', 'motinterdit'] });
+    expect(k.moderation.status).toBe('rejected');
+    expect(await itemOf(k.id)).toMatchObject({ status: 'rejected', rejectedFields: ['keywords'] });
+    expect(await catalogueSees(owner.workspaceId, k.id)).toBeNull();
+    // inside another word (« supermotinterdit ») it may be innocent: flagged, a moderator decides — the plural « motinterdits »
+    // is the word itself since recette 09/11 UX-043 (plural / feminine endings), so it is no example of « inside a word »
+    const w = await createProduct(owner, { name: 'Robe midi', description: 'Coton.', keywords: ['supermotinterdit'] });
+    expect(w.moderation.status).toBe('pending');
+    expect(await itemOf(w.id)).toMatchObject({ status: 'pending', aiFlags: expect.arrayContaining([expect.objectContaining({ code: 'blocked_word' })]) });
+    // the variant added later to an approved product is rejected the same way
+    const ok = await createProduct(owner, { name: 'Gourde isotherme', description: 'Inox.', stock: undefined, variants: [{ name: 'Rouge', price: 2000 }] });
+    expect(ok.moderation.status).toBe('approved');
+    await owner.post(`/products/${ok.id}/variants`, { name: 'motinterdit', price: 2000 }).expect(201);
+    expect((await db.product.findUniqueOrThrow({ where: { id: ok.id } })).moderationStatus).toBe('rejected');
+    expect(await itemOf(ok.id)).toMatchObject({ status: 'rejected', rejectedFields: ['variants'] });
+    await mod.delete(`/admin/moderation/rules/${rule.body.data.id}`).expect(200);
+  });
+
+  it('AT-MOD-12 (UX-034, then client row 71) a variant added to an approved product is on sale at once, whatever the trust level, and is named in the item', async () => {
+    const owner = await merchant('standard');
+    const p = await createProduct(owner, { name: 'Gourde inox', description: 'Inox.', stock: undefined, variants: [{ name: 'Rouge', price: 2000 }] });
+    expect(p.moderation.status).toBe('approved');
+    await setTrust(owner.workspaceId, 'new');
+    await owner.post(`/products/${p.id}/variants`, { name: 'Bleu', price: 2000 }).expect(201);
+    expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('approved');
+    const item = await itemOf(p.id);
+    expect(item).toMatchObject({ status: 'auto_approved', source: 'update' });
+    expect(item.aiFlags).toEqual(expect.arrayContaining([{ code: 'new_variant', message: 'Bleu', field: 'variants' }]));
+    await setTrust(owner.workspaceId, 'standard');
+    expect((await catalogueSees(owner.workspaceId, p.id))!.variants.map((v) => v.name)).toEqual(['Rouge', 'Bleu']);
+    // a product created with its variants keeps the normal auto-approval
+    expect((await createProduct(owner, { name: 'Gourde verre', description: 'Verre.', stock: undefined, variants: [{ name: 'Vert', price: 1800 }] })).moderation.status).toBe('approved');
+  });
+
+  it('PV 22/10 PV2: platform setting moderation_policy.manualReviewAll ⇒ no auto-approval, every product waits for an admin (super_admin only, audited)', async () => {
+    await mod.put('/admin/settings/moderation_policy', { value: { manualReviewAll: true }, reason: 'Validation manuelle demandée' }).expect(403);
+    await sa.put('/admin/settings/moderation_policy', { value: { manualReviewAll: 'yes' }, reason: 'Validation manuelle demandée' }).expect(422);
+    await sa.put('/admin/settings/moderation_policy', { value: { manualReviewAll: true }, reason: 'Validation manuelle demandée (PV 22/10)' }).expect(200);
+    try {
+      const owner = await merchant('trusted');
+      const p = await createProduct(owner, { name: 'Sac à dos toile', description: 'Toile solide, fait main.' });
+      expect(p.moderation.status).toBe('pending');
+      const item = await itemOf(p.id);
+      expect(item.status).toBe('pending');
+      expect(Number(item.aiScore)).toBeGreaterThanOrEqual(0.9);
+      expect(await catalogueSees(owner.workspaceId, p.id)).toBeNull();
+      await mod.post(`/admin/moderation/items/${item.id}/approve`, {}).expect(200);
+      expect(await catalogueSees(owner.workspaceId, p.id)).toMatchObject({ id: p.id });
+      expect(await auditRows('setting.update', 'moderation_policy')).toHaveLength(1);
+    } finally {
+      await sa.put('/admin/settings/moderation_policy', { value: { manualReviewAll: false }, reason: 'Retour à la validation automatique' }).expect(200);
+    }
+    expect((await createProduct(await merchant('trusted'), { name: 'Sac à dos cuir', description: 'Cuir, fait main.' })).moderation.status).toBe('approved');
+  });
+
+  it('PV 09/11: without a moderation policy the platform reviews every product by hand (no auto-approval); a banned Arabic word is refused with its article', async () => {
+    const kept = await db.platformSetting.findUniqueOrThrow({ where: { key: 'moderation_policy' } });
+    await db.platformSetting.delete({ where: { key: 'moderation_policy' } });
+    try {
+      const owner = await merchant('trusted');
+      const p = await createProduct(owner, { name: 'Sac à dos jean', description: 'Jean épais, fait main.' });
+      expect(p.moderation.status).toBe('pending');
+      expect(await catalogueSees(owner.workspaceId, p.id)).toBeNull();
+      const rule = (await sa.post('/admin/moderation/rules', { key: 'blocked_word.ar.test-khamr', kind: 'blocked_word', value: 'خمر', locale: 'ar' }).expect(201)).body.data;
+      const banned = await createProduct(owner, { name: 'بيع الخمر', description: 'توصيل سريع' });
+      expect(banned.moderation.status).toBe('rejected');
+      await sa.delete(`/admin/moderation/rules/${rule.id}`).expect(200);
+    } finally {
+      await db.platformSetting.create({ data: { key: kept.key, value: kept.value as never, updatedById: kept.updatedById } });
+    }
+  });
+
+  it('AT-MOD-02 (client row 71) a product is checked once, at its creation: a new name is live at once for the AI too; a banned word still refuses it; a refused one goes back to the queue', async () => {
     const owner = await merchant('standard');
     const p = await createProduct(owner, { name: 'Robe kabyle', price: 4000 });
     expect(p.moderation.status).toBe('approved');
@@ -83,13 +173,148 @@ describe('pre-screen and auto-approval', () => {
     expect(r1.status).toBe(200);
     expect(await db.moderationItem.count({ where: { productId: p.id } })).toBe(before);
     const cur = (await owner.get(`/products/${p.id}`).expect(200)).body.data;
-    await owner.patch(`/products/${p.id}`, { price: 1800, version: cur.version }).expect(200);
+    // the shop's Owner / Admin sets the price: no item, the AI quotes the new price at once (−55 %)
+    const repriced = (await owner.patch(`/products/${p.id}`, { price: 1800, version: cur.version }).expect(200)).body.data;
+    expect(await db.moderationItem.count({ where: { productId: p.id } })).toBe(before);
+    expect(repriced.moderation.status).toBe('approved');
+    expect(await catalogueSees(owner.workspaceId, p.id)).toMatchObject({ price: 1800, name: 'Robe kabyle' });
+    // a new name: no review, the AI says it at once — and the merchant gets no « product approved » for their own change
+    await drainAll(app, ['notification']);
+    const told = async () => (await db.notification.findMany({ where: { workspaceId: owner.workspaceId, type: 'product_approved' }, select: { data: true } })).map((n) => n.data);
+    const toldBefore = await told();
+    await owner.patch(`/products/${p.id}`, { name: 'Robe kabyle brodée', price: 1900, version: repriced.version }).expect(200);
     expect(await db.moderationItem.count({ where: { productId: p.id } })).toBe(before + 1);
-    expect((await owner.get(`/products/${p.id}`).expect(200)).body.data.moderation.status).toBe('pending');
-    expect(await catalogueSees(owner.workspaceId, p.id)).toMatchObject({ price: 4000, name: 'Robe kabyle' });
-    // approval puts the new price live
-    await mod.post(`/admin/moderation/items/${(await itemOf(p.id)).id}/approve`, {}).expect(200);
-    expect(await catalogueSees(owner.workspaceId, p.id)).toMatchObject({ price: 1800 });
+    const renamed = (await owner.get(`/products/${p.id}`).expect(200)).body.data;
+    expect(renamed.moderation.status).toBe('approved');
+    expect(await itemOf(p.id)).toMatchObject({ status: 'auto_approved', source: 'update' });
+    expect(await catalogueSees(owner.workspaceId, p.id)).toMatchObject({ price: 1900, name: 'Robe kabyle brodée' });
+    await drainAll(app, ['notification']);
+    expect(await told()).toEqual(toldBefore);
+    // a moderator can still remove it (« Auto-approuvés »), its current version only ⇒ hidden, and its next version waits for a decision
+    const live = await itemOf(p.id);
+    const older = await db.moderationItem.findFirstOrThrow({ where: { productId: p.id, id: { not: live.id } } });
+    const refusal = { decision: 'prohibited', reasonTemplateKey: 'prohibited', merchantMessage: 'Produit interdit à la vente.' };
+    const seen = (await mod.get(`/admin/moderation/items/${live.id}`).expect(200)).body.data.actions as { key: string; enabled: boolean }[];
+    expect(seen.filter((a) => a.enabled).map((a) => a.key)).toEqual(['reject']);
+    await mod.post(`/admin/moderation/items/${live.id}/approve`, {}).expect(409);
+    await mod.post(`/admin/moderation/items/${older.id}/reject`, refusal).expect(409);
+    await mod.post(`/admin/moderation/items/${live.id}/reject`, refusal).expect(200);
+    expect(await catalogueSees(owner.workspaceId, p.id)).toBeNull();
+    await owner.post(`/products/${p.id}/resubmit`, {}).expect(202);
+    expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('pending');
+    expect(await catalogueSees(owner.workspaceId, p.id)).toBeNull();
+    // never validated ⇒ waits, however often it is edited
+    const fresh = await createProduct(owner, { name: 'Tapis neuf' });
+    await owner.patch(`/products/${fresh.id}`, { name: 'Tapis neuf rouge', version: fresh.version }).expect(200);
+    expect((await db.product.findUniqueOrThrow({ where: { id: fresh.id } })).moderationStatus).toBe('pending');
+  });
+
+  it('client row 71: migration 20261213100000 puts live the changes of validated products that waited in the queue, nothing else', async () => {
+    const owner = await merchant('standard');
+    const wait = async (name: string, approved: boolean, lastDecision: 'auto_approved' | 'changes_requested' = 'auto_approved') => {
+      const p = await createProduct(owner, { name });
+      const first = await itemOf(p.id);
+      await db.moderationItem.update({ where: { id: first.id }, data: { status: lastDecision } });
+      const item = await db.moderationItem.create({ data: { workspaceId: owner.workspaceId, type: 'product', productId: p.id, contentVersion: first.contentVersion + 1, snapshot: { ...(first.snapshot as object), title: `${name} 2` }, status: 'pending', source: 'update', slaDueAt: new Date() } });
+      await db.product.update({ where: { id: p.id }, data: { name: `${name} 2`, moderationStatus: 'pending', moderationItemId: item.id, ...(approved ? {} : { approvedSnapshot: Prisma.DbNull }) } });
+      return p.id;
+    };
+    const [edited, sentBack, never] = [await wait('Vase bleu', true), await wait('Vase vert', true, 'changes_requested'), await wait('Vase gris', false)];
+    const sql = readFileSync(join(__dirname, '../../../../packages/db/prisma/migrations/20261213100000_product_checked_once/migration.sql'), 'utf8');
+    await db.$executeRawUnsafe(sql.replace(/^--.*$/gm, ''));
+    const status = async (id: string) => (await db.product.findUniqueOrThrow({ where: { id } })).moderationStatus;
+    expect([await status(edited), await status(sentBack), await status(never)]).toEqual(['approved', 'pending', 'pending']);
+    expect(await itemOf(edited)).toMatchObject({ status: 'auto_approved', decidedAt: expect.any(Date) });
+    expect(await catalogueSees(owner.workspaceId, edited)).toMatchObject({ name: 'Vase bleu 2' });
+  });
+
+  it('tester report 2026-10-20 (UX-002): deleting a picture of an approved product keeps it approved and selling — no new review item, the live snapshot drops the picture', async () => {
+    const owner = await merchant('standard');
+    const p = await createProduct(owner, { name: 'Sac cabas osier', description: 'Osier tressé main.', price: 2500 });
+    const pic = async (name: string) => ({ buffer: await image(800, 800), name, type: 'image/jpeg' });
+    const a = (await upload(owner, app, `/products/${p.id}/images`, 'file', [await pic('a.jpg')]).expect(201)).body.data;
+    await upload(owner, app, `/products/${p.id}/images`, 'file', [await pic('b.jpg')]).expect(201);
+    await owner.post(`/products/${p.id}/submit-changes`, {}).expect(200); // « Enregistrer » (standard trust ⇒ approved at once)
+    let row = await db.product.findUniqueOrThrow({ where: { id: p.id } });
+    expect(row.moderationStatus).toBe('approved');
+    expect((row.approvedSnapshot as { images: string[] }).images).toHaveLength(2);
+    await setTrust(owner.workspaceId, 'new'); // any new submission would wait for a human
+    const items = await db.moderationItem.count({ where: { productId: p.id } });
+    await owner.delete(`/products/${p.id}/images/${a.id}`).expect(204);
+    row = await db.product.findUniqueOrThrow({ where: { id: p.id } });
+    expect(row.moderationStatus).toBe('approved');
+    expect(await db.moderationItem.count({ where: { productId: p.id } })).toBe(items);
+    expect((row.approvedSnapshot as { images: string[] }).images).toEqual([expect.not.stringContaining(a.url)]);
+    expect(await catalogueSees(owner.workspaceId, p.id)).toMatchObject({ id: p.id });
+    // adding a picture: live with its upload (client row 71: checked at the creation only), one item kept for the history
+    const c = (await upload(owner, app, `/products/${p.id}/images`, 'file', [await pic('c.jpg')]).expect(201)).body.data;
+    expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('approved');
+    expect(await db.moderationItem.count({ where: { productId: p.id } })).toBe(items + 1);
+    const shown = (await owner.get(`/products/${p.id}`).expect(200)).body.data.images as { id: string; awaitingReview: boolean }[];
+    expect(shown.some((i) => i.id === c.id)).toBe(true);
+    expect(shown.some((i) => i.awaitingReview)).toBe(false);
+    expect((await owner.post(`/products/${p.id}/submit-changes`, {}).expect(200)).body.data).toEqual({ submitted: false, moderationStatus: 'approved' });
+    expect(await db.moderationItem.count({ where: { productId: p.id } })).toBe(items + 1);
+    expect((await itemOf(p.id)).snapshot).toMatchObject({ images: expect.arrayContaining([expect.stringContaining(c.url.split('/').slice(-2, -1)[0]!)]) });
+    // a second save with nothing new adds nothing
+    expect((await owner.post(`/products/${p.id}/submit-changes`, {}).expect(200)).body.data).toEqual({ submitted: false, moderationStatus: 'approved' });
+    expect(await db.moderationItem.count({ where: { productId: p.id } })).toBe(items + 1);
+  });
+
+  it('tester report 25/10 UX-003 / UX-007 / UX-006, then client row 71: a new or renamed variant, a stock or a price change of an approved product are live at once for the AI', async () => {
+    const owner = await merchant('standard');
+    const p = await createProduct(owner, { name: 'T-shirt coton', price: 1500, variants: [{ name: 'M', price: 1500, stock: 4 }] });
+    expect(p.moderation.status).toBe('approved');
+    const m = (await owner.get(`/products/${p.id}/variants`).expect(200)).body.data[0];
+    await setTrust(owner.workspaceId, 'new');
+    const items = await db.moderationItem.count({ where: { productId: p.id } });
+    // stock, SKU and a small price change: no review
+    await owner.patch(`/products/${p.id}/variants/${m.id}`, { price: 1600, minStock: 2 }).expect(200);
+    expect(await db.moderationItem.count({ where: { productId: p.id } })).toBe(items);
+    expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('approved');
+    // a new variant: on sale at once
+    const l = (await owner.post(`/products/${p.id}/variants`, { name: 'L', price: 1500, stock: 2 }).expect(201)).body.data;
+    expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('approved');
+    expect((await itemOf(p.id)).snapshot).toMatchObject({ variants: [{ id: m.id, name: 'M' }, { id: l.id, name: 'L' }] });
+    expect((await catalogueSees(owner.workspaceId, p.id))!.variants.map((v) => v.name)).toEqual(['M', 'L']);
+    await owner.patch(`/products/${p.id}/variants/${l.id}`, { name: 'XL' }).expect(200);
+    expect((await itemOf(p.id)).snapshot).toMatchObject({ variants: [{ name: 'M' }, { name: 'XL' }] });
+    expect((await catalogueSees(owner.workspaceId, p.id))!.variants.map((v) => v.name)).toEqual(['M', 'XL']);
+    // a variant price, even −69 %, is the shop's to set (PV 08/11): no review, the AI quotes it at once
+    await owner.patch(`/products/${p.id}/variants/${m.id}`, { price: 500 }).expect(200);
+    expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('approved');
+    expect((await catalogueSees(owner.workspaceId, p.id))!.variants.find((v) => v.id === m.id)).toMatchObject({ price: 500 });
+  });
+
+  it('tester log 26/10 UX-038: an approved snapshot written before variants were kept showed a variant waiting for review; migration 20261027120000 closes it without hiding what was on sale', async () => {
+    const owner = await merchant('standard');
+    const legacy = async (name: string) => {
+      const p = await createProduct(owner, { name, description: 'Inox.', stock: undefined, variants: [{ name: 'Rouge', price: 2000 }] });
+      expect(p.moderation.status).toBe('approved');
+      // as written before 26/10: no `variants` in the snapshot, the variant older than the cutoff
+      await db.$executeRaw`UPDATE "Product" SET "approvedSnapshot" = "approvedSnapshot" - 'variants' WHERE "id" = ${p.id}::uuid`;
+      await db.productVariant.updateMany({ where: { productId: p.id }, data: { createdAt: new Date('2026-10-01T10:00:00Z') } });
+      return p;
+    };
+    const waiting = await legacy('Gourde ancienne');
+    const selling = await legacy('Thermos ancien');
+    await setTrust(owner.workspaceId, 'new');
+    const legacySnapshot = (await db.product.findUniqueOrThrow({ where: { id: waiting.id } })).approvedSnapshot;
+    await owner.post(`/products/${waiting.id}/variants`, { name: 'Bleu', price: 2000 }).expect(201);
+    // as it was before 13/12 (client row 71): the added variant waited in the queue
+    await db.moderationItem.update({ where: { id: (await itemOf(waiting.id)).id }, data: { status: 'pending', decidedAt: null } });
+    await db.product.update({ where: { id: waiting.id }, data: { moderationStatus: 'pending', approvedSnapshot: legacySnapshot as never } });
+    expect((await db.product.findUniqueOrThrow({ where: { id: waiting.id } })).moderationStatus).toBe('pending');
+    // the leak: every live variant was shown
+    expect((await catalogueSees(owner.workspaceId, waiting.id))!.variants.map((v) => v.name)).toEqual(['Rouge', 'Bleu']);
+    const sql = readFileSync(join(__dirname, '../../../../packages/db/prisma/migrations/20261027120000_approved_snapshot_variants/migration.sql'), 'utf8');
+    for (const statement of sql.replace(/^--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean)) await db.$executeRawUnsafe(statement);
+    expect((await catalogueSees(owner.workspaceId, waiting.id))!.variants.map((v) => v.name)).toEqual(['Rouge']);
+    expect((await catalogueSees(owner.workspaceId, selling.id))!.variants.map((v) => v.name)).toEqual(['Rouge']);
+    expect((await itemOf(waiting.id)).snapshot).toMatchObject({ variants: [{ name: 'Rouge' }, { name: 'Bleu' }] });
+    // approving the request puts the new variant on sale
+    await mod.post(`/admin/moderation/items/${(await itemOf(waiting.id)).id}/approve`, {}).expect(200);
+    expect((await catalogueSees(owner.workspaceId, waiting.id))!.variants.map((v) => v.name)).toEqual(['Rouge', 'Bleu']);
   });
 
   it('AT-MOD-10 the inline pre-screen fails ⇒ pending, aiScore null, flag prescreen_unavailable; the moderation-prescreen job scores it later', async () => {
@@ -169,6 +394,22 @@ describe('decisions', () => {
     expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('pending');
     await drainAll(app, ['notification']);
     expect(await db.notification.count({ where: { workspaceId: owner.workspaceId, type: 'product_changes_requested' } })).toBe(1);
+    // journey J13r-2: the merchant reads what to change — notification body, product pill and detail, moderation endpoint
+    const notif = (await owner.get('/notifications?type=product_changes_requested').expect(200)).body.data[0];
+    expect(notif.body).toContain('Ajoutez une photo de face, merci.');
+    const view = (await owner.get(`/products/${p.id}`).expect(200)).body.data;
+    expect(view).toMatchObject({ moderation: { status: 'pending', changesRequested: true }, moderationDetail: { status: 'pending', changesRequested: true, merchantMessage: 'Ajoutez une photo de face, merci.' } });
+    expect((await owner.get(`/products/${p.id}/moderation`).expect(200)).body.data).toMatchObject({ status: 'pending', changesRequested: true, item: { status: 'changes_requested' } });
+  });
+
+  it('journey J13r-3: the review panel shows the live price (and the submitted one when it changed), the variants range', async () => {
+    const p = await createProduct(owner, { name: 'Robe kabyle test prix', price: 4900 });
+    const item = await itemOf(p.id);
+    await db.product.update({ where: { id: p.id }, data: { price: 5200 } });
+    const row = (await mod.get(`/admin/moderation/items/${item.id}`).expect(200)).body.data;
+    expect(row.product).toMatchObject({ price: 5200, submittedPrice: 4900, priceRange: null });
+    await db.productVariant.createMany({ data: [{ workspaceId: owner.workspaceId, productId: p.id, name: 'S', price: 1650, stock: 1 }, { workspaceId: owner.workspaceId, productId: p.id, name: 'L', price: 2090, stock: 1 }] });
+    expect((await mod.get(`/admin/moderation/items/${item.id}`).expect(200)).body.data.product.priceRange).toEqual({ min: 1650, max: 2090 });
   });
 
   it('AT-MOD-05 appeal once ⇒ appealed, decided by another moderator, moderation.appeal_result; second appeal refused; day 8 refused', async () => {
@@ -182,8 +423,9 @@ describe('decisions', () => {
     const row = appeals.find((a: { item: { id: string } }) => a.item.id === item.id);
     expect(row).toMatchObject({ message: 'Ce prix est un déstockage, facture jointe.', overdue: false, item: { reviewer: { id: mod.userId } } });
     const mine = (await mod.get('/admin/moderation/appeals?status=pending').expect(200)).body.data.find((a: { id: string }) => a.id === row.id);
-    expect(mine.actions.every((x: { enabled: boolean; reasonCode?: string }) => !x.enabled && x.reasonCode === 'FORBIDDEN')).toBe(true);
-    expect((await mod.post(`/admin/moderation/appeals/${row.id}/decide`, { decision: 'overturned', note: 'ok' }).expect(403)).body.error.code).toBe('FORBIDDEN');
+    // journey J13v-3: the first moderator reads why (a second moderator decides), not « no permission »
+    expect(mine.actions.every((x: { enabled: boolean; reasonCode?: string }) => !x.enabled && x.reasonCode === 'MODERATION_APPEAL_SAME_REVIEWER')).toBe(true);
+    expect((await mod.post(`/admin/moderation/appeals/${row.id}/decide`, { decision: 'overturned', note: 'ok' }).expect(403)).body.error.code).toBe('MODERATION_APPEAL_SAME_REVIEWER');
     const decided = await mod2.post(`/admin/moderation/appeals/${row.id}/decide`, { decision: 'overturned', note: 'Facture de déstockage valable.' }).expect(200);
     expect(decided.body.data).toMatchObject({ decision: 'overturned', reviewer: { id: mod2.userId } });
     expect((await mod2.post(`/admin/moderation/appeals/${row.id}/decide`, { decision: 'upheld', note: 'x' }).expect(409)).body.error.code).toBe('MODERATION_ITEM_ALREADY_DECIDED');
@@ -259,6 +501,35 @@ describe('agent prompts (MOD-08)', () => {
     expect(await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).toMatchObject({ status: 'paused', pausedReason: 'moderation' });
     expect((await mod.get('/admin/moderation/stats').expect(200)).body.data.agentPrompts).toEqual(expect.any(Number));
   });
+
+  it('owner request 11/11: an agent name waits for a moderator; the AI keeps the approved one; approve / reject tell the merchant; back to the approved name ⇒ approved', async () => {
+    const owner = await merchant('standard');
+    const agent = await testAgent(owner.workspaceId, 'Vendeur');
+    const get = async () => (await owner.get(`/agents/${agent.id}`).expect(200)).body.data;
+    const items = async () => (await mod.get(`/admin/moderation/items?type=agent_name&workspaceId=${owner.workspaceId}&status=pending`).expect(200)).body.data;
+    await owner.patch(`/agents/${agent.id}`, { name: 'Vendeuse Lina', wizard: { displayName: 'Lina' }, version: (await get()).version }).expect(200);
+    expect((await get()).nameReview).toEqual({ status: 'pending', approvedName: 'Vendeur', approvedDisplayName: null, reason: null });
+    const [first] = await items();
+    expect(first).toMatchObject({ type: 'agent_name', status: 'pending', agent: { id: agent.id, name: 'Vendeuse Lina', displayName: 'Lina', approvedName: 'Vendeur' } });
+    await mod.post(`/admin/moderation/items/${first.id}/approve`, {}).expect(200);
+    expect(await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).toMatchObject({ approvedName: 'Vendeuse Lina', approvedDisplayName: 'Lina', nameStatus: 'approved' });
+    expect(await db.outbox.count({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: `agent_name_approved:${first.id}` } })).toBe(1);
+
+    // a new display name waits; the approved one stays in use; refused with a reason
+    await owner.patch(`/agents/${agent.id}`, { wizard: { displayName: 'Sara' }, version: (await get()).version }).expect(200);
+    const [second] = await items();
+    expect(second.agent).toMatchObject({ displayName: 'Sara', approvedDisplayName: 'Lina' });
+    await mod.post(`/admin/moderation/items/${second.id}/reject`, { decision: 'other', merchantMessage: 'Nom trompeur' }).expect(200);
+    expect((await get()).nameReview).toEqual({ status: 'rejected', approvedName: 'Vendeuse Lina', approvedDisplayName: 'Lina', reason: 'Nom trompeur' });
+    expect(await db.outbox.count({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: `agent_name_rejected:${second.id}` } })).toBe(1);
+    // saving something else keeps it refused (no new request); back to the approved name ⇒ approved, nothing pending
+    await owner.patch(`/agents/${agent.id}`, { description: 'Conseillère', version: (await get()).version }).expect(200);
+    expect(await items()).toHaveLength(0);
+    expect((await get()).nameReview.status).toBe('rejected');
+    await owner.patch(`/agents/${agent.id}`, { wizard: { displayName: 'Lina' }, version: (await get()).version }).expect(200);
+    expect((await get()).nameReview).toMatchObject({ status: 'approved', reason: null });
+    expect(await items()).toHaveLength(0);
+  });
 });
 
 describe('rules, stats, sample, SLA', () => {
@@ -279,13 +550,15 @@ describe('rules, stats, sample, SLA', () => {
     await (await platformUser(app, 'support')).post('/admin/moderation/rules', { key: 'x.y', kind: 'blocked_word', value: 'arnaque' }).expect(403);
   });
 
-  it('stats KPIs and the 5 % auto-approved sample', async () => {
+  it('stats KPIs and every auto-approved item of the last 7 days (PV 09/11: it was a 5 % sample)', async () => {
     const stats = (await mod.get('/admin/moderation/stats?period=30d').expect(200)).body.data;
     expect(stats).toEqual(expect.objectContaining({ pending: expect.any(Number), overSla: expect.any(Number), autoApproved7d: expect.any(Number), rejectedByReason: expect.any(Array), suspensionProposed: expect.any(Array) }));
     expect(stats.rejectedByReason.find((r: { decision: string }) => r.decision === 'counterfeit')?.count).toBeGreaterThanOrEqual(1);
     const sample = (await mod.get('/admin/moderation/sample').expect(200)).body;
     expect(sample.meta).toMatchObject({ page: 1, pageSize: 25 });
-    for (const r of sample.data) expect(r).toMatchObject({ status: 'auto_approved', sampled: true });
+    for (const r of sample.data) expect(r).toMatchObject({ status: 'auto_approved' });
+    expect(sample.meta.total).toBe(await db.moderationItem.count({ where: { status: 'auto_approved', decidedAt: { gte: new Date(Date.now() - 7 * 86_400_000) } } }));
+    expect(sample.meta.total).toBe(stats.autoApproved7d);
   });
 
   it('AT-MOD-08 (job) sched-moderation-sla: pending past slaDueAt ⇒ urgent + platform.alert sla_breach', async () => {

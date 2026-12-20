@@ -1,6 +1,6 @@
 // 03-events-and-jobs §5.3 — transactional e-mails as plain TypeScript functions (fr / ar / en, RTL for ar).
 // Names follow the catalogue: `auth/verify`, `auth/reset`, `workspace/invitation`, …
-import { formatMessage, isAppLocale, type AppLocale } from '@djaber/shared';
+import { formatMessage, getMessages, isAppLocale, type AppLocale } from '@djaber/shared';
 
 export type MailTemplateName =
   | 'auth/verify'
@@ -12,6 +12,10 @@ export type MailTemplateName =
   /** PUB-06 / FL-22 1b (M11): confirmation link of the public deletion page, 24 h */
   | 'auth/account-deletion-request'
   | 'workspace/invitation'
+  /** UX-119: a shop the Djaber team opened for a client (Owner), a colleague added to the platform team */
+  | 'workspace/created-for-you'
+  | 'workspace/created-for-account'
+  | 'platform/invitation'
   | 'workspace/ownership-transferred'
   | 'workspace/deletion-scheduled'
   | 'workspace/deleted'
@@ -19,6 +23,7 @@ export type MailTemplateName =
   | 'reports/scheduled'
   /** PRM-03: admin credit gesture, e-mail to the Owner (M9) */
   | 'billing/credits-granted'
+  | 'billing/credits-removed'
   /** 03-events §5.3 generic "notification/<type>" layout: title, body, CTA deep link (the type rides in params.type) */
   | 'notification'
   /** OPS-06 (M10): public status page subscription — confirmation link, then incident updates */
@@ -29,7 +34,8 @@ export type MailTemplateName =
   | 'reports/resolved';
 
 type L = Record<AppLocale, string>;
-type Copy = { subject: L; title: L; body: L; cta?: L; footer?: L };
+/** `cta2` = an optional second link (`params.url2`), drawn as a secondary button under the first one */
+type Copy = { subject: L; title: L; body: L; cta?: L; cta2?: L; footer?: L };
 
 const l = (fr: string, ar: string, en: string): L => ({ fr, ar, en });
 
@@ -49,6 +55,17 @@ const COPY: Record<MailTemplateName, Copy> = {
       'The Djaber team added {credits} credits to your workspace {workspaceName}. Reason: {reason}. They come on top of the credits of your current period.',
     ),
     cta: l('Voir mes crédits', 'عرض أرصدتي', 'See my credits'),
+  },
+  // tester log 26/10 UX-040: a removal is told like a grant
+  'billing/credits-removed': {
+    subject: l('{credits} crédits retirés de {workspaceName}', 'تم سحب {credits} رصيد من {workspaceName}', '{credits} credits removed from {workspaceName}'),
+    title: l('{credits} crédits retirés par Djaber', 'سحب جابر {credits} رصيد', '{credits} credits removed by Djaber'),
+    body: l(
+      'L’équipe Djaber a retiré {credits} crédits de votre espace {workspaceName}. Motif : {reason}. Ils sont déduits des crédits de votre période en cours ; vos packs achetés ne sont pas touchés. Le détail est dans l’historique de vos crédits.',
+      'سحب فريق جابر {credits} رصيد من مساحتك {workspaceName}. السبب: {reason}. تُخصم من أرصدة فترتك الحالية؛ الباقات التي اشتريتها لا تتأثر. التفاصيل في سجل أرصدتك.',
+      'The Djaber team removed {credits} credits from your workspace {workspaceName}. Reason: {reason}. They are taken from the credits of your current period; the packs you bought are not touched. The details are in your credits history.',
+    ),
+    cta: l('Voir l’historique des crédits', 'عرض سجل الأرصدة', 'See the credits history'),
   },
   'auth/verify': {
     subject: l('Vérifiez votre e-mail', 'تحقق من بريدك الإلكتروني', 'Verify your e-mail'),
@@ -79,6 +96,38 @@ const COPY: Record<MailTemplateName, Copy> = {
       'Click the button to choose a new password. This link is valid for 60 minutes and can be used once. If you did not ask for it, ignore this e-mail.',
     ),
     cta: l('Choisir un nouveau mot de passe', 'اختيار كلمة مرور جديدة', 'Choose a new password'),
+  },
+  // tester log 02/12 UX-119: « Mot de passe oublié ? … ignorez cet e-mail » was sent as the invitation
+  'workspace/created-for-you': {
+    subject: l('Votre boutique {workspaceName} est prête sur Djaber', 'متجرك {workspaceName} جاهز على جابر', 'Your shop {workspaceName} is ready on Djaber'),
+    title: l('Bienvenue sur Djaber', 'مرحبًا بك في جابر', 'Welcome to Djaber'),
+    body: l(
+      'L’équipe Djaber a créé l’espace {workspaceName} pour vous. Choisissez votre mot de passe pour l’ouvrir. Ce lien est valable 7 jours et ne peut servir qu’une fois. Passé ce délai, utilisez « Mot de passe oublié » sur la page de connexion.',
+      'أنشأ فريق جابر المساحة {workspaceName} لك. اختر كلمة المرور لفتحها. هذا الرابط صالح لمدة 7 أيام ويُستعمل مرة واحدة. بعد ذلك استعمل «نسيت كلمة المرور» في صفحة الدخول.',
+      'The Djaber team created the workspace {workspaceName} for you. Choose your password to open it. This link is valid for 7 days and can be used once. After that, use “Forgot password” on the sign-in page.',
+    ),
+    cta: l('Choisir mon mot de passe', 'اختيار كلمة المرور', 'Choose my password'),
+  },
+  // the owner already has an account: their password is not touched, the link is the sign-in page
+  'workspace/created-for-account': {
+    subject: l('Votre boutique {workspaceName} est prête sur Djaber', 'متجرك {workspaceName} جاهز على جابر', 'Your shop {workspaceName} is ready on Djaber'),
+    title: l('Votre nouvelle boutique est prête', 'متجرك الجديد جاهز', 'Your new shop is ready'),
+    body: l(
+      'L’équipe Djaber a créé l’espace {workspaceName} pour vous. Connectez-vous avec votre compte habituel pour l’ouvrir.',
+      'أنشأ فريق جابر المساحة {workspaceName} لك. سجّل الدخول بحسابك المعتاد لفتحها.',
+      'The Djaber team created the workspace {workspaceName} for you. Sign in with your usual account to open it.',
+    ),
+    cta: l('Me connecter', 'تسجيل الدخول', 'Sign in'),
+  },
+  'platform/invitation': {
+    subject: l('Vous êtes invité dans l’équipe Djaber', 'تمت دعوتك إلى فريق جابر', 'You are invited to the Djaber team'),
+    title: l('Invitation à l’équipe Djaber', 'دعوة إلى فريق جابر', 'Invitation to the Djaber team'),
+    body: l(
+      'Un administrateur vous a ajouté à l’équipe Djaber. Choisissez votre mot de passe pour vous connecter. Ce lien est valable 60 minutes et ne peut servir qu’une fois. Passé ce délai, utilisez « Mot de passe oublié » sur la page de connexion.',
+      'أضافك أحد المسؤولين إلى فريق جابر. اختر كلمة المرور لتسجيل الدخول. هذا الرابط صالح لمدة 60 دقيقة ويُستعمل مرة واحدة. بعد ذلك استعمل «نسيت كلمة المرور» في صفحة الدخول.',
+      'An administrator added you to the Djaber team. Choose your password to sign in. This link is valid for 60 minutes and can be used once. After that, use “Forgot password” on the sign-in page.',
+    ),
+    cta: l('Choisir mon mot de passe', 'اختيار كلمة المرور', 'Choose my password'),
   },
   'auth/email-change': {
     subject: l('Confirmez votre nouvelle adresse e-mail', 'أكّد بريدك الإلكتروني الجديد', 'Confirm your new e-mail address'),
@@ -113,11 +162,13 @@ const COPY: Record<MailTemplateName, Copy> = {
     subject: l('Suppression de votre compte programmée', 'تمت برمجة حذف حسابك', 'Your account deletion is scheduled'),
     title: l('Compte désactivé', 'تم تعطيل الحساب', 'Account deactivated'),
     body: l(
-      'Votre compte sera supprimé définitivement le {scheduledAt}. Pour annuler, connectez-vous avant cette date.',
-      'سيُحذف حسابك نهائيًا في {scheduledAt}. للإلغاء، سجّل الدخول قبل هذا التاريخ.',
-      'Your account will be permanently deleted on {scheduledAt}. To cancel, sign in before that date.',
+      'Votre compte sera supprimé définitivement le {scheduledAt}. D’ici là, vous pouvez annuler la suppression ou télécharger vos données (fichier disponible 7 jours) depuis ce message ou en vous connectant à Djaber.',
+      'سيُحذف حسابك نهائيًا في {scheduledAt}. حتى ذلك الحين، يمكنك إلغاء الحذف أو تنزيل بياناتك (الملف متاح 7 أيام) من هذه الرسالة أو بتسجيل الدخول إلى جابر.',
+      'Your account will be permanently deleted on {scheduledAt}. Until then, you can cancel the deletion or download your data (file available for 7 days) from this e-mail or by signing in to Djaber.',
     ),
-    cta: l('Annuler (se connecter)', 'إلغاء (تسجيل الدخول)', 'Cancel (sign in)'),
+    cta: l('Annuler la suppression', 'إلغاء الحذف', 'Cancel the deletion'),
+    // UX-047 (10/11): « Exporter mes données » next to the cancel (both open the public page with the cancel token)
+    cta2: l('Exporter mes données', 'تصدير بياناتي', 'Export my data'),
   },
   'workspace/invitation': {
     subject: l('{inviterName} vous invite sur {workspaceName}', '{inviterName} يدعوك إلى {workspaceName}', '{inviterName} invites you to {workspaceName}'),
@@ -221,8 +272,8 @@ export type RenderedMail = { subject: string; html: string; text: string };
 export const isMailTemplate = (name: string): name is MailTemplateName => name in COPY;
 
 /**
- * `params.url` is the call-to-action link; `*At` params are ISO dates rendered in Africa/Algiers;
- * `role` is a MemberRole rendered with its label.
+ * `params.url` is the call-to-action link (`params.url2` the second one, for a template with `cta2`); `*At` params are ISO dates rendered in Africa/Algiers;
+ * `role` is a MemberRole and `decision` a ReportDecision, rendered with their label.
  */
 export const renderMail = (name: MailTemplateName, localeIn: string, paramsIn: Record<string, unknown>): RenderedMail => {
   const locale: AppLocale = isAppLocale(localeIn) ? localeIn : 'fr';
@@ -231,6 +282,7 @@ export const renderMail = (name: MailTemplateName, localeIn: string, paramsIn: R
   for (const [k, v] of Object.entries(paramsIn)) {
     if (v === null || v === undefined) continue;
     if (k === 'role' && typeof v === 'string') params[k] = ROLE_LABEL[v]?.[locale] ?? v;
+    else if (k === 'decision' && typeof v === 'string') params[k] = getMessages(locale)[`notification.value.decision.${v}`] ?? v;
     else if ((k === 'at' || k.endsWith('At')) && typeof v === 'string') params[k] = formatMailDate(v, locale);
     else params[k] = String(v);
   }
@@ -240,6 +292,8 @@ export const renderMail = (name: MailTemplateName, localeIn: string, paramsIn: R
   const body = t(copy.body);
   const url = typeof paramsIn.url === 'string' ? paramsIn.url : undefined;
   const cta = copy.cta && url ? t(copy.cta) : undefined;
+  const url2 = typeof paramsIn.url2 === 'string' ? paramsIn.url2 : undefined;
+  const cta2 = copy.cta2 && url2 ? t(copy.cta2) : undefined;
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
   const html = `<!doctype html>
 <html lang="${locale}" dir="${dir}">
@@ -257,12 +311,17 @@ export const renderMail = (name: MailTemplateName, localeIn: string, paramsIn: R
         <tr><td style="padding:12px 32px 0;font-size:12px;line-height:18px;color:#6b7280;word-break:break-all;"><span dir="ltr">${esc(url)}</span></td></tr>`
             : ''
         }
+        ${
+          cta2 && url2
+            ? `<tr><td style="padding:16px 32px 0;"><a href="${esc(url2)}" style="display:inline-block;background:#ffffff;color:#2563eb;border:1px solid #2563eb;text-decoration:none;font-size:14px;font-weight:700;padding:11px 19px;border-radius:8px;">${esc(cta2)}</a></td></tr>`
+            : ''
+        }
         <tr><td style="padding:28px 32px 28px;font-size:12px;color:#6b7280;">© Djaber</td></tr>
       </table>
     </td></tr>
   </table>
 </body>
 </html>`;
-  const text = [title, '', body, ...(url ? ['', cta ? `${cta}: ${url}` : url] : [])].join('\n');
+  const text = [title, '', body, ...(url ? ['', cta ? `${cta}: ${url}` : url] : []), ...(cta2 && url2 ? [`${cta2}: ${url2}`] : [])].join('\n');
   return { subject, html, text };
 };

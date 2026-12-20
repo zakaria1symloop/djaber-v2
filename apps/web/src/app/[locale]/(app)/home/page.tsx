@@ -9,8 +9,10 @@ import {
   TIMEZONE,
   type HomePageCard as HomePageCardView,
   type HomeView,
+  type MerchantPermission,
 } from '@djaber/shared';
 import {
+  Button,
   buttonClass,
   ChecklistRow,
   HomeEmptyCard,
@@ -71,6 +73,13 @@ const CHECKLIST_HREF: Record<ChecklistKey, string> = {
   agent: '/agents',
   sale: '/orders',
 };
+/** The key a member needs to do the step (full-test ROLES-08: no link to a page where nothing can be done). */
+const CHECKLIST_PERMISSION: Record<ChecklistKey, MerchantPermission> = {
+  channel: 'channels.manage',
+  product: 'catalog.write',
+  agent: 'agents.manage',
+  sale: 'orders.write',
+};
 const QUICK_ICON: Record<QuickActionKey, ReactNode> = {
   connect_page: <Share2 className="size-5" aria-hidden />,
   add_product: <Package className="size-5" aria-hidden />,
@@ -94,12 +103,14 @@ function useDelayed(on: boolean, ms = 300) {
 export default function HomePage() {
   const t = useT();
   const locale = useLocaleCode();
-  const { me, workspace } = useSession();
+  const { viewer, workspace, can } = useSession();
   const home = useHome();
   useHomeEvents();
   const skeleton = useDelayed(home.isPending);
   const now = new Date();
-  const greeting = t(greetingKey(now), { name: me?.firstName ?? '' });
+  // journey J13v-1: the API's greeting names the shop owner during a read-only impersonation; the session's viewer is the
+  // same person and fills the line while the page loads
+  const greeting = t(greetingKey(now), { name: home.data?.greeting.firstName || viewer?.firstName || '' });
 
   return (
     <AppPage title={t('nav.home')} bare permission="analytics.read">
@@ -125,7 +136,7 @@ export default function HomePage() {
               <QuickActions view={home.data} />
             </div>
             <div className="flex min-w-0 flex-col gap-8">
-              <Pages pages={home.data.pages} products={home.data.kpis.products.total} />
+              {can('channels.read') ? <Pages pages={home.data.pages} products={home.data.kpis.products?.total ?? null} /> : null}
               <GetStarted view={home.data} />
             </div>
           </div>
@@ -154,6 +165,8 @@ const ageText = (t: TFunction, iso: string) => {
 
 function Queue({ view }: { view: HomeView }) {
   const t = useT();
+  const locale = useLocaleCode();
+  const day = (iso: string) => dayMonth(new Date(iso), locale);
   const items = sortQueue(view.queue.items);
   const more = queueOverflow(view.queue, items);
   return (
@@ -172,7 +185,7 @@ function Queue({ view }: { view: HomeView }) {
       {items.length === 0 ? null : (
         <ul className="flex flex-col gap-3">
           {items.map((i) => {
-            const text = queueText(i, clock);
+            const text = queueText(i, clock, { day });
             return (
               <li key={i.key}>
                 <Link
@@ -193,16 +206,14 @@ function Queue({ view }: { view: HomeView }) {
               </li>
             );
           })}
-          {more ? (
-            <li>
-              <Link href="/queue" className="block rounded-card" data-testid="home-queue-more">
-                <HomeQueueMore>
-                  {t('home.queue.more', { count: more.count })}
-                  {more.kinds.length ? (
-                    <> · {more.kinds.map((k) => t(`home.queue.kindLower.${k}`)).join(', ')}</>
-                  ) : null}
-                </HomeQueueMore>
-              </Link>
+          {/* UX-065: one "+ n …" link per hidden kind, to the page that lists all the cards of that kind */}
+          {more.length ? (
+            <li className="flex flex-wrap gap-2">
+              {more.map((m) => (
+                <Link key={m.kind} href={m.href} className="block rounded-card" data-testid="home-queue-more" data-more-kind={m.kind}>
+                  <HomeQueueMore>{t(m.key, { count: m.count })}</HomeQueueMore>
+                </Link>
+              ))}
             </li>
           ) : null}
         </ul>
@@ -214,16 +225,19 @@ function Queue({ view }: { view: HomeView }) {
 function Overview({ view, advanced }: { view: HomeView; advanced: boolean }) {
   const t = useT();
   const locale = useLocaleCode();
-  const tiles = homeTiles(view.kpis);
+  const tiles = homeTiles(view.kpis, advanced);
   const label: Record<string, string> = {
     pages: t('home.kpi.pages'),
     products: t('home.kpi.products'),
     revenue: t('home.kpi.revenue'),
     stock:
-      advanced && view.kpis.stockValue.cost !== null
+      advanced && (view.kpis.stockValue?.cost ?? null) !== null
         ? t('home.kpi.stockCost')
-        : t('home.kpi.stock'),
+        : advanced
+          ? t('home.kpi.stock')
+          : t('home.kpi.stockRetail'),
   };
+  if (!tiles.length) return null;
   return (
     <HomeSection label={t('home.overview.title')}>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="home-kpis">
@@ -234,7 +248,7 @@ function Overview({ view, advanced }: { view: HomeView; advanced: boolean }) {
             label={label[tile.key]!}
             value={tile.money ? compactAmount(tile.value, locale) : formatNumber(tile.value)}
             unit={tile.money ? t('common.currency') : undefined}
-            sub={tile.sub ? t(tile.sub.key, { count: tile.sub.count }) : undefined}
+            sub={tile.sub.length ? tile.sub.map((x) => t(x.key, { count: x.count })).join(' · ') : undefined}
             title={tile.money ? formatMoney(tile.value) : undefined}
           />
         ))}
@@ -279,8 +293,9 @@ function QuickActions({ view }: { view: HomeView }) {
 }
 
 /** The catalogue is shared by every page of the workspace: the "STOCK" tile shows the workspace product count. */
-function Pages({ pages, products }: { pages: HomePageCardView[]; products: number }) {
+function Pages({ pages, products }: { pages: HomePageCardView[]; products: number | null }) {
   const t = useT();
+  const { can } = useSession();
   return (
     <HomeSection label={t('home.pages.title')} data-testid="home-pages">
       {pages.length === 0 ? (
@@ -288,9 +303,12 @@ function Pages({ pages, products }: { pages: HomePageCardView[]; products: numbe
           title={t('home.pages.empty.title')}
           description={t('home.pages.empty.description')}
           action={
-            <Link href="/channels" className={buttonClass({ variant: 'primary' })}>
-              {t('home.pages.empty.action')}
-            </Link>
+            // full-test ROLES-08: connecting a page is the Owner's / Admin's job (`channels.manage`)
+            can('channels.manage') ? (
+              <Link href="/channels" className={buttonClass({ variant: 'primary' })}>
+                {t('home.pages.empty.action')}
+              </Link>
+            ) : undefined
           }
           data-testid="home-pages-empty"
         />
@@ -307,11 +325,15 @@ function Pages({ pages, products }: { pages: HomePageCardView[]; products: numbe
   );
 }
 
-function PageCard({ page: p, products }: { page: HomePageCardView; products: number }) {
+function PageCard({ page: p, products }: { page: HomePageCardView; products: number | null }) {
   const t = useT();
   const locale = useLocaleCode();
   const state = agentState(p);
   const cta = agentCta(p);
+  // UX-102 (tester 25/11): an Operator saw « Régénérer » as a normal button and landed on « accès refusé » — the agent
+  // actions of the card (link, finish, resume, regenerate) are the Owner's / Admins' (`agents.manage`): greyed with the reason
+  const { can } = useSession();
+  const mayAgent = can('agents.manage');
   const btn = buttonClass({ size: 'sm', className: 'w-full' });
   return (
     <HomePageCard
@@ -321,32 +343,33 @@ function PageCard({ page: p, products }: { page: HomePageCardView; products: num
       meta={`${t(`enum.Channel.platform.${p.platform}`)} · ${t('home.pages.connectedOn', { date: dayMonth(new Date(p.connectedAt), locale) })}`}
       badge={<ChannelStatusPill channel={p} />}
       ai={aiLive(p) ? t('home.pages.ai') : undefined}
+      // null = a section the Owner hid from the member: no tile, no button to it
       tiles={[
-        {
+        p.conversations && {
           key: 'conversations',
           value: <Ltr>{formatNumber(p.conversations.total)}</Ltr>,
           label: t('home.pages.tile.conversations'),
           sub: t('home.pages.tile.active', { count: p.conversations.active }),
         },
-        {
+        p.messages7d && {
           key: 'messages',
           value: <Ltr>{formatNumber(p.messages7d.total)}</Ltr>,
           label: t('home.pages.tile.messages7d'),
           sub: t('home.pages.tile.inbound', { count: p.messages7d.inbound }),
         },
-        {
+        p.unread !== null && {
           key: 'unread',
           value: <Ltr>{formatNumber(p.unread)}</Ltr>,
           label: t('home.pages.tile.unread'),
-          sub: t('home.pages.tile.needsHuman', { count: p.needsHuman }),
+          sub: t('home.pages.tile.needsHuman', { count: p.needsHuman ?? 0 }),
         },
-        {
+        products !== null && {
           key: 'stock',
           value: <Ltr>{formatNumber(products)}</Ltr>,
           label: t('home.pages.tile.stock'),
           sub: t('home.pages.tile.products'),
         },
-      ]}
+      ].filter((x) => !!x)}
       agent={{
         icon:
           state === 'none' ? (
@@ -356,22 +379,30 @@ function PageCard({ page: p, products }: { page: HomePageCardView; products: num
           ),
         title: t(`home.pages.agent.${state}`, { name: p.agent?.name ?? '' }),
         meta: p.agent ? p.agent.name : t('home.pages.agent.noneHint'),
-        action: (
+        action: mayAgent ? (
           <Link href={cta.href} className={buttonClass({ size: 'sm', variant: 'primary' })} data-testid="home-page-agent-cta">
             {t(cta.labelKey)}
           </Link>
+        ) : (
+          <Button size="sm" variant="primary" disabledReason={t('actions.reason.ownerAndAdmins')} data-testid="home-page-agent-cta">
+            {t(cta.labelKey)}
+          </Button>
         ),
       }}
       actions={
         <>
-          <Link href={`/inbox?channel=${p.id}`} className={btn}>
-            <MessageSquareText className="size-3.5" aria-hidden />
-            {t('home.pages.inbox')}
-          </Link>
-          <Link href="/products" className={btn}>
-            <Package className="size-3.5" aria-hidden />
-            {t('home.pages.stock')}
-          </Link>
+          {can('inbox.read') ? (
+            <Link href={`/inbox?channel=${p.id}`} className={btn}>
+              <MessageSquareText className="size-3.5" aria-hidden />
+              {t('home.pages.inbox')}
+            </Link>
+          ) : null}
+          {can('catalog.read') ? (
+            <Link href="/products" className={btn}>
+              <Package className="size-3.5" aria-hidden />
+              {t('home.pages.stock')}
+            </Link>
+          ) : null}
           <Link href={`/channels/${p.id}`} className={btn}>
             <Settings2 className="size-3.5" aria-hidden />
             {t('action.configure')}
@@ -384,8 +415,12 @@ function PageCard({ page: p, products }: { page: HomePageCardView; products: num
 
 function GetStarted({ view }: { view: HomeView }) {
   const t = useT();
+  const { can } = useSession();
   const list = checklistOf(view.getStarted);
   const done = CHECKLIST_KEYS.filter((k) => list[k]).length;
+  // full-test ROLES-08: the set-up checklist is the Owner's / Admin's job — a member who can do none of its set-up steps
+  // does not get it; a step the member cannot do is shown without a link
+  if (!can('channels.manage') && !can('catalog.write') && !can('agents.manage')) return null;
   return (
     <section aria-labelledby="get-started" className="w-full">
       <div className="flex items-center justify-between px-5">
@@ -403,20 +438,26 @@ function GetStarted({ view }: { view: HomeView }) {
       <ol className="mt-3 flex flex-col">
         {CHECKLIST_KEYS.map((k, i) => (
           <li key={k} data-step={k}>
-            <Link href={CHECKLIST_HREF[k]} className="block rounded-card px-3 hover:bg-ink-raised">
-              <ChecklistRow
-                done={list[k]}
-                index={i + 1}
-                title={t(`home.getStarted.${k}.title`)}
-                description={t(`home.getStarted.${k}.description`)}
-                action={
-                  <ChevronRight
-                    className="mt-1 size-4 shrink-0 text-text-muted rtl:-scale-x-100"
-                    aria-hidden
-                  />
-                }
-              />
-            </Link>
+            {can(CHECKLIST_PERMISSION[k]) ? (
+              <Link href={CHECKLIST_HREF[k]} className="block rounded-card px-3 hover:bg-ink-raised">
+                <ChecklistRow
+                  done={list[k]}
+                  index={i + 1}
+                  title={t(`home.getStarted.${k}.title`)}
+                  description={t(`home.getStarted.${k}.description`)}
+                  action={
+                    <ChevronRight
+                      className="mt-1 size-4 shrink-0 text-text-muted rtl:-scale-x-100"
+                      aria-hidden
+                    />
+                  }
+                />
+              </Link>
+            ) : (
+              <div className="px-3">
+                <ChecklistRow done={list[k]} index={i + 1} title={t(`home.getStarted.${k}.title`)} description={t(`home.getStarted.${k}.description`)} />
+              </div>
+            )}
           </li>
         ))}
       </ol>

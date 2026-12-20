@@ -14,6 +14,7 @@ import type { ListController } from '@/lib/use-list-state';
 import { catalogApi, useCategories, useProduct } from '../api';
 import { flattenCategories, MOVEMENT_REASONS, MOVEMENT_REF_TYPES, MOVEMENT_TYPES } from '../contracts';
 import { activePeriod, PERIOD_PRESETS, periodRange, withoutYear, type PeriodPreset } from './logic';
+import { rangeArrow, docRef } from '@/lib/format-message';
 
 /** `GET /stock/movements` parameters (06 §10). */
 export const MOVEMENTS_SPEC: ListSpec = {
@@ -35,7 +36,7 @@ const SOURCE = {
 } as const;
 
 /** Options, current values and chips shared by the bar and the panel. */
-export function useMovementFilters(list: ListController, fallbackProductName?: string) {
+export function useMovementFilters(list: ListController, fallbackProductName?: string, refLabel?: string | null) {
   const t = useT();
   const locale = useLocaleCode() as 'fr' | 'ar' | 'en';
   const { can } = useSession();
@@ -68,7 +69,7 @@ export function useMovementFilters(list: ListController, fallbackProductName?: s
 
   const period = activePeriod(from, to);
   const day = (d: string) => withoutYear(formatDate(`${d}T12:00:00Z`, locale));
-  const periodLabel = period === null ? null : period === 'custom' ? `${from ? day(from) : '…'} → ${to ? day(to) : '…'}` : t(`common.period.${period}`);
+  const periodLabel = period === null ? null : period === 'custom' ? `${from ? day(from) : '…'} ${rangeArrow(locale)} ${to ? day(to) : '…'}` : t(`common.period.${period}`);
   const productName = product.data?.name ?? fallbackProductName ?? '…';
   const variantName = product.data?.variants?.find((v) => v.id === variantId)?.name ?? '…';
   const labels = (values: string[], options: FilterOption[]) => values.map((v) => options.find((o) => o.value === v)?.label ?? v).join(', ');
@@ -79,8 +80,10 @@ export function useMovementFilters(list: ListController, fallbackProductName?: s
   if (productId) chip('productId', t('movements.filter.product'), productName, { productId: null, variantId: null });
   if (variantId) chip('variantId', t('movements.filter.variant'), variantName, { variantId: null });
   if (reasons.length) chip('reason', t('movements.filter.reason'), labels(reasons, reasonOptions), { reason: null });
-  if (refTypes.length) chip('refType', t('movements.filter.reference'), labels(refTypes, refTypeOptions), { refType: null, refId: null });
-  if (filterText(s, 'refId')) chip('refId', t('movements.filter.reference'), t('movements.filter.oneDocument'), { refId: null });
+  // journey J07r-5: one document (« #ACH-1001 », from its page) is one chip — not « Référence : Achat » next to it
+  const oneDoc = !!filterText(s, 'refId');
+  if (refTypes.length && !(oneDoc && refTypes.length === 1)) chip('refType', t('movements.filter.reference'), labels(refTypes, refTypeOptions), { refType: null, refId: null });
+  if (oneDoc) chip('refId', t('movements.filter.reference'), refLabel ? `${docRef(t, refLabel)}` : t('movements.filter.oneDocument'), refTypes.length === 1 ? { refId: null, refType: null } : { refId: null }); // J07-11: « #ACH-1001 »
   if (periodLabel) chip('period', t('movements.filter.period'), periodLabel, { from: null, to: null });
   if (createdById) chip('createdById', t('movements.filter.by'), labels([createdById], memberOptions), { createdById: null });
   if (minQty || maxQty) chip('qty', t('movements.filter.quantity'), `${minQty ? formatNumber(Number(minQty)) : '…'} – ${maxQty ? formatNumber(Number(maxQty)) : '…'}`, { minQty: null, maxQty: null });
@@ -131,7 +134,7 @@ function PeriodFilter({ list, f }: { list: ListController; f: MovementFilters })
       presets={f.options.periodOptions}
       activePreset={f.period}
       onPreset={f.setPeriod}
-      labels={{ from: t('common.from'), to: t('common.to'), presets: t('movements.filter.period') }}
+      labels={{ from: t('common.from'), to: t('common.to'), presets: t('movements.filter.period'), invalid: t('error.INVALID_DATE_RANGE') }}
     />
   );
 }

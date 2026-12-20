@@ -50,13 +50,13 @@ Legend: O Owner · A Admin · P Operator · K API key (scope) · — none. `R` =
 | `GET /reports*`, `POST|DELETE /reports/:key/schedule` | `reports.read` | ● | ● | — | `analytics:read` (json only) |
 | `GET /analytics/*`, `/dashboard/home` | `analytics.read` | ● | ● | ● | `analytics:read` |
 | `/notifications*`, `/notification-preferences` | `notifications.own` | ● | ● | ● | — |
-| `GET /me/saved-views`, `POST|PATCH|DELETE /me/saved-views/:id` (own views) | `views.own` | ● | ● | ● | — |
-| `PATCH /me/saved-views/:id { isShared }` | `views.share` | ● | ● | — | — |
+| `GET /me/saved-views`, `POST /me/saved-views`, `PATCH|DELETE /me/saved-views/:id` (own views; a view shared by another member ⇒ 403 `SAVED_VIEW_SHARED_READONLY`) | `workspace.read` | ● | ● | ● | — |
+| `POST /me/saved-views/:id/share { isShared? }` | `views.share` | ● | ● | — | — |
 | `GET /plans`, `GET /credit-packs` | `@Public()` | ● | ● | ● | — |
 | `GET /credits`, `GET /credits/ledger` | `billing.read_credits` | ● | ● | ● | — |
 | `GET /billing/*` (subscription, invoices, checkout preview, return) | `billing.read` | ● | ● | — | — |
-| `POST /credits/packs/checkout`, `POST /billing/promo/validate` | `billing.write` | ● | ● | — | — |
-| `POST /credits/packs/iap/validate` | `billing.write` (mobile) | ● | ● | — | — |
+| `POST /credits/packs/checkout`, `POST /billing/promo/validate` | `billing.write` | ● | — | — | — |
+| `POST /credits/packs/iap/validate` | `billing.write` (mobile) | ● | — | — | — |
 | `POST /billing/checkout`, `/billing/cancel`, `/billing/invoices/:id/pay`, `PATCH /billing/info` | `billing.manage` | ● | — | — | — |
 | `/api-keys*`, `/webhooks*` (outbound), `/integrations/google-sheets*` | `integrations.manage` | ● | ● | — | `webhooks:manage` (webhooks only) |
 | `GET /jobs`, `GET /jobs/:id`, `POST /jobs/:id/cancel|retry` (own jobs), `/uploads` | `jobs.own` | ● | ● | ● | `products:write` (uploads) |
@@ -91,7 +91,7 @@ Keys `admin.<area>.read` / `admin.<area>.write`, areas = `overview, workspaces, 
 | Platform settings, providers test, feature flags, app versions, maintenance (`PUT /admin/settings/:key`, `/admin/providers/:key/test`, `/admin/feature-flags*`, `/admin/app-versions*`) | `admin.settings.write` | ● | — | — | — | — |
 | Audit export (`POST /admin/audit-logs/export`) | `admin.audit.write` | ● | — | — | ● | — |
 | Viewer unmask (`?unmask=1` on `/admin/conversations/*`, `/admin/users/:id`) — audited `pii.view` | `admin.overview.write` | ● | — | — | — | — |
-| Deletion requests process / cancel (`/admin/deletion-requests/:id/*`) | `admin.deletion.write` | ● | ● | — | — | — |
+| Deletion requests process / cancel (`/admin/deletion-requests/:id/*`), end-customer data deletion by e-mail (`POST /admin/data-deletion-requests`) | `admin.deletion.write` | ● | ● | — | — | — |
 
 `read` has every `admin.<area>.read` and nothing else. Every platform write is audited (01 §3.4).
 
@@ -115,7 +115,7 @@ Keys `admin.<area>.read` / `admin.<area>.write`, areas = `overview, workspaces, 
 `AuditLog` fields (05 §9) + `reason`, `userAgent`, `impersonationSessionId?`. Retention 24 months (`sched-retention` deletes older). Export signed CSV (SHA-256 of body in first line) — ADM-09. Every action in `01-nest-module-map.md` §3.4 list.
 
 ### 1.6 Transport & headers
-TLS 1.2+, HSTS 1 y preload, Helmet defaults + CSP for web (`default-src 'self'; img-src 'self' https://*.fbcdn.net https://*.cdninstagram.com <S3_PUBLIC_URL> data:; connect-src 'self' <API> wss://<API>; frame-src https://www.facebook.com https://accounts.google.com https://docs.google.com https://pay.chargily.net`), CORS allowlist from `WEB_ORIGINS` exactly (no wildcards), cookies `Secure; HttpOnly; SameSite=Lax; Path=/api/v1/auth`.
+TLS 1.2+, HSTS 1 y preload, Helmet defaults + CSP for web (`default-src 'self'; img-src 'self' https://*.fbcdn.net https://*.cdninstagram.com <S3_PUBLIC_URL> data:; connect-src 'self' <API> wss://<API>; frame-src https://www.facebook.com https://accounts.google.com https://docs.google.com https://pay.chargily.net`), CORS allowlist from `WEB_ORIGINS` exactly (no wildcards); **shipped 16/11 (full-test 15/11 PUBLIC-03)**: the web app answers every page with `Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'`, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (`next.config.ts` — the full `default-src` policy above is still to do); support-ticket attachments are private files (key `private/…`, and any `…/ticket_attachment/…` key stored before) served only through signed links valid 1 h (HELP-05); cookies `Secure; HttpOnly; SameSite=Lax; Path=/api/v1/auth`.
 
 ### 1.7 Input hardening
 Zod DTO whitelist (unknown keys rejected 422); file uploads validated by magic bytes (`file-type`), images re-encoded (strips EXIF/scripts), PDFs scanned for `/JS`; CMS HTML sanitised with `sanitize-html` allowlist (headings, p, ul/ol, a[href https], img[src S3], strong/em, table); webhook payload size limit 1 MB; request body limit 2 MB (uploads 25 MB multipart).
@@ -128,10 +128,11 @@ Zod DTO whitelist (unknown keys rejected 422); file uploads validated by magic b
 |---|---|---|---|
 | Meta webhook ack | p99 < 1 s, p95 < 200 ms | raw body, one insert, enqueue; no Graph calls | k6 `webhook-burst` 1 000 msgs/30 s |
 | Customer message → AI reply sent | p95 < 30 s incl. 3 s window | `ai-reply` concurrency 8, per-workspace cap 2, provider timeout 45 s | integration timing on fixtures |
-| AI generation | p50 < 3 s, p95 < 5 s | ≤ 60-product context, retrieval above, `maxTokens ≤ 1 200` default presets, streaming off | evals report |
+| AI generation | p50 < 3 s, p95 < 5 s | started when the message arrives, beside the grouping window (MSG-05, 13/12), ≤ 60-product context, retrieval above, `maxTokens ≤ 1 200` default presets, streaming off | evals report |
 | List endpoints | p95 < 500 ms at 100 k orders / 10 k products / 50 k conversations per workspace | composite indexes `(workspaceId, status, orderedAt desc)`, `(workspaceId, lastMessageAt desc)`, trigram GIN on products; keyset pagination for messages/notifications; `count` via `pg_class` estimate when `total > 10 000` (exact below) | k6 `orders-list` |
 | Analytics endpoints | p95 < 500 ms | `DailyStat(workspaceId, day, metrics, computedAt)` rollups (`@@unique([workspaceId, day])`, job `sched-daily-stats` at 00:30 Africa/Algiers for D−1) + today computed live | integration |
 | Dashboard LCP | < 3 s on 4G | RSC shell, route-level code splitting, skeletons, `next/font`, image thumbnails 320 px | Lighthouse CI budget |
+| Public / auth page weight (PUBLIC-04) | only the texts the page can show: no merchant / admin catalogue in the HTML, no catalogue in the JS | locale layout sends the generated public subset of the catalogue, non-public route groups add the rest (`FullMessages`), browser bundles get an empty stand-in for the `@djaber/shared` catalogue module (02-next-route-map §7) | `apps/web/src/i18n/public-keys.spec.ts`, `client-catalogue.spec.ts` |
 | WS fan-out | message visible < 2 s | Redis adapter, room per workspace | AT-INB-01 |
 | Tracking sync | 10 k shipments / run | batch 50, limiter 2/s/account, 4 workers | k6/integration |
 | Throughput | > 100 req/s, 1 000 concurrent conversations | stateless API ×2, worker ×2, pgbouncer | k6 |
@@ -170,17 +171,21 @@ Caching: Redis for tenant context (30 s), plan limits (30 s), rates (1 h), `conv
 | Postgres | PITR (WAL) + hourly base backups, 30 d on-site, daily off-site copy; RTO/RPO < 1 h | managed Postgres or `pgbackrest`; `sched-backup-verify` |
 | Object storage | versioning on; lifecycle per prefix (05-integrations §9) | bucket policy |
 | Redis | no persistence needed except delayed jobs ⇒ AOF `everysec` | config |
-| AuditLog | 24 months | `sched-retention` |
-| Invoice + BillingPayment + CreditPackPurchase | 10 years (legal) | never deleted; survive user anonymisation and workspace purge (workspace row kept as `purged` stub with billing identity) |
-| Payment events (`InboundEvent provider=payment`) | 5 years | `sched-retention` |
+| AuditLog | 24 months | `sched-retention` (`ComplianceRetentionService`, batched) |
+| Invoice + BillingPayment + CreditPackPurchase | 10 years (legal) | never deleted; survive user anonymisation and workspace purge (workspace row kept as `purged` stub with billing identity: same id, name, `billingInfo`, locale, dates, `deletedAt` set, no owner / members; the payment proof `Upload` is kept with its payment; `WorkspaceDeletionService.deleteKeepingBilling`) |
+| Payment events (`InboundEvent` provider `chargily` / `google_play` / `app_store`) | 5 years | `sched-retention` (excluded from the 7-day raw-event purge) |
 | Messages / attachments | 12 months then purge, conversation anonymised | D28 |
-| Raw inbound events (Meta/courier) | 7 d | |
+| Raw inbound events (Meta/courier) | 7 d | `sched-retention` |
+| Reports (closed) · customer blocks (lifted) · platform blacklist (revoked) | 2 years after the decision / lift / revocation (04 §13); open reports and blocks in force are kept | `sched-retention` |
+| Meta data deletion (end customer) | on request (callback or e-mail), handled by the `meta-data-deletion` job | MSG-08 |
 | Webhook deliveries | 30 d | |
 | Deleted workspace | 30 d grace then hard purge | D31 |
 | Account deletion | 30 d grace then anonymise | ADM-16 |
-| Jobs rows/results | 90 d; export files 7 d | |
-| AiRun / AiToolCall | 24 months (analytics), tool args with PII masked after 12 months | |
+| Jobs rows/results | 90 d (finished jobs); export files 7 d | `sched-retention` (rows); bucket lifecycle (files) |
+| AiRun / AiToolCall | 24 months (analytics), tool args with PII masked after 12 months | `sched-retention` (args / results replaced by `{ redacted: true }`) |
 | Refresh tokens | 7 d + 30 d after expiry | |
+
+**End-customer data deletion by e-mail** (MSG-08; the privacy policy and the data-deletion page give the support address, because a Meta callback may match nothing — status AUCUNE DONNÉE): (1) support answers within 30 days, asks for the page / shop the person wrote to and the phone used for the order (or the conversation link the merchant can give); (2) `POST /admin/data-deletion-requests { phone, workspaceId?, reason: "Demande e-mail du <date> (ticket …)" }` with a `super_admin` / `support` account (2FA), from `/admin/team` › « Demandes de suppression des données clients » › « Nouvelle demande » (or `/api/docs` / the Postman collection); without `workspaceId` the phone is matched in every shop; a page-scoped sender id can be given as `externalSenderId`; (3) the answer carries `code` and `statusUrl`: send the URL to the requester; the job runs within the minute and the page shows TERMINÉ (what was deleted / anonymised) or AUCUNE DONNÉE; (4) the same section (`GET /admin/data-deletion-requests?source=admin`) lists the requests, filterable by status / origin, with « Copier le lien de suivi » per row; the phone is not kept once processed, the audit row keeps it masked.
 
 Restore runbook: `docs/runbook/restore.md` (written in M0): restore DB to point in time, replay `Outbox` unprocessed rows, re-verify Meta webhook subscription, re-point `WEB_ORIGINS`.
 

@@ -106,7 +106,7 @@ export const TONES: AgentTone[] = ['warm', 'professional', 'casual', 'premium'];
 export const FORMALITIES: Formality[] = ['follow_customer', 'tu', 'vous'];
 export const EMOJI_LEVELS: EmojiLevel[] = ['none', 'moderate', 'many'];
 export const POLICY_KEYS: PolicyKey[] = ['delivery', 'payment', 'returns', 'hours'];
-export const CAPABILITY_KEYS: CapabilityKey[] = ['replyText', 'imageRecognition', 'voiceTranscription', 'takeOrders', 'quoteDelivery', 'crossSell'];
+export const CAPABILITY_KEYS: CapabilityKey[] = ['replyText', 'imageRecognition', 'voiceTranscription', 'takeOrders', 'quoteDelivery', 'crossSell', 'reviewRequest'];
 export const ORDER_FIELDS: { key: OrderFieldKey; locked: boolean }[] = ORDER_FIELD_KEYS.map((key) => ({ key, locked: ORDER_FIELDS_LOCKED.includes(key) }));
 /** Rows of "Passer la main à un humain" as drawn: the first one groups human request / refund / complaint. */
 export const HANDOFF_RULES: HandoffRuleKind[] = ['human_request', 'anger', '3_unclear', 'off_topic', 'over_limits', 'risky_client', 'keyword'];

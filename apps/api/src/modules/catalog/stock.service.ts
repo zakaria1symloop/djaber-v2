@@ -3,16 +3,19 @@
 // CAT-05 / GDS-02 / GDS-03: manual adjustments, the movement journal, reversal, the stock dashboard and the snapshot.
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { prisma, Prisma, TenantContext, type MovementReason, type MovementRefType, type MovementType, type StockMovement, type Tx } from '@djaber/db';
-import { MovementTypeValues, type MovementStatsView, type StockAdjustmentInput, type StockMovementView, type StockPurchasingView } from '@djaber/shared';
+import { MovementTypeValues, renderStoredTextIn, textIn, type MovementStatsView, type StockAdjustmentInput, type StockMovementView, type StockPurchasingView } from '@djaber/shared';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { can } from '../../core/rbac/permission-matrix';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { originSessionId } from '../../core/tenancy/tenant.guard';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { algiersDay, algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
+import { exportDateTime, exportLabel } from '../jobs/export-cells';
 import { ExportService } from '../jobs/export.service';
-import { action, likePattern, stockStateOf } from './catalog.util';
+import { action, likePattern, shortageSince, stockStateOf } from './catalog.util';
 import type { MovementsQuery, SnapshotQuery } from './dto';
+import { COUNTED_PURCHASE } from '../gds/purchase-scope';
 import { LowStockEvaluator } from './low-stock.evaluator';
 import { thumbUrlOf } from './product-image.util';
 
@@ -39,20 +42,48 @@ export type MoveInput = {
 };
 export type MoveResult = { movement: StockMovement | null; before: number; after: number; productStock: number };
 
-type ProductLock = { id: string; name: string; sku: string; trackStock: boolean; hasVariants: boolean; stock: number | null; minStock: number; isActive: boolean; moderationStatus: string };
+type ProductLock = { id: string; name: string; sku: string; trackStock: boolean; sellOutOfStock: boolean; hasVariants: boolean; stock: number | null; minStock: number; isActive: boolean; moderationStatus: string };
 type VariantLock = { id: string; name: string; sku: string | null; stock: number; minStock: number };
 
 const MOVEMENT_INCLUDE = {
   product: { select: { id: true, name: true, sku: true, price: true, hasVariants: true, trackStock: true, images: { where: { isPrimary: true }, take: 1, select: { url: true } } } },
   variant: { select: { id: true, name: true } },
   actor: { select: { id: true, firstName: true, lastName: true, avatarUrl: true } },
-  reverses: { select: { id: true } },
+  reverses: { select: { id: true, createdAt: true } },
+  reversedBy: { select: { createdAt: true } },
 } satisfies Prisma.StockMovementInclude;
 type MovementRow = Prisma.StockMovementGetPayload<{ include: typeof MOVEMENT_INCLUDE }>;
 
 /** Movements a person may counter-pass: the manual ones. The others belong to their document (order, sale, purchase, count). */
 const REVERSIBLE_REF: (MovementRefType | null)[] = [null, 'manual', 'import'];
 const SORTS = ['createdAt'] as const;
+
+/**
+ * Units held by orders still `new` (owner decision 2026-10-21, tester report 2026-10-20): an unconfirmed order reserves
+ * its quantities without a movement, its `out` movement is written when it is confirmed. Orders created before that
+ * rule already moved their stock: what they moved is subtracted, so nothing is counted twice. Key `productId:variantId`.
+ */
+export async function reservedQuantities(db: Tx | typeof prisma, productIds: string[], exceptOrderIds: string[] = []): Promise<Map<string, number>> {
+  if (!productIds.length) return new Map();
+  const ws = TenantContext.workspaceId();
+  const except = exceptOrderIds.length ? Prisma.sql`AND NOT (o."id" = ANY(${exceptOrderIds}::uuid[]))` : Prisma.empty;
+  const rows = await (db as typeof prisma).$queryRaw<{ productId: string; variantId: string | null; reserved: number }[]>`
+    SELECT x."productId", x."variantId", sum(GREATEST(x.qty + COALESCE(m.moved, 0), 0))::int AS reserved
+    FROM (
+      SELECT i."orderId", i."productId", i."variantId", sum(i."quantity")::int AS qty
+      FROM "OrderItem" i JOIN "Order" o ON o."id" = i."orderId"
+      WHERE o."workspaceId" = ${ws}::uuid AND o."status" = 'new' AND i."productId" = ANY(${productIds}::uuid[]) ${except}
+      GROUP BY 1, 2, 3
+    ) x
+    LEFT JOIN (
+      SELECT "refId" AS "orderId", "productId", "variantId", sum("quantity")::int AS moved
+      FROM "StockMovement" WHERE "refType" = 'order' AND "productId" = ANY(${productIds}::uuid[])
+      GROUP BY 1, 2, 3
+    ) m ON m."orderId" = x."orderId" AND m."productId" = x."productId" AND m."variantId" IS NOT DISTINCT FROM x."variantId"
+    GROUP BY 1, 2`;
+  return new Map(rows.filter((r) => r.reserved > 0).map((r) => [`${r.productId}:${r.variantId ?? ''}`, r.reserved]));
+}
+
 
 @Injectable()
 export class StockService implements OnModuleInit {
@@ -71,7 +102,7 @@ export class StockService implements OnModuleInit {
   async move(tx: Tx, input: MoveInput): Promise<MoveResult> {
     const ws = TenantContext.workspaceId();
     const [product] = await tx.$queryRaw<ProductLock[]>`
-      SELECT "id","name","sku","trackStock","hasVariants","stock","minStock","isActive","moderationStatus"::text AS "moderationStatus"
+      SELECT "id","name","sku","trackStock","sellOutOfStock","hasVariants","stock","minStock","isActive","moderationStatus"::text AS "moderationStatus"
       FROM "Product" WHERE "id" = ${input.productId}::uuid AND "workspaceId" = ${ws}::uuid FOR UPDATE`;
     if (!product) throw notFound();
     if (!product.trackStock) throw new AppException('PRODUCT_NOT_STOCK_TRACKED');
@@ -92,7 +123,13 @@ export class StockService implements OnModuleInit {
       if (input.requireChange) throw new AppException('STOCK_QUANTITY_ZERO', {}, { quantity: 'validation.quantity' });
       return { movement: null, before, after, productStock: product.stock ?? 0 };
     }
-    if (after < 0 && !input.allowNegative) throw input.insufficient?.(before, { name: variant ? `${product.name} · ${variant.name}` : product.name }) ?? new AppException('STOCK_INSUFFICIENT', { available: before }, { quantity: 'validation.quantity' });
+    // a product sold at zero stock (PV 22/10) goes below 0 for an order (backorder) and for a manual adjustment / reversal: its
+    // stock is meant to go negative, so « Stock insuffisant » + « Forcer » made no sense there (client list L76, 02/12);
+    // counter sales and every other product keep the rule
+    const backorder = product.sellOutOfStock && (input.refType === 'order' || input.refType === 'manual');
+    // client list L75 (Boutique de Lalla 22/11): a stock already below 0 (orders sold at zero stock) must be refillable — only a move
+    // that LOWERS the stock is refused below 0; an entry from -15 to -5 or a « définir » that raises it goes through
+    if (after < 0 && delta < 0 && !input.allowNegative && !backorder) throw input.insufficient?.(before, { name: variant ? `${product.name} · ${variant.name}` : product.name }) ?? new AppException('STOCK_INSUFFICIENT', { available: before }, { quantity: 'validation.quantity' });
 
     let productStock = after;
     if (variant) {
@@ -123,6 +160,51 @@ export class StockService implements OnModuleInit {
       await this.emitProductUpdated(tx, product.id);
     }
     return { movement, before, after, productStock };
+  }
+
+  /** Units held by unconfirmed orders (see `reservedQuantities`). */
+  reservedQty(db: Tx | typeof prisma, productIds: string[], exceptOrderIds: string[] = []) {
+    return reservedQuantities(db, productIds, exceptOrderIds);
+  }
+
+  /**
+   * Checks that an order still `new` can hold `lines` (quantity ≤ stock − what the other unconfirmed orders hold), the
+   * product / variant rows locked in a stable order so two orders cannot take the same last unit. Nothing is written.
+   */
+  async reserve(tx: Tx, orderId: string, lines: { productId: string; variantId: string | null; quantity: number }[], insufficient: (available: number, p: { name: string; productId: string; variantId: string | null; physical: number; reserved: number }) => Error, releasing: string[] = []) {
+    const want = new Map<string, { productId: string; variantId: string | null; qty: number }>();
+    for (const l of lines) {
+      const k = `${l.productId}:${l.variantId ?? ''}`;
+      const cur = want.get(k);
+      want.set(k, { productId: l.productId, variantId: l.variantId, qty: (cur?.qty ?? 0) + l.quantity });
+    }
+    if (!want.size) return;
+    const ws = TenantContext.workspaceId();
+    const keys = [...want.values()].sort((a, b) => a.productId.localeCompare(b.productId) || (a.variantId ?? '').localeCompare(b.variantId ?? ''));
+    // what this order already moved (an order of before the rule): only the rest needs to be available
+    const moved = await tx.stockMovement.groupBy({ by: ['productId', 'variantId'], where: { refType: 'order', refId: orderId }, _sum: { quantity: true } });
+    const own = new Map(moved.map((m) => [`${m.productId}:${m.variantId ?? ''}`, -(m._sum.quantity ?? 0)]));
+    // `releasing`: an order this one replaces (A9) — its units are given back when the new order is in
+    const held = await this.reservedQty(tx, [...new Set(keys.map((k) => k.productId))], [orderId, ...releasing]);
+    for (const k of keys) {
+      const [product] = await tx.$queryRaw<ProductLock[]>`
+        SELECT "id","name","sku","trackStock","sellOutOfStock","hasVariants","stock","minStock","isActive","moderationStatus"::text AS "moderationStatus"
+        FROM "Product" WHERE "id" = ${k.productId}::uuid AND "workspaceId" = ${ws}::uuid FOR UPDATE`;
+      // not tracked, or sold at zero stock (PV 22/10): nothing to hold
+      if (!product || !product.trackStock || product.sellOutOfStock) continue;
+      let stock = product.stock ?? 0;
+      let name = product.name;
+      if (k.variantId) {
+        const [variant] = await tx.$queryRaw<VariantLock[]>`SELECT "id","name","sku","stock","minStock" FROM "ProductVariant" WHERE "id" = ${k.variantId}::uuid AND "productId" = ${product.id}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
+        if (!variant) throw new AppException('VARIANT_NOT_FOUND');
+        stock = variant.stock;
+        name = `${product.name} · ${variant.name}`;
+      }
+      const key = `${k.productId}:${k.variantId ?? ''}`;
+      const need = k.qty - (own.get(key) ?? 0);
+      const available = stock - (held.get(key) ?? 0);
+      if (need > 0 && need > available) throw insufficient(Math.max(0, available), { name, productId: k.productId, variantId: k.variantId, physical: stock, reserved: held.get(key) ?? 0 });
+    }
   }
 
   /**
@@ -222,7 +304,7 @@ export class StockService implements OnModuleInit {
   }
 
   // --- movements journal (GDS-02) -------------------------------------------------------------------------------------------
-  private where(q: MovementsQuery): Prisma.StockMovementWhereInput {
+  private async where(q: MovementsQuery): Promise<Prisma.StockMovementWhereInput> {
     const and: Prisma.StockMovementWhereInput[] = [];
     if (q.productId) and.push({ productId: q.productId });
     if (q.variantId) and.push({ variantId: q.variantId });
@@ -239,7 +321,23 @@ export class StockService implements OnModuleInit {
     if (q.categoryId) and.push({ product: { categoryId: q.categoryId } });
     if (q.q && q.q.length >= 2) {
       const contains = { contains: q.q, mode: 'insensitive' as const };
-      and.push({ OR: [{ product: { name: contains } }, { product: { sku: contains } }, { variant: { name: contains } }, { note: contains }] });
+      // full-test 15/11 STOCK-04: « #CMD-1023 », « ACH-1008 » or « 1023 » finds the movements of that order / sale /
+      // purchase / inventory (the RÉFÉRENCE column), as the search field promises
+      const term = q.q.trim().replace(/^#/, '');
+      const byNumber = term.length >= 2 ? { number: { contains: term, mode: 'insensitive' as const } } : null;
+      const refs = byNumber
+        ? (
+            await Promise.all([
+              prisma.order.findMany({ where: byNumber, select: { id: true }, take: 200 }),
+              prisma.sale.findMany({ where: byNumber, select: { id: true }, take: 200 }),
+              prisma.purchase.findMany({ where: byNumber, select: { id: true }, take: 200 }),
+              prisma.inventoryCount.findMany({ where: byNumber, select: { id: true }, take: 200 }),
+            ])
+          )
+            .flat()
+            .map((r) => r.id)
+        : [];
+      and.push({ OR: [{ product: { name: contains } }, { product: { sku: contains } }, { variant: { name: contains } }, { note: contains }, ...(refs.length ? [{ refId: { in: refs } }] : [])] });
     }
     return { AND: and };
   }
@@ -279,10 +377,14 @@ export class StockService implements OnModuleInit {
       before: m.quantityBefore,
       after: m.quantityAfter,
       reason: m.reason,
-      note: m.note,
-      reference: m.refType && m.refId ? { type: m.refType, id: m.refId, label: labels.get(m.refId) ?? m.refId.slice(0, 8) } : null,
+      note: renderStoredTextIn(m.note, viewerLocale()),
+      // never a raw id as the label (STOCK-06): a reversal's refId is the movement it cancels, said by `reversalOf`
+      reference: m.refType && m.refId ? { type: m.refType, id: m.refId, label: labels.get(m.refId) ?? '' } : null,
       actor: m.actor,
       reversed: !!m.reversedByMovementId,
+      reversalOf: m.reverses ? { id: m.reverses.id, createdAt: m.reverses.createdAt.toISOString() } : null,
+      reversedAt: m.reversedBy?.createdAt.toISOString() ?? null,
+      lockedBy: reversible ? null : m.reversedByMovementId ? 'reversed' : isReversal ? 'reversal' : 'document',
       createdAt: m.createdAt.toISOString(),
       actions: [action('open_product', 'catalog.read'), action('reverse', 'stock.adjust', { reasonCode: reversible ? undefined : 'GDS_MOVEMENT_IMMUTABLE' })],
     };
@@ -297,7 +399,7 @@ export class StockService implements OnModuleInit {
     const field = (q.sort ?? '-createdAt').replace(/^-/, '');
     if (!(SORTS as readonly string[]).includes(field)) throw new AppException('BAD_REQUEST');
     const dir = (q.sort ?? '-createdAt').startsWith('-') ? 'desc' : 'asc';
-    const where = this.where(q);
+    const where = await this.where(q);
     const paging = q.limit ? { skip: 0, take: q.limit } : toSkipTake(q);
     const [rows, total] = await Promise.all([
       prisma.stockMovement.findMany({ where, include: MOVEMENT_INCLUDE, orderBy: [{ createdAt: dir }, { id: dir }], ...paging }),
@@ -308,7 +410,7 @@ export class StockService implements OnModuleInit {
 
   /** `GET /stock/movements/stats` — counts and units per type of the filtered journal (quantities are signed). */
   async movementStats(q: MovementsQuery): Promise<MovementStatsView> {
-    const where = this.where(q);
+    const where = await this.where(q);
     const rows = await prisma.stockMovement.groupBy({ by: ['type'], where, _count: { _all: true }, _sum: { quantity: true } });
     const byType = Object.fromEntries(MovementTypeValues.map((t) => [t, { count: 0, units: 0 }])) as MovementStatsView['byType'];
     let unitsIn = 0;
@@ -369,7 +471,7 @@ export class StockService implements OnModuleInit {
   }
 
   private async exportTable(q: MovementsQuery, locale: 'fr' | 'ar' | 'en') {
-    const rows = await this.views(await prisma.stockMovement.findMany({ where: this.where(q), include: MOVEMENT_INCLUDE, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50_000 }));
+    const rows = await this.views(await prisma.stockMovement.findMany({ where: await this.where(q), include: MOVEMENT_INCLUDE, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50_000 }));
     const h = MOVEMENT_HEADERS[locale] ?? MOVEMENT_HEADERS.fr;
     type R = StockMovementView;
     return {
@@ -377,17 +479,18 @@ export class StockService implements OnModuleInit {
       fileName: `mouvements-${algiersDay()}`,
       rows,
       columns: [
-        { header: h.date, value: (r: R) => r.createdAt },
+        { header: h.date, value: (r: R) => exportDateTime(r.createdAt) },
         { header: h.product, value: (r: R) => r.product.name },
         { header: 'SKU', value: (r: R) => r.product.sku },
         { header: h.variant, value: (r: R) => r.variant?.name ?? '' },
-        { header: h.type, value: (r: R) => r.type },
+        { header: h.type, value: (r: R) => exportLabel(locale, 'enum.StockMovement.type', r.type) },
         { header: h.quantity, value: (r: R) => r.quantity },
         { header: h.before, value: (r: R) => r.before },
         { header: h.after, value: (r: R) => r.after },
-        { header: h.reason, value: (r: R) => r.reason ?? '' },
+        { header: h.reason, value: (r: R) => exportLabel(locale, 'enum.StockMovement.reason', r.reason) },
         { header: h.note, value: (r: R) => r.note ?? '' },
-        { header: h.reference, value: (r: R) => r.reference?.label ?? '' },
+        // J07-11: a reversal names what it cancels, as on the screen (« Contre-passation du mouvement du 16/11/2026 »)
+        { header: h.reference, value: (r: R) => (r.reversalOf ? (textIn('movements.reversalOf', locale, { date: dmy(algiersDay(new Date(r.reversalOf.createdAt))) }) ?? '') : (r.reference?.label ?? '')) },
         { header: h.actor, value: (r: R) => (r.actor ? `${r.actor.firstName} ${r.actor.lastName}`.trim() : '') },
       ],
     };
@@ -398,15 +501,16 @@ export class StockService implements OnModuleInit {
     const t = TenantContext.get();
     const ws = t.workspaceId;
     const [totals] = await prisma.$queryRaw<
-      { total: number; active: number; tracked: number; services: number; low: number; out: number; items: number; cost: number; retail: number }[]
+      { total: number; active: number; tracked: number; services: number; low: number; out: number; items: number; cost: number; retail: number; knownRetail: number; unknownUnits: number }[]
     >`
       WITH lines AS (
         -- one line per stock holder: a tracked product without variants, or an active variant of a tracked product
-        SELECT p."id" AS pid, COALESCE(p."stock", 0) AS qty, p."minStock" AS min, COALESCE(p."costPrice", 0) AS cost, p."price" AS price
+        -- J11-3: cost NULL = unknown cost price (left out of the value at cost, counted in unknownUnits)
+        SELECT p."id" AS pid, COALESCE(p."stock", 0) AS qty, p."minStock" AS min, p."costPrice" AS cost, p."price" AS price
         FROM "Product" p
         WHERE p."workspaceId" = ${ws}::uuid AND p."deletedAt" IS NULL AND p."trackStock" AND NOT p."hasVariants"
         UNION ALL
-        SELECT p."id", v."stock", v."minStock", COALESCE(v."costPrice", p."costPrice", 0), v."price"
+        SELECT p."id", v."stock", v."minStock", COALESCE(v."costPrice", p."costPrice"), v."price"
         FROM "ProductVariant" v JOIN "Product" p ON p."id" = v."productId"
         WHERE p."workspaceId" = ${ws}::uuid AND p."deletedAt" IS NULL AND p."trackStock" AND p."hasVariants" AND v."deletedAt" IS NULL AND v."isActive"
       ), alerts AS (
@@ -420,8 +524,10 @@ export class StockService implements OnModuleInit {
         (SELECT count(*) FROM alerts WHERE NOT all_out AND (any_low OR any_out))::int AS low,
         (SELECT count(*) FROM alerts WHERE all_out)::int AS out,
         COALESCE((SELECT sum(GREATEST(qty, 0)) FROM lines), 0)::int AS items,
-        COALESCE((SELECT sum(GREATEST(qty, 0)::bigint * cost) FROM lines), 0)::float8 AS cost,
-        COALESCE((SELECT sum(GREATEST(qty, 0)::bigint * price) FROM lines), 0)::float8 AS retail`;
+        COALESCE((SELECT sum(GREATEST(qty, 0)::bigint * cost) FROM lines WHERE cost IS NOT NULL), 0)::float8 AS cost,
+        COALESCE((SELECT sum(GREATEST(qty, 0)::bigint * price) FROM lines), 0)::float8 AS retail,
+        COALESCE((SELECT sum(GREATEST(qty, 0)::bigint * price) FROM lines WHERE cost IS NOT NULL), 0)::float8 AS "knownRetail",
+        COALESCE((SELECT sum(GREATEST(qty, 0)) FROM lines WHERE cost IS NULL), 0)::int AS "unknownUnits"`;
     const x = totals!;
     const advanced = t.stockMode === 'advanced';
     const recent = await this.listMovements({ page: 1, pageSize: 25, limit: 10 } as MovementsQuery);
@@ -437,7 +543,10 @@ export class StockService implements OnModuleInit {
       // simple mode has no cost price (ONB-03): the value at cost is an advanced figure
       valueAtCost: advanced ? Math.round(x.cost) : null,
       valueAtRetail: Math.round(x.retail),
-      potentialMargin: advanced ? Math.round(x.retail - x.cost) : null,
+      // J11-3: units whose cost price is unknown — not in `valueAtCost` (the tiles say « hors N articles sans prix de revient »)
+      unknownCostUnits: advanced ? x.unknownUnits : null,
+      // the margin compares the same lines: retail and cost of the lines with a known cost price
+      potentialMargin: advanced ? Math.round(x.knownRetail - x.cost) : null,
       recentMovements: recent.data,
       purchasing: advanced && can(t.role, 'gds.read') ? await this.purchasing() : null,
     };
@@ -447,15 +556,16 @@ export class StockService implements OnModuleInit {
   private async purchasing(): Promise<StockPurchasingView> {
     const now = new Date();
     const [open, late, due, suppliers, bought, restock] = await Promise.all([
-      prisma.purchase.count({ where: { status: { in: ['pending', 'partial'] } } }),
+      prisma.purchase.aggregate({ where: { status: { in: ['pending', 'partial'] } }, _count: { _all: true }, _sum: { total: true } }),
       prisma.purchase.count({ where: { status: { in: ['pending', 'partial'] }, expectedAt: { lt: now } } }),
-      prisma.purchase.findMany({ where: { status: { in: ['pending', 'partial', 'received'] } }, select: { total: true, amountPaid: true } }),
+      prisma.purchase.findMany({ where: COUNTED_PURCHASE, select: { total: true, amountPaid: true } }),
       prisma.supplier.count({ where: { deletedAt: null, isActive: true } }),
-      prisma.purchase.aggregate({ where: { status: { notIn: ['cancelled', 'draft'] }, purchasedAt: { gte: new Date(now.getTime() - 30 * 86_400_000) } }, _sum: { total: true } }),
+      prisma.purchase.aggregate({ where: { ...COUNTED_PURCHASE, purchasedAt: { gte: new Date(now.getTime() - 30 * 86_400_000) } }, _sum: { total: true } }),
       prisma.stockRecommendation.count({ where: { status: 'active', type: { in: ['restock', 'stockout_imminent'] } } }),
     ]);
     return {
-      pendingReceipt: open,
+      pendingReceipt: open._count._all,
+      pendingValue: open._sum.total ?? 0,
       late,
       dueToSuppliers: due.reduce((s, p) => s + Math.max(0, p.total - p.amountPaid), 0),
       activeSuppliers: suppliers,
@@ -490,6 +600,44 @@ export class StockService implements OnModuleInit {
       state: stockStateOf(r.stock, r.minStock),
       primaryImageUrl: r.imageUrl ? thumbUrlOf(r.imageUrl) : null,
     }));
+  }
+
+  /**
+   * Home "À traiter" STOCK cards (ANA-01, UX-062 / UX-065): every alert line (same set as `lowStockLines`) with `since` =
+   * the moment it reached its threshold / 0 (`shortageSince`), read from the stock movements in ONE grouped query
+   * (index `StockMovement(workspaceId, productId, createdAt)`), sorted out first, then oldest first.
+   */
+  async shortageLines(now = new Date()) {
+    const ws = TenantContext.workspaceId();
+    const rows = await prisma.$queryRaw<{ productId: string; variantId: string | null; name: string; variantName: string | null; stock: number; minStock: number; createdAt: Date; outAt: Date | null; lowAt: Date | null }[]>`
+      WITH lines AS (
+        SELECT p."id" AS pid, NULL::uuid AS vid, p."name", NULL::text AS vname, COALESCE(p."stock", 0) AS stock, p."minStock" AS min, p."createdAt" AS created
+        FROM "Product" p
+        WHERE p."workspaceId" = ${ws}::uuid AND p."deletedAt" IS NULL AND p."trackStock" AND NOT p."hasVariants" AND COALESCE(p."stock", 0) <= p."minStock"
+        UNION ALL
+        SELECT p."id", v."id", p."name", v."name", v."stock", v."minStock", v."createdAt"
+        FROM "ProductVariant" v JOIN "Product" p ON p."id" = v."productId"
+        WHERE p."workspaceId" = ${ws}::uuid AND p."deletedAt" IS NULL AND p."trackStock" AND p."hasVariants" AND v."deletedAt" IS NULL AND v."isActive" AND v."stock" <= v."minStock"
+      )
+      SELECT l.pid AS "productId", l.vid AS "variantId", l."name", l.vname AS "variantName", l.stock::int AS "stock", l.min::int AS "minStock", l.created AS "createdAt",
+             max(m."createdAt") FILTER (WHERE m."quantityBefore" > 0 AND m."quantityAfter" <= 0) AS "outAt",
+             max(m."createdAt") FILTER (WHERE m."quantityBefore" > l.min AND m."quantityAfter" <= l.min) AS "lowAt"
+      FROM lines l
+      LEFT JOIN "StockMovement" m ON m."workspaceId" = ${ws}::uuid AND m."productId" = l.pid AND m."variantId" IS NOT DISTINCT FROM l.vid
+        AND m."quantityAfter" <= GREATEST(l.min, 0) AND m."quantityBefore" > m."quantityAfter"
+      GROUP BY l.pid, l.vid, l."name", l.vname, l.stock, l.min, l.created`;
+    return rows
+      .map((r) => ({
+        productId: r.productId,
+        variantId: r.variantId,
+        name: r.name,
+        variantName: r.variantName,
+        stock: r.stock,
+        minStock: r.minStock,
+        state: stockStateOf(r.stock, r.minStock),
+        since: shortageSince({ stock: r.stock, minStock: r.minStock, createdAt: r.createdAt }, r, now),
+      }))
+      .sort((a, b) => Number(b.state === 'out') - Number(a.state === 'out') || a.since.getTime() - b.since.getTime() || `${a.productId}:${a.variantId ?? ''}`.localeCompare(`${b.productId}:${b.variantId ?? ''}`));
   }
 
   // --- GET /stock/snapshot?date (06 §8.6) -----------------------------------------------------------------------------------
@@ -527,6 +675,9 @@ export class StockService implements OnModuleInit {
     return { ...page(data, agg?.total ?? 0, q), meta: { totalValue: Math.round(agg?.value ?? 0), date: q.date } };
   }
 }
+
+/** `YYYY-MM-DD` ⇒ « dd/mm/yyyy » (export cells). */
+const dmy = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
 
 const MOVEMENT_HEADERS = {
   fr: { sheet: 'Mouvements', date: 'Date', product: 'Produit', variant: 'Variante', type: 'Type', quantity: 'Quantité', before: 'Avant', after: 'Après', reason: 'Motif', note: 'Note', reference: 'Référence', actor: 'Par' },

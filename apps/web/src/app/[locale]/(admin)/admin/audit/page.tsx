@@ -15,9 +15,10 @@ import { usePlatform } from '@/features/admin/platform';
 import { AUDIT_LIST } from '@/features/admin/specs';
 import { fullName, useFormats } from '@/features/admin/ui';
 import { useT } from '@/lib/i18n';
-import { filterText } from '@/lib/list-state';
+import { filterList, filterText } from '@/lib/list-state';
 import { useListState } from '@/lib/use-list-state';
 
+/** offered while `GET /admin/audit-logs/actions` (every slug present in the log — full-test 15/11 ADMIN-14) loads */
 const ACTIONS = ['workspace.suspend', 'workspace.reactivate', 'credits.grant', 'plan.change', 'plan.update', 'impersonation.start', 'impersonation.stop', 'user.block', 'preset.publish', 'pricing.version', 'invoice.mark_paid', 'member.role_change', 'viewer.open', 'viewer.unmask', 'audit.export'];
 const ENTITIES = ['workspace', 'user', 'plan', 'subscription', 'invoice', 'channel', 'agent_preset', 'cms_entry', 'credit_pricing', 'promo_code', 'conversation', 'product'];
 const PERIOD_DAYS: Record<string, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 };
@@ -35,30 +36,34 @@ export default function AdminAuditPage() {
   const apiQuery = { ...list.apiQuery(), ...(hasRange ? {} : { period: '7d' }) };
   const query = useAdminList<AuditLogDto>('/admin/audit-logs', apiQuery);
   const team = useAdminGet<PlatformTeamDto>('/admin/platform-members');
+  const logged = useAdminGet<string[]>('/admin/audit-logs/actions');
+  const actionOptions = useMemo(() => [...(logged.data ?? ACTIONS)].sort(), [logged.data]);
   const detail = useAdminGet<AuditLogDto>(s.sheet ? `/admin/audit-logs/${s.sheet}` : null);
   const [exporting, setExporting] = useState(false);
   const [wsName, setWsName] = useState<string | undefined>(undefined);
   const period = filterText(s, 'period') || (hasRange ? '' : '7d');
   const wsId = filterText(s, 'workspaceId');
+  // J13-6: a filter loaded from the URL (?workspaceId=) is named after the shop of its rows, not « 01A1E51E »
+  const wsLabel = wsName ?? query.data?.rows.find((r) => r.target.workspace?.id === wsId)?.target.workspace?.name;
   const quick: AdminFilter[] = useMemo(
     () => [
       { kind: 'single', key: 'actorId', label: t('admin.audit.filter.actor'), options: (team.data?.members ?? []).map((m) => ({ value: m.userId, label: fullName(m) })) },
-      { kind: 'multi', key: 'action', label: t('admin.audit.filter.action'), options: ACTIONS.map((a) => ({ value: a, label: a })) },
+      { kind: 'multi', key: 'action', label: t('admin.audit.filter.action'), options: actionOptions.map((a) => ({ value: a, label: a })) },
       { kind: 'multi', key: 'entity', label: t('admin.audit.filter.entity'), options: ENTITIES.map((e) => ({ value: e, label: t(`admin.audit.entity.${e}`) })) },
       {
         kind: 'custom',
         key: 'workspaceId',
         label: t('admin.audit.filter.workspace'),
         active: wsId ? 1 : 0,
-        chip: wsName ?? wsId.slice(0, 8),
+        chip: wsLabel ?? wsId.slice(0, 8),
         clear: () => list.setFilter('workspaceId', null),
-        render: () => <WorkspacePicker value={wsId || null} initialLabel={wsName} onChange={(id, w) => { setWsName(w?.name); list.setFilter('workspaceId', id); }} />,
+        render: () => <WorkspacePicker value={wsId || null} initialLabel={wsLabel} onChange={(id, w) => { setWsName(w?.name); list.setFilter('workspaceId', id); }} />,
       },
-      { kind: 'single', key: 'period', label: t('admin.audit.filter.period', { period: period ? t(`admin.audit.period.${period}`) : '…' }), options: Object.keys(PERIOD_DAYS).map((p) => ({ value: p, label: t(`admin.audit.period.${p}`) })) },
+      { kind: 'single', key: 'period', label: t('admin.audit.filter.period', { period: period ? t(`admin.audit.period.${period}`) : '…' }), chipLabel: t('admin.subs.filter.period'), options: Object.keys(PERIOD_DAYS).map((p) => ({ value: p, label: t(`admin.audit.period.${p}`) })) },
       { kind: 'single', key: 'impersonation', label: t('admin.audit.filter.impersonation'), options: (['only', 'exclude'] as const).map((v) => ({ value: v, label: t(`admin.audit.impersonation.${v}`) })) },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, team.data, wsId, wsName, period],
+    [t, team.data, wsId, wsLabel, period, actionOptions],
   );
   const context = (r: AuditLogDto) => [r.context.ip, r.context.userAgent ? (/mobile|android|iphone/i.test(r.context.userAgent) ? 'mobile' : 'web') : r.actor.type === 'system' ? 'auto' : null].filter(Boolean).join(' · ') || '—';
   const columns: Column<AuditLogDto>[] = [
@@ -84,7 +89,7 @@ export default function AdminAuditPage() {
       }
     >
       <AdminFilterBar list={list} search={t('admin.audit.search')} quick={quick} count={query.data ? t('admin.audit.count', { count: query.data.total, period: period ? t(`admin.audit.period.${period}`) : t('admin.audit.customPeriod') }) : undefined} />
-      <AdminListBody testId="audit-list" query={query} list={list} columns={columns} rowKey={(r) => r.id} label={t('nav.admin.audit')} entity={t('admin.audit.entity')} empty={{ title: t('admin.audit.empty') }} onRowClick={(r) => list.openSheet(r.id)} rowActions={() => <span aria-hidden className="text-text-muted rtl:-scale-x-100">›</span>} />
+      <AdminListBody testId="audit-list" filters={quick} query={query} list={list} columns={columns} rowKey={(r) => r.id} label={t('nav.admin.audit')} entity={t('admin.audit.entity')} empty={{ title: t('admin.audit.empty') }} onRowClick={(r) => list.openSheet(r.id)} rowActions={() => <span aria-hidden className="text-text-muted rtl:-scale-x-100">›</span>} />
       {s.sheet ? (
         <Card className="flex flex-col gap-3 p-5" data-testid="audit-detail">
           {detail.isPending ? (
@@ -96,6 +101,11 @@ export default function AdminAuditPage() {
               <h2 className="text-[15px] font-medium">
                 {t('admin.audit.detail.title', { action: d.action.toUpperCase(), target: d.target.label, date: f.shortTime(d.at), actor: d.actor.name, ip: d.context.ip ?? '—', session: d.context.twoFactor ? t('admin.audit.detail.session2fa') : t('admin.audit.detail.session') })}
               </h2>
+              {/* journey J13r-10: the detail shows the reason too (it was only in the list) */}
+              <p className="text-[13px]" data-testid="audit-detail-reason">
+                <span className="ts-label-micro uppercase text-text-muted">{t('admin.audit.col.reason')} </span>
+                {d.reason ?? '—'}
+              </p>
               <CodeDiff beforeLabel={t('admin.audit.detail.before')} afterLabel={t('admin.audit.detail.after')} empty={t('admin.audit.detail.noDiff')} lines={diffLines(d.before, d.after)} />
               {d.context.impersonationSessionId ? (
                 <Button size="sm" variant="ghost" className="w-fit" onClick={() => list.set({ filters: { impersonationSessionId: d.context.impersonationSessionId! }, sheet: null })} data-testid="audit-session-link">
@@ -107,12 +117,12 @@ export default function AdminAuditPage() {
           )}
         </Card>
       ) : null}
-      <ExportDialog open={exporting} onClose={() => setExporting(false)} filters={{ period, from: filterText(s, 'from'), to: filterText(s, 'to'), workspaceId: wsId, actorId: filterText(s, 'actorId'), impersonation: filterText(s, 'impersonation') }} total={query.data?.total ?? 0} />
+      <ExportDialog open={exporting} onClose={() => setExporting(false)} filters={{ period, from: filterText(s, 'from'), to: filterText(s, 'to'), workspaceId: wsId, actorId: filterText(s, 'actorId'), impersonation: filterText(s, 'impersonation'), impersonationSessionId: filterText(s, 'impersonationSessionId'), q: s.q.trim() }} action={filterList(s, 'action')} entity={filterList(s, 'entity')} total={query.data?.total ?? 0} />
     </AdminPage>
   );
 }
 
-function ExportDialog({ open, onClose, filters, total }: { open: boolean; onClose: () => void; filters: Record<string, string>; total: number }) {
+function ExportDialog({ open, onClose, filters, action, entity, total }: { open: boolean; onClose: () => void; filters: Record<string, string>; action: string[]; entity: string[]; total: number }) {
   const t = useT();
   const f = useFormats();
   const track = useAdminJobToast();
@@ -133,7 +143,7 @@ function ExportDialog({ open, onClose, filters, total }: { open: boolean; onClos
       submitLabel={t('admin.common.export')}
       onSubmit={() => {
         onClose();
-        void track(() => adminWrite<{ jobId: string }>('/admin/audit-logs/export', 'POST', { format, from, to, ...(filters.workspaceId ? { workspaceId: filters.workspaceId } : {}), ...(filters.actorId ? { actorId: filters.actorId } : {}), ...(filters.impersonation ? { impersonation: filters.impersonation } : {}) }, true), { running: t('admin.audit.export.running'), done: t('admin.audit.export.done') });
+        void track(() => adminWrite<{ jobId: string }>('/admin/audit-logs/export', 'POST', { format, from, to, ...(filters.workspaceId ? { workspaceId: filters.workspaceId } : {}), ...(filters.actorId ? { actorId: filters.actorId } : {}), ...(filters.impersonation ? { impersonation: filters.impersonation } : {}), ...(filters.impersonationSessionId ? { impersonationSessionId: filters.impersonationSessionId } : {}), ...(action.length ? { action } : {}), ...(entity.length ? { entity } : {}), ...(filters.q ? { q: filters.q } : {}) }, true), { running: t('admin.audit.export.running'), done: t('admin.audit.export.done') });
       }}
     >
       <div role="radiogroup" aria-label={t('admin.audit.export.title')} className="flex flex-col gap-2.5">

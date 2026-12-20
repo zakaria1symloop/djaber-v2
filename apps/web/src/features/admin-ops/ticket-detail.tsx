@@ -24,6 +24,7 @@ import { uploadWithProgress } from '@/lib/upload';
 const ATTACHMENTS_MAX = 5;
 const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
 import { EscalateDialog, LinkIncidentDialog } from './support-dialogs';
+import { docRef } from '@/lib/format-message';
 
 /**
  * `fill` (full page `/admin/support/[id]`): on wide screens the thread panel takes the height left in the content area,
@@ -71,7 +72,7 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
         const fd = new FormData();
         fd.append('file', f);
         fd.append('kind', 'ticket_attachment');
-        const r = await uploadWithProgress<{ id: string }>('/uploads', fd);
+        const r = await uploadWithProgress<{ id: string }>('/uploads', fd, { platform: true });
         setFiles((c) => [...c, { id: r.data.id, name: f.name }]);
       } catch (e) {
         setError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
@@ -80,7 +81,7 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
       }
     }
   };
-  const { guard } = useLeaveGuard(text.trim().length > 0, `#${ticket.number}`);
+  const { guard } = useLeaveGuard(text.trim().length > 0, `${docRef(t, ticket.number)}`);
 
   const closed = ticket.status === 'closed';
   const resolved = ticket.status === 'resolved';
@@ -103,7 +104,8 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
       toast({ tone: 'success', message: t(okKey, { number: ticket.number }) });
       return r;
     } catch (e) {
-      setError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      // a refused attachment says so (it was the generic « Vérifiez les champs », UX-012)
+      setError(e instanceof ApiError && e.body.fields?.attachments ? t('adminSupport.composer.attachmentRefused') : e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
       if (e instanceof ApiError && (e.code === 'TICKET_CLOSED' || e.status === 409)) void qc.invalidateQueries({ queryKey: opsKeys.ticket(ticket.id) });
       return null;
     } finally {
@@ -147,7 +149,7 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
     return [who, formatDateTime(m.at, locale), m.authorKind === 'user' ? t(`adminSupport.channel.${ticket.channel}`) : null, m.isInternal ? t('adminSupport.internal') : null].filter(Boolean).join(' · ');
   };
   const workspace = ticket.workspace;
-  const disabledReason = write.disabledReason ?? (closed ? `${t('error.TICKET_CLOSED')} (TICKET_CLOSED)` : undefined);
+  const disabledReason = write.disabledReason ?? (closed ? `${t('admin.reason.TICKET_CLOSED')} (TICKET_CLOSED)` : undefined);
 
   return (
     <div
@@ -156,7 +158,7 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
       data-status={ticket.status}
       aria-label={label}
     >
-      <OpsPanel title={`#${ticket.number} — ${ticket.subject}`} data-testid="ticket-thread" className={cn(fill && 'xl:flex xl:min-h-0 xl:flex-col')} bodyClassName={cn(fill && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col')}>
+      <OpsPanel title={`${docRef(t, ticket.number)} — ${ticket.subject}`} data-testid="ticket-thread" className={cn(fill && 'xl:flex xl:min-h-0 xl:flex-col')} bodyClassName={cn(fill && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col')}>
         <ol ref={thread.ref} onScroll={thread.onScroll} className={cn('-mx-1 flex max-h-[60dvh] flex-col gap-3 overflow-y-auto overscroll-contain px-1', fill && 'xl:max-h-none xl:min-h-0 xl:flex-1')} data-testid="ticket-messages">
           {ticket.messages.map((m) => (
             <li
@@ -205,7 +207,7 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
                 data-testid="ticket-composer"
               />
               {suggestions.length ? (
-                <ul role="listbox" aria-label={t('adminSupport.canned.title')} className="absolute inset-x-0 bottom-full z-20 mb-1 max-h-56 overflow-auto rounded-card border border-line-edge bg-ink-raised p-1 shadow-xl" data-testid="canned-suggestions">
+                <ul role="listbox" tabIndex={-1} aria-label={t('adminSupport.canned.title')} className="absolute inset-x-0 bottom-full z-20 mb-1 max-h-56 overflow-auto rounded-card border border-line-edge bg-ink-raised p-1 shadow-xl" data-testid="canned-suggestions">
                   {suggestions.map((c) => (
                     <li key={c.id} role="option" aria-selected={false}>
                       <button type="button" onClick={() => pickCanned(c)} className="flex w-full flex-col rounded-[6px] px-2.5 py-1.5 text-start hover:bg-ink-raised-high">

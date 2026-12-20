@@ -4,7 +4,7 @@
 // required, stock warnings), delivery (wilaya, commune, domicile / stop-desk, address, fee quote: grid / free / not served
 // / Admin override), payment, status Nouvelle / Confirmée, notes, saving, inline validation + summary, leave guard,
 // draft kept in sessionStorage. `POST /orders` with an Idempotency-Key per submit attempt (reused on a retried attempt).
-// Prefill: `?clientId=` (client card + default address), `?conversationId=`, `?duplicate=<orderId>`.
+// Prefill: `?clientId=` (client card + default address), `?conversationId=`, `?duplicate=<orderId>`, `?unfinished=<id>` (ORD-13).
 import { formatMoney, formatNumber } from '@djaber/shared';
 import {
   Banner,
@@ -36,6 +36,7 @@ import { errorMessage, fieldError, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { uuid } from '@/lib/uuid';
+import { unfinishedApi } from '../unfinished/api';
 import { orderFormApi, useOrderCreatedRefresh } from './api';
 import { ClientSection } from './client-section';
 import { DeliverySection } from './delivery-section';
@@ -101,15 +102,16 @@ export function NewOrderForm() {
   const clientId = search.get('clientId');
   const conversationId = search.get('conversationId');
   const duplicateId = search.get('duplicate');
+  const unfinishedId = search.get('unfinished');
 
   /* ---------- values, draft, prefill ---------- */
   const [initial] = useState(() => emptyOrderForm({ conversationId }));
   const [values, setValues] = useState<OrderFormValues>(() => {
-    if (typeof window === 'undefined' || clientId || duplicateId) return initial;
+    if (typeof window === 'undefined' || clientId || duplicateId || unfinishedId) return initial;
     return readOrderDraft(route) ?? initial;
   });
-  const [restored, setRestored] = useState(() => typeof window !== 'undefined' && !clientId && !duplicateId && !!readOrderDraft(route));
-  const [prefilling, setPrefilling] = useState(!!clientId || !!duplicateId);
+  const [restored, setRestored] = useState(() => typeof window !== 'undefined' && !clientId && !duplicateId && !unfinishedId && !!readOrderDraft(route));
+  const [prefilling, setPrefilling] = useState(!!clientId || !!duplicateId || !!unfinishedId);
   const [prefillError, setPrefillError] = useState<string | null>(null);
   const [addressPrefilled, setAddressPrefilled] = useState(false);
   const set = (patch: Partial<OrderFormValues>) => setValues((v) => ({ ...v, ...patch }));
@@ -121,6 +123,7 @@ export function NewOrderForm() {
       name: pick.name,
       phone: pick.phone ?? '',
       phone2: '',
+      hasPhone: !!pick.phone,
       riskLevel: pick.riskLevel,
       isPlaceholder: pick.isPlaceholder,
       blocked: pick.blocked,
@@ -140,6 +143,7 @@ export function NewOrderForm() {
             ...v.client,
             name: card.name,
             phone: card.phone ?? '',
+            hasPhone: !!card.phone,
             riskLevel: card.riskLevel,
             isPlaceholder: card.isPlaceholder,
             blocked: card.blocked,
@@ -166,8 +170,8 @@ export function NewOrderForm() {
     let off = false;
     const run = async () => {
       try {
-        if (duplicateId) {
-          const draft = await orderFormApi.duplicate(duplicateId);
+        if (duplicateId || unfinishedId) {
+          const draft = duplicateId ? await orderFormApi.duplicate(duplicateId) : await unfinishedApi.draft(unfinishedId!);
           const lines = await Promise.all(
             draft.items.map(async (it) => {
               const p = await orderFormApi.product(it.productId);
@@ -198,6 +202,7 @@ export function NewOrderForm() {
                   name: card.name,
                   phone: card.phone ?? '',
                   phone2: '',
+                  hasPhone: !!card.phone,
                   riskLevel: card.riskLevel,
                   isPlaceholder: card.isPlaceholder,
                   blocked: card.blocked,
@@ -210,12 +215,12 @@ export function NewOrderForm() {
           if (!off) await applyClient(card);
         }
       } catch (e) {
-        if (!off) setPrefillError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+        if (!off) setPrefillError(errorMessage(e, t));
       } finally {
         if (!off) setPrefilling(false);
       }
     };
-    if (clientId || duplicateId) void run();
+    if (clientId || duplicateId || unfinishedId) void run();
     return () => {
       off = true;
     };
@@ -301,7 +306,7 @@ export function NewOrderForm() {
     }
     const params = e.body.params ?? {};
     const details = e.body.details;
-    const message = `${errorMessage(e, t)} (${e.code})`;
+    const message = errorMessage(e, t);
     switch (e.code) {
       case 'CLIENT_PHONE_EXISTS': {
         const d = (details ?? {}) as { clientId?: string; client?: { id?: string; name?: string } };
@@ -421,7 +426,7 @@ export function NewOrderForm() {
               if (owner) void applyClient(owner);
             }}
           />
-          <ItemsSection lines={values.lines} locked={locked} errors={errors} onChange={(lines) => change({ lines }, ['lines'])} />
+          <ItemsSection lines={values.lines} locked={locked} priceLocked={!canMoney} errors={errors} onChange={(lines) => change({ lines }, ['lines'])} />
           <DeliverySection
             value={values}
             locked={locked}
@@ -429,7 +434,7 @@ export function NewOrderForm() {
             required={values.status === 'confirmed' || submitted === 'confirmed'}
             quote={quote}
             quoting={quoteQ.isFetching}
-            quoteError={quoteQ.isError && values.wilayaId ? `${errorMessage(quoteQ.error, t)}${quoteQ.error instanceof ApiError ? ` (${quoteQ.error.code})` : ''}` : null}
+            quoteError={quoteQ.isError && values.wilayaId ? errorMessage(quoteQ.error, t) : null}
             wilayaName={wilayaName}
             canOverride={canMoney}
             prefilled={addressPrefilled}
@@ -544,7 +549,7 @@ export function NewOrderForm() {
           <ValidationChecklist title={t('orderForm.check.title')} items={checklist.map((c) => ({ key: c.key, state: c.state, label: checkLabel(c) }))} />
           <div className="rounded-card border border-line-edge bg-ink-surface p-4">
             <div className="ts-label-micro text-text-muted">{t('orderForm.onSave.title')}</div>
-            <p className="mt-2 text-[13px] text-text-secondary">{t('orderForm.onSave.text')}</p>
+            <p className="mt-2 text-[13px] text-text-secondary">{t(values.status === 'confirmed' ? 'orderForm.onSave.textConfirmed' : 'orderForm.onSave.textNew')}</p>
           </div>
         </aside>
       </form>
@@ -556,16 +561,16 @@ export function NewOrderForm() {
         </FormAlert>
       ) : null}
 
-      <div className="sticky -bottom-6 z-20 -mx-4 -mb-6 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-hairline bg-ink-base px-4 py-3 md:-mx-8 md:px-8" data-testid="form-footer">
-        <p className={cn('min-w-0 flex-1 ts-label-micro', dirty ? 'text-text-secondary' : 'text-text-muted')} aria-live="polite" data-testid="draft-note">
-          {saving ? t('common.saving') : dirty ? t('orderForm.footer.draft') : t('orderForm.footer.idle')}
+      <div className="sticky -bottom-6 z-20 -mx-4 -mb-6 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-hairline bg-ink-base px-4 py-3 md:-mx-8 md:px-8" data-testid="form-footer" data-sticky-footer>
+        <p className={cn('min-w-0 flex-1 basis-48 ts-label-micro', dirty ? 'text-text-secondary' : 'text-text-muted')} aria-live="polite" data-testid="draft-note">
+          {saving ? t('common.saving') : dirty ? t('orderForm.footer.draftSaved') : t('orderForm.footer.idle')}
         </p>
         {saving ? (
           <Button variant="ghost" disabled>
             {t('action.cancel')}
           </Button>
         ) : (
-          <Link href={cancelHref({ conversationId, clientId, duplicateId })} className={buttonClass({ variant: 'ghost' })} data-testid="form-cancel">
+          <Link href={cancelHref({ conversationId, clientId, duplicateId, unfinishedId })} className={buttonClass({ variant: 'ghost' })} data-testid="form-cancel">
             {t('action.cancel')}
           </Link>
         )}
@@ -595,7 +600,8 @@ export function NewOrderForm() {
         open={!!blocked}
         onOpenChange={(o) => !o && setBlocked(null)}
         title={t('orderForm.blocked.title')}
-        description={`${t('error.CUSTOMER_BLOCKED', { clientName: blocked?.name ?? '' })} (CUSTOMER_BLOCKED)`}
+        // journey J09-4 (04 §13 « warning + confirmation »): one sentence that says what « Créer quand même » does
+        description={t('orderForm.blocked.text', { name: blocked?.name ?? '' })}
         confirmLabel={t('orderForm.blocked.confirm')}
         cancelLabel={t('action.cancel')}
         closeLabel={t('action.close')}
@@ -605,9 +611,7 @@ export function NewOrderForm() {
           setBlocked(null);
           void save(s, { confirm: true });
         }}
-      >
-        <p className="text-[13px] text-text-secondary">{t('orderForm.blocked.text', { name: blocked?.name ?? '' })}</p>
-      </ConfirmDialog>
+      />
       {guard}
     </AppPage>
   );

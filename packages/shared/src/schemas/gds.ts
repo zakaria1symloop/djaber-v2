@@ -25,6 +25,20 @@ export type SaleStatusName = (typeof SaleStatusValues)[number];
 export type CashTypeName = (typeof CashTypeValues)[number];
 export type CashCategoryName = (typeof CashCategoryValues)[number];
 export type CashMethodName = (typeof CashMethodValues)[number];
+/**
+ * Retest 11/11 UX-055: the mode shown for a cash row — cash collected on a delivered order is « COD », as in the reports
+ * (UX-052); the counter, purchases and the till keep « Espèces ». Also a value of the `method` filter of `GET /cash`.
+ */
+export type CashDisplayMethod = CashMethodName | 'cod';
+export const CASH_DISPLAY_METHODS = ['cash', 'cod', 'ccp', 'card', 'transfer', 'other'] as const satisfies readonly CashDisplayMethod[];
+/**
+ * Journeys 16/11 J05-6 / J10: « COD » is the cash collected AT DELIVERY (the row the delivered status writes, label
+ * `stored.cash.orderCod*`; rows written before the labels became keys say « (COD) »). A deposit paid in cash before
+ * delivery stays « Espèces », as on the order page.
+ */
+export const isCodCashDescription = (description: string | null | undefined): boolean => !!description && (description.startsWith('§stored.cash.orderCod') || description.includes('(COD)'));
+/** `description`: the STORED description of the row (the key, before it is rendered in the reader's language). */
+export const cashDisplayMethod = (category: string, method: CashMethodName, description: string | null | undefined): CashDisplayMethod => (method === 'cash' && category === 'order' && isCodCashDescription(description) ? 'cod' : method);
 export type InventoryScopeName = (typeof InventoryScopeValues)[number];
 export type InventoryStatusName = (typeof InventoryStatusValues)[number];
 
@@ -65,9 +79,51 @@ export const deriveGdsPaymentStatus = (amountPaid: number, total: number): GdsPa
 /** 04 §20 / AT-GDS-16: weighted-average cost at a receipt, integer DA half-up; a null cost counts as 0. */
 export const weightedAverageCost = (stockBefore: number, costBefore: number | null, receivedQty: number, unitCost: number): number => {
   const stock = Math.max(stockBefore, 0);
-  if (stock + receivedQty <= 0) return unitCost;
+  // journey J07-2 (owner « fix everything » 16/11): an unknown cost (null, a product created in simple mode) takes the
+  // receipt's cost — counted as 0 it gave 4 000 DA bought ⇒ 667 DA « weighted cost » and a 92 % margin
+  if (costBefore === null || stock + receivedQty <= 0) return unitCost;
   return Math.floor((stock * (costBefore ?? 0) + receivedQty * unitCost) / (stock + receivedQty) + 0.5);
 };
+/**
+ * 04 §20 one purchase line received now at `unitCost` (journeys 16/11 J07-1): a line that already holds units received
+ * at another cost keeps them at their cost and the rest of the line (at least the units received now) moves to a new
+ * line at the new cost; otherwise the line is re-priced and its quantity raised to what was received (over-receipt).
+ * The ONE rule of the server receipt and of the receipt dialog's « solde dû après » (journey J07r-1).
+ */
+export type ReceiptLineState = { quantity: number; receivedQty: number; unitCost: number; total: number };
+export function receiptLinePlan(line: { quantity: number; receivedQty: number; unitCost: number }, receivedNow: number, unitCost: number): { line: ReceiptLineState; split: ReceiptLineState | null } {
+  if (line.receivedQty > 0 && unitCost !== line.unitCost) {
+    const rest = Math.max(line.quantity - line.receivedQty, receivedNow);
+    return {
+      line: { quantity: line.receivedQty, receivedQty: line.receivedQty, unitCost: line.unitCost, total: line.receivedQty * line.unitCost },
+      split: { quantity: rest, receivedQty: receivedNow, unitCost, total: rest * unitCost },
+    };
+  }
+  const receivedQty = line.receivedQty + receivedNow;
+  const quantity = Math.max(line.quantity, receivedQty);
+  return { line: { quantity, receivedQty, unitCost, total: quantity * unitCost }, split: null };
+}
+/**
+ * What the purchase costs once this receipt is written (lines + tax + shipping): typed costs, over-received units and
+ * lines added at the receipt included — the base of the payment cap at the receipt (`paymentNow ≤ total − amountPaid`).
+ */
+export function purchaseTotalAfterReceipt(
+  p: { items: readonly (ReceiptLineState & { id: string })[]; tax: number; shippingCost: number },
+  receipt: { items: readonly { id: string; receivedQty: number; unitCost?: number }[]; newItems?: readonly { receivedQty: number; unitCost: number }[] },
+): number {
+  let subtotal = 0;
+  for (const line of p.items) {
+    const r = receipt.items.find((x) => x.id === line.id);
+    if (!r || r.receivedQty <= 0) {
+      subtotal += line.total;
+      continue;
+    }
+    const plan = receiptLinePlan(line, r.receivedQty, r.unitCost ?? line.unitCost);
+    subtotal += plan.line.total + (plan.split?.total ?? 0);
+  }
+  for (const n of receipt.newItems ?? []) if (n.receivedQty > 0) subtotal += n.receivedQty * n.unitCost;
+  return subtotal + p.tax + p.shippingCost;
+}
 /** 04 §19: |difference| / max(expected, 1), in whole percent (truncated: AT-INV-02 "3 → 1 (66 %)"). */
 export const inventoryVariancePct = (expected: number, counted: number): number => Math.floor((Math.abs(counted - expected) * 100) / Math.max(expected, 1));
 /** 04 §19: a variance above 10 % (exact ratio, not the displayed percent) needs a note. */
@@ -341,6 +397,9 @@ export type PurchaseView = PurchaseListItemView & {
   shippingCost: number;
   paymentMethod: (typeof PaymentMethodValues)[number] | null;
   payments: PaymentEntryView[];
+  /** journeys 16/11 J07-11: the stock movements of the purchase (what its « Mouvements » link opens) and its receipts (one per receive call, oldest first) */
+  movementCount: number;
+  receipts: { at: string; units: number }[];
   notes: string | null;
   cancelReason: string | null;
   cancelledAt: string | null;
@@ -506,6 +565,10 @@ export type SaleListItemView = {
 };
 export type SaleView = Omit<SaleListItemView, 'items'> & {
   customerPhone: string | null;
+  /** full-test 15/11 SALES-CASH-02: a draft's amount typed as received (null: not a draft / not typed) */
+  draftAmountReceived: number | null;
+  /** journey J06r-5b: amount typed as received when the sale was validated (the ticket prints it and the change) */
+  amountReceived: number | null;
   items: SaleItemView[];
   subtotal: number;
   discount: number;
@@ -532,6 +595,8 @@ export type SaleStatsView = {
   averageBasket: number;
   averageBasketPrevious: number;
   averageBasketDeltaPct: number | null;
+  /** journeys 16/11 J07-7: the open count that blocks counter sales (04 §19 `blockCounterSales`), else null — the sales page and the sale sheet announce it */
+  blockedByInventory: { id: string; number: string } | null;
 };
 
 // =====================================================================================================================
@@ -586,7 +651,7 @@ const cashFilters = {
   day: day.optional(),
   direction: z.enum(CashTypeValues).optional(),
   category: csv(z.enum(CashCategoryValues)).optional(),
-  method: csv(z.enum(CashMethodValues)).optional(),
+  method: csv(z.enum(CASH_DISPLAY_METHODS)).optional(),
   createdById: csv(id).optional(),
   /** auto = automatic rows (`sourceType` set), manual = rows typed by a person */
   source: z.enum(['auto', 'manual']).optional(),
@@ -613,6 +678,8 @@ export type CashTransactionView = {
   amount: number;
   category: CashCategoryName;
   method: CashMethodName;
+  /** journey J05-6: the mode the screens and exports show (`cod` = cash collected at delivery, never a deposit) */
+  displayMethod: CashDisplayMethod;
   description: string | null;
   /** the source document (order / sale / purchase) or the closing; click opens it */
   reference: { type: 'order' | 'sale' | 'purchase' | 'closing' | 'cash'; id: string; label: string } | null;
@@ -641,7 +708,7 @@ export type CashStatsView = {
   expense: number;
   net: number;
   currentBalance: number;
-  counts: { rows: number; sales: number; cod: number; purchases: number; fees: number };
+  counts: { rows: number; sales: number; cod: number; purchases: number; fees: number; otherIncome: number; otherExpense: number };
   unclosedDays: string[];
   /** single-day selection: that day's closing state */
   day: { day: string; closed: boolean; theoreticalCash: number } | null;
@@ -767,6 +834,8 @@ export type ProductStatsView = {
   outOfStock: number;
   totalItems: number;
   valueAtCost: number | null;
+  /** units in stock whose cost price is unknown — left out of `valueAtCost` (J11-3); null in simple mode */
+  unknownCostUnits?: number | null;
   valueAtRetail: number;
 };
 
@@ -775,7 +844,10 @@ export type ProductStatsView = {
 // =====================================================================================================================
 export type StockPurchasingView = {
   pendingReceipt: number;
+  /** total of the purchases waiting for receipt (pending + partial) — shown with `pendingReceipt` (full-test 15/11 STOCK-05) */
+  pendingValue: number;
   late: number;
+  /** still owed on every ordered purchase (pending, partial and received): its own row, « Dû aux fournisseurs » */
   dueToSuppliers: number;
   activeSuppliers: number;
   purchased30d: number;

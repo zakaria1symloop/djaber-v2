@@ -6,7 +6,7 @@
 // Before the draft exists the form is kept in sessionStorage (session-expired recovery, 02-next-route-map §6).
 // Inside the onboarding tunnel (step 4 "Partir de zéro", `?start=scratch`) only steps 1–3 run: channels and activation
 // need the page of step 5, so finishing step 3 moves the tunnel on to the page step; cancel / save & quit go back to it.
-import { Button, FormAlert, OptionCard, Skeleton, SummaryRail, toast, ValidationSummary, WizardFrame, type WizardStep } from '@djaber/ui';
+import { Button, FormAlert, OptionCard, radioTabIndex, Skeleton, SummaryRail, toast, ValidationSummary, WizardFrame, type WizardStep } from '@djaber/ui';
 import { formatNumber, PLAYGROUND_TURNS_PER_HOUR } from '@djaber/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
@@ -17,14 +17,16 @@ import { channelsApi, useChannels, useChannelsRefresh } from '@/features/channel
 import { ConflictDialog, QueryError } from '@/components/global-states';
 import { useOnboardingStep } from '@/features/workspace/api';
 import { Link, useRouter } from '@/i18n/navigation';
+import { ApiError } from '@/lib/api';
 import { conflictOf } from '@/lib/conflict';
 import { errorMessage, useLeaveGuard } from '@/lib/forms';
 import { needsOnboarding, onboardingPath, onboardingWrite, stepNumber, TUNNEL_WIZARD_STEPS } from '@/lib/guards';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession, useWorkspaceId } from '@/lib/session';
 import { relativeTime } from '@/lib/time';
-import { agentKeys, agentsApi, useAgent, useAgentsRefresh, usePresets } from '../api';
+import { agentKeys, agentsApi, useAgent, useAgentFaq, useAgentsRefresh, usePresets } from '../api';
 import type { Agent, WizardStepKey } from '../contracts';
+import { useCredits } from '@/features/credits/api';
 import { WIZARD_STEPS } from '../contracts';
 import { BehaviourFields } from '../fields/behaviour';
 import { ChannelsFields } from '../fields/channels';
@@ -40,12 +42,14 @@ import {
   enabledCapabilities,
   enabledRuleCount,
   issueMap,
+  issueSummary,
   mergeBySection,
   monthlyCreditEstimate,
   nextStep,
   policyCount,
   previousStep,
   sectionsPatch,
+  serverIssues,
   stepIndex,
   stepState,
   validateStep,
@@ -128,6 +132,9 @@ export function AgentWizard({ step }: { step: WizardStepKey }) {
 }
 
 function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { step: WizardStepKey; agent: Agent | null; crumb: React.ReactNode; inTunnel: boolean; exitTo: string; initialStart: string | null }) {
+  // journey 16/11 J03-3: the rail counts the FAQ list the step edits (same query, refetched after each add / delete / import)
+  // — `wizard.faqCount` of the page load said « 0 FAQ » next to « 4 / 50 »
+  const faqRows = useAgentFaq(agent?.id);
   const t = useT();
   const locale = useLocaleCode();
   const router = useRouter();
@@ -135,6 +142,7 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
   const qc = useQueryClient();
   const refresh = useAgentsRefresh();
   const { workspace, can } = useSession();
+  const credits = useCredits();
   const presets = usePresets();
   // "Créer un agent" of a page without agent (`/agents/new?channel=<id>`): the page is linked to the draft at creation
   const channelParam = useSearchParams().get('channel');
@@ -199,7 +207,8 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
     // an error leaves the summary as soon as the form no longer has it (also when another field resolves it)
     if (issues.length) {
       const still = new Set(validateStep(step, { ...draft, ...patch }).map((i) => i.field));
-      setIssues((old) => old.filter((i) => (i.field === 'start' ? start === null : still.has(i.field) && !(i.field.split('.')[0]! in patch))));
+      const edited = (i: Issue) => i.field.split('.')[0]! in patch;
+      setIssues((old) => old.filter((i) => (i.field === 'start' ? start === null : i.server ? !edited(i) : still.has(i.field) && !edited(i))));
     }
   };
   const presetTagline = (key: string | null) => (key && key !== SCRATCH ? (presets.data?.find((p) => p.key === key)?.tagline ?? '') : '');
@@ -264,8 +273,13 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
       return saved;
     } catch (e) {
       const c = conflictOf<Agent>(e);
+      // recette 09/11 (Badro): a field the server refused is named and outlined, never just « Vérifiez les champs »
+      const refused = e instanceof ApiError && e.code === 'VALIDATION_ERROR' ? serverIssues(e.body.fields) : [];
       if (c) setConflict({ current: c.current, by: c.changedBy, at: c.changedAt });
-      else if (mode !== 'auto') setError(errorMessage(e, t));
+      else if (refused.length) {
+        setIssues(refused);
+        window.requestAnimationFrame(() => document.querySelector('[aria-invalid="true"]')?.scrollIntoView({ block: 'center' }));
+      } else if (mode !== 'auto') setError(errorMessage(e, t));
       return null;
     } finally {
       setSaving(null);
@@ -340,7 +354,8 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
   });
 
   /* ---------- frame ---------- */
-  const steps: WizardStep[] = WIZARD_STEPS.map((k) => ({
+  // ONBOARDING-03: inside the tunnel only steps 1–3 run here (channels and activation come after tunnel step 5)
+  const steps: WizardStep[] = WIZARD_STEPS.filter((k) => !inTunnel || inTunnelSteps(k)).map((k) => ({
     key: k,
     label: t(`agents.wizard.step.${k}`),
     state: stepState(k, step, savedStep),
@@ -348,13 +363,17 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
     onSelect: canOpenStep(k, savedStep, !!agent) && k !== step && (!inTunnel || inTunnelSteps(k)) ? () => void leaveTo(k) : undefined,
   }));
   const errors = issueMap(issues);
-  const fields = { draft, set, errors, readOnly: saving === 'next' || saving === 'quit' || finishing, inTunnel };
+  const fields = { draft, set, errors, readOnly: saving === 'next' || saving === 'quit' || finishing, inTunnel, nameReview: agent?.nameReview };
   const presetName = draft.presetKey ? (presets.data?.find((p) => p.key === draft.presetKey)?.name ?? agent?.preset?.name ?? draft.presetKey) : agent || start === SCRATCH ? t('agents.start.scratch') : '';
   // no conversation this month yet: the monthly estimate is not invented ("—"), only the cost per conversation is shown
   const conversations = workspace?.plan?.usage.conversationsThisMonth ?? 0;
-  const perConv = creditsPerConversation(draft);
+  // full-test 15/11 ONBOARDING-12: the credits of the running period (a trial has 300, not the plan's 5 000), as the top bar
+  const creditLimit = credits.data && credits.data.plan.limit >= 0 ? credits.data.plan.limit : (workspace?.plan?.limits.monthlyCredits ?? 0);
+  const perConv = creditsPerConversation(draft, credits.data?.costs);
   const status = saving ? t('common.saving') : !agent ? t('agents.wizard.status.unsaved') : changed ? t('agents.wizard.status.pending') : savedAt ? t('agents.wizard.status.saved', { ago: relativeTime(new Date(savedAt), locale) }) : t('agents.wizard.status.draft');
 
+  // journey 16/11 J01-3: a draft made from a preset already carries its knowledge, capabilities and handoff settings
+  const shown = (n: number, k: WizardStepKey) => savedStep >= n || step === k || !!draft.presetKey;
   const rail = (
     <SummaryRail
       title={t('agents.rail.title')}
@@ -362,9 +381,9 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
         { label: t('agents.rail.preset'), value: presetName },
         { label: t('agents.rail.name'), value: draft.name.trim() },
         { label: t('agents.rail.languages'), value: draft.languages.map((l) => t(`agents.language.short.${l}`)).join(' · ') },
-        { label: t('agents.rail.knowledge'), value: savedStep >= 2 || step === 'knowledge' ? [draft.catalogScope === 'all' ? t('agents.rail.catalogAll') : t('agents.summary.catalogCategories', { count: draft.scopeCategoryIds.length }), t('agents.summary.rules', { count: policyCount(draft) }), t('agents.summary.faq', { count: agent?.wizard?.faqCount ?? 0 })].join(' · ') : '' },
-        { label: t('agents.rail.capabilities'), value: savedStep >= 3 || step === 'behaviour' ? enabledCapabilities(draft).map((c) => t(`agents.capability.short.${c}`)).join(' · ') : '' },
-        { label: t('agents.rail.handoff'), value: savedStep >= 3 || step === 'behaviour' ? t('agents.rail.handoffValue', { rules: enabledRuleCount(draft), keywords: draft.handoffKeywords.length }) : '' },
+        { label: t('agents.rail.knowledge'), value: shown(2, 'knowledge') ? [draft.catalogScope === 'all' ? t('agents.rail.catalogAll') : t('agents.summary.catalogCategories', { count: draft.scopeCategoryIds.length }), t('agents.summary.rules', { count: policyCount(draft) }), t('agents.summary.faq', { count: faqRows.data?.length ?? agent?.wizard?.faqCount ?? 0 })].join(' · ') : '' },
+        { label: t('agents.rail.capabilities'), value: shown(3, 'behaviour') ? enabledCapabilities(draft).map((c) => t(`agents.capability.short.${c}`)).join(' · ') : '' },
+        { label: t('agents.rail.handoff'), value: shown(3, 'behaviour') ? t('agents.rail.handoffValue', { rules: enabledRuleCount(draft), keywords: draft.handoffKeywords.length }) : '' },
         { label: t('agents.rail.channels'), value: (agent?.channels ?? []).map(channelLabel).join(' · ') },
       ]}
     >
@@ -376,12 +395,14 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
               ? t('agents.rail.estimateValue', {
                   perConv: locale === 'en' ? String(perConv) : String(perConv).replace('.', ','),
                   conversations: formatNumber(conversations),
-                  credits: formatNumber(monthlyCreditEstimate(draft, conversations)),
-                  limit: formatNumber(workspace?.plan?.limits.monthlyCredits ?? 0),
+                  conversationsN: conversations,
+                  credits: formatNumber(monthlyCreditEstimate(draft, conversations, credits.data?.costs)),
+                  creditsN: monthlyCreditEstimate(draft, conversations, credits.data?.costs),
+                  limit: formatNumber(creditLimit),
                 })
               : t('gaps.agents.rail.estimateNoUsage', {
                   perConv: locale === 'en' ? String(perConv) : String(perConv).replace('.', ','),
-                  limit: formatNumber(workspace?.plan?.limits.monthlyCredits ?? 0),
+                  limit: formatNumber(creditLimit),
                 })}
           </bdi>
         </p>
@@ -426,7 +447,7 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
             ),
         }}
       >
-        <ValidationSummary title={t('agents.validation.summary', { count: issues.length })} items={[...new Set(issues.map((i) => t(i.key, i.params)))]} />
+        <ValidationSummary title={t('agents.validation.summary', { count: issues.length })} items={issueSummary(t, issues)} />
         {error ? <FormAlert>{error}</FormAlert> : null}
 
         {step === 'identity' ? (
@@ -449,10 +470,10 @@ function WizardBody({ step, agent, crumb, inTunnel, exitTo, initialStart }: { st
               ) : (
                 <div role="radiogroup" aria-label={t('agents.start.title')} aria-invalid={!!errors.start || undefined} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                   {presets.isPending ? [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24" />) : null}
-                  {(presets.data ?? []).map((p) => (
-                    <OptionCard key={p.key} name={p.key} selected={start === p.key} onSelect={() => choose(p.key)} title={p.name} description={p.tagline ?? p.description ?? ''} badge={t('agents.start.selected')} />
+                  {(presets.data ?? []).map((p, i, all) => (
+                    <OptionCard key={p.key} name={p.key} selected={start === p.key} onSelect={() => choose(p.key)} tabIndex={radioTabIndex(i, start === SCRATCH ? all.length : all.findIndex((x) => x.key === start))} title={p.name} description={p.tagline ?? p.description ?? ''} badge={t('agents.start.selected')} />
                   ))}
-                  <OptionCard name="scratch" selected={start === SCRATCH} onSelect={() => choose(SCRATCH)} title={t('agents.start.scratch')} description={t('agents.start.scratch.description')} badge={t('agents.start.selected')} />
+                  <OptionCard name="scratch" selected={start === SCRATCH} onSelect={() => choose(SCRATCH)} tabIndex={radioTabIndex(presets.data?.length ?? 0, start === SCRATCH ? (presets.data?.length ?? 0) : (presets.data ?? []).findIndex((x) => x.key === start))} title={t('agents.start.scratch')} description={t('agents.start.scratch.description')} badge={t('agents.start.selected')} />
                 </div>
               )}
             </section>

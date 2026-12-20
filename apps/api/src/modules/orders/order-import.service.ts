@@ -2,18 +2,22 @@
 // preview job with per-row errors (mapping dialog when required columns are missing) → commit job: one order per valid
 // row (`source=import`, `status=new`, `importJobId`), client found or created by phone, stock checked per row by the
 // normal order creation (a row refused at commit is reported, the others are kept). Committing twice writes once.
+// L80 (client list 22/11): an optional order-date column dates each order (`orderedAt`); absent ⇒ the import time.
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ORDER_IMPORT_FIELDS, ORDER_IMPORT_MAX_ROWS, IMPORT_MAX_BYTES, type OrderImportMappingInput, type OrderImportPreviewResult, type OrderImportPreviewRow } from '@djaber/shared';
 import { prisma, TenantContext, type Job, type Prisma, type Tx } from '@djaber/db';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
+import { algiersDay } from '../../core/time/algiers';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { StorageService } from '../../core/storage/storage.service';
 import { fold } from '../ai/tools/wilaya-aliases';
+import { reservedQuantities } from '../catalog/stock.service';
 import { JobService } from '../jobs/job.service';
 import { detectFormat, readTable, TableFileError } from '../jobs/table-file';
 import type { UploadedFile } from '../uploads/image-upload.service';
-import { autoMapOrders, buildOrderRow, missingOrderColumns, type ImportCatalog, type OrderImportMapping } from './order-import-rows';
+import { autoMapOrders, buildOrderRow, isServicesFile, itemKey, missingOrderColumns, type ImportCatalog, type ImportItem, type OrderImportMapping } from './order-import-rows';
 import { OrderService } from './order.service';
 
 const PREVIEW = 'order-import-preview';
@@ -68,7 +72,8 @@ export class OrderImportService implements OnModuleInit {
     }
     const used = Object.values(mapping);
     if (new Set(used).size !== used.length) throw validationError({ mapping: 'validation.invalid' });
-    const missing = missingOrderColumns(mapping);
+    // the wilaya / address columns are checked by the preview: a file of service orders has none (row 102)
+    const missing = missingOrderColumns(mapping, { servicesFile: true });
     if (missing.length) throw new AppException('IMPORT_COLUMNS_MISSING', { columns: missing.join(', ') }, Object.fromEntries(missing.map((f) => [`mapping.${f}`, 'validation.required'])));
     const revision = (payload.revision ?? 0) + 1;
     await prisma.$transaction(async (db) => {
@@ -98,26 +103,44 @@ export class OrderImportService implements OnModuleInit {
   // --- worker: preview ------------------------------------------------------------------------------------------------------
   private async catalog(): Promise<ImportCatalog> {
     const [products, variants, wilayas, rules, communes, clients] = await Promise.all([
-      prisma.product.findMany({ where: { deletedAt: null }, select: { id: true, sku: true, name: true, hasVariants: true, trackStock: true, stock: true, price: true } }),
-      prisma.productVariant.findMany({ where: { deletedAt: null, isActive: true, sku: { not: null }, product: { deletedAt: null } }, select: { id: true, sku: true, name: true, stock: true, price: true, product: { select: { id: true, name: true, trackStock: true } } } }),
-      prisma.wilaya.findMany({ select: { id: true, nameFr: true } }),
+      prisma.product.findMany({ where: { deletedAt: null }, select: { id: true, sku: true, name: true, hasVariants: true, trackStock: true, sellOutOfStock: true, stock: true, price: true } }),
+      prisma.productVariant.findMany({ where: { deletedAt: null, isActive: true, product: { deletedAt: null } }, select: { id: true, sku: true, name: true, stock: true, price: true, product: { select: { id: true, name: true, trackStock: true, sellOutOfStock: true } } } }),
+      prisma.wilaya.findMany({ select: { id: true, nameFr: true, nameAr: true } }),
       prisma.deliveryFeeRule.findMany({ select: { wilayaId: true, isActive: true, homePrice: true } }),
-      prisma.commune.findMany({ select: { id: true, wilayaId: true, nameFr: true } }),
+      prisma.commune.findMany({ select: { id: true, wilayaId: true, nameFr: true, nameAr: true } }),
       prisma.client.findMany({ where: { deletedAt: null, phone: { not: null } }, select: { phone: true } }),
     ]);
+    // row 80 (client list 29/11: 14 in stock, 420 reserved by imported orders): what the unconfirmed orders hold is not free
+    const held = await reservedQuantities(prisma, products.filter((p) => p.trackStock).map((p) => p.id));
+    const free = (productId: string, variantId: string | null, stock: number) => stock - (held.get(`${productId}:${variantId ?? ''}`) ?? 0);
     const rule = new Map(rules.map((r) => [r.wilayaId, r]));
     const skus: ImportCatalog['skus'] = new Map();
-    for (const p of products) skus.set(p.sku, { productId: p.id, variantId: null, name: p.name, hasVariants: p.hasVariants, trackStock: p.trackStock, available: p.trackStock && !p.hasVariants ? (p.stock ?? 0) : null, price: p.price });
-    for (const v of variants) skus.set(v.sku!, { productId: v.product.id, variantId: v.id, name: `${v.product.name} · ${v.name}`, hasVariants: true, trackStock: v.product.trackStock, available: v.product.trackStock ? v.stock : null, price: v.price });
+    const names: ImportCatalog['names'] = new Map();
+    const named = (key: string, item: ImportItem) => {
+      if (key && !names.has(key)) names.set(key, item);
+    };
+    for (const p of products) {
+      const item: ImportItem = { productId: p.id, variantId: null, name: p.name, hasVariants: p.hasVariants, trackStock: p.trackStock, available: p.trackStock && !p.hasVariants ? free(p.id, null, p.stock ?? 0) : null, backorder: p.sellOutOfStock, price: p.price };
+      skus.set(p.sku, item);
+      named(itemKey(p.name), item);
+    }
+    for (const v of variants) {
+      const item: ImportItem = { productId: v.product.id, variantId: v.id, name: `${v.product.name} · ${v.name}`, hasVariants: true, trackStock: v.product.trackStock, available: v.product.trackStock ? free(v.product.id, v.id, v.stock) : null, backorder: v.product.sellOutOfStock, price: v.price };
+      if (v.sku) skus.set(v.sku, item);
+      // « Robe · S », « Robe S », « Robe (S) », « Robe - S » (the Djaber and ZR Express exports)
+      named(itemKey(`${v.product.name} ${v.name}`), item);
+    }
     const byWilaya: ImportCatalog['communes'] = new Map();
     for (const c of communes) {
       const m = byWilaya.get(c.wilayaId) ?? new Map<string, number>();
       m.set(fold(c.nameFr), c.id);
+      if (c.nameAr) m.set(fold(c.nameAr), c.id);
       byWilaya.set(c.wilayaId, m);
     }
     return {
       skus,
-      wilayas: new Map(wilayas.map((w) => [w.id, { id: w.id, nameFr: w.nameFr, served: rule.get(w.id)?.isActive ?? true, homePrice: rule.get(w.id)?.homePrice ?? 0 }])),
+      names,
+      wilayas: new Map(wilayas.map((w) => [w.id, { id: w.id, nameFr: w.nameFr, nameAr: w.nameAr, served: rule.get(w.id)?.isActive ?? true, homePrice: rule.get(w.id)?.homePrice ?? 0 }])),
       communes: byWilaya,
       existingPhones: new Set(clients.map((c) => c.phone!)),
     };
@@ -138,15 +161,16 @@ export class OrderImportService implements OnModuleInit {
       if (table.rows.length > ORDER_IMPORT_MAX_ROWS) throw new AppException('IMPORT_TOO_LARGE');
       const headers = table.headers.filter(Boolean);
       const mapping = payload.mapping ?? autoMapOrders(headers);
-      const missing = missingOrderColumns(mapping);
+      const records = table.rows.map((r) => Object.fromEntries(table.headers.map((h, c) => [h, r[c] ?? ''])) as Record<string, string>);
+      const cat = await this.catalog();
+      const missing = missingOrderColumns(mapping, { servicesFile: isServicesFile(records, mapping, cat) });
       if (missing.length || !table.rows.length) {
         const result: OrderImportPreviewResult = { stage: 'mapping', fileName: payload.fileName, headers, mapping, missingColumns: missing, totals: { rows: table.rows.length, valid: 0, invalid: 0, newClients: 0, units: 0 }, rows: [] };
         await prisma.job.updateMany({ where: { id: job.id }, data: { result: result as unknown as Prisma.InputJsonValue } });
         throw new AppException('IMPORT_COLUMNS_MISSING', { columns: (missing.length ? missing : ['clientName', 'phone', 'wilaya', 'address', 'items']).join(', ') });
       }
-      const cat = await this.catalog();
       const taken = new Map<string, number>();
-      const rows: OrderImportPreviewRow[] = table.rows.map((r, i) => buildOrderRow(i + 2, Object.fromEntries(table.headers.map((h, c) => [h, r[c] ?? ''])), mapping, cat, taken));
+      const rows: OrderImportPreviewRow[] = records.map((r, i) => buildOrderRow(i + 2, r, mapping, cat, taken));
       const valid = rows.filter((r) => r.ok);
       const result: OrderImportPreviewResult = {
         stage: 'preview',
@@ -176,7 +200,7 @@ export class OrderImportService implements OnModuleInit {
       const failed: { row: number; code: string; params?: Record<string, string | number> }[] = [];
       const orderIds: string[] = [];
       const valid = preview.rows.filter((r) => r.ok);
-      const locale = TenantContext.get().locale;
+      const locale = viewerLocale();
       for (const [n, r] of valid.entries()) {
         const v = r.values;
         const sig = signature(v.phone!, v.items);
@@ -190,14 +214,16 @@ export class OrderImportService implements OnModuleInit {
             {
               client: { name: v.clientName!, phone: v.phone! },
               items: v.items.map((i) => ({ productId: i.productId!, variantId: i.variantId, quantity: i.quantity })),
-              delivery: { wilayaId: v.wilayaId!, communeId: v.communeId, communeText: v.communeId ? null : v.commune, isStopdesk: false, address: v.address },
+              delivery: r.noDelivery ? null : { wilayaId: v.wilayaId!, communeId: v.communeId, communeText: v.communeId ? null : v.commune, isStopdesk: false, address: v.address },
               paymentMethod: 'cash',
               status: 'new',
               notes: v.note,
+              // L80 (client list 22/11): the date of the file, not the import time (absent ⇒ now, as before)
+              ...(v.orderedAt ? { orderedAt: v.orderedAt } : {}),
             },
             locale,
             'import',
-            { importJobId: job.id },
+            { importJobId: job.id, noDelivery: !!r.noDelivery },
           );
           orderIds.push(order.id);
         } catch (e) {
@@ -206,8 +232,22 @@ export class OrderImportService implements OnModuleInit {
         }
         if (n % 20 === 19) await this.jobs.progress(job.id, ((n + 1) * 100) / valid.length);
       }
+      await this.staleRollups(orderIds);
       const result: OrderImportPreviewResult = { ...preview, stage: 'committed', report: { created: orderIds.length, skipped: preview.rows.length - valid.length, failed, orderIds } };
       return { result, status: failed.length || result.report!.skipped ? ('partial' as const) : ('done' as const) };
     });
+  }
+
+  /**
+   * L80: orders dated in the past by the file belong to days whose `DailyStat` row may already be written (the nightly
+   * rollup only rewrites the last 8 days). Those rows are dropped: the analytics compute a day without a row live, and the
+   * next nightly run writes it again (figures are recomputed, never incremented).
+   */
+  private async staleRollups(orderIds: string[]) {
+    if (!orderIds.length) return;
+    const today = algiersDay();
+    const dated = await prisma.order.findMany({ where: { id: { in: orderIds } }, select: { orderedAt: true } });
+    const days = [...new Set(dated.map((o) => algiersDay(o.orderedAt)))].filter((d) => d < today);
+    if (days.length) await prisma.dailyStat.deleteMany({ where: { workspaceId: TenantContext.workspaceId(), day: { in: days.map((d) => new Date(`${d}T00:00:00Z`)) } } });
   }
 }

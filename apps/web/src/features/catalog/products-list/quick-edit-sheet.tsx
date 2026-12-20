@@ -13,7 +13,7 @@ import { Link } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
-import { digitsToInt, marginPct, moneyDigits } from '@/lib/money';
+import { digitsToInt, marginPct, moneyDigits, pctText, priceText } from '@/lib/money';
 import { useSession, useWorkspaceId } from '@/lib/session';
 import { catalogApi, catalogKeys, useCatalogRefresh, useProduct, useProductRelations } from '../api';
 import { GenerateVariantsDialog } from '../generate-variants-dialog';
@@ -21,6 +21,7 @@ import { QuickImagesStrip } from '../product-form/images-section';
 import type { Product } from '../contracts';
 import { MovementTypePill, Num, ProductThumb, StockPill, useMovementReason } from '../ui';
 import { uuid } from '@/lib/uuid';
+import { forbiddenReason } from '@/lib/actions';
 
 type Status = { tone: 'ok' | 'error' | 'busy'; text: string } | null;
 type PriceField = 'price' | 'oldPrice' | 'costPrice';
@@ -39,7 +40,10 @@ export function QuickEditSheet({ productId, onClose, onPrev, onNext, position }:
       title={p?.name ?? t('common.loading')}
       subtitle={
         p
-          ? [`SKU ${p.sku}`, p.category?.name, p.hasVariants ? t('products.variantsCount', { count: p.variants.length }) : null, t(`enum.Product.state.${p.archived ? 'archived' : p.isActive ? 'active' : 'hidden'}`)].filter(Boolean).join(' · ')
+          ? [`SKU ${p.sku}`, p.category?.name, p.hasVariants ? t('products.variantsCount', { count: p.variants.length }) : null, t(`enum.Product.state.${p.archived ? 'archived' : p.isActive ? 'active' : 'hidden'}`)].filter(Boolean)
+              // journey J02-11: each part isolated (FSI … PDI) so an Arabic count never joins a Latin run
+              .map((part) => `\u2068${part}\u2069`)
+              .join(' · ')
           : undefined
       }
       media={p ? <ProductThumb src={p.primaryImageUrl} name={p.name} size={44} /> : <Skeleton className="size-11" />}
@@ -85,7 +89,7 @@ function Body({ product, setStatus }: { product: Product; setStatus: (s: Status)
   const { can, workspace } = useSession();
   const advanced = workspace?.stockMode === 'advanced';
   const editable = can('catalog.write') && !product.archived;
-  const forbidden = editable ? undefined : product.archived ? t('products.quick.archived') : t('toast.forbidden');
+  const forbidden = editable ? undefined : product.archived ? t('products.quick.archived') : forbiddenReason(t);
 
   /* prices: saved when the field loses focus */
   const [values, setValues] = useState<Record<PriceField, string>>({ price: moneyDigits(product.price), oldPrice: moneyDigits(product.oldPrice), costPrice: moneyDigits(product.costPrice) });
@@ -109,13 +113,21 @@ function Body({ product, setStatus }: { product: Product; setStatus: (s: Status)
     setErrors((prev) => ({ ...prev, [field]: message }));
     setStatus({ tone: 'error', text: message });
   };
+  // journey J08r-1: a price saved on blur is not saved when its entry was refused (a minus, a letter, a decimal part)
+  const refusedEntry = useRef<PriceField | null>(null);
   const savePrice = async (field: PriceField) => {
+    if (refusedEntry.current === field) {
+      refusedEntry.current = null;
+      setValues((prev) => ({ ...prev, [field]: moneyDigits(product[field]) }));
+      return setErrors((prev) => ({ ...prev, [field]: t('input.notice.entryRefused') }));
+    }
     const value = digitsToInt(values[field]);
     const current = product[field];
     if (value === current) return;
     const schema = field === 'costPrice' ? productCost.nullable() : field === 'oldPrice' ? productPrice.nullable() : productPrice;
     const parsed = schema.safeParse(value);
-    if (!parsed.success) return setErrors((prev) => ({ ...prev, [field]: t('validation.price') }));
+    // journey J02-2: the schema's own message (« Montant trop élevé … » above the maximum), not always « required »
+    if (!parsed.success) return setErrors((prev) => ({ ...prev, [field]: t(parsed.error.issues[0]?.message ?? 'validation.price', { min: '', max: '' }) }));
     setErrors((prev) => ({ ...prev, [field]: undefined }));
     setStatus({ tone: 'busy', text: t('common.saving') });
     try {
@@ -137,7 +149,12 @@ function Body({ product, setStatus }: { product: Product; setStatus: (s: Status)
       fail('isActive', e);
     }
   };
-  const margin = advanced ? marginPct(digitsToInt(values.price), digitsToInt(values.costPrice)) : null;
+  // the saved prices: the server margin (on the true cost, as the list and the product page); typed ones: computed here
+  const unchanged = digitsToInt(values.price) === product.price && digitsToInt(values.costPrice) === product.costPrice;
+  // journeys J02-3 / J02r-1: a product with variants is sold at its variants' prices only — no base or old price here, and
+  // its margin is the server's (each variant on its own price)
+  const byVariant = product.hasVariants && product.variants.some((v) => v.isActive);
+  const margin = !advanced ? null : unchanged || byVariant ? product.marginPct : marginPct(digitsToInt(values.price), digitsToInt(values.costPrice));
 
   const priceField = (field: PriceField, label: string) => (
     <Field label={label} htmlFor={`quick-${field}`} error={errors[field]}>
@@ -145,6 +162,7 @@ function Body({ product, setStatus }: { product: Product; setStatus: (s: Status)
         id={`quick-${field}`}
         value={values[field]}
         onValueChange={(v) => setValues((prev) => ({ ...prev, [field]: v }))}
+        onRefusedEntry={() => (refusedEntry.current = field)}
         onBlur={() => void savePrice(field)}
         onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
         disabled={!editable}
@@ -158,9 +176,20 @@ function Body({ product, setStatus }: { product: Product; setStatus: (s: Status)
   return (
     <div className="flex flex-col gap-6">
       <SheetSection label={t('products.quick.section')} note={t('products.quick.sectionNote')}>
-        <div className={cn('grid gap-3', advanced ? 'grid-cols-3' : 'grid-cols-2')}>
-          {priceField('price', t('products.quick.price'))}
-          {priceField('oldPrice', t('products.quick.oldPrice'))}
+        <div className={cn('grid gap-3', byVariant ? (advanced ? 'grid-cols-2' : 'grid-cols-1') : advanced ? 'grid-cols-3' : 'grid-cols-2')}>
+          {/* journeys J02-3 / J02r-1: a product with variants is sold at its variants' prices — neither the base price nor
+              an old price (which no screen shows for it) is offered here; the cost stays: it is the cost of the variants
+              that have none of their own */}
+          {byVariant ? (
+            <Field label={t('products.quick.price')} hint={t('products.quick.priceByVariant')}>
+              <div className="flex h-9 items-center rounded-[6px] border border-line-hairline px-3 text-[13px] text-text-secondary" data-testid="quick-price-range">
+                <Ltr className="tabular-nums">{priceText(product)}</Ltr>
+              </div>
+            </Field>
+          ) : (
+            priceField('price', t('products.quick.price'))
+          )}
+          {byVariant ? null : priceField('oldPrice', t('products.quick.oldPrice'))}
           {advanced ? priceField('costPrice', t('products.quick.cost')) : null}
         </div>
         <div className="flex items-center gap-3">
@@ -170,7 +199,7 @@ function Body({ product, setStatus }: { product: Product; setStatus: (s: Status)
           </span>
           {margin !== null ? (
             <Pill tone={margin < 0 ? 'danger' : 'success'} className="!rounded-[4px]">
-              <span>{t('products.quick.margin')}</span> <Ltr>{`${margin} %`}</Ltr>
+              <span>{t('products.quick.margin')}</span> <Ltr>{pctText(margin)}</Ltr>
             </Pill>
           ) : null}
         </div>
@@ -214,7 +243,7 @@ function StockSection({ product, setStatus }: { product: Product; setStatus: (s:
       </SheetSection>
     );
   }
-  const reasonOff = product.archived ? t('products.quick.archived') : can('stock.adjust') ? undefined : t('toast.forbidden');
+  const reasonOff = product.archived ? t('products.quick.archived') : can('stock.adjust') ? undefined : forbiddenReason(t);
   const lines = product.hasVariants
     ? product.variants.filter((v) => v.isActive).map((v) => ({ id: v.id, variantId: v.id as string | null, name: v.name, price: v.price, stock: v.stock, state: v.stockState }))
     : [{ id: 'product', variantId: null, name: t('products.quick.stockLine'), price: product.price, stock: product.stock ?? 0, state: product.stockState === 'untracked' ? ('ok' as const) : product.stockState }];
@@ -228,7 +257,7 @@ function StockSection({ product, setStatus }: { product: Product; setStatus: (s:
       await refresh({ productId: product.id });
       setStatus({ tone: 'ok', text: t('products.quick.saved.stock', { name: line.variantId ? line.name : product.name }) });
     } catch (e) {
-      setStatus({ tone: 'error', text: e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t) });
+      setStatus({ tone: 'error', text: errorMessage(e, t) });
     } finally {
       setPending(({ [line.id]: _drop, ...rest }) => rest);
     }
@@ -397,7 +426,7 @@ function Relations({ productId }: { productId: string }) {
               {r.recommendations.last.map((x) => (
                 <li key={x.id} className="flex items-center gap-3 px-3 py-2 text-[14px]">
                   <span className="min-w-0 flex-1 truncate font-medium">{x.recommended?.name ?? '—'}</span>
-                  <span className="ts-label-meta uppercase text-text-muted">{x.type}</span>
+                  <span className="ts-label-meta uppercase text-text-muted">{t.has(`enum.Recommendation.type.${x.type}`) ? t(`enum.Recommendation.type.${x.type}`) : ''}</span>
                 </li>
               ))}
             </ul>

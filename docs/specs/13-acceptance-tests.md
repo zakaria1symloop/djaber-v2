@@ -33,9 +33,11 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-MSG-02 | Same `mid` delivered twice ⇒ one Message, one reply | MSG-03 | I |
 | AT-MSG-03 | Three messages within 3 s ⇒ one AI reply answering all three | MSG-05 | I |
 | AT-MSG-04 | Video only ⇒ unsupported-media message once; second video in 24 h ⇒ silent | MSG-09 | I |
-| AT-MSG-05 | Transactional notification on FB > 24 h after last customer message ⇒ sent with `POST_PURCHASE_UPDATE`; on IG ⇒ `skipped_window`, thread label shown | MSG-06 | I/E |
+| AT-MSG-05 | Transactional notification > 24 h after last customer message ⇒ `skipped_window` on FB (Meta retired `POST_PURCHASE_UPDATE` on 2026-04-27) and on IG, thread label shown | MSG-06 | I/E |
 | AT-MSG-06 | AI reply send fails with 10/2018278 ⇒ no tag retry, message `failed`, conversation `needs_human` | MSG-06, FL-01 F-7 | I |
-| AT-MSG-07 | Meta data-deletion request ⇒ all conversations of that sender hard-deleted, status URL returns done | MSG-08 | I |
+| AT-MSG-07 | Meta data-deletion request ⇒ all conversations of that sender hard-deleted, status URL returns done; a customer card with orders is anonymised (« Client supprimé », phones / e-mail / notes / addresses removed, archived), its orders lose name / phones / address while totals, payments and invoices are unchanged; a card without orders is deleted | MSG-08, PUB-05 | I |
+| AT-MSG-10 | Callback `user_id` is app-scoped: the job (never the HTTP handler) resolves it to page-scoped ids through the Meta port (`ids_for_pages`, fake adapter in tests) and deletes those conversations; nothing matched ⇒ status `no_data` (never TERMINÉ); transient Meta error ⇒ retried, last attempt proceeds with `resolution=failed` | MSG-08 | I |
+| AT-MSG-11 | `POST /admin/data-deletion-requests { phone \| externalSenderId, workspaceId?, reason }` (request received by e-mail): `admin.deletion.write` only (finance / moderator / read / merchant ⇒ 403), reason < 10 ⇒ `ADMIN_REASON_REQUIRED`, bad phone ⇒ 422, unknown workspace ⇒ 404, same pending request ⇒ same code (one job), audit `data_deletion.requested`; the job anonymises the card found by phone in that workspace only; the phone is not kept once processed | MSG-08, ADM-16 | I |
 
 ## AI pipeline
 
@@ -64,7 +66,7 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 |---|---|---|---|
 | AT-INB-01 | Two browsers on the same thread: message arrives ⇒ both show it < 2 s; read mark on one clears unread on the other | INB-07 | E |
 | AT-INB-02 | Human reply ⇒ AI paused banner; customer replies ⇒ AI silent, push to assignee; Resume ⇒ AI answers next message; on a page without agent (and no agent ever answered) the pause / resume menu items are greyed with `CONVERSATION_NO_AGENT` (`pageHasAgent=false`) | INB-04, FL-03 | I/E |
-| AT-INB-03 | Reply outside 24 h on IG ⇒ `REPLY_OUTSIDE_WINDOW` inline, text kept | FL-06 F-1 | I |
+| AT-INB-03 | Reply outside 24 h on IG — and on FB while `META_HUMAN_AGENT_TAG` is off — ⇒ `REPLY_OUTSIDE_WINDOW` inline, text kept; FB with the approval ⇒ `HUMAN_AGENT` tag up to 7 days | FL-06 F-1 | I |
 | AT-INB-04 | Image 6 MB ⇒ inline error; 4 MB ⇒ sent as attachment with public URL | INB-03 | I |
 | AT-INB-05 | Teammate resolves while I edit ⇒ WS updates; my stale PATCH ⇒ 409 dialog | FL-06 F-3 | I/E |
 | AT-INB-06 | WS disconnected 60 s ⇒ polling fallback; reconnect resyncs missed events | FL-06 F-4 | E |
@@ -100,8 +102,8 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-ORD-03 | Call "rejected" on `new` + not sent ⇒ cancelled + stock restored + cash rows removed; on `shipped` ⇒ logged, unchanged, warning | 04 §1.3 | I |
 | AT-ORD-04 | Call "picked_up" without address ⇒ dialog blocked `ORDER_ADDRESS_REQUIRED`; with address ⇒ confirmed | 04 §1.6 | E |
 | AT-ORD-05 | Cancel after partial payment ⇒ amountPaid 0, auto cash rows removed, manual rows kept | 04 §3 | I |
-| AT-ORD-06 | Returned ⇒ stock restored only after "return received"; cash income removed; expense `shipping` = returnPrice | 04 §3, D27 | I |
-| AT-ORD-07 | Delete delivered ⇒ `ORDER_DELETE_DELIVERED`; delete shipped with manual shipment ⇒ rollback then deleted; with an active courier parcel ⇒ `409 DELIVERY_ORDER_ALREADY_SENT` | ORD-08, 04 §9 | I |
+| AT-ORD-06 | Returned ⇒ stock restored only after "return received"; cash income removed; expense `shipping` = returnPrice for a courier parcel (AT-DLV-06), none for a self-delivered one (J08r-3) | 04 §3, D27 | I |
+| AT-ORD-07 | Delete delivered ⇒ `ORDER_DELETE_DELIVERED`; delete shipped with a manual (own-delivery) parcel ⇒ `409 DELIVERY_ORDER_ALREADY_SENT`, stock stays out (journey J05r-6, 04 §9 wins); marked returned first ⇒ deleted, nothing restocked twice; with an active courier parcel ⇒ `409 DELIVERY_ORDER_ALREADY_SENT` | ORD-08, 04 §9 | I |
 | AT-ORD-08 | Two users change status simultaneously ⇒ one 409; no double side-effects | 04 §11 | I |
 | AT-ORD-09 | Fee: wilaya 16 home 400, stop-desk 250; threshold 5000 and subtotal 6000 ⇒ 0; inactive wilaya ⇒ `WILAYA_NOT_SERVED`; Admin override saved | 04 §4, DLV-01/02 | U/I |
 | AT-ORD-10 | Revenue figures: sale 1000 + delivered order 2000 + pending order 500 ⇒ Revenue 3000, Pipeline 500, AI revenue only AI orders — identical in home, analytics, reports | 04 §4 | I |
@@ -192,6 +194,8 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-AI-17 | Every AI turn writes an AiRun with tokens, latency, tool calls; playground run kind `test` | AI-11 | I |
 | AT-AI-18 | Typing indicator sent at window start and before generation | AI-12 | I |
 | AT-AI-19 | "وين الطلبية ديالي؟" ⇒ `get_order_status` lists the client's open orders with courier status; none ⇒ says so | AI-13 | V/I |
+| AT-AI-33 | Early start: a question starts the AI at once and its answer leaves at the end of the window (a greeting or a photo alone waits first); a second message meanwhile ⇒ one answer to both, one run, one charge; « oui » then « attendez » ⇒ no order; « oui » alone ⇒ one order at the end of the window; a photo that joins is charged as one photo reply; a retry answers the message that joined the failed attempt | MSG-05 | I |
+| AT-REC-04 | Pack: a recap with one product of a pack offers the other before « oui » (in stock, never suggested before, fewer than 3 suggestions); « oui » orders the recap shown; « pack » ⇒ new recap with the discount, « oui » orders it with `discount`; « non » refuses the pack only; both products already in the cart ⇒ discount at once; the conversion needs both products | REC-01, 03 row 13/12 | I |
 | AT-CAT-09 | Adjust stock on a variant product at product level ⇒ `PRODUCT_HAS_VARIANTS`; on a variant ⇒ movement with variant; set-exact computes delta; reason required | CAT-05 | I |
 | AT-CAT-10 | "Create from photo" fills only empty name/description/category/unit; never price | CAT-07 | I |
 | AT-CAT-11 | Product list filters (category multi, ranges, low stock, active) and sorts return correct sets; `?lowStock=1` deep link preselects | CAT-08 | I/E |
@@ -203,7 +207,7 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-ORD-17 | Manual order as `confirmed` without address ⇒ `ORDER_ADDRESS_REQUIRED`; with address ⇒ created confirmed with history row | ORD-02, 04 §1.2 | I |
 | AT-ORD-18 | Call outcomes no_answer/busy/voicemail ⇒ `confirmationStatus=no_answer`, attempts +1, status unchanged | ORD-04 | I |
 | AT-ORD-19 | Order page: contact edit validates phone; wilaya/commune shown; history lists actor and reason; delivered order shows read-only fields with Mark returned (Admin only) | ORD-06 | E |
-| AT-ORD-20 | Confirm dialog result step: "Prepare" ⇒ preparing; "Send to courier" enabled only when a courier exists (tooltip otherwise) | ORD-07 | E |
+| AT-ORD-20 | Confirm dialog result step: "Prepare" ⇒ preparing; "Send to courier" enabled only when a courier exists (tooltip otherwise); after « Sans réponse » / « Rappel » on a `new` order "Prepare" is greyed `ORDER_CONFIRMATION_REQUIRED` and `→ preparing / shipped / delivered` answers 422 until an answered call or « Confirmer » (logged « Confirmation : … → Confirmée ») — journey J05v-1 | ORD-07 | I/E |
 | AT-ORD-21 | IG and FB AI orders identical except channel badge | ORD-11 | I |
 | AT-ORD-22 | Payment: amountPaid 300 of 1000 ⇒ partial; `paymentStatus` sent without amount ⇒ 422 | PAY-01, 04 §1.4 | I |
 | AT-DLV-09 | Fee seed creates 69 rules from the default table (59–69 = their parent's default fee); "fill missing" keeps custom; "reset all" overwrites after confirm; the 2026-10-15 migration copies each workspace's parent row to 59–69 and moves open orders / addresses with their commune (idempotent) | DLV-01 | I/E |
@@ -227,7 +231,7 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | ID | Scenario | Covers | Lvl |
 |---|---|---|---|
 | AT-MOD-01 | Create a product (standard trust, non-sensitive) with pre-screen score 0.95 ⇒ `approved` at once, visible to the AI; score 0.6 ⇒ `pending`, absent from `search_products`, cards, recommendations; list pill EN ATTENTE | MOD-01/02, 04 §12 | I |
-| AT-MOD-02 | Edit only `stock` / `minStock` / variants of an approved product ⇒ no `ModerationItem`; edit price from 4 000 to 1 800 (−55 %) ⇒ item created and the previous snapshot keeps selling (IA column ANCIENNE VERSION, AI quotes the old price) | MOD-01, 04 §12 | I |
+| AT-MOD-02 | Edit only `stock` / `minStock` / SKU / cost / price of an approved product or of its variants ⇒ no `ModerationItem` (price from 4 000 to 900, −77 %, live at once — PV 08/11); edit the name ⇒ item created and the previous snapshot keeps selling (IA column ANCIENNE VERSION) | MOD-01, 04 §12 | I |
 | AT-MOD-03 | Sensitive category (electronics) with score 0.99 and trusted merchant ⇒ still human queue; `new` merchant with 0.95 ⇒ human queue | 04 §12 | U |
 | AT-MOD-04 | Moderator rejects without message ⇒ `MODERATION_REASON_REQUIRED`; with reason ⇒ product hidden, `product.rejected` in-app + e-mail + push, rejected view highlights title / image 1 / price | MOD-04/07, FL-16 | I/E |
 | AT-MOD-05 | Appeal once ⇒ `appealed`, routed to a different moderator, decision < 24 h, `moderation.appeal_result`; second appeal ⇒ `MODERATION_APPEAL_ALREADY_USED`; appeal on day 8 ⇒ `MODERATION_APPEAL_WINDOW_EXPIRED` | MOD-05, FL-16 F-1/F-2 | I |
@@ -236,6 +240,8 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-MOD-08 | SLA: item created 09:00 Sunday ⇒ `slaDueAt` 11:00; created 17:30 ⇒ due next business day 10:30; past due ⇒ urgent, red, ADM-01 alert | 04 §12 | U |
 | AT-MOD-09 | CSV import of 118 rows by a trusted merchant ⇒ 118 items, non-sensitive auto-approved, sensitive pending, list banner "n produits en attente"; customer asks the AI for a pending product ⇒ "pas disponible pour le moment", no card | MOD-01, FL-16 F-6/F-8 | V/I |
 | AT-MOD-10 | Pre-screen job fails ⇒ item pending with `aiScore=null` and flag "pré-filtrage indisponible" in the queue | FL-16 F-5 | I |
+| AT-MOD-11 | Platform blocked word « motinterdit »: a variant « Bleu MotInterdit » or the keyword « motinterdit » (trusted merchant) ⇒ item `rejected` at once (no reviewer, `decision = prohibited`, `rejectedFields = [variants]` / `[keywords]`, reason naming the word in the shop's language), product hidden from the AI, `product.rejected` sent, nothing in the human queue; « motinterdits » (inside another word) ⇒ `pending` with flag `blocked_word` | 04 §12 (UX-034) | I |
+| AT-MOD-12 | Trusted merchant adds a clean variant « Bleu » to an approved product ⇒ `pending` with flag `new_variant` (score ≥ 0.9), the AI keeps selling the approved variants until a moderator approves; a product created with its variants is still auto-approved | 04 §12 (UX-034) | I |
 | AT-SAFE-01 | Operator blocks a customer from the inbox ⇒ thread under "Bloqués", removed from Queue/Home, customer message stored without notification, AI silent, `create_order` tool ⇒ `CUSTOMER_BLOCKED`; Operator cannot unblock (403), Admin can | SAFE-01, 04 §13 | I/E |
 | AT-SAFE-02 | Manual order for a blocked client ⇒ warning + `confirm=true` required; without ⇒ 409 `CUSTOMER_BLOCKED` with data | 04 §13, cross-cutting | I |
 | AT-SAFE-03 | Report dialog with "Bloquer aussi" ⇒ `Report(open)` with 10-message masked extract + `CustomerBlock`; acknowledgement toast + e-mail; moderator "Liste noire plateforme" ⇒ `CustomerBlock(source=platform)` visible with PLATEFORME 🔒 in every workspace, merchant unblock ⇒ `CUSTOMER_BLOCKED_BY_PLATFORM`; reporter gets `report.resolved` | SAFE-02/04/07, FL-17 | I/E |
@@ -265,8 +271,8 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-OPS-03 | "Déclarer un incident" ⇒ status page entry (static page rebuilt), optional CMS banner shown with the right priority, Help widget shows INCIDENT; resolve ⇒ history row with duration and post-mortem | OPS-05/06, PUB-07 | I/E |
 | AT-PUB-01 | Pricing page lists `Plan.isActive && visibleOnPricing` only (Agence hidden), yearly toggle shows −17 %, FAQ, CTA → sign-up with 14 d trial (`/signup?plan=&cycle=` shows the plan note; after onboarding the shell offers "Voir ce plan" once); visitors' "Contact" links are `mailto:` the support mailbox | PUB-02, D60 | E |
 | AT-PUB-02 | Legal page `?lang=ar` without AR version ⇒ FR content + banner "non disponible en العربية"; unpublished slug ⇒ 404; admin signed preview link works 24 h; version history shows v3 → v4 diff | PUB-03 | E |
-| AT-PUB-03 | Meta data-deletion status: unknown code ⇒ 404 INTROUVABLE; pending ⇒ EN COURS with date; done ⇒ TERMINÉ listing anonymised items | PUB-05, MSG-08 | I/E |
-| AT-PUB-04 | Public deletion page: unknown e-mail ⇒ same "si un compte existe…" (timing ±50 ms); 4th request in an hour from one IP ⇒ `RATE_LIMITED` with the same neutral text; expired link ⇒ `ACCOUNT_DELETION_TOKEN_EXPIRED` page | PUB-06, DEL-01, FL-22 F-1/F-2 | I/E |
+| AT-PUB-03 | Meta data-deletion status: unknown code ⇒ 404 INTROUVABLE; pending ⇒ EN COURS with date; done ⇒ TERMINÉ listing anonymised items (`summary`); processed without any match ⇒ AUCUNE DONNÉE with the e-mail path | PUB-05, MSG-08 | I/E |
+| AT-PUB-04 | Public deletion page: unknown e-mail ⇒ same "si un compte existe…" (timing ±50 ms); 4th request in an hour from one IP ⇒ `RATE_LIMITED` with the same neutral text; a second request for the same address (any IP) while its link is valid ⇒ same answer, no new e-mail, the first link still works; one deletion e-mail per address per 24 h (UX-061); expired link ⇒ `ACCOUNT_DELETION_TOKEN_EXPIRED` page | PUB-06, DEL-01, FL-22 F-1/F-2 | I/E |
 | AT-PUB-05 | Public tracking page `/s/:code` shows the mapped timeline only (no phone), "Signaler ce vendeur" creates `Report(reporterKind=end_customer)` | PUB-08, SAFE-09 | I/E |
 
 ### Billing, packs, promo, plans, dunning
@@ -277,12 +283,12 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-PCK-02 | Plan 5 000 exhausted + pack 500 ⇒ AI keeps answering from the pack; pill shows "0 plan · 500 packs"; `credits.exhausted` fires only when both are 0; pack rows never expire at period rollover | PCK-02, 04 §14 | I |
 | AT-PCK-03 | Store refund notification ⇒ `CreditLedger(bucket=pack, action=store_refund, kind=debit)` −500, balance −120 ⇒ `CREDITS_NEGATIVE_BALANCE` on runs, `credits.negative`, red banner, customers get the fixed text `customer.unavailable` once per conversation / 24 h; admin grant +200 ⇒ AI resumes | PCK-03, FL-20 step 4 | I/E |
 | AT-PCK-04 | Calculator: 1 200 conv × 4 msgs, 15 % photo, 8 % voice ⇒ 5 988 credits ⇒ suggests Pro + 1 Petit pack | PCK-05 | U |
-| AT-PRM-01 | Promo validation matrix: unknown ⇒ `PROMO_INVALID`; out of window ⇒ `PROMO_EXPIRED`; max uses ⇒ `PROMO_LIMIT_REACHED`; reused by the same workspace ⇒ `PROMO_ALREADY_USED`; plan not in list ⇒ `PROMO_PLAN_MISMATCH`; second discount ⇒ `PROMO_NOT_STACKABLE`; subscription discount on mobile ⇒ `PROMO_MOBILE_SUBSCRIPTION_FORBIDDEN`; credit code ⇒ ledger grant immediately | PRM-02, 04 §14 | I |
+| AT-PRM-01 | Promo validation matrix: unknown ⇒ `PROMO_INVALID`; out of window ⇒ `PROMO_EXPIRED`; max uses ⇒ `PROMO_LIMIT_REACHED`; reused by the same workspace ⇒ `PROMO_ALREADY_USED`; plan not in list ⇒ `PROMO_PLAN_MISMATCH`; second discount ⇒ `PROMO_NOT_STACKABLE`; subscription discount on mobile ⇒ `PROMO_MOBILE_SUBSCRIPTION_FORBIDDEN`; credit code ⇒ ledger grant immediately | PRM-02, 04 §14 | I 02/12: a *finished* discount never blocks; a code with limit 2 works twice, not three times. |
 | AT-PRM-02 | `PARRAIN-xyz`: referee signs up, nothing credited; referee's first paid invoice ⇒ +300 both sides, once | PRM-01, 04 §14 | I |
 | AT-PRM-03 | Support grants 1 200 credits ⇒ `ADMIN_CREDIT_GRANT_LIMIT {1000}`; finance ⇒ ok, Owner e-mail, audit `credits.grant` with reason | PRM-03, PRL-01 | I |
-| AT-BIL-08 | Plan edit `maxPages 3 → 2`: workspace with 3 pages keeps them, connecting a 4th ⇒ `PLAN_LIMIT_GRANDFATHERED` (no pause); `Plan.version` +1; subscriber keeps old price until renewal; e-mail scheduled 30 d before | FL-19, 04 §14 | I |
+| AT-BIL-08 | Plan edit `maxPages 3 → 2`: workspace with 3 pages keeps them, connecting a 4th ⇒ `PLAN_LIMIT_GRANDFATHERED` (no pause); `Plan.version` +1; subscriber keeps old price until renewal and is told the new one, with its date, when the version is saved | FL-19, 04 §14 | I |
 | AT-BIL-09 | Create plan: duplicate slug ⇒ `PLAN_SLUG_TAKEN`; all limits 0 ⇒ validation error; delete with 2 subscribers ⇒ `PLAN_IN_USE 2` with migrate / archive; migrated subscribers switch at next period | FL-19 | I/E |
-| AT-BIL-10 | Dunning (paid monthly subscription, `cancelAtPeriodEnd=false`, not renewed): J−7 ⇒ `subscription.expiring` (e-mail + in-app + push), `dunningStage=d_minus_7`, renewal `Invoice(kind=subscription, status=upcoming)` exists; J0 ⇒ invoice `unpaid`, `Subscription.status=dunning`, `dunningStage=d0`, Chargily payment link by e-mail + in-app `invoice.unpaid` (+ SMS when enabled), paid-plan limits still enforced; J+3 ⇒ second `invoice.unpaid`, `dunningStage=d_plus_3`; J+7 ⇒ `Subscription.status=expired`, `dunningStage=expired`, new free `Subscription(provider=none, status=active)`, free-plan limits, excess channels/agents paused by plan, banner "Plan expiré", `subscription.expired`; every GET and mutation still returns 200 (no read-only), `Workspace.status` stays `active` (never `WORKSPACE_SUSPENDED`), nothing deleted; `POST /billing/invoices/:id/pay` or manual payment with amount = remaining ⇒ `paid`, `status=active`, new period, pauses lifted at once; manual payment amount < remaining ⇒ invoice stays `unpaid`, `200 ⚠ INVOICE_PARTIAL_PAYMENT {remaining}`; amount > remaining ⇒ `422 VALIDATION_ERROR` (`fields.amount = validation.range`, max = remaining); no credit-note record exists | 04 §14, D49, D71 | I |
+| AT-BIL-10 | Dunning (paid monthly subscription, `cancelAtPeriodEnd=false`, not renewed): J−7 ⇒ `subscription.expiring` (e-mail + in-app + push), `dunningStage=d_minus_7`, renewal `Invoice(kind=subscription, status=upcoming)` exists; J0 ⇒ invoice `unpaid`, `Subscription.status=dunning`, `dunningStage=d0`, Chargily payment link by e-mail + in-app `invoice.unpaid` (+ SMS when enabled), paid-plan limits still enforced; J+3 ⇒ second `invoice.unpaid`, `dunningStage=d_plus_3`; J+7 ⇒ `Subscription.status=expired`, `dunningStage=expired`, new free `Subscription(provider=none, status=active)`, free-plan limits, excess channels/agents paused by plan, banner "Plan expiré", `subscription.expired`; every GET and mutation still returns 200 (no read-only), `Workspace.status` stays `active` (never `WORKSPACE_SUSPENDED`), nothing deleted; `POST /billing/invoices/:id/pay` or manual payment with amount = remaining ⇒ `paid`, `status=active`, new period, pauses lifted at once; manual payment amount < remaining ⇒ invoice stays `unpaid`, `200 ⚠ INVOICE_PARTIAL_PAYMENT {remaining}`; amount > remaining ⇒ `422 VALIDATION_ERROR` (`fields.amount = validation.range`, max = remaining); no credit-note record exists | 04 §14, D49, D71 | I 02/12 (`renewals.int.spec.ts`): cancel + undo after J−7 bills again; upgrade rewrites / cycle change voids the renewal invoice; an extension restarts the reminders; a manual price is billed. |
 | AT-BIL-11 | Deletion of a workspace with an unpaid invoice ⇒ `WORKSPACE_HAS_DEBT`; after payment ⇒ allowed | 04 §14/§16 | I |
 | AT-BIL-12 | Checkout return page `/settings/billing/return?ref=`: `GET /billing/checkout/return?ref=` pending for 12 polls ⇒ EN ATTENTE then webhook ⇒ `payment.received` and Facturation updates; Chargily checkout `PAYMENT_EXPIRED` after 15 min ⇒ Recommencer; promo applied shows the prorata line; web pack purchase `POST /credits/packs/checkout { packId }` follows the same page | FL-28 | E |
 | AT-BIL-13 | Sign-up ⇒ `Subscription(trial, pro, +14 d, 300 credits)`; day 15 ⇒ free plan rule (02 §5); "Créer un espace" by an invited user ⇒ same trial | D60, FL-04 | I |
@@ -298,6 +304,8 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-DEL-03 | Second request while pending ⇒ `ACCOUNT_DELETION_PENDING`; admin "Résoudre" on a blocked request with debt ⇒ stays BLOQUÉE until the invoice is paid | 04 §16, FL-22 F-3 | I |
 | AT-DEL-04 | Ownership transfer to an Operator ⇒ `OWNERSHIP_TRANSFER_TARGET_INVALID`; to an Admin with password (+ `totpCode` when 2FA is enabled) ⇒ roles swapped, `ownedWorkspaceId` moved, both e-mailed, audit; old owner cannot undo without the new Owner doing the same (details in AT-OWN-transfer) | D51, 04 §16 | I |
 | AT-DEL-05 | Admin "Programmer la suppression" ⇒ channels disconnected, subscription cancelled, Owner export e-mail, banner; any mutation ⇒ `WORKSPACE_DELETION_SCHEDULED`; Owner cancels ⇒ channels `disconnected` (reconnect required); purge at J+30 | DEL-05, FL-23 | I |
+| AT-DEL-06 | Workspace purge at J+30 keeps `Invoice`, `BillingPayment` (+ proof upload) and `CreditPackPurchase` rows unchanged on a `purged` stub (same id, name + `billingInfo`, `deletedAt` set, no members: 404 for the former members, absent from the admin list); every other row is gone; a workspace without billing rows is deleted outright; a second run changes nothing | DEL-03, 07-non-functional §4 | I |
+| AT-RET-01 | `sched-retention`: audit rows > 24 months, closed reports > 2 y, lifted blocks / revoked blacklist entries > 2 y, payment events (Chargily, stores) > 5 y, other raw inbound events > 7 d, AI tool arguments redacted > 12 months, AI runs > 24 months, finished jobs > 90 d are purged in batches; open reports and blocks in force are kept; a second run purges nothing | 04 §9, 04 §13, 07-non-functional §4 | I |
 | AT-IMP-01 | `POST /admin/impersonation/sessions` without reason or with 9 chars ⇒ `ADMIN_REASON_REQUIRED`; by a `moderator` / `finance` / `read` role ⇒ `FORBIDDEN`; by `support` or `super_admin` ⇒ `{ sessionId, token, expiresAt = startedAt + 30 min }`, `ImpersonationSession` row without any mode column, audit `impersonation.start`; every GET under `X-Impersonation-Session` ⇒ 200 + audit `impersonation.action` + `actionsCount` +1; after 30 min ⇒ `401 ADMIN_IMPERSONATION_EXPIRED`; `DELETE /admin/impersonation/sessions/:id` ⇒ `endedAt`, `impersonation.stop` with duration; red banner "Vous agissez en tant que {workspace} · lecture seule · {mm} min · Quitter" rendered in the merchant shell; no e-mail is sent to the Owner | FL-29, 04 §17, D21-bis | I/E |
 | AT-IMP-02 | Table-driven over every merchant route: each POST / PATCH / PUT / DELETE under `X-Impersonation-Session` (product edit, order status, inbox reply, checkout, workspace delete, member role, API key, ownership transfer, settings) ⇒ `403 ADMIN_IMPERSONATION_FORBIDDEN_ACTION`, no row changed, audit `impersonation.action` written; sessions are read-only only (`ImpersonationSession` has no `mode` column; a request body field `mode` is rejected by the DTO whitelist ⇒ 422) | 04 §17, D21-bis | I |
 | AT-AUD-01 | Viewer opens a conversation ⇒ audit `viewer.open` with reason; phone masked; "Afficher" by support ⇒ 403, by super admin ⇒ unmasked + `viewer.unmask`; audit export job produces a CSV whose SHA-256 header matches, and is itself logged | 04 §17, ADM-17 | I |
@@ -346,7 +354,7 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-INV-02 | Delivered order during the count (−2) ⇒ expected adjusted at validation; counted 18 vs expected 21 ⇒ movement `inventory −3`; line 3 → 1 (66 %) without note ⇒ `INVENTORY_VARIANCE_NOTE_REQUIRED`; with note ⇒ validated, `lastInventoryAt` set, recommendation alert, report "Écarts d'inventaire" lists it | INV-02/03, 04 §19 | I |
 | AT-CSH-01 | Close 05 oct.: theoretical 76 350, counted 76 000 ⇒ correction −350 (auto, locked), note required, day locked; manual row on 05 oct. ⇒ `CASH_DAY_CLOSED`; auto row created on 06 for an order delivered with effective date 05 ⇒ dated 06; reopen by Operator ⇒ 403, by Admin with reason ⇒ reversal correction + audit | CSH-02/03, 04 §20, FL-27 | I |
 | AT-CSH-02 | Manual row edited at 25 h ⇒ `CASH_ENTRY_EDIT_WINDOW_EXPIRED`; auto row PATCH ⇒ `CAISSE_EDIT_AUTOMATIC`, DELETE ⇒ `CAISSE_DELETE_AUTOMATIC`; correction row links to the auto row | CSH-03 | I |
-| AT-GDS-11 | Cancel a fully received purchase ⇒ `PURCHASE_ALREADY_RECEIVED`; partial purchase cancelled ⇒ received units stay, unpaid amount reversed; delete a purchase with `status ≠ draft|pending` ⇒ `PURCHASE_DELETE_NOT_PENDING`; "Commander" ⇒ `status=pending`; receive 14 of 12 ⇒ `200 ⚠ PURCHASE_OVER_RECEIVE {ordered: 12, received: 14}`, line quantity 14, weighted-average cost recomputed | 04 §20, D64 | I |
+| AT-GDS-11 | Cancel a fully received purchase ⇒ `PURCHASE_ALREADY_RECEIVED`; partial purchase cancelled ⇒ received units stay, the unreceived rest is no longer due, the received units stay owed (10 ordered × 100, 300 paid, 4 received ⇒ total 400, remaining 100, supplier balance 100; J07-5); a second receipt at another cost keeps the cost of the units already received (5 × 4 000 ordered, 3 received at 4 000, 2 at 4 200 ⇒ 20 400; J07-1); delete a purchase with `status ≠ draft|pending` ⇒ `PURCHASE_DELETE_NOT_PENDING`; "Commander" ⇒ `status=pending`; receive 14 of 12 ⇒ `200 ⚠ PURCHASE_OVER_RECEIVE {ordered: 12, received: 14}`, line quantity 14, weighted-average cost recomputed | 04 §20, D64 | I |
 | AT-GDS-16 | Weighted-average cost: stock 10 at cost 100, receive 5 at 160 ⇒ `costPrice = round_half_up((10×100 + 5×160) / 15) = 120`; PRIX recommendation uses `Workspace.targetMarginPct` (default 35; `PATCH /workspace { targetMarginPct: 40 }` in advanced mode changes the next run); low-stock alert fires when `quantity ≤ Product.minStock` (variant: `ProductVariant.minStock`) | 04 §20, D64, D69 | U/I |
 | AT-GDS-12 | Sale: partial payment without client ⇒ `SALE_PARTIAL_REQUIRES_CUSTOMER`; edit a validated sale ⇒ `SALE_IMMUTABLE`; cancel at day 8 ⇒ `SALE_CANNOT_CANCEL_AFTER_7D`; cancel at day 2 with refund ⇒ stock restored, refund cash row; "Encaisser le reste" ⇒ paid + cash row | 04 §20 | I |
 | AT-GDS-13 | Supplier with purchases DELETE ⇒ `SUPPLIER_HAS_PURCHASES` ⇒ deactivate; supplier payment allocated to the oldest purchase, locked cash row, `amountPaid` updated | 04 §20, GDS-05 | I |
@@ -366,9 +374,10 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-ORD-29 | Address edit after `createParcel` ⇒ `COURIER_ADDRESS_LOCKED`; before ⇒ fee recomputed (Admin override kept), AI informs the customer inside 24 h | 04 §21 | I |
 | AT-ORD-30 | Bulk "mark delivered" endpoint ⇒ 422 (forbidden in bulk); bulk confirm of 3 with one missing address ⇒ 2 ok + `ORDER_ADDRESS_REQUIRED`, dialog "Réessayer les erreurs" | 04 §21, LST-04 | I/E |
 | AT-ORD-31 | Delete dialog: typed "CMD-1035" for CMD-1036 ⇒ button disabled; delivered ⇒ `ORDER_DELETE_DELIVERED`; active parcel ⇒ `DELIVERY_ORDER_ALREADY_SENT` | 04 §21 | E/I |
-| AT-DLV-11 | Failure flow: courier `failed unreachable 2/3` ⇒ notification, Home card, Échecs row; "Relancer" with adapter support ⇒ attempts +1; without support after pickup ⇒ `COURIER_CANCEL_NOT_ALLOWED`; third failure ⇒ UI proposes return | FL-25 | I/E |
+| AT-ORD-32 | Unfinished orders: a number left, a product chosen, a product out of stock or short ⇒ one open row per conversation, with or without the AI; the order closes it except the missing products it does not hold; « non, annulez » closes the cart; a number given to look an order up is not kept; handled / reopened by a member, another workspace 404; the migration brings the last 30 days back | ORD-13 | I |
+| AT-DLV-11 | Failure flow: courier `failed unreachable 2/3` ⇒ notification, Home card, Échecs row; "Relancer" with adapter support ⇒ attempts +1; without support after pickup ⇒ `COURIER_RETRY_UNSUPPORTED`; third failure ⇒ UI proposes return | FL-25 | I/E |
 | AT-DLV-12 | Refresh tracking twice in 5 min ⇒ `TRACKING_SYNC_RATE_LIMITED`; no event for 6 d in transit ⇒ "Sans mouvement" tab and KPI; 31 d ⇒ `stale` | 04 §22 | I |
-| AT-DLV-13 | Cancel parcel before pickup ⇒ `cancelled`, order back to `confirmed` (option) or cancelled (option); labels dialog on 6 orders with 2 unsent ⇒ 4-page PDF + 2 rows `SHIPMENT_NOT_CREATED`; thermal 100 × 150 variant; `labelPrintedAt` set when ticked | 04 §22 | I/E |
+| AT-DLV-13 | Cancel parcel before pickup ⇒ `cancelled`, order back to `confirmed` (option) or cancelled (option); a courier without API cancel ⇒ `COURIER_CANCEL_UNSUPPORTED`, picked up ⇒ `COURIER_CANCEL_NOT_ALLOWED`; labels dialog on 6 orders with 2 unsent ⇒ 4-page PDF + 2 rows `SHIPMENT_NOT_CREATED`; thermal 100 × 150 variant; `labelPrintedAt` set when ticked | 04 §22 | I/E |
 | AT-DLV-14 | "Livraison propre" courier type: no credentials, mark shipped with optional tracking, Djaber label, manual status only; change courier on a failed order recomputes courier cost not customer fee | 04 §22, D15 | I |
 | AT-CLI-06 | Merge without confirm ⇒ 409 `CUSTOMER_MERGE_IRREVERSIBLE` with data; with confirm ⇒ kept client gains orders/conversations/notes, merged soft-deleted; delete client with orders ⇒ `CUSTOMER_HAS_ORDERS` ⇒ archive; bulk tags add/remove on 5 clients | 03 §37 CLI | I/E |
 | AT-LST-01 | Every list page renders the 6 states (skeleton, empty, filtered-empty, error, offline, loading more) and every form the 5 states (saving, validation, leave-guard, 409, saved toast) — storybook snapshots over 12 §16 | 12 §16 | E |
@@ -404,7 +413,7 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-DLG-18 | Supprimer le transporteur | with 27 active parcels ⇒ `COURIER_HAS_ACTIVE_SHIPMENTS` ⇒ Désactiver | E/I |
 | AT-DLG-19 | Grille des frais — actions | reset all needs confirmation and overwrites; fill missing keeps custom; reset row on default ⇒ `FEE_RULE_NOT_FOUND`; free-delivery modes save | E/I |
 | AT-DLG-20 | Bordereau indisponible | retry calls `getLabel`; Djaber A6 renders tracking n°, COD, barcode | E |
-| AT-DLG-21 | Annuler le colis | before pickup ⇒ cancelled with order option; after ⇒ `COURIER_CANCEL_NOT_ALLOWED` | I |
+| AT-DLG-21 | Annuler le colis | before pickup ⇒ cancelled with order option; after ⇒ `COURIER_CANCEL_NOT_ALLOWED`; courier without API cancel ⇒ `COURIER_CANCEL_UNSUPPORTED` | I |
 | AT-DLG-22 | Nouveau client | phone conflict shows "Utiliser ce client"; default address saved; tags | E/I |
 | AT-DLG-23 | Supprimer le client / Tags | soft delete; with orders ⇒ archive proposal; bulk tags apply to 5 | E/I |
 | AT-DLG-24 | Nouvelle catégorie / Nouvelle unité (DLG GDS) | duplicate name ⇒ `CATEGORY_ALREADY_EXISTS`; parent depth > 2 ⇒ `CATEGORY_DEPTH_EXCEEDED`; unit "contains n ×" saved | I/E |
@@ -498,6 +507,43 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-ST-12 | Public pages: legal fallback banner, 404 + signed preview, pricing toggle, deletion page states, Meta deletion status 3 states, status page incident banner and history, tracking page | 12 §27 | E |
 | AT-ST-13 | RTL: AR frames of Home, Inbox, Orders list v2, New order, Product form match snapshots; numbers, phones, SKUs stay LTR; Changa applied to Body AR | 12 §0, 08 §7.10 | E |
 | AT-ST-14 | Responsive: Orders list at 1024 (icon sidebar, hidden columns) and 390 (cards, bottom-sheet actions, no multi-select); Home / Inbox / Order page checked at 1024 | 08 §7.10, LST-05 | E |
+
+## The agent learns from the team — owner decision 26/11/2026 (`apps/api/test/m4/learning.int.spec.ts`)
+
+| AT | Expected |
+|---|---|
+| AT-LRN-01 | AI hand-off → team reply → one job per hand-off (10 min) → one `human_reply` suggestion, inactive, not in the prompt; the job run twice stores nothing more |
+| AT-LRN-02 | nothing is queued for a hand-off by hand, a thread a member paused, a picture alone, or a page without an agent |
+| AT-LRN-03 | `learn: false`, a malformed answer, personal data, a provider failure ⇒ no suggestion; a question the agent already has ⇒ its `askedCount` + 1 |
+| AT-LRN-04 | an answer typed in the Page inbox (echo) to a hand-off of the AI teaches the agent too |
+| AT-LRN-05 | « Approuver » (answer edited) makes it an entry the agent uses, counted in the limits; « Ignorer » deletes it; operator 403; another workspace 404 |
+| AT-LRN-06 | the list and the detail carry `autonomy` (30 days) and `learningPending`; a thread the team took by hand does not count against the AI; the agent metrics tell the same number |
+
+## Recette of 22–24/11/2026 — regression tests
+
+Each fix of the recette has a test named after the client row (`L<n>`) or the tester log (`UX-<n>`) in its comment. They run with `pnpm test` (unit) and `pnpm test:int` (integration).
+
+| Ref | Test file |
+|---|---|
+| L55 / L93 / UX-080 — product list | `apps/api/src/modules/ai/product-list.spec.ts` |
+| UX-079 — greeting only | `apps/api/src/modules/ai/greeting-push.spec.ts` |
+| L56 / UX-085 — same picture | `apps/api/src/modules/ai/image-hash.spec.ts`, `apps/api/test/m4/pipeline.int.spec.ts` |
+| French verbs in the language detection | `apps/api/src/modules/ai/language-french-verbs.spec.ts` |
+| UX-088 — NOT_LISTED / NAME_NOT_POSITION | prompt snapshots in `apps/api/src/modules/ai/prompt/` |
+| L4 / L27 — reply window from the send time | `apps/api/src/modules/messaging/batching.spec.ts`, `apps/api/test/m3/messages.int.spec.ts`, `apps/api/test/m4/pipeline.int.spec.ts` |
+| Stable tool list, answer in hand | `apps/api/src/modules/ai/provider/live-ai.gateway.spec.ts`, `apps/api/test/m4/pipeline.int.spec.ts` |
+| UX-081, UX-082 / UX-084 — own orders, service order | `apps/api/test/m5/ai-orders.int.spec.ts` |
+| L95 — variant missing on a line | `apps/api/test/m5/orders.int.spec.ts`; confirm dialog: `apps/web/src/features/orders/logic.spec.ts` |
+| UX-074 / UX-075 — courier refusal, tracking link | `apps/api/test/m6/shipments.int.spec.ts`, `apps/web/src/features/delivery/logic.spec.ts` |
+| UX-078, agent slots on a downgrade | `apps/api/test/m9/` (billing, lifecycle) |
+| UX-083 — Extend trial on Free | `apps/api/test/m10/admin-workspaces.int.spec.ts` |
+| UX-086 / L60 / L71 — agent filter, aiState | `apps/api/test/m11-carry/agents.int.spec.ts`, `apps/web/src/features/catalog/ai-exclusion.spec.ts` |
+| L78 — old price, import preview | `apps/api/test/m2/categories.int.spec.ts`, `apps/web/src/features/catalog/import/logic.spec.ts` |
+| UX-089 — product form at a negative stock | `apps/web/src/features/catalog/product-form/model.spec.ts` |
+| UX-090 — page analysis flags | `apps/api/test/m4/playground-pages.int.spec.ts` |
+| B2 — invitation already accepted | `apps/api/test/m1/members.int.spec.ts` |
+
+Not covered by an automated test: UX-091 (shell layout, seen fixed by the tester on 24/11) and the live measures of L4 / L27.
 
 ---
 

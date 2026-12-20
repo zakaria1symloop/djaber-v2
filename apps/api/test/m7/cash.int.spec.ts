@@ -1,12 +1,19 @@
 // M7 — cash register (GDS-08, CSH-01…04, 04 §20 D56): manual rows, locks of automatic rows, 24 h window, day closing with
-// correction row, reopen (Admin+, audited), period selection ↔ table ↔ KPIs in sync (09 §4 regression), export.
+// correction row, reopen (Admin+, audited), period selection ↔ table ↔ KPIs in sync (09 §4 regression), export; proof
+// photos readable from the ledger and Reports › Caisse (tester report 2026-10-19 UX-001); no money row lands in a closed
+// day (journeys 16/11 J06-1).
+import request from 'supertest';
+import sharp from 'sharp';
 import { algiersDay, algiersDayEnd, algiersDayStart } from '../../src/core/time/algiers';
+import { exportDateTime } from '../../src/modules/jobs/export-cells';
+import { parseCsv } from '../../src/modules/jobs/table-file';
+import { readXlsx } from '../../src/modules/jobs/xlsx';
 import { asAdmin, asOperator, asOwner } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { eventually } from '../support/m1';
 import { drain, jobOf } from '../support/m2';
 import { cashOf, newOrder, status } from '../support/m5';
-import { advancedShop, DAY, db, idem, product, sale } from '../support/m7';
+import { advancedShop, DAY, db, idem, product, sale, stockOf } from '../support/m7';
 
 let app: TestApp;
 beforeAll(async () => {
@@ -18,6 +25,7 @@ afterAll(async () => {
 
 const yesterday = () => algiersDay(new Date(Date.now() - DAY));
 const at = (day: string, hour: number) => new Date(algiersDayStart(day).getTime() + hour * 3_600_000).toISOString();
+const SIGNED = /\/api\/v1\/files\/.+\?exp=\d+&sig=/;
 const entry = (over: Record<string, unknown> = {}) => ({ type: 'income', amount: 1000, category: 'deposit', method: 'cash', description: 'Apport ouverture', ...over });
 
 describe('manual rows (CSH-03)', () => {
@@ -48,7 +56,9 @@ describe('manual rows (CSH-03)', () => {
     expect((await owner.patch(`/cash/${auto.id}`, { amount: 1 }).expect(403)).body.error.code).toBe('CAISSE_EDIT_AUTOMATIC');
     expect((await owner.delete(`/cash/${auto.id}`).expect(403)).body.error.code).toBe('CAISSE_DELETE_AUTOMATIC');
     const corr = await owner.post('/cash', entry({ type: 'expense', amount: 100, category: 'correction', correctsTransactionId: auto.id, description: 'Erreur de rendu' })).set(idem()).expect(201);
-    expect(corr.body.data).toMatchObject({ category: 'correction', correctsTransactionId: auto.id, reference: { type: 'cash', id: auto.id } });
+    // the correction opens the document of the row it corrects (tester report 2026-10-20: no « Ouvrir la référence »)
+    expect(corr.body.data).toMatchObject({ category: 'correction', correctsTransactionId: auto.id, reference: { type: 'sale', id: s.id, label: s.number } });
+    expect(corr.body.data.actions.map((a: any) => a.key)).toEqual(['open_reference', 'edit', 'delete', 'duplicate']);
     // a correction only points at an automatic row
     expect((await owner.post('/cash', entry({ category: 'correction', correctsTransactionId: corr.body.data.id })).set(idem()).expect(422)).body.error.fields).toEqual({ correctsTransactionId: 'validation.invalid' });
     const fresh = await owner.post('/cash', entry({ type: 'expense', amount: 200, category: 'utilities' })).set(idem()).expect(201);
@@ -123,6 +133,70 @@ describe('day closing (CSH-01/02, 04 §20)', () => {
     await db.cashTransaction.create({ data: { workspaceId: owner.workspaceId, type: 'expense', amount: 300, category: 'rent', method: 'cash', date: new Date(at(d2, 9)), createdById: owner.userId } });
     expect((await owner.get(`/cash/stats?day=${d2}`).expect(200)).body.data.day.theoreticalCash).toBe(600);
   });
+
+  it('journeys 16/11 J06-1: today closed ⇒ a sale with money, « Encaisser le reste », a refund, a cancel without refund and a member marking an order delivered are refused with 409 CASH_DAY_CLOSED (nothing written); a draft is accepted; the closed day keeps its figures; after reopening the reversal is dated at the reopening and the sale goes through', async () => {
+    const owner = await advancedShop(app, { fees: true });
+    const today = algiersDay();
+    const p = await product(owner, { price: 1000, stock: 20 });
+    const partial = await sale(owner, { client: { name: 'Sara B.', phone: '0555 66 06 01' }, items: [{ productId: p.id, quantity: 2 }], amountPaid: 500 });
+    const paid = await sale(owner, { items: [{ productId: p.id, quantity: 1 }], amountPaid: 1000 });
+    const closed = await owner.post('/cash/close', { day: today, countedBalance: 1400, note: 'manque 100' }).set(idem()).expect(200);
+    expect(closed.body.data.closing).toMatchObject({ theoreticalBalance: 1500, countedBalance: 1400, difference: -100 });
+    const rowsBefore = await db.cashTransaction.count({ where: { workspaceId: owner.workspaceId } });
+    const refused = { code: 'CASH_DAY_CLOSED', params: { date: today } };
+
+    expect((await owner.post('/sales', { items: [{ productId: p.id, quantity: 1 }], amountPaid: 1000 }).set(idem()).expect(409)).body.error).toMatchObject(refused);
+    expect(await stockOf(p.id)).toBe(17);
+    expect((await owner.post(`/sales/${partial.id}/payments`, { amount: 300, method: 'cash' }).set(idem()).expect(409)).body.error).toMatchObject(refused);
+    expect((await owner.post(`/sales/${paid.id}/cancel`, { reason: 'erreur', restoreStock: true, refund: true }).expect(409)).body.error).toMatchObject(refused);
+    expect((await owner.post(`/sales/${paid.id}/cancel`, { reason: 'erreur', restoreStock: true, refund: false }).expect(409)).body.error).toMatchObject(refused);
+    const { order } = await newOrder(owner);
+    expect((await status(owner, order, 'delivered').expect(409)).body.error).toMatchObject(refused);
+    // no money moves: a draft is still accepted
+    await owner.post('/sales', { items: [{ productId: p.id, quantity: 1 }], status: 'draft' }).set(idem()).expect(201);
+    expect(await db.cashTransaction.count({ where: { workspaceId: owner.workspaceId } })).toBe(rowsBefore);
+    expect(await stockOf(p.id)).toBe(17);
+    const dayView = (await owner.get('/cash/days').expect(200)).body.data.find((d: any) => d.day === today);
+    expect(dayView).toMatchObject({ closed: true, theoreticalCash: 1400, closing: { theoreticalBalance: 1500, countedBalance: 1400 } });
+
+    const correction = await db.cashTransaction.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, sourceType: 'closing', correctsTransactionId: null } });
+    const beforeReopen = Date.now();
+    await owner.post(`/cash/days/${today}/reopen`, { reason: 'vente après clôture' }).expect(200);
+    const reversal = await db.cashTransaction.findFirstOrThrow({ where: { correctsTransactionId: correction.id } });
+    expect(reversal.date.getTime()).toBeGreaterThanOrEqual(beforeReopen - 1000);
+    expect(algiersDay(reversal.date)).toBe(today);
+    const late = await sale(owner, { items: [{ productId: p.id, quantity: 1 }], amountPaid: 1000 });
+    expect(late).toMatchObject({ paymentStatus: 'paid' });
+    await owner.post(`/sales/${partial.id}/payments`, { amount: 300, method: 'cash' }).set(idem()).expect(200);
+  });
+
+  it('journey J06r-1: « Modifier le paiement » moves the money taken with the sale mode — payment entries, cash rows, theoretical cash, ticket methods — keeps a payment taken with another mode, and is refused on a closed day', async () => {
+    const owner = await advancedShop(app, { fees: true });
+    const today = algiersDay();
+    const p = await product(owner, { price: 1000, stock: 20 });
+    const theoretical = async () => (await owner.get(`/cash/stats?day=${today}`).expect(200)).body.data.day.theoreticalCash as number;
+    const card = await sale(owner, { items: [{ productId: p.id, quantity: 2 }], paymentMethod: 'card', amountPaid: 2000 });
+    expect(await theoretical()).toBe(0);
+    const changed = (await owner.patch(`/sales/${card.id}`, { paymentMethod: 'cash', notes: null }).expect(200)).body.data;
+    expect(changed.paymentMethod).toBe('cash');
+    expect(changed.payments.map((x: any) => [x.amount, x.method])).toEqual([[2000, 'cash']]);
+    const rows = await db.cashTransaction.findMany({ where: { workspaceId: owner.workspaceId, reference: card.number } });
+    expect(rows.map((r) => [r.amount, r.method, r.isAutomatic])).toEqual([[2000, 'cash', true]]);
+    expect(await theoretical()).toBe(2000);
+    // mixed: a deposit in cash + the rest in CCP ⇒ only the cash payment follows the new mode
+    const mixed = await sale(owner, { client: { name: 'Sara B.', phone: '0555 66 06 09' }, items: [{ productId: p.id, quantity: 3 }], paymentMethod: 'cash', amountPaid: 1000 });
+    await owner.post(`/sales/${mixed.id}/payments`, { amount: 2000, method: 'ccp' }).set(idem()).expect(200);
+    const moved = (await owner.patch(`/sales/${mixed.id}`, { paymentMethod: 'transfer' }).expect(200)).body.data;
+    expect(moved.payments.map((x: any) => [x.amount, x.method]).sort()).toEqual([[1000, 'transfer'], [2000, 'ccp']]);
+    expect(await theoretical()).toBe(2000);
+    // closed day: refused, nothing changes
+    await owner.post('/cash/close', { day: today, countedBalance: 2000 }).set(idem()).expect(200);
+    expect((await owner.patch(`/sales/${card.id}`, { paymentMethod: 'ccp' }).expect(409)).body.error).toMatchObject({ code: 'CASH_DAY_CLOSED', params: { date: today } });
+    const after = (await owner.get(`/sales/${card.id}`).expect(200)).body.data;
+    expect([after.paymentMethod, after.payments[0].method]).toEqual(['cash', 'cash']);
+    // the note alone is still accepted on a closed day (no money moves)
+    expect((await owner.patch(`/sales/${card.id}`, { notes: 'client fidèle' }).expect(200)).body.data.notes).toBe('client fidèle');
+  });
 });
 
 describe('09 §4 regression: period selection ↔ table ↔ KPIs', () => {
@@ -131,8 +205,8 @@ describe('09 §4 regression: period selection ↔ table ↔ KPIs', () => {
     const d0 = algiersDay(new Date(Date.now() - 3 * DAY));
     const d1 = algiersDay(new Date(Date.now() - 2 * DAY));
     const d2 = yesterday();
-    const mk = (day: string, hour: number, type: 'income' | 'expense', amount: number, category: string, method = 'cash') =>
-      db.cashTransaction.create({ data: { workspaceId: owner.workspaceId, type, amount, category: category as never, method: method as never, date: new Date(at(day, hour)), createdById: owner.userId } });
+    const mk = (day: string, hour: number, type: 'income' | 'expense', amount: number, category: string, method = 'cash', description: string | null = null) =>
+      db.cashTransaction.create({ data: { workspaceId: owner.workspaceId, type, amount, category: category as never, method: method as never, description, date: new Date(at(day, hour)), createdById: owner.userId } });
     await mk(d0, 9, 'income', 10000, 'deposit');
     await mk(d1, 9, 'income', 2000, 'other');
     await mk(d1, 18, 'expense', 500, 'rent');
@@ -154,7 +228,41 @@ describe('09 §4 regression: period selection ↔ table ↔ KPIs', () => {
     expect(one).toMatchObject({ from: d1, to: d1, openingBalance: 10000, income: 2000, expense: 500, currentBalance: 11500 });
     expect((await owner.get('/cash').expect(200)).body.meta).toMatchObject({ from: algiersDay(), to: algiersDay(), total: 0 });
     expect(algiersDayEnd(d2).getTime()).toBeGreaterThan(new Date(at(d2, 23.9)).getTime());
+    // retest 11/11 UX-055: « COD » = cash collected on a delivered order; « Espèces » = the other cash rows
+    await mk(d1, 12, 'income', 4500, 'order', 'cash', '§stored.cash.orderCod|number=CMD-1001');
+    // journey J05-6: a cash deposit before delivery is « Espèces », not COD
+    await mk(d1, 11, 'income', 1000, 'order', 'cash', '§stored.cash.orderPayment|number=CMD-1002');
+    const cod = (await owner.get(`/cash?${q}&method=cod`).expect(200)).body.data;
+    expect(cod.map((r: any) => [r.category, r.method, r.displayMethod, r.amount])).toEqual([['order', 'cash', 'cod', 4500]]);
+    const cashOnly = (await owner.get(`/cash?${q}&method=cash`).expect(200)).body.data;
+    expect(cashOnly.map((r: any) => [r.category, r.displayMethod]).sort()).toEqual([['order', 'cash'], ['other', 'cash'], ['rent', 'cash']]);
     await owner.get('/cash?sort=amount').expect(400);
+  });
+
+  it('UX-001: the proof photo of a correction is readable (signed link, any driver), offered as « Voir le justificatif » and in Reports › Caisse with the sale it corrects', async () => {
+    const owner = await advancedShop(app);
+    const p = await product(owner, { price: 3000, stock: 5 });
+    const s = await sale(owner, { items: [{ productId: p.id, quantity: 1 }], amountPaid: 3000 });
+    const auto = (await owner.get('/cash?source=auto').expect(200)).body.data[0];
+    const png = await sharp({ create: { width: 40, height: 40, channels: 3, background: { r: 10, g: 120, b: 60 } } }).png().toBuffer();
+    const up = await request(app.http()).post('/api/v1/uploads').set(owner.headers).field('kind', 'cash_proof').attach('file', png, { filename: 'recu.png', contentType: 'image/png' }).expect(201);
+    const corr = (await owner.post('/cash', entry({ type: 'expense', amount: 100, category: 'correction', correctsTransactionId: auto.id, description: 'Erreur de rendu', proofUploadId: up.body.data.id })).set(idem()).expect(201)).body.data;
+    expect(corr.proofUrl).toMatch(SIGNED);
+    expect(corr.actions.map((a: any) => a.key)).toEqual(['open_reference', 'view_proof', 'edit', 'delete', 'duplicate']);
+    const path = new URL(corr.proofUrl).pathname + new URL(corr.proofUrl).search;
+    const img = await request(app.http()).get(path).expect(200);
+    expect(img.headers['content-type']).toMatch(/^image\//);
+    expect(img.headers['content-disposition']).toBeUndefined();
+    const dl = await request(app.http()).get(`${path}&dl=${encodeURIComponent('reçu VNT.webp')}`).expect(200);
+    expect(dl.headers['content-disposition']).toBe(`attachment; filename="re_u VNT.webp"; filename*=UTF-8''${encodeURIComponent('reçu VNT.webp')}`);
+    const report = (await owner.get(`/reports/cash_register?period=7d`).expect(200)).body.data;
+    const rows = report.rows.filter((r: any) => r._ref?.id === s.id);
+    expect(rows.map((r: any) => [r.category, r.reference, typeof r.proof])).toEqual([
+      ['sale', s.number, 'object'],
+      ['correction', s.number, 'string'],
+    ]);
+    expect(rows[1].proof).toMatch(SIGNED);
+    expect(report.definition.columns.at(-1)).toMatchObject({ key: 'proof', type: 'file' });
   });
 
   it('export job (CSV), roles and tenancy', async () => {
@@ -162,7 +270,32 @@ describe('09 §4 regression: period selection ↔ table ↔ KPIs', () => {
     const row = await owner.post('/cash', entry()).set(idem()).expect(201);
     const job = await owner.get('/cash/export?format=csv').expect(202);
     await drain(app, owner.workspaceId, ['job']);
-    expect(await jobOf(owner, job.body.data.jobId)).toMatchObject({ status: 'done', result: { kind: 'cash', rows: 1, format: 'csv' } });
+    const done = await jobOf(owner, job.body.data.jobId);
+    expect(done).toMatchObject({ status: 'done', result: { kind: 'cash', rows: 1, format: 'csv' } });
+    // the private file: saved as an attachment with `dl`, refused with a tampered or expired signature
+    const link = new URL(done.resultUrl);
+    const file = await request(app.http()).get(`${link.pathname}${link.search}&dl=caisse.csv`).expect(200);
+    expect(file.headers['content-disposition']).toBe(`attachment; filename="caisse.csv"; filename*=UTF-8''caisse.csv`);
+    // UX-058: Algiers wall-clock date « dd/mm/yyyy hh:mm » and the screen labels (Type « Apport », Mode « Espèces »)
+    const lines = parseCsv(String(file.text ?? file.body));
+    expect(lines[1]).toEqual([exportDateTime(row.body.data.date)!.text, 'Apport ouverture', '', 'Apport', 'Espèces', '1000', expect.any(String), '', expect.any(String)]);
+    expect(lines[1]![0]).toMatch(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
+    // journeys 18/11 J11r-2: the CSV holds the rows only; the XLSX ends with the totals of the page (Entrées / Sorties)
+    expect(lines.filter((l) => l.some((c) => c !== ''))).toHaveLength(2);
+    const x = await owner.get('/cash/export?format=xlsx').expect(202);
+    await drain(app, owner.workspaceId, ['job']);
+    const xl = new URL((await jobOf(owner, x.body.data.jobId)).resultUrl);
+    const sheet = readXlsx((await request(app.http()).get(`${xl.pathname}${xl.search}`).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    }).expect(200)).body as Buffer);
+    expect(sheet.slice(-2)).toEqual([
+      ['', 'Total des entrées', '', '', '', '1000'],
+      ['', 'Total des sorties', '', '', '', '0'],
+    ]);
+    await request(app.http()).get(`${link.pathname}${link.search.replace(/sig=[^&]+/, 'sig=nope')}`).expect(404);
+    await request(app.http()).get(`${link.pathname}${link.search.replace(/exp=\d+/, 'exp=1')}`).expect(404);
     const op = await asOperator(app, owner.workspaceId);
     await op.get('/cash').expect(403);
     await op.post('/cash', entry()).set(idem()).expect(403);

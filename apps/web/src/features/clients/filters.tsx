@@ -3,8 +3,8 @@
 // (bar: search · Source ⌄ · Étiquettes ⌄ · Période · Filtres) and "CLI-03 — Clients — filter panel + row menu (model:
 // Client)". Every value lives in the URL (`useListState`).
 import { formatDate, formatMoney, formatNumber, type AppLocale } from '@djaber/shared';
-import { ActiveFilters, Button, FilterCheckList, InlineAdd, FilterChips, FilterDateRange, FilterDropdown, FilterGroup, FilterPanel, FilterRange, SearchInput, type FilterOption } from '@djaber/ui';
-import { CalendarDays, SlidersHorizontal } from 'lucide-react';
+import { ActiveFilters, Button, FilterCheckList, InlineAdd, FilterChips, onRadioGroupKeyDown, radioTabIndex, FilterDateRange, FilterDropdown, FilterGroup, FilterPanel, FilterRange, SearchInput, type FilterOption } from '@djaber/ui';
+import { Archive, CalendarDays, PhoneCall, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useChannels } from '@/features/channels/api';
 import { useGeoWilayas } from '@/features/delivery/api';
@@ -36,7 +36,7 @@ function DateBody({ list }: { list: ListController }) {
       presets={[...CLIENT_DATE_PRESETS.map((p) => ({ value: p, label: t(`common.period.${p}`) })), { value: 'custom', label: t('common.period.custom') }]}
       activePreset={matchPreset(from, to)}
       onPreset={(p) => (p === 'custom' ? undefined : set(presetRange(p as (typeof CLIENT_DATE_PRESETS)[number])))}
-      labels={{ from: t('common.from'), to: t('common.to'), presets: t('clients.filter.created') }}
+      labels={{ from: t('common.from'), to: t('common.to'), presets: t('clients.filter.created'), invalid: t('clients.filter.dateRangeInvalid') }}
     />
   );
 }
@@ -71,6 +71,8 @@ export function ClientsFilterBar({ list, tags, onOpenPanel }: { list: ListContro
   const sources = filterList(s, 'source');
   const picked = filterList(s, 'tags');
   const dates = filterText(s, 'createdFrom') || filterText(s, 'createdTo') ? 1 : 0;
+  const unconfirmed = filterBool(s, 'unconfirmed');
+  const archived = filterBool(s, 'archived');
   return (
     <div className="flex flex-wrap items-center gap-2">
       <SearchInput value={s.q} onChange={(q) => list.set({ q })} label={t('action.search')} placeholder={t('clients.list.search')} clearLabel={t('list.clearSearch')} className="min-w-52" />
@@ -87,6 +89,16 @@ export function ClientsFilterBar({ list, tags, onOpenPanel }: { list: ListContro
         </div>
         <DateBody list={list} />
       </FilterDropdown>
+      {/* PV 22/10: the customers to call back, one click away */}
+      <Button variant={unconfirmed ? 'primary' : 'secondary'} aria-pressed={unconfirmed} title={t('clients.filter.unconfirmedHint')} onClick={() => list.setFilters({ unconfirmed: unconfirmed ? null : true })} data-testid="filter-unconfirmed">
+        <PhoneCall className="size-4" aria-hidden />
+        {t('clients.filter.unconfirmed')}
+      </Button>
+      {/* journey J09-8: the archived cards (« Vous pourrez le restaurer depuis sa fiche ») can be found */}
+      <Button variant={archived ? 'primary' : 'secondary'} aria-pressed={archived} title={t('clients.filter.archivedHint')} onClick={() => list.setFilters({ archived: archived ? null : true })} data-testid="filter-archived">
+        <Archive className="size-4" aria-hidden />
+        {t('clients.filter.archived')}
+      </Button>
       <Button onClick={onOpenPanel} data-testid="open-filters">
         <SlidersHorizontal className="size-4" aria-hidden />
         {list.activeCount ? t('action.filtersCount', { count: list.activeCount }) : t('action.filters')}
@@ -112,6 +124,7 @@ export function ClientsActiveFilters({ list }: { list: ListController }) {
     noConversation: t('clients.filter.noConversation'),
     orders: (range) => t('clients.chip.orders', { range }),
     neverOrdered: t('clients.filter.orders.neverOrdered'),
+    unconfirmed: t('clients.filter.unconfirmed'),
     returned: t('clients.filter.orders.returned'),
     spent: (range) => t('clients.chip.spent', { range }),
     lastOrder: Object.fromEntries(LAST_ORDER_FILTERS.map((v) => [v, t('clients.chip.lastOrder', { label: t(`clients.filter.lastOrder.${v}`) })])),
@@ -122,6 +135,7 @@ export function ClientsActiveFilters({ list }: { list: ListController }) {
     },
     created: (range) => t('clients.chip.created', { range }),
     blocked: t('enum.Client.blocked'),
+    archived: t('clients.filter.archived'),
     date: (day) => formatDate(`${day}T12:00:00Z`, locale),
     money: formatMoney,
     number: formatNumber,
@@ -159,7 +173,8 @@ export function ClientsFilterPanel({ open, onClose, list, tags, total }: { open:
     min: filterText(s, min),
     max: filterText(s, max),
     onChange: (r: { min: string; max: string }) => list.setFilters({ [min]: r.min === '' ? null : Number(r.min), [max]: r.max === '' ? null : Number(r.max) }),
-    labels: { min: t('clients.filter.min'), max: t('clients.filter.max') },
+    // full-test CLIENTS-08: min > max is refused inline, never applied as an empty list
+    labels: { min: t('clients.filter.min'), max: t('clients.filter.max'), invalid: t('clients.filter.rangeInvalid') },
   });
   const channelValue = [...filterList(s, 'channelId'), ...(filterBool(s, 'noConversation') ? [NO_CONVERSATION] : [])];
   const orderChips = orderChipsValue(s);
@@ -169,7 +184,7 @@ export function ClientsFilterPanel({ open, onClose, list, tags, total }: { open:
       open={open}
       onClose={onClose}
       title={t('action.filters')}
-      summary={total === null ? t('clients.filter.summaryLoading', { count: list.activeCount }) : t('clients.filter.summary', { count: list.activeCount, results: formatNumber(total) })}
+      summary={total === null ? t('clients.filter.summaryLoading', { count: list.activeCount }) : t('clients.filter.summary', { count: list.activeCount, n: total, results: formatNumber(total) })}
       resetLabel={t('clients.filter.reset')}
       onReset={list.clear}
       applyLabel={total === null ? t('action.apply') : t('clients.filter.show', { count: total })}
@@ -212,7 +227,7 @@ export function ClientsFilterPanel({ open, onClose, list, tags, total }: { open:
       </FilterGroup>
       <FilterGroup label={t('clients.filter.sort')} source="sort">
         <div role="radiogroup" aria-label={t('clients.filter.sort')} className="flex flex-wrap gap-1.5">
-          {CLIENT_SORTS.map((k) => {
+          {CLIENT_SORTS.map((k, i, all) => {
             const on = sort.key === k;
             return (
               <button
@@ -220,6 +235,9 @@ export function ClientsFilterPanel({ open, onClose, list, tags, total }: { open:
                 type="button"
                 role="radio"
                 aria-checked={on}
+                // journey re-run J14r-4: one Tab stop, the arrows move (Space / Enter choose: a click on the chosen one flips the order)
+                tabIndex={radioTabIndex(i, all.indexOf(sort.key as never))}
+                onKeyDown={(e) => onRadioGroupKeyDown(e, { select: false })}
                 onClick={() => list.set({ sort: formatSort({ key: k, dir: on && sort.dir === 'desc' ? 'asc' : 'desc' }) })}
                 className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2.5 ts-label-meta ${on ? 'border-line-lit bg-ink-raised-high text-text-primary' : 'border-line-edge text-text-secondary hover:text-text-primary'}`}
               >

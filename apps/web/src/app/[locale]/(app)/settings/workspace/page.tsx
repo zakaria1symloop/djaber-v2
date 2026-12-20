@@ -10,7 +10,9 @@ import { Controller, useForm } from 'react-hook-form';
 import { ConflictDialog } from '@/components/global-states';
 import { LOCALE_NAMES } from '@/components/shell/merchant-shell';
 import { Section, SettingsPage, useImageUpload } from '@/features/settings/common';
-import { conflictOf, usePatchWorkspace, useWilayas, useWorkspaceCache, type WorkspacePatch } from '@/features/workspace/api';
+import { conflictOf, useOnboardingStep, usePatchWorkspace, useWilayas, useWorkspaceCache, type WorkspacePatch } from '@/features/workspace/api';
+import { useRouter } from '@/i18n/navigation';
+import { ONBOARDING_SKIPPED, onboardingPath } from '@/lib/guards';
 import { routing } from '@/i18n/routing';
 import type { WorkspaceDto } from '@/lib/contracts';
 import { applyServerErrors, errorMessage, fieldError, useLeaveGuard } from '@/lib/forms';
@@ -46,7 +48,35 @@ export default function WorkspaceSettingsPage() {
   return (
     <SettingsPage title={t('settings.workspace.title')} description={t('settings.workspace.description')} permission="workspace.settings">
       <WorkspaceForm />
+      <ResumeSetup />
     </SettingsPage>
+  );
+}
+
+/**
+ * full-test 15/11 ONBOARDING-10: « Passer la configuration » is not final — the owner can reopen the guided setup here
+ * (step 1: the resume rule then leads through the tunnel again; « Passer » stays available).
+ */
+function ResumeSetup() {
+  const t = useT();
+  const { workspace, role } = useSession();
+  const step = useOnboardingStep();
+  const router = useRouter();
+  if (role !== 'owner' || workspace?.onboardingStep !== ONBOARDING_SKIPPED) return null;
+  const resume = async () => {
+    try {
+      await step.mutateAsync(1);
+      router.push(onboardingPath(1));
+    } catch (e) {
+      toast({ tone: 'danger', message: errorMessage(e, t) });
+    }
+  };
+  return (
+    <Section title={t('settings.workspace.setup.title')} description={t('settings.workspace.setup.hint')}>
+      <Button onClick={() => void resume()} loading={step.isPending} data-testid="resume-onboarding">
+        {t('settings.workspace.setup.resume')}
+      </Button>
+    </Section>
   );
 }
 
@@ -132,16 +162,24 @@ function WorkspaceForm() {
               <Input id="address" disabled={locked} aria-invalid={!!errors.address} {...form.register('address')} />
             </Field>
             <Field label={t('settings.workspace.senderWilaya')} htmlFor="senderWilayaId" hint={t('settings.workspace.senderWilayaHint')} error={fieldError(t, errors.senderWilayaId?.message)}>
-              <Select id="senderWilayaId" disabled={locked || wilayas.isPending} {...form.register('senderWilayaId')}>
-                <option value="">{t('common.none')}</option>
-                {/* keeps the saved value selectable while the list loads */}
-                {!wilayas.data && workspace.senderWilayaId ? <option value={workspace.senderWilayaId}>{workspace.senderWilayaId}</option> : null}
-                {(wilayas.data ?? []).map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.code} · {locale === 'ar' ? w.nameAr : w.nameFr}
-                  </option>
-                ))}
-              </Select>
+              {/* journey J12-7: a controlled select — registered (uncontrolled), it fell back to « Aucun » when the wilaya list
+                  arrived after the form value (the option it pointed at was replaced), while the form still held 19 */}
+              <Controller
+                control={form.control}
+                name="senderWilayaId"
+                render={({ field }) => (
+                  <Select id="senderWilayaId" disabled={locked || wilayas.isPending} ref={field.ref} name={field.name} value={field.value ?? ''} onChange={(e) => field.onChange(e.target.value)} onBlur={field.onBlur}>
+                    <option value="">{t('common.none')}</option>
+                    {/* keeps the saved value selectable while the list loads */}
+                    {!wilayas.data && field.value ? <option value={field.value}>{field.value}</option> : null}
+                    {(wilayas.data ?? []).map((w) => (
+                      <option key={w.id} value={String(w.id)}>
+                        {w.code} · {locale === 'ar' ? w.nameAr : w.nameFr}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              />
             </Field>
           </div>
         </form>

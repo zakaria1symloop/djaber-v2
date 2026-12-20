@@ -10,9 +10,13 @@ import {
   formatFileSize,
   importableCount,
   importPhase,
+  importCountText,
+  importProductCount,
+  importTemplateCsv,
   mappingPayload,
   missingRequiredFields,
   newCategoryNames,
+  skuAlreadyThere,
   stepOfPhase,
   windowRows,
 } from './logic';
@@ -50,6 +54,10 @@ describe('autoMapping', () => {
   });
   it('detects EN headers', () => {
     expect(autoMapping(['SKU', 'Name', 'Price', 'Stock', 'Category'])).toMatchObject({ sku: 'SKU', name: 'Name', price: 'Price', stock: 'Stock', category: 'Category' });
+  });
+  it('client list L77 / L78: the headers of the products export map the variant and stock-flag columns', () => {
+    expect(autoMapping(['SKU', 'Nom', 'Variante', 'SKU variante', 'Seuil', 'Suivi du stock', 'Vente en rupture', 'Poids (g)'])).toMatchObject({ sku: 'SKU', variant: 'Variante', variantSku: 'SKU variante', minStock: 'Seuil', trackStock: 'Suivi du stock', sellOutOfStock: 'Vente en rupture', weightGrams: 'Poids (g)' });
+    expect(autoMapping(['Variant', 'Variant SKU', 'Track stock', 'Sell out of stock', 'Weight (g)'])).toMatchObject({ variant: 'Variant', variantSku: 'Variant SKU', trackStock: 'Track stock', sellOutOfStock: 'Sell out of stock', weightGrams: 'Weight (g)' });
   });
   it('keeps the server detection and completes the rest', () => {
     const m = autoMapping(headers, { name: 'Ref interne', price: 'Colonne absente' });
@@ -136,7 +144,7 @@ describe('rows', () => {
 describe('buildErrorsCsv', () => {
   const rows = [
     row(13, true, { name: 'Robe', price: 4500 }),
-    row(14, false, { name: 'RP-01', sku: 'RP-01', price: null }, [{ field: 'price', code: 'validation.price' }]),
+    row(14, false, { name: 'RP-01', sku: 'RP-01', price: 'abc' }, [{ field: 'price', code: 'validation.price' }]),
     row(57, false, { name: 'Sac "cuir"; camel', sku: 'SC-CAM', price: 7200 }, [
       { field: 'sku', code: 'PRODUCT_SKU_ALREADY_EXISTS' },
       { field: 'sku', code: 'IMPORT_DUPLICATE_SKU_IN_FILE', params: { row: 41 } },
@@ -145,22 +153,64 @@ describe('buildErrorsCsv', () => {
   ];
   const csv = buildErrorsCsv(rows, {
     fields: ['name', 'sku', 'price'],
-    headers: { row: 'Ligne', errors: 'Erreurs', field: (f) => f.toUpperCase() },
-    describe: (e) => `${e.code}${e.params?.row ? `:${e.params.row}` : ''}`,
+    headers: { row: 'Ligne', errors: 'Erreurs', code: 'Code', field: (f) => f.toUpperCase() },
+    describe: (e) => `text ${e.code.toLowerCase()}${e.params?.row ? `:${e.params.row}` : ''}`,
   });
   const lines = csv.slice(1).trimEnd().split('\r\n');
   it('starts with a BOM and a header line', () => {
     expect(csv.charCodeAt(0)).toBe(0xfeff);
-    expect(lines[0]).toBe('Ligne;NAME;SKU;PRICE;Erreurs');
+    expect(lines[0]).toBe('Ligne;NAME;SKU;PRICE;Erreurs;Code');
   });
   it('keeps only the rows in error', () => {
     expect(lines).toHaveLength(4);
-    expect(lines[1]).toBe('14;RP-01;RP-01;;validation.price');
+    // retest 11/11 UX-054: the rejected value as typed, the reason, then the code in its own last column
+    expect(lines[1]).toBe('14;RP-01;RP-01;abc;text validation.price;validation.price');
   });
   it('quotes separators and quotes, joins several errors', () => {
-    expect(lines[2]).toBe('57;"Sac ""cuir""; camel";SC-CAM;7200;PRODUCT_SKU_ALREADY_EXISTS | IMPORT_DUPLICATE_SKU_IN_FILE:41');
+    expect(lines[2]).toBe('57;"Sac ""cuir""; camel";SC-CAM;7200;text product_sku_already_exists | text import_duplicate_sku_in_file:41;PRODUCT_SKU_ALREADY_EXISTS | IMPORT_DUPLICATE_SKU_IN_FILE');
   });
   it('neutralises formula cells', () => {
-    expect(lines[3]).toBe("98;'=SUM(A1);'-12;1900;X");
+    expect(lines[3]).toBe("98;'=SUM(A1);'-12;1900;text x;X");
+  });
+});
+
+describe('example file (tester report 2026-10-20)', () => {
+  it('one header per import field, two example rows, Excel-friendly', () => {
+    const csv = importTemplateCsv('fr');
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    const lines = csv.slice(1).trimEnd().split(/\r\n/);
+    expect(lines).toHaveLength(3);
+    // client list L77 / L78: the variant and stock-flag columns of the products export
+    expect(lines[0]).toBe('SKU;Nom;Variante;SKU variante;Description;Catégorie;Unité;Prix;Ancien prix;Coût;Stock;Seuil;Poids;Mots-clés;Suivi du stock;Vente en rupture;Actif');
+    expect(lines[1]).toContain(';robe, kabyle, fête;');
+    expect(importTemplateCsv('en').split(/\r\n/)[0]).toContain('Name;Variant;Variant SKU;Description');
+    expect(importTemplateCsv('ar').split(/\r\n/)[0]).toContain('الاسم');
+  });
+});
+
+// client list L78 (Houssem live 24/11): the shop's own export imported back — the preview counts the rows refused for a SKU already there
+describe('skuAlreadyThere', () => {
+  it('counts the rows whose SKU is already in the catalogue, and only those', () => {
+    const rows = [{ errors: [{ code: 'PRODUCT_SKU_ALREADY_EXISTS' }] }, { errors: [{ code: 'validation.old_price' }] }, { errors: [] }, { errors: [{ code: 'validation.price' }, { code: 'PRODUCT_SKU_ALREADY_EXISTS' }] }];
+    expect(skuAlreadyThere(rows)).toBe(2);
+  });
+});
+
+// Houssem live 24/11 (L78): the button said « Import 51 products » for a file of 32 products with their variants
+describe('importCountText (row 23, client list 29/11)', () => {
+  it('counts products and variants apart', () => {
+    expect(importCountText('done', 1, 3)).toEqual({ key: 'import.done.productsVariants', params: { count: 1, variants: 3 } });
+    expect(importCountText('commit', 32, 19)).toEqual({ key: 'import.commit.productsVariants', params: { count: 32, variants: 19 } });
+    expect(importCountText('done', 2, undefined)).toEqual({ key: 'import.done.products', params: { count: 2 } });
+    expect(importCountText('commit', 2, 0)).toEqual({ key: 'import.commit', params: { count: 2 } });
+  });
+});
+
+describe('importProductCount', () => {
+  it('counts products, not rows, and falls back to the valid rows of an older preview', () => {
+    expect(importProductCount({ valid: 51, create: 0, update: 32 })).toBe(32);
+    expect(importProductCount({ valid: 12, create: 10, update: 2 })).toBe(12);
+    expect(importProductCount({ valid: 7 })).toBe(7);
+    expect(importProductCount({ valid: 0, create: 0, update: 0 })).toBe(0);
   });
 });

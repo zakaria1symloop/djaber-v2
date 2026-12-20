@@ -10,6 +10,7 @@ import type { JobRef } from '@/lib/jobs';
 import type { ApiQuery } from '@/lib/list-state';
 import { useWorkspaceId } from '@/lib/session';
 import { useWsEvent } from '@/lib/ws';
+import { invalidateFigures } from '@/lib/figures';
 import type {
   CashDay,
   CashEntryInput,
@@ -239,7 +240,9 @@ export const useInventories = (q: ApiQuery, enabled = true) => {
 };
 export const useInventory = (id: string | null | undefined) => {
   const ws = useWorkspaceId();
-  return useQuery({ queryKey: gdsKeys.inventory(ws, id ?? ''), queryFn: () => gdsApi.inventory(id!), enabled: !!ws && !!id, retry: notFoundNoRetry });
+  // journeys 16/11 J07-6: the « théorique » follows the movements made during the count — the page reloads it every time it
+  // is opened (a stock adjustment elsewhere does not invalidate this query), like its validate dialog does
+  return useQuery({ queryKey: gdsKeys.inventory(ws, id ?? ''), queryFn: () => gdsApi.inventory(id!), enabled: !!ws && !!id, retry: notFoundNoRetry, refetchOnMount: 'always' });
 };
 export const useInventoryScope = (scope: InventoryScope, categoryId: string | null, enabled = true) => {
   const ws = useWorkspaceId();
@@ -293,7 +296,8 @@ export function useGdsRefresh() {
   return useCallback(
     () =>
       Promise.all(
-        ['suppliers', 'purchases', 'sales', 'cash', 'inventories', 'stock-recos', 'cross-sell', 'stock', 'products', 'product', 'clients', 'client', 'dashboard'].map((k) =>
+        // journey J06v-1: the reports and the statistics too (the Paiements report kept the old payment mode for 30 s)
+        ['suppliers', 'purchases', 'sales', 'cash', 'inventories', 'stock-recos', 'cross-sell', 'stock', 'products', 'product', 'clients', 'client', 'dashboard', 'reports', 'analytics'].map((k) =>
           qc.invalidateQueries({ queryKey: [ws, k] }),
         ),
       ),
@@ -312,6 +316,8 @@ export function useGdsEvents() {
     void qc.invalidateQueries({ queryKey: gdsKeys.cash(ws) });
     void qc.invalidateQueries({ queryKey: gdsKeys.sales(ws) });
     void qc.invalidateQueries({ queryKey: gdsKeys.purchases(ws) });
+    // revenue / cash tiles of the Home (J02r-3 / J07r-3 family), the reports and the statistics (journey J06v-1)
+    void invalidateFigures(qc, ws);
   });
   useWsEvent<{ id?: string }>('inventory.updated', (p) => {
     void qc.invalidateQueries({ queryKey: gdsKeys.inventories(ws) });

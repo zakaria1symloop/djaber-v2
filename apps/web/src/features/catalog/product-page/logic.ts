@@ -3,7 +3,7 @@
 import type { Tone } from '@djaber/ui';
 import type { ModerationDetail, Product } from '../contracts';
 
-export type ModerationKind = 'none' | 'approved' | 'pending' | 'rejected' | 'appealed';
+export type ModerationKind = 'none' | 'approved' | 'pending' | 'changes_requested' | 'rejected' | 'appealed';
 export type ModerationView = {
   kind: ModerationKind;
   submittedAt: string | null;
@@ -28,6 +28,8 @@ const KINDS: Record<string, ModerationKind> = { approved: 'approved', pending: '
 export function moderationView(p: Pick<Product, 'moderation' | 'moderationDetail'>, o: { appealSent?: boolean; now?: number } = {}): ModerationView {
   const d = p.moderationDetail ?? null;
   let kind = KINDS[d?.status ?? p.moderation?.status ?? ''] ?? 'none';
+  // journey J13r-2: still pending, but the moderator asked for changes — the merchant has to act, not wait
+  if (kind === 'pending' && (d?.changesRequested || p.moderation?.changesRequested)) kind = 'changes_requested';
   if (kind === 'rejected' && (o.appealSent || d?.appeal?.status === 'used')) kind = 'appealed';
   const deadline = d?.appeal?.deadlineAt ? Date.parse(d.appeal.deadlineAt) : null;
   const open = d?.appeal ? d.appeal.status === 'available' && (deadline === null || Number.isNaN(deadline) || deadline > (o.now ?? Date.now())) : true;
@@ -66,6 +68,22 @@ export function rejectedField(raw: string): RejectedField {
   return { field: null, index: null, raw };
 }
 
+/**
+ * UX-059 (retest 12/11): the rules of a refusal in words (`auto_banned_word` → « mot interdit dans la fiche »). A rule
+ * reference typed by a moderator (« 2.1 ») stays as written; a code nobody can name is left out.
+ */
+export function moderationRuleLabels(rules: readonly string[], t: { (key: string): string; has: (key: string) => boolean }): string[] {
+  return rules
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .map((r) => {
+      const key = [`products.moderation.rule.${r}`, `products.moderation.decision.${r}`].find((k) => t.has(k));
+      if (key) return t(key);
+      return /^[a-z0-9]+(?:_[a-z0-9]+)+$/i.test(r) ? null : r;
+    })
+    .filter((x): x is string => !!x);
+}
+
 /** Dot colour of a validation timeline entry. */
 export const timelineTone = (status: string): Tone =>
   status === 'approved' || status === 'auto_approved' ? 'success' : status === 'rejected' ? 'danger' : status === 'appealed' ? 'violet' : status === 'changes_requested' ? 'warning' : 'neutral';
@@ -98,3 +116,10 @@ export function variantPatch(current: VariantValues, draft: VariantDraft, withCo
   }
   return { patch, errors };
 }
+
+/**
+ * UX-050 (10/11): a quantity in the product's own unit, in the app language (« 10 pc », « 10 قطعة », « 2 kg »); the
+ * generic « u » (`generic`) only for a product without a unit.
+ */
+export const qtyText = (count: string, unit: { abbreviation: string } | null | undefined, generic: (count: string) => string): string =>
+  unit?.abbreviation?.trim() ? `${count} ${unit.abbreviation.trim()}` : generic(count);

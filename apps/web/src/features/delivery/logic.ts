@@ -1,21 +1,97 @@
 // Delivery — pure helpers of the overview, tracking panel, couriers page, send dialog, labels and the public page
 // (unit tested in logic.spec.ts). The UI never decides a shipment transition: the server `actions` do.
+import { isOrderSendClosed, parcelStatusKey, type ActionDescriptor, type OrderSendClosedStatus } from '@djaber/shared';
 import type { Tone } from '@djaber/ui';
 import { algiersTime } from '@/features/orders/logic';
 import type { BulkSendRow, ShipmentStatus } from './contracts';
 
 export const algiersClock = algiersTime;
 
+/**
+ * journey 16/11 J05-3: the geo pickers search without accents, case, hyphens or Arabic vowel marks — « Sétif » finds the
+ * commune spelled « Setif », « bejaia » finds « Béjaïa », « bordj bou » finds « Bordj-Bou-Arreridj ».
+ */
+export const foldGeo = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f\u064b-\u065f\u0670]/g, '')
+    .toLowerCase()
+    .replace(/[-'’ʼ`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+/** journey J14-5: `keywords` = the other-language name (« Boufarik » finds « بوفاريك » in the Arabic UI) */
+export const geoFilter = <T extends { label: string; hint?: string; keywords?: string }>(options: T[], q: string): T[] => {
+  const needle = foldGeo(q);
+  return needle ? options.filter((o) => foldGeo(`${o.label} ${o.hint ?? ''} ${o.keywords ?? ''}`).includes(needle)) : options;
+};
+
+/* ---------- parcel timeline order (journey 16/11 J05-17) ---------- */
+const STAGE: Record<string, number> = { pending: 0, sent: 1, picked_up: 2, in_transit: 3, out_for_delivery: 4, stale: 4, failed: 5, delivered: 6, returned: 7, cancelled: 8 };
+/**
+ * Newest first. Events of the same minute follow the parcel's life (a « Livré » dated with the minute picked in the dialog
+ * came after « Expédition créée » of the same minute, never before it): later stage first, then the exact time.
+ */
+export const timelineOrder = <T extends { at: string; mappedStatus?: string | null }>(events: readonly T[]): T[] =>
+  [...events].sort((a, b) => {
+    const ma = Math.floor(Date.parse(a.at) / 60_000);
+    const mb = Math.floor(Date.parse(b.at) / 60_000);
+    if (ma !== mb) return mb - ma;
+    const sa = STAGE[a.mappedStatus ?? ''] ?? -1;
+    const sb = STAGE[b.mappedStatus ?? ''] ?? -1;
+    return sa !== sb ? sb - sa : Date.parse(b.at) - Date.parse(a.at);
+  });
+
+/* ---------- LIVRAISON block of the order page (UX-064) ---------- */
+/**
+ * What the order's LIVRAISON block shows for its current parcel. `handled` (server `failureHandled`): the order was
+ * delivered / cancelled / returned while the parcel had failed — no open failure, no « Corriger et renvoyer ».
+ * `showSend`: the send / self-delivery buttons, never on a delivered / cancelled / returned order (same shared rule as
+ * the server, which greys `send_courier` / `ship_manual` with `DELIVERY_ORDER_<STATUS>` in the menus).
+ */
+export function deliveryBlockState(
+  orderStatus: string,
+  parcel: { status: ShipmentStatus; trackingNumber: string | null; provider?: string | null; failureHandled?: OrderSendClosedStatus | null } | null,
+): { handled: OrderSendClosedStatus | null; openFailure: boolean; fixable: boolean; showSend: boolean } {
+  const handled = parcel?.status === 'failed' ? (parcel.failureHandled ?? null) : null;
+  const openFailure = parcel?.status === 'failed' && !handled;
+  // journey J08-4: a self-delivered parcel without a tracking number that failed is a failed delivery attempt (the parcel
+  // exists, the order is shipped) — only a courier parcel without tracking is a failed send (« rien n'a été créé »)
+  const fixable = openFailure && !parcel?.trackingNumber && parcel?.provider !== 'manual';
+  return { handled, openFailure, fixable, showSend: !isOrderSendClosed(orderStatus) && (!parcel || fixable) };
+}
+
+/**
+ * i18n key of a parcel status pill. A self-delivered parcel (`provider=manual`, 04 §1.2) that is `sent` is on its way
+ * with the merchant — « ENVOYÉE », not the courier wording « CRÉÉE » (parcel created, waiting for pickup; full-test ORDERS-23).
+ */
+export const shipmentStatusKey = (s: { status: ShipmentStatus; provider?: string | null }): string => parcelStatusKey(s.status, s.provider); // journey J08v-1: the shared mapping
+
+/**
+ * 12 §20 « Send dialog without courier » (full-test DELIVERY-04): a member who manages the couriers (`delivery.manage`)
+ * opens « Envoyer au transporteur » even without an active courier — the dialog offers « Configurer un transporteur » there.
+ * Every other refusal (and every other member) keeps the greyed item with its reason.
+ */
+export function withCourierSetup(actions: readonly ActionDescriptor[], canManage: boolean): ActionDescriptor[] {
+  if (!canManage) return [...actions];
+  return actions.map((a) => {
+    if (a.key !== 'send_courier' || a.reasonCode !== 'DELIVERY_NO_COURIER') return a;
+    const { reasonCode: _c, reasonParams: _r, ...rest } = a;
+    return { ...rest, enabled: true };
+  });
+}
+
 /* ---------- public page steps: Créée → Ramassée → En transit → En livraison → Livrée ---------- */
 const FLOW = ['sent', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered'] as const;
 export type FlowKey = (typeof FLOW)[number] | 'failed' | 'returned' | 'cancelled';
-export function parcelSteps(status: ShipmentStatus): { key: FlowKey; state: 'done' | 'current' | 'upcoming' | 'failed' }[] {
+export function parcelSteps(status: ShipmentStatus, o: { selfDelivery?: boolean } = {}): { key: FlowKey; state: 'done' | 'current' | 'upcoming' | 'failed' }[] {
+  // journey J08-12 #9: a parcel the merchant delivers himself is never « Ramassée » by a courier
+  const flow: readonly (typeof FLOW)[number][] = o.selfDelivery ? FLOW.filter((k) => k !== 'picked_up') : FLOW;
   if (status === 'failed' || status === 'returned' || status === 'cancelled') {
     // the last step of the bar becomes the end of the parcel; the steps before stay done
-    return [...FLOW.slice(0, 4).map((key) => ({ key, state: 'done' as const })), { key: status, state: 'failed' as const }];
+    return [...flow.slice(0, flow.length - 1).map((key) => ({ key, state: 'done' as const })), { key: status, state: 'failed' as const }];
   }
-  const at = status === 'pending' ? -1 : status === 'stale' ? FLOW.indexOf('in_transit') : FLOW.indexOf(status as (typeof FLOW)[number]);
-  return FLOW.map((key, i) => ({ key, state: i < at || (status === 'delivered' && i === at) ? 'done' : i === at ? 'current' : 'upcoming' }));
+  const at = status === 'pending' ? -1 : status === 'stale' ? flow.indexOf('in_transit') : status === 'picked_up' && o.selfDelivery ? flow.indexOf('in_transit') : flow.indexOf(status as (typeof FLOW)[number]);
+  return flow.map((key, i) => ({ key, state: i < at || (status === 'delivered' && i === at) ? 'done' : i === at ? 'current' : 'upcoming' }));
 }
 /** Dot / tone of a mapped status (timeline). */
 export function shipmentTone(status: ShipmentStatus | null | undefined): Tone | undefined {
@@ -44,10 +120,34 @@ export function syncWait(syncAvailableAt: string | null | undefined, now = Date.
   if (!syncAvailableAt) return 0;
   return Math.max(0, Math.ceil((Date.parse(syncAvailableAt) - now) / 1000));
 }
-/** "4 min" / "45 s" */
-export function waitLabel(seconds: number): string {
-  return seconds >= 60 ? `${Math.ceil(seconds / 60)} min` : `${seconds} s`;
+/**
+ * UX-056 leftovers (14/11): the « Actualiser » item of a parcel menu at this instant — greyed with the live wait
+ * (`TRACKING_SYNC_RATE_LIMITED {retryAfter}`) while the 5-minute wait lasts, offered again once it is over. Only the wait is
+ * applied here: any other refusal of the server (permission, parcel not created…) stays as it is.
+ */
+export function withSyncWait(actions: readonly ActionDescriptor[], wait: number): ActionDescriptor[] {
+  return actions.map((a) => {
+    if (a.key !== 'sync') return a;
+    const limited = a.reasonCode === 'TRACKING_SYNC_RATE_LIMITED';
+    if (wait > 0 && (a.enabled || limited)) {
+      const { primary: _p, ...rest } = a;
+      return { ...rest, enabled: false, reasonCode: 'TRACKING_SYNC_RATE_LIMITED', reasonParams: { retryAfter: wait } };
+    }
+    if (wait <= 0 && limited) {
+      const { reasonCode: _c, reasonParams: _r, ...rest } = a;
+      return { ...rest, enabled: true };
+    }
+    return a;
+  });
 }
+/** End of the wait (epoch ms) from what the server said and what this tab learnt since (a refresh, a 429); null = none. */
+export function syncUntil(serverIso: string | null | undefined, local: number | null | undefined): number | null {
+  const server = serverIso ? Date.parse(serverIso) : NaN;
+  const until = Math.max(Number.isNaN(server) ? 0 : server, local ?? 0);
+  return until > 0 ? until : null;
+}
+/** "4 min" / "45 s" (shared with every disabled reason that carries a wait — lib/time). */
+export { waitLabel } from '@/lib/time';
 
 /** Days since an ISO instant (whole days, floor). */
 export function daysSince(iso: string | null | undefined, now = Date.now()): number | null {
@@ -83,6 +183,53 @@ export function credentialErrors(fields: CredentialField[], values: Record<strin
 }
 
 /* ---------- send dialog ---------- */
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+/**
+ * tester log 23/11 UX-074 (« Courier: "Phone_Number1 must be a valid international phone number. [Index: {CollectionIndex}]". Fix it
+ * above then resend. » — the courier's English sentence, and no phone field in the dialog): a refusal that names a field is said in the
+ * shop's words — which field, where to fix it — and the courier's own sentence is only the detail. `short` = one line for a row or a
+ * block; `long` = the dialog banner.
+ */
+export function courierRefusalText(t: Translate, e: { code?: string | null; message?: string | null; field?: unknown } | null | undefined): { short: string; long: string; block: string } {
+  const code = e?.code ?? 'COURIER_VALIDATION';
+  const raw = (e?.message ?? '').trim();
+  // 03/12 CMD-1044 (« Courier: "HTTP 401". Fix it above then resend. »): a refused account is not a parcel field to fix;
+  // the courier's bare status is no sentence, its own sentence says why (Guepex: « Your account is disabled… »)
+  if (code === 'COURIER_CREDENTIALS_INVALID') {
+    const said = raw && !/^HTTP \d{3}$/.test(raw) ? raw : null;
+    const saidLine = said ? t('send.courierSaid', { message: said }) : '';
+    return { short: said ?? t('send.keysRefusedShort'), long: [t('send.keysRefused'), saidLine].filter(Boolean).join(' '), block: [t('send.keysRefusedShort'), saidLine].filter(Boolean).join(' ') };
+  }
+  const fallback = raw || t(`error.${code}`, { message: '' });
+  if (code !== 'COURIER_VALIDATION') return { short: fallback, long: fallback, block: fallback };
+  const f = courierErrorField(e?.field);
+  if (!f) return { short: fallback, long: t('send.courierRefused', { message: fallback }), block: fallback };
+  const short = t('send.refusedField', { field: t(`send.field.${f}`) });
+  const fix = t(f === 'phone' ? 'send.refusedFixPhone' : 'send.refusedFix');
+  // `block`: the order page's delivery block (it has its own « nothing was created at the courier » line)
+  return { short, long: [short, fix, raw ? t('send.courierSaid', { message: raw }) : ''].filter(Boolean).join(' '), block: `${short} ${t(f === 'phone' ? 'send.refusedHintPhone' : 'send.refusedHint')}` };
+}
+
+/** Row 109: several couriers connected — the one proposed (the default of « Livraison › Transporteurs », else the first) and the choice. */
+/**
+ * 03/12: keys created on guepex.app are refused by Yalidine's host (and the other way round): a refused Yalidine account
+ * names the other host; null for the other couriers.
+ */
+export const otherHostHint = (c: { provider: string; platform: string | null }, t: Translate): string | null =>
+  c.provider === 'yalidine' ? t('couriers.test.otherHost', { name: t(`couriers.platform.${c.platform === 'guepex' ? 'yalidine' : 'guepex'}.name`) }) : null;
+
+/** The courier, then the merchant's account label when it does not say it: « ZR Express · zr-api » (F8 10/12: the label alone was shown). */
+export const courierName = (t: Translate, c: { displayName: string; provider?: string; platform?: string | null } | null | undefined): string => {
+  if (!c) return '';
+  const provider = c.platform === 'guepex' ? t('couriers.platform.guepex.name') : c.provider ? t(`couriers.provider.${c.provider}`) : '';
+  return provider && !c.displayName.toLowerCase().includes(provider.toLowerCase()) ? `${provider} · ${c.displayName}` : c.displayName;
+};
+export const courierHint = (t: Translate, active: readonly { displayName: string; isDefault: boolean; provider?: string; platform?: string | null }[]): string => {
+  const def = active.find((c) => c.isDefault);
+  // QA 09/12 test 31: the proposed courier read as its account label only (« "zr-api" is proposed ») — the courier first
+  return t(def ? 'send.couriersHint' : 'send.couriersHintNoDefault', { count: active.length, name: courierName(t, def) });
+};
+
 /** Field of the dialog that a `COURIER_VALIDATION { field }` error points at (05-integrations §2.1 CourierError.field). */
 export function courierErrorField(field: unknown): 'commune' | 'address' | 'wilaya' | 'phone' | 'weight' | 'cod' | 'stopdesk' | null {
   const f = typeof field === 'string' ? field : '';

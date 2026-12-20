@@ -37,6 +37,7 @@ import {
   type ChartTone,
 } from '@djaber/ui';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronsUpDown, FileBarChart, Star } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { AppPage } from '@/components/app-page';
 import { OfflineBanner, Page404, QueryError } from '@/components/global-states';
@@ -45,7 +46,8 @@ import { dayLabel } from '@/features/analytics/format';
 import { Kpi } from '@/features/analytics/parts';
 import { ANALYTICS_PRESETS, customRangeError, periodQuery, todayAlgiers, type PeriodState } from '@/features/analytics/period';
 import { ListPagination } from '@/features/catalog/ui';
-import { useCategories } from '@/features/catalog/api';
+import { catalogApi, useCategories } from '@/features/catalog/api';
+import { flattenCategories } from '@/features/catalog/contracts';
 import { useChannels } from '@/features/channels/api';
 import { useSuppliers } from '@/features/gds/api';
 import { ProductPicker } from '@/features/gds/product-picker';
@@ -54,22 +56,34 @@ import { refusal } from '@/features/orders/dialogs/common';
 import { useOffline } from '@/features/orders/offline';
 import { Link, useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
+import { useHere, withBack } from '@/lib/back';
 import { useLocaleCode, useT } from '@/lib/i18n';
-import { downloadUrl, isJobRunning, trackJob, useJob } from '@/lib/jobs';
+import { downloadUrl, isJobRunning, jobFileName, trackJob, useJob } from '@/lib/jobs';
 import { filterText, type ListSpec } from '@/lib/list-state';
-import { useSession } from '@/lib/session';
+import { useSession, useWorkspaceId } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 import { reportsApi, useReport, useReportsHub, type ReportApiQuery } from './api';
 import { useToggleFavorite } from './hub';
 import { cellText, chartForm, columnHeader, rowHref, visibleColumns } from './logic';
 import { ScheduleDialog } from './schedule-dialog';
+import { AdvancedOnly } from '@/features/gds/ui';
+import { rangeArrow } from '@/lib/format-message';
 
 const TONES: ChartTone[] = ['money', 'orders', 'inbound', 'clients', 'starred'];
 const DAYS = [30, 60, 90, 180, 365];
 
 export function ReportPage({ reportKey }: { reportKey: string }) {
   const locale = useLocaleCode();
+  const t = useT();
   if (!isReportKey(reportKey)) return <Page404 homeHref={`/${locale}/home`} />;
+  // journeys 16/11 J07-8: a report outside the 9 of the simple mode (costs, purchases, cash…) opened by its URL shows the
+  // « Disponible en mode avancé » page, like /movements or /purchases (03 ONB-03)
+  if (!REPORT_DEFINITIONS[reportKey].simple)
+    return (
+      <AdvancedOnly title={t(`report.${reportKey}.title`)}>
+        <ReportView reportKey={reportKey} />
+      </AdvancedOnly>
+    );
   return <ReportView reportKey={reportKey} />;
 }
 
@@ -77,6 +91,7 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
   const t = useT();
   const locale = useLocaleCode();
   const router = useRouter();
+  const here = useHere();
   const { workspace, can } = useSession();
   const offline = useOffline();
   const hub = useReportsHub(can('reports.read'));
@@ -108,6 +123,18 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
   const canSchedulePerm = can('reports.schedule');
   const planFeature = (workspace?.plan?.limits.features ?? []).includes('scheduled_reports');
   const [scheduling, setScheduling] = useState(false);
+  const [pickedProduct, setPickedProduct] = useState<{ id: string; name: string } | null>(null);
+  const ws = useWorkspaceId();
+  // QA 09/12 test 36: after a reload the filter read « 1 selected » — the product of the URL is read back for its name
+  // (F7 10/12: the API takes pages of 25 / 50 / 100 only — `pageSize: 1` was refused, so the name never came)
+  const urlProductId = filterText(s, 'productId');
+  const urlProduct = useQuery({
+    queryKey: [ws, 'products', 'list', { ids: [urlProductId], anyStatus: true }],
+    queryFn: () => catalogApi.products({ ids: [urlProductId], pageSize: 25, status: ['active', 'inactive', 'archived'] }),
+    enabled: !!ws && !!urlProductId && pickedProduct?.id !== urlProductId,
+    staleTime: 60_000,
+  });
+  const productName = pickedProduct?.id === urlProductId ? pickedProduct.name : (urlProduct.data?.rows.find((p) => p.id === urlProductId)?.name ?? null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const simple = workspace?.stockMode === 'simple';
@@ -118,15 +145,16 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
       const r = await reportsApi.export(reportKey, format, { ...query, lang: locale });
       if (r.kind === 'file') {
         downloadUrl(r.file.url, r.file.fileName);
-        toast({ tone: 'success', message: t('reports.export.fileReady', { format: format.toUpperCase(), count: formatNumber(r.file.rows) }) });
+        toast({ tone: 'success', message: t('reports.export.fileReady', { format: format.toUpperCase(), count: formatNumber(r.file.rows), countN: r.file.rows }) });
       } else {
         setJobId(r.jobId);
         trackJob({
           jobId: r.jobId,
+          download: true,
           started: t('reports.export.started', { format: format.toUpperCase() }),
           progress: (job) => t('toast.export.progress', { entity: t(`report.${reportKey}.title`), pct: job.progress, rows: formatNumber(job.total ?? 0) }),
-          done: (job) => ({ message: t('toast.export.done', { file: `${t(`report.${reportKey}.title`)} · ${format.toUpperCase()}` }), action: job.resultUrl ? { label: t('action.download'), onClick: () => downloadUrl(job.resultUrl!) } : undefined }),
-          failed: (job, error) => (job?.error ? `${job.error.message} (${job.error.code})` : refusal(error, t)),
+          done: (job) => ({ message: t('toast.export.done', { file: `${t(`report.${reportKey}.title`)} · ${format.toUpperCase()}` }), action: job.resultUrl ? { label: t('action.download'), onClick: () => downloadUrl(job.resultUrl!, jobFileName(job)) } : undefined }),
+          failed: (job, error) => (job?.error ? job.error.message : refusal(error, t)),
         });
       }
     } catch (e) {
@@ -226,9 +254,18 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
           </FilterDropdown>
         ) : null}
         {def?.filters.includes('productId') ? (
-          <FilterDropdown label={t('reports.filter.product', { value: filterText(s, 'productId') ? t('reports.filter.one') : t('reports.filter.all') })} count={filterText(s, 'productId') ? 1 : 0}>
+          <FilterDropdown label={t('reports.filter.product', { value: filterText(s, 'productId') ? (productName ?? t('reports.filter.one')) : t('reports.filter.all') })} count={filterText(s, 'productId') ? 1 : 0}>
             <div className="flex flex-col gap-2">
-              <ProductPicker id="report-product" onPick={(p) => list.setFilter('productId', p.id)} placeholder={t('reports.filter.productSearch')} />
+              {/* client list L85 / L87: the picked product is named in the filter (it said « un produit », as if the click did nothing) */}
+              <ProductPicker
+                id="report-product"
+                anyStatus
+                onPick={(p) => {
+                  setPickedProduct({ id: p.id, name: p.name });
+                  list.setFilter('productId', p.id);
+                }}
+                placeholder={t('reports.filter.productSearch')}
+              />
               {filterText(s, 'productId') ? (
                 <Button size="sm" variant="ghost" onClick={() => list.setFilter('productId', null)}>
                   {t('action.clearFilters')}
@@ -266,7 +303,7 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
         <EmptyState icon={<FileBarChart className="size-5" />} title={t('analytics.range.REPORT_CUSTOM_RANGE_REQUIRED')} description={t('analytics.range.pickBoth')} />
       ) : rq.isError && !rq.data ? (
         rq.error instanceof ApiError && ['REPORT_RANGE_TOO_LONG', 'REPORT_CUSTOM_RANGE_REQUIRED', 'INVALID_DATE_RANGE'].includes(rq.error.code) ? (
-          <EmptyState icon={<FileBarChart className="size-5" />} title={`${t(`analytics.range.${rq.error.code}`)} (${rq.error.code})`} description={rq.error.message} action={{ label: t('analytics.range.reset'), onClick: () => setPeriod({ ...period, period: '30d', from: '', to: '' }) }} />
+          <EmptyState icon={<FileBarChart className="size-5" />} title={t(`analytics.range.${rq.error.code}`)} action={{ label: t('analytics.range.reset'), onClick: () => setPeriod({ ...period, period: '30d', from: '', to: '' }) }} />
         ) : (
           <QueryError error={rq.error} onRetry={() => void rq.refetch()} backHref="/reports" />
         )
@@ -277,7 +314,7 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
           <ExportJobBanner jobId={jobId} onClose={() => setJobId(null)} />
           {view.totalRows > REPORT_CSV_IMMEDIATE_MAX_ROWS ? (
             <div data-testid="large-export-banner">
-              <Banner tone="warning">{t('reports.largeBanner', { count: formatNumber(view.totalRows) })}</Banner>
+              <Banner tone="warning">{t('reports.largeBanner', { count: formatNumber(view.totalRows), countN: view.totalRows })}</Banner>
             </div>
           ) : null}
           <ReportKpis view={view} simple={simple} />
@@ -293,7 +330,7 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
             onPage={(p) => list.set(p)}
             filtered={list.filtered}
             onClear={() => list.clear()}
-            onRow={(href) => router.push(href)}
+            onRow={(href) => router.push(withBack(href, here))}
           />
         </div>
       )}
@@ -317,7 +354,7 @@ function PeriodChip({ period, onChange }: { period: PeriodState; onChange: (p: P
   const locale = useLocaleCode();
   const [draft, setDraft] = useState({ from: period.from, to: period.to });
   const [error, setError] = useState<string | null>(null);
-  const label = period.period === 'custom' && period.from && period.to ? `${dayLabel(period.from, locale)} → ${dayLabel(period.to, locale)}` : t(`analytics.period.${period.period === 'custom' ? 'custom' : period.period}`);
+  const label = period.period === 'custom' && period.from && period.to ? `${dayLabel(period.from, locale)} ${rangeArrow(locale)} ${dayLabel(period.to, locale)}` : t(`analytics.period.${period.period === 'custom' ? 'custom' : period.period}`);
   return (
     <FilterDropdown label={t('common.period', { label })}>
       <div className="flex flex-col gap-3" data-testid="report-period">
@@ -334,7 +371,7 @@ function PeriodChip({ period, onChange }: { period: PeriodState; onChange: (p: P
             }}
             onApply={() => {
               const code = customRangeError(draft.from, draft.to);
-              if (code) return setError(`${t(`analytics.range.${code}`)} (${code})`);
+              if (code) return setError(t(`analytics.range.${code}`));
               onChange({ ...period, period: 'custom', from: draft.from, to: draft.to });
             }}
             error={error}
@@ -359,17 +396,28 @@ function PeriodChip({ period, onChange }: { period: PeriodState; onChange: (p: P
 function CategoryFilter({ value, onChange }: { value: string; onChange: (v: string | null) => void }) {
   const t = useT();
   const cats = useCategories();
-  const name = cats.data?.find((c) => c.id === value)?.name;
+  // client list L85 (Boutique de Lalla 22/11): a closed select inside the popover showed one element until clicked again, and the
+  // sub-categories were missing — every category (sub-categories included) is listed open, the chosen one marked
+  const options = flattenCategories(cats.data ?? []);
+  const name = options.find((c) => c.id === value)?.label;
+  const item = (id: string, label: string, depth: 0 | 1) => (
+    <button
+      key={id || 'all'}
+      type="button"
+      role="option"
+      aria-selected={value === id}
+      onClick={() => onChange(id || null)}
+      className={cn('block w-full truncate rounded-[6px] px-2 py-1.5 text-start text-[13px] hover:bg-ink-raised', value === id ? 'bg-ink-raised font-medium text-text-primary' : 'text-text-secondary', depth === 1 && 'ps-5')}
+    >
+      {label}
+    </button>
+  );
   return (
     <FilterDropdown label={t('reports.filter.category', { value: value ? (name ?? '…') : t('reports.filter.allF') })} count={value ? 1 : 0}>
-      <Select aria-label={t('reports.filter.categoryTitle')} value={value} onChange={(e) => onChange(e.target.value || null)}>
-        <option value="">{t('reports.filter.allF')}</option>
-        {(cats.data ?? []).map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-          </option>
-        ))}
-      </Select>
+      <div role="listbox" aria-label={t('reports.filter.categoryTitle')} className="flex max-h-[280px] min-w-[220px] flex-col gap-0.5 overflow-y-auto" data-testid="report-category-options">
+        {item('', t('reports.filter.allF'), 0)}
+        {options.map((c) => item(c.id, c.depth === 1 ? c.category.name : c.label, c.depth))}
+      </div>
     </FilterDropdown>
   );
 }
@@ -449,7 +497,7 @@ function ExportJobBanner({ jobId, onClose }: { jobId: string | null; onClose: ()
         action={
           <div className="flex gap-2">
             {j.resultUrl ? (
-              <Button size="sm" onClick={() => downloadUrl(j.resultUrl!)}>
+              <Button size="sm" onClick={() => downloadUrl(j.resultUrl!, jobFileName(j))}>
                 {t('action.download')}
               </Button>
             ) : null}
@@ -465,7 +513,7 @@ function ExportJobBanner({ jobId, onClose }: { jobId: string | null; onClose: ()
   }
   return (
     <JobBanner state="failed" pill={t('reports.jobs.failedShort')} action={<Button size="sm" variant="ghost" onClick={onClose}>{t('action.close')}</Button>}>
-      {j.error ? `${j.error.message} (${j.error.code})` : t('error.REPORT_EXPORT_FAILED', { ref: '—' })}
+      {j.error ? j.error.message : t('error.REPORT_EXPORT_FAILED', { ref: '—' })}
     </JobBanner>
   );
 }
@@ -482,7 +530,8 @@ function ReportKpis({ view, simple }: { view: ReportDataView; simple: boolean })
           key={k.key}
           name={k.key}
           k={{ value: k.value, unit: k.unit, previous: k.previous, deltaPct: k.deltaPct }}
-          label={`${k.unit === 'money' ? 'DA ' : ''}${t(`report.kpi.${k.key}`)}`.toLowerCase()}
+          // journey J14v-3: no case change by code (« 12 000 da المقبوض » in Arabic, where the tile's CSS capitals do nothing)
+          label={`${k.unit === 'money' ? 'DA ' : ''}${t(`report.kpi.${k.key}`)}`}
           title={k.figure ? t(`analytics.figureHelp.${k.figure}`) : undefined}
         />
       ))}
@@ -497,11 +546,13 @@ function ReportChart({ view }: { view: ReportDataView }) {
   const c = view.chart;
   if (!form || !c || !c.points.length || !view.definition.chart) return null;
   const ys = view.definition.chart.y;
-  const title = t('reports.chart', { measure: ys.map((y) => t(`report.col.${y}`)).join(' / ') });
-  const isMoney = (y: string) => view.definition.columns.find((col) => col.key === y)?.type === 'money';
+  // a chart measure that is not a table column (Paiements « Encaissé », J11-1) is named and formatted by its KPI
+  const yLabel = (y: string) => (t.has(`report.col.${y}`) ? t(`report.col.${y}`) : t(`report.kpi.${y}`));
+  const title = t('reports.chart', { measure: ys.map(yLabel).join(' / ') });
+  const isMoney = (y: string) => view.definition.columns.find((col) => col.key === y)?.type === 'money' || view.definition.kpis.find((k) => k.key === y)?.unit === 'money';
   const fmt = (n: number) => (isMoney(ys[0]!) ? `${formatNumber(n)} DA` : formatNumber(n));
   if (form === 'time') {
-    const series = ys.map((y, i) => ({ key: y, label: t(`report.col.${y}`), tone: TONES[i % TONES.length]! }));
+    const series = ys.map((y, i) => ({ key: y, label: yLabel(y), tone: TONES[i % TONES.length]! }));
     const buckets = c.points.map((p) => ({ key: p.x, label: /^\d{4}-\d{2}-\d{2}$/.test(p.x) ? dayLabel(p.x, locale) : p.label, values: ys.map((y) => p.values[y] ?? 0) }));
     return (
       <ChartPanel title={title} data-testid="report-chart">
@@ -559,13 +610,30 @@ function ReportTable({
     return filtered ? (
       <FilteredEmptyState title={t('state.list.filteredEmpty.title')} description={t('reports.filteredEmptyRows')} action={{ label: t('action.clearFilters'), onClick: onClear }} />
     ) : (
-      <EmptyState icon={<FileBarChart className="size-5" />} title={t('analytics.empty.title')} description={t('reports.emptyDescription')} />
+      // J07-11: a snapshot report (stock today) has no period — its empty state says so
+      <EmptyState
+        icon={<FileBarChart className="size-5" />}
+        title={t(view.definition.period === 'snapshot' ? 'reports.emptySnapshot.title' : 'analytics.empty.title')}
+        // journeys 18/11 J11r-3: a report with its own empty text (« Clients inactifs » is about clients, not today's stock)
+        description={t.has(`reports.empty.${view.key}`) ? t(`reports.empty.${view.key}`, { days: Number(view.filters.days ?? view.definition.defaultDays ?? 90) }) : t(view.definition.period === 'snapshot' ? 'reports.emptySnapshot.description' : 'reports.emptyDescription')}
+      />
     );
   }
   const numeric = (c: ReportColumnDef) => c.type === 'money' || c.type === 'int' || c.type === 'pct' || c.type === 'days';
   const hasTotals = cols.some((c) => c.sum);
   const firstText = cols.findIndex((c) => !numeric(c));
   const cell = (c: ReportColumnDef, r: ReportRow) => {
+    // attached file (cash proof): a signed link opened in a new tab, without opening the row's document
+    if (c.type === 'file') {
+      const url = r[c.key];
+      return typeof url === 'string' ? (
+        <a href={url} target="_blank" rel="noopener noreferrer" className="whitespace-nowrap underline hover:text-text-primary" onClick={(e) => e.stopPropagation()} data-testid="report-file">
+          {t('report.file.view')}
+        </a>
+      ) : (
+        '—'
+      );
+    }
     const text = cellText(c, r[c.key], t, locale);
     if (c.type === 'date' || c.type === 'datetime') return <span className="whitespace-nowrap">{text}</span>;
     return numeric(c) || c.key === 'sku' || c.key === 'phone' || c.key === 'number' || c.key === 'reference' ? <Ltr className="whitespace-nowrap tabular-nums">{text}</Ltr> : text;
@@ -611,7 +679,7 @@ function ReportTable({
             <tr className="bg-ink-raised font-medium" data-testid="report-totals">
               {cols.map((c, i) => (
                 <Td key={c.key} className={cn('!border-b-0', numeric(c) && 'text-end')}>
-                  {i === Math.max(0, firstText) ? t('reports.totalRow', { count: formatNumber(view.totalRows) }) : c.sum ? <Ltr className="whitespace-nowrap tabular-nums">{cellText(c, view.totals[c.key] ?? null, t, locale)}</Ltr> : null}
+                  {i === Math.max(0, firstText) ? t('reports.totalRow', { count: view.totalRows, n: formatNumber(view.totalRows) }) : c.sum ? <Ltr className="whitespace-nowrap tabular-nums">{cellText(c, view.totals[c.key] ?? null, t, locale)}</Ltr> : null}
                 </Td>
               ))}
             </tr>
@@ -619,7 +687,7 @@ function ReportTable({
         ) : null}
       </Table>
       <div className="border-t border-line-hairline">
-        <ListPagination page={page} pageSize={pageSize} total={total} onChange={onPage} note={t('reports.rowNote')} />
+        <ListPagination page={page} pageSize={pageSize} total={total} onChange={onPage} note={view.rows.some((r) => rowHref(r)) ? t('reports.rowNote') : undefined} />
       </div>
     </Card>
   );

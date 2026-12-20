@@ -7,6 +7,9 @@ export type SlipLang = 'fr' | 'ar' | 'en';
 export type OrderSlipData = {
   shopName: string;
   shopPhone: string | null;
+  /** UX-048 (10/11): the shop address and logo of Paramètres › Boutique (« utilisé sur PDF et étiquettes ») */
+  shopAddress?: string | null;
+  logo?: Buffer | null; // PNG / JPEG bytes; skipped when unreadable
   number: string; // "CMD-1042"
   orderedAt: string; // ISO UTC; rendered in Africa/Algiers as dd/mm/yyyy HH:mm, Latin digits
   clientName: string; // may contain Arabic or Latin
@@ -16,13 +19,15 @@ export type OrderSlipData = {
   commune: string | null;
   address: string | null; // may contain Arabic
   isStopdesk: boolean;
-  stopdeskName: string | null;
+  stopdeskName: string | null; // relay point name (+ address), never its technical id (UX-049)
   items: { name: string; variant: string | null; sku: string | null; quantity: number; unitPrice: number; total: number }[];
   subtotal: number;
   discount: number;
   deliveryFee: number;
   total: number;
   amountPaid: number; // integer DZD
+  /** journey J08v-4: the « À encaisser » box = the shared `orderRemaining` (0 on a cancelled / returned order) */
+  toCollect: number;
   paymentMethod: string; // already-localized label, e.g. "Paiement à la livraison"
   notes: string | null;
   trackingUrl: string | null; // public tracking link, printed as text under the header (no QR code)
@@ -48,13 +53,18 @@ const isArabicFont = (f: FontKey): boolean => f === 'ar' || f === 'arB';
 // Formatting helpers (Latin digits, integer DZD, Africa/Algiers)
 // ---------------------------------------------------------------------------
 
+/** The minus sign every PDF prints (U+2013): the screens' « − » (U+2212) has no glyph in the embedded fonts. */
+export const PDF_MINUS = '–';
+
 /** `12500` -> `12 500 DA`. */
 export function formatSlipAmount(value: number): string {
   const v = Math.round(value);
   const digits = Math.abs(v)
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-  return `${v < 0 ? '-' : ''}${digits} DA`;
+  // journey J06v-2: a negative amount reads « –700 DA » — the en dash glued to the digits is the PDF-safe form of the screens'
+  // minus « −700 DA » (the WinAnsi Latin font and Noto Naskh have no U+2212; a hyphen read as a dash)
+  return `${v < 0 ? PDF_MINUS : ''}${digits} DA`;
 }
 
 /** `0555123456` -> `0555 12 34 56`; 9-digit landlines -> `021 23 45 67`; anything else unchanged. */
@@ -162,9 +172,11 @@ function visualSegments(text: string, bold: boolean): Seg[] {
   chars.forEach((ch, i) => {
     const t = resolved[i] ?? base;
     const level = t === 'R' ? 1 : t === 'E' ? 2 : base === 'L' ? 0 : 2;
-    const cp = ch.codePointAt(0) ?? 0;
+    // journey J06v-2: the screens' minus sign (U+2212, e.g. a value formatted for a screen) prints as the PDF minus (U+2013)
+    const minus = ch.codePointAt(0) === 0x2212;
+    const cp = minus ? 0x2013 : (ch.codePointAt(0) ?? 0);
     let font: FontKey;
-    let out = ch;
+    let out = minus ? PDF_MINUS : ch;
     if (level % 2 === 1 && (isArabicCp(cp) || ch === ' ')) font = 'ar';
     else if (isWinAnsi(cp)) font = 'lat';
     else if (isArabicCp(cp)) font = 'ar';
@@ -227,21 +239,21 @@ type LabelKey =
 const LABELS: Record<SlipLang, Record<LabelKey, string>> = {
   fr: {
     title: 'Bon de commande', client: 'Client', name: 'Nom', phone: 'Téléphone', phone2: 'Téléphone 2', delivery: 'Livraison',
-    home: 'À domicile', wilaya: 'Wilaya', commune: 'Commune', address: 'Adresse', stopdesk: 'Point relais',
+    home: 'À domicile', wilaya: 'Wilaya', commune: 'Commune', address: 'Adresse', stopdesk: 'Bureau',
     item: 'Article', qty: 'Qté', price: 'Prix', total: 'Total', subtotal: 'Sous-total', discount: 'Remise',
     deliveryFee: 'Livraison', paid: 'Déjà payé', collect: 'À encaisser', payment: 'Paiement', note: 'Note',
     tracking: 'Suivi', continued: 'suite',
   },
   ar: {
     title: 'وصل الطلبية', client: 'الزبون', name: 'الاسم', phone: 'الهاتف', phone2: 'الهاتف 2', delivery: 'التوصيل',
-    home: 'إلى المنزل', wilaya: 'الولاية', commune: 'البلدية', address: 'العنوان', stopdesk: 'نقطة الاستلام',
+    home: 'إلى المنزل', wilaya: 'الولاية', commune: 'البلدية', address: 'العنوان', stopdesk: 'المكتب',
     item: 'المنتج', qty: 'الكمية', price: 'السعر', total: 'المجموع', subtotal: 'المجموع الفرعي', discount: 'التخفيض',
     deliveryFee: 'التوصيل', paid: 'المدفوع مسبقا', collect: 'المبلغ المطلوب', payment: 'الدفع', note: 'ملاحظة',
     tracking: 'التتبع', continued: 'تابع',
   },
   en: {
     title: 'Order slip', client: 'Customer', name: 'Name', phone: 'Phone', phone2: 'Phone 2', delivery: 'Delivery',
-    home: 'Home delivery', wilaya: 'Wilaya', commune: 'Commune', address: 'Address', stopdesk: 'Pickup point',
+    home: 'Home delivery', wilaya: 'Wilaya', commune: 'Commune', address: 'Address', stopdesk: 'Office',
     item: 'Item', qty: 'Qty', price: 'Price', total: 'Total', subtotal: 'Subtotal', discount: 'Discount',
     deliveryFee: 'Delivery', paid: 'Already paid', collect: 'To collect', payment: 'Payment', note: 'Note',
     tracking: 'Tracking', continued: 'continued',
@@ -261,6 +273,7 @@ const A5: [number, number] = [419.53, 595.28];
 const A4: [number, number] = [595.28, 841.89];
 const LINE = 1.5; // line height factor (Naskh has tall ascenders/descenders)
 const ASCENT = 1.05; // baseline offset from the top of a line, in font sizes
+const LOGO = 40; // header logo box (pt)
 
 type Box = { x0: number; x1: number; top: number; bottom: number };
 type Align = 'left' | 'right' | 'center';
@@ -434,11 +447,25 @@ class SlipWriter {
     const leftW = this.width * 0.56;
     const rightW = this.width - leftW - 8;
     const top = this.y;
-    let a = this.block(s.shopName, this.colX(0, leftW), top, leftW, { size: 15, bold: true, align: this.start });
+    // UX-048: logo at the start of the header, then name, phone and address of the shop
+    let logoH = 0;
+    if (s.logo) {
+      try {
+        this.doc.image(s.logo, this.colX(0, LOGO), top, { fit: [LOGO, LOGO] });
+        logoH = LOGO;
+      } catch {
+        logoH = 0; // unreadable image: the header is printed without it
+      }
+    }
+    const textX = logoH ? LOGO + 8 : 0;
+    const textW = leftW - textX;
+    let a = this.block(s.shopName, this.colX(textX, textW), top, textW, { size: 15, bold: true, align: this.start });
     if (s.shopPhone) {
-      this.drawLine(formatSlipPhone(s.shopPhone), this.colX(0, leftW), a, leftW, { size: 9, align: this.start });
+      this.drawLine(formatSlipPhone(s.shopPhone), this.colX(textX, textW), a, textW, { size: 9, align: this.start });
       a += 9 * LINE;
     }
+    if (s.shopAddress) a = this.block(s.shopAddress, this.colX(textX, textW), a, textW, { size: 8.5, align: this.start });
+    a = Math.max(a, top + logoH);
     const rx = this.colX(leftW + 8, rightW);
     let b = top;
     this.drawLine(this.L.title, rx, b, rightW, { size: 9, bold: true, align: this.end });
@@ -604,7 +631,7 @@ class SlipWriter {
     this.doc.save().lineWidth(1.4).rect(x0, this.y, this.width, h).stroke().restore();
     const inner = this.width - 24;
     this.drawLine(L.collect, x0 + 12, this.y + (h - 12 * LINE) / 2 + 2, inner, { size: 12, bold: true, align: this.start });
-    this.drawLine(formatSlipAmount(Math.max(0, s.total - s.amountPaid)), x0 + 12, this.y + (h - 18 * LINE) / 2 + 3, inner, {
+    this.drawLine(formatSlipAmount(s.toCollect), x0 + 12, this.y + (h - 18 * LINE) / 2 + 3, inner, {
       size: 18,
       bold: true,
       align: this.end,

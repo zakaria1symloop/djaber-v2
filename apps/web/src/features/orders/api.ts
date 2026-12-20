@@ -9,7 +9,8 @@ import { useWorkspaceId } from '@/lib/session';
 import { useWsEvent } from '@/lib/ws';
 import { ORDER_EVENTS } from './action-keys';
 import type { Client } from '@/features/clients/contracts';
-import type { CreatePaymentLinkInput, OrderPaymentLinkDto, OrderRefundInput } from '@djaber/shared';
+import { orderRemaining, type CreatePaymentLinkInput, type OrderPaymentLinkDto, type OrderRefundInput } from '@djaber/shared';
+import { invalidateFigures } from '@/lib/figures';
 import type {
   BulkItemResult,
   BulkOrderAssignInput,
@@ -130,7 +131,7 @@ export function useOrdersRefresh() {
       if (o.order) qc.setQueryData(ordersKeys.order(ws, o.order.id), o.order);
       const jobs = [
         qc.invalidateQueries({ queryKey: ordersKeys.all(ws) }),
-        qc.invalidateQueries({ queryKey: [ws, 'dashboard'] }),
+        invalidateFigures(qc, ws),
         qc.invalidateQueries({ queryKey: [ws, 'clients'] }),
         qc.invalidateQueries({ queryKey: [ws, 'client'] }),
       ];
@@ -151,10 +152,9 @@ export const patchRowFromSummary = (row: OrderListItem, s: Partial<OrderSummary>
   if (s.paymentStatus) next.paymentStatus = s.paymentStatus;
   if (s.deliveryStatus) next.deliveryStatus = s.deliveryStatus;
   if (typeof s.total === 'number') next.total = s.total;
-  if (typeof s.amountPaid === 'number') {
-    next.amountPaid = s.amountPaid;
-    next.remaining = Math.max(0, next.total - s.amountPaid);
-  }
+  if (typeof s.amountPaid === 'number') next.amountPaid = s.amountPaid;
+  // journey J08v-4: the shared « reste à encaisser » (0 once cancelled / returned), whatever field the summary changed
+  if (typeof s.amountPaid === 'number' || s.status || typeof s.total === 'number') next.remaining = orderRemaining(next);
   if (s.callbackAt !== undefined) next.callbackAt = s.callbackAt;
   if (s.riskLevel) next.riskLevel = s.riskLevel;
   if (typeof s.version === 'number') next.version = s.version;
@@ -171,7 +171,7 @@ export function useOrderEvents() {
   const qc = useQueryClient();
   const derived = () => {
     void qc.invalidateQueries({ queryKey: ordersKeys.stats(ws) });
-    void qc.invalidateQueries({ queryKey: [ws, 'dashboard'] });
+    void invalidateFigures(qc, ws);
   };
   useWsEvent<OrderCreatedEvent>(ORDER_EVENTS.created, (p) => {
     if (!p?.order?.id) return;
@@ -189,6 +189,8 @@ export function useOrderEvents() {
     void qc.invalidateQueries({ queryKey: ordersKeys.list(ws) });
     derived();
   });
+  // ORD-13: a customer left something without an order, or a row was closed
+  useWsEvent(ORDER_EVENTS.unfinished, () => void qc.invalidateQueries({ queryKey: [...ordersKeys.all(ws), 'unfinished'] }));
   // reconnect (M11): the server answers `resync { orders }` with the orders changed while the socket was down
   useWsEvent<{ orders?: OrderUpdatedEvent['order'][] }>('resync', (p) => {
     const rows = (p?.orders ?? []).filter((s) => s?.id);

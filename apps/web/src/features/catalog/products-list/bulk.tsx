@@ -8,15 +8,17 @@ import { useMutation } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAgents } from '@/features/agents/api';
 import { Link } from '@/i18n/navigation';
-import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
-import { downloadUrl, trackJob } from '@/lib/jobs';
+import { downloadUrl, jobFileName, trackJob } from '@/lib/jobs';
+import { priceRangeOf } from '@/lib/money';
 import { useSession } from '@/lib/session';
 import { catalogApi, useCatalogRefresh, useCategories } from '../api';
 import { flattenCategories, type BulkResponse, type ProductListItem } from '../contracts';
-import { addToAgentOutcome } from './spec';
+import { aiExclusion } from '../ui';
+import { addToAgentOutcome, agentCoverage, soldByScope } from './spec';
 import { ProductLabelsDialog } from '../product-labels-dialog';
+import { forbiddenReason } from '@/lib/actions';
 
 export type BulkKind = 'category' | 'minStock' | 'price' | 'agent' | 'archive' | 'labels';
 type Outcome = { title: string; response: BulkResponse; retry: (ids: string[]) => Promise<BulkResponse> };
@@ -30,16 +32,17 @@ export function useProductsExport() {
       const entity = t('products.export.entity');
       trackJob({
         jobId,
+        download: true,
         started: t('toast.jobStarted'),
         progress: (job) => t('toast.export.progress', { entity, pct: job.progress, rows: formatNumber(job.total ?? 0) }),
         done: (job) => ({
-          message: t('toast.export.done', { file: t('products.export.file') }),
-          action: job.resultUrl ? { label: t('action.download'), onClick: () => downloadUrl(job.resultUrl!) } : undefined,
+          message: t('toast.export.done', { file: jobFileName(job) ?? t('products.export.file') }), // UX-141: the file really saved
+          action: job.resultUrl ? { label: t('action.download'), onClick: () => downloadUrl(job.resultUrl!, jobFileName(job)) } : undefined,
         }),
-        failed: (job, error) => (job?.error ? `${job.error.message} (${job.error.code})` : errorMessage(error, t)),
+        failed: (job, error) => (job?.error ? job.error.message : errorMessage(error, t)),
       });
     } catch (e) {
-      toast({ tone: 'danger', message: e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t) });
+      toast({ tone: 'danger', message: errorMessage(e, t) });
     }
   };
 }
@@ -54,7 +57,7 @@ export function ProductsBulkBar({ rows, selected, total, onSelectAllPage, onClea
   const ids = useMemo(() => [...selected], [selected]);
   const picked = rows.filter((r) => selected.has(r.id));
   const withVariants = picked.filter((r) => r.hasVariants).length;
-  const forbidden = can('catalog.write') ? undefined : t('toast.forbidden');
+  const forbidden = can('catalog.write') ? undefined : forbiddenReason(t);
   const advanced = workspace?.stockMode === 'advanced';
   // names of every row seen on screen: an archived product leaves the list before the result dialog opens
   const seenNames = useRef<Record<string, string>>({});
@@ -93,7 +96,7 @@ export function ProductsBulkBar({ rows, selected, total, onSelectAllPage, onClea
       <BulkCategoryDialog open={dialog === 'category'} ids={ids} onClose={() => setDialog(null)} onDone={done} />
       <BulkMinStockDialog open={dialog === 'minStock'} ids={ids} onClose={() => setDialog(null)} onDone={done} />
       <BulkPriceDialog open={dialog === 'price'} ids={ids} rows={picked} advanced={advanced} onClose={() => setDialog(null)} onDone={done} />
-      <BulkAgentDialog open={dialog === 'agent'} ids={ids} onClose={() => setDialog(null)} onDone={done} />
+      <BulkAgentDialog open={dialog === 'agent'} products={picked} ids={ids} onClose={() => setDialog(null)} onDone={done} />
       <BulkArchiveDialog open={dialog === 'archive'} ids={ids} onClose={() => setDialog(null)} onDone={done} />
       <ProductLabelsDialog open={dialog === 'labels'} ids={ids} onClose={() => setDialog(null)} />
       <BulkResultDialog
@@ -127,7 +130,7 @@ function useBulk(run: (ids: string[]) => Promise<BulkResponse>, p: DialogProps, 
     try {
       await p.onDone(title, await m.mutateAsync(p.ids), run);
     } catch (e) {
-      setError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      setError(errorMessage(e, t));
     }
   };
   return { submit, busy: m.isPending, error };
@@ -246,9 +249,20 @@ function BulkPriceDialog(p: DialogProps & { rows: ProductListItem[]; advanced: b
   const title = t('dialog.bulkPrice.title');
   const b = useBulk((ids) => catalogApi.bulkPrice({ ids, ...input }), p, title);
   // local preview with the shared formula (the server applies the same one)
-  const preview = parsed.success ? p.rows.map((r) => ({ row: r, next: computeBulkPrice(r.price, input) })) : [];
+  // journey J02r-1: a product with variants is sold at its variants' prices — the preview quotes their range (moved only when
+  // « appliquer aux variantes » is ticked), never the base price no screen shows
+  const preview = parsed.success
+    ? p.rows.map((r) => {
+        const range = priceRangeOf(r);
+        const byVariant = r.hasVariants && !!r.priceRange;
+        const moves = !byVariant || applyToVariants;
+        const next = { min: moves ? computeBulkPrice(range.min, input) : range.min, max: moves ? computeBulkPrice(range.max, input) : range.max };
+        return { row: r, from: range, to: next, next: next.min, byVariant };
+      })
+    : [];
   const invalidPrices = preview.filter((x) => x.next <= 0).length;
-  const belowCost = p.advanced ? preview.filter((x) => x.row.costPrice !== null && x.next > 0 && x.next < x.row.costPrice).length : 0;
+  const belowCost = p.advanced ? preview.filter((x) => !x.byVariant && x.row.costPrice !== null && x.next > 0 && x.next < x.row.costPrice).length : 0;
+  const rangeText = (r: { min: number; max: number }) => (r.min === r.max ? formatNumber(r.min) : `${formatNumber(r.min)} – ${formatNumber(r.max)}`);
   return (
     <Dialog
       open={p.open}
@@ -295,7 +309,7 @@ function BulkPriceDialog(p: DialogProps & { rows: ProductListItem[]; advanced: b
             {preview.slice(0, 3).map((x, i) => (
               <span key={x.row.id}>
                 {i ? ' · ' : ''}
-                {x.row.name} <Ltr>{`${formatNumber(x.row.price)} → ${formatNumber(x.next)}`}</Ltr>
+                <bdi>{x.row.name}</bdi> <Ltr>{`${rangeText(x.from)} → ${rangeText(x.to)}`}</Ltr>
               </span>
             ))}
             {preview.length > 3 ? ` · … (${preview.length})` : ''}
@@ -310,9 +324,15 @@ function BulkPriceDialog(p: DialogProps & { rows: ProductListItem[]; advanced: b
 }
 
 /* ---------- Ajouter à un agent (bulk bar and row menu) ---------- */
-function BulkAgentDialog(p: DialogProps) {
+type AgentTarget = Pick<ProductListItem, 'id' | 'category'> & Partial<Pick<ProductListItem, 'aiState'>>;
+function BulkAgentDialog(p: DialogProps & { /** the products chosen (their category) — rows 69 / 60 */ products: readonly AgentTarget[] }) {
   const t = useT();
   const agents = useAgents(undefined, p.open);
+  // one product: the agents that already sell it, as the product page and the filter « Utilisé par un agent » read them (a product
+  // the AI does not offer yet is sold by none: the toast says why)
+  const one = p.products.length === 1 && p.products[0]!.aiState !== 'excluded' ? p.products[0]! : null;
+  const selling = useAgents(one ? { productId: one.id } : {}, p.open && !!one);
+  const sellers = one && selling.data && !selling.isPlaceholderData ? selling.data.rows : [];
   const [agentId, setAgentId] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   useEffect(() => {
@@ -326,6 +346,18 @@ function BulkAgentDialog(p: DialogProps) {
   const rows = agents.data?.rows ?? [];
   const options = rows.map((a) => ({ value: a.id, label: a.name, hint: t(`enum.Agent.status.${a.status}`) }));
   const picked = rows.find((a) => a.id === agentId);
+  // a product the AI does not offer yet is sold by none, as in the filter
+  const cover = picked ? agentCoverage(picked, p.products.filter((x) => x.aiState !== 'excluded')) : null;
+  const linked = !!picked && !cover?.via && sellers.some((a) => a.id === picked.id);
+  const hint = !picked
+    ? t('products.bulk.agent.hint')
+    : cover?.via === 'all'
+      ? t('products.bulk.agent.sellsAll', { name: picked.name })
+      : cover?.via === 'category'
+        ? t(cover.count === p.products.length ? 'products.bulk.agent.sellsCategory' : 'products.bulk.agent.sellsCategorySome', { name: picked.name, count: cover.count, total: p.products.length })
+        : linked
+          ? t('products.bulk.agent.sellsLinked', { name: picked.name })
+          : t('products.bulk.agent.hint');
   const none = agents.isSuccess && rows.length === 0;
   return (
     <Dialog
@@ -338,6 +370,21 @@ function BulkAgentDialog(p: DialogProps) {
       footer={<Footer onClose={p.onClose} busy={b.busy} disabled={none} label={t('products.bulk.agent.submit', { count: p.ids.length })} submit={() => (agentId ? void b.submit() : setTouched(true))} />}
     >
       <div data-testid="add-to-agent" className="flex flex-col gap-3">
+        {one && sellers.length ? (
+          <FormAlert tone="info">
+            <span data-testid="already-sold">
+              {t('products.bulk.agent.already')}
+              {sellers.map((a) => {
+                const via = soldByScope(a, one);
+                return (
+                  <span key={a.id} className="block" data-agent={a.id}>
+                    <bdi>{a.name}</bdi> : {via === 'category' ? t('products.bulk.agent.viaCategory', { category: one.category?.name ?? '' }) : t(via === 'all' ? 'products.bulk.agent.viaAll' : 'products.bulk.agent.viaLink')}
+                  </span>
+                );
+              })}
+            </span>
+          </FormAlert>
+        ) : null}
         {none ? (
           <FormAlert tone="info">
             {t('products.bulk.agent.none')}{' '}
@@ -346,7 +393,7 @@ function BulkAgentDialog(p: DialogProps) {
             </Link>
           </FormAlert>
         ) : (
-          <Field label={t('products.bulk.agent.label')} htmlFor="bulk-agent" error={touched && !agentId ? t('validation.required') : undefined} hint={picked?.sellAllProducts ? t('products.bulk.agent.sellsAll', { name: picked.name }) : t('products.bulk.agent.hint')}>
+          <Field label={t('products.bulk.agent.label')} htmlFor="bulk-agent" error={touched && !agentId ? t('validation.required') : undefined} hint={hint}>
             <Combobox
               id="bulk-agent"
               value={agentId}
@@ -368,8 +415,12 @@ function BulkAgentDialog(p: DialogProps) {
   );
 }
 
-/** Row "Actions" menu › "Ajouter à un agent": the same dialog for one product; the outcome is a toast. */
-export function AddToAgentDialog({ product, onClose }: { product: Pick<ProductListItem, 'id' | 'name'> | null; onClose: () => void }) {
+/**
+ * Row "Actions" menu › "Ajouter à un agent": the same dialog for one product; the outcome is a toast. Report 12/11 (« casque »):
+ * a product the AI does not propose yet (waiting for Djaber, refused, contested, switched off) is added, and the toast says why
+ * the AI will not offer it yet.
+ */
+export function AddToAgentDialog({ product, onClose }: { product: (Pick<ProductListItem, 'id' | 'name' | 'category'> & Partial<Pick<ProductListItem, 'aiState' | 'archived' | 'isActive' | 'moderation'>>) | null; onClose: () => void }) {
   const t = useT();
   const refresh = useCatalogRefresh();
   const [last, setLast] = useState(product);
@@ -380,14 +431,16 @@ export function AddToAgentDialog({ product, onClose }: { product: Pick<ProductLi
   return (
     <BulkAgentDialog
       open={!!product}
+      products={target ? [target] : []}
       ids={target ? [target.id] : []}
       onClose={onClose}
       onDone={async (_title, response) => {
         onClose();
         await refresh({ productId: target?.id });
         const o = addToAgentOutcome(response);
-        if (o.kind === 'done') toast(t('products.toast.addedToAgent', { name: target?.name ?? '' }));
-        else if (o.kind === 'failed') toast({ tone: 'danger', message: `${o.message} (${o.code})` });
+        const why = target ? aiExclusion(target) : null;
+        if (o.kind === 'done') toast(why ? { tone: 'info', message: t('products.toast.addedToAgentExcluded', { name: target?.name ?? '', reason: t(`products.ai.excludedWhy.${why}`) }) } : t('products.toast.addedToAgent', { name: target?.name ?? '' }));
+        else if (o.kind === 'failed') toast({ tone: 'danger', message: o.message });
         else toast({ tone: 'warning', message: t('products.bulk.result.summary', { ok: o.ok, failed: o.failed }) });
       }}
     />
@@ -468,7 +521,7 @@ function BulkResultDialog({ outcome, names, onClose, onRetried }: { outcome: Out
               {r.ok ? t('products.bulk.result.ok') : t('products.bulk.result.error')}
             </Pill>
             <span className="min-w-0 flex-1 truncate">{names[r.id] ?? r.id}</span>
-            {r.error ? <span className="max-w-[55%] text-end ts-label-meta text-accent-alert">{`${r.error.message} (${r.error.code})`}</span> : null}
+            {r.error ? <span className="max-w-[55%] text-end ts-label-meta text-accent-alert">{r.error.message}</span> : null}
           </li>
         ))}
       </ul>

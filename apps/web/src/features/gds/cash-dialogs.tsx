@@ -7,27 +7,26 @@
 import { formatMoney } from '@djaber/shared';
 import { Dialog, Field, FormAlert, Input, Ltr, MoneyInput, Select, toast } from '@djaber/ui';
 import { useState } from 'react';
+import { ClosedDayHint } from '@/components/closed-day-hint';
 import { useCloseGuard, useTypedFlag } from '@/components/close-guard';
 import { algiersDay } from '@/features/catalog/stock/logic';
 import { DialogFooter, RadioList, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
+import { algiersTime } from '@/features/orders/logic';
 import { ApiError } from '@/lib/api';
 import { useT } from '@/lib/i18n';
-import { digitsToInt, moneyDigits } from '@/lib/money';
+import { digitsToInt, moneyDigits, signedMoney } from '@/lib/money';
 import { uploadWithProgress } from '@/lib/upload';
 import { gdsApi, useGdsRefresh } from './api';
 import { CASH_MANUAL_IN, CASH_MANUAL_OUT, PAYMENT_METHODS, type CashCategory, type CashMethod, type CashRow, type CashType } from './contracts';
-import { closingGap } from './logic';
-import { useDayLabel } from './ui';
+import { cashDateIso, closingGap } from './logic';
+import { useClosedDayLabel, useDayLabel } from './ui';
 
 export type ManualMode = { kind: 'new' } | { kind: 'edit'; row: CashRow } | { kind: 'duplicate'; row: CashRow } | { kind: 'correct'; row: CashRow };
-
-/** Time of day kept when the date of a row changes (Africa/Algiers noon when the row is new). */
-const dateIso = (day: string, keep?: string) => (keep && algiersDay(keep) === day ? keep : new Date(`${day}T${day === algiersDay() ? new Date().toISOString().slice(11, 19) : '12:00:00'}Z`).toISOString());
 
 export function ManualEntryDialog({ mode, onClose, defaultDay }: { mode: ManualMode | null; onClose: () => void; defaultDay: string }) {
   const t = useT();
   const refresh = useGdsRefresh();
-  const dayLabel = useDayLabel();
+  const closedDayLabel = useClosedDayLabel();
   const typed = useTypedFlag(!!mode);
   const row = mode && mode.kind !== 'new' ? mode.row : null;
   const [type, setType] = useState<CashType>('expense');
@@ -35,6 +34,7 @@ export function ManualEntryDialog({ mode, onClose, defaultDay }: { mode: ManualM
   const [method, setMethod] = useState<CashMethod>('cash');
   const [category, setCategory] = useState<CashCategory>('shipping');
   const [day, setDay] = useState(defaultDay);
+  const [time, setTime] = useState('12:00');
   const [label, setLabel] = useState('');
   const [proof, setProof] = useState<{ id: string; name: string } | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -54,19 +54,24 @@ export function ManualEntryDialog({ mode, onClose, defaultDay }: { mode: ManualM
     setAmount(r ? moneyDigits(r.amount) : '');
     setMethod(r?.method ?? 'cash');
     setDay(mode?.kind === 'edit' && r ? algiersDay(r.date) : defaultDay);
+    // edit: the row's own time; new / duplicate / correction: now (noon for an earlier day)
+    setTime(mode?.kind === 'edit' && r ? algiersTime(r.date) : defaultDay === algiersDay() ? algiersTime(new Date()) : '12:00');
     setProof(null);
     setTouched(false);
   });
   const categories: readonly CashCategory[] = category === 'correction' ? ['correction'] : type === 'income' ? CASH_MANUAL_IN : CASH_MANUAL_OUT;
   const value = digitsToInt(amount);
-  const errs = { amount: !value ? t('validation.required') : undefined, label: label.trim().length < 2 ? t('validation.required') : undefined };
+  const errs = {
+    amount: value === null ? t('validation.required') : value === 0 ? t('validation.amount_positive') : undefined,
+    label: !label.trim() ? t('validation.required') : label.trim().length < 2 ? t('validation.min_length', { min: 2 }) : undefined,
+  };
   const body = {
     type,
     amount: value ?? 0,
     category,
     method,
     description: label.trim(),
-    date: dateIso(day, mode?.kind === 'edit' ? row?.date : undefined),
+    date: cashDateIso(day, time),
     proofUploadId: proof?.id ?? undefined,
   };
   const s = useDialogSubmit((key) =>
@@ -93,12 +98,12 @@ export function ManualEntryDialog({ mode, onClose, defaultDay }: { mode: ManualM
       const r = await uploadWithProgress<{ id: string }>('/uploads', fd);
       setProof({ id: r.data.id, name: file.name });
     } catch (e) {
-      s.setError(e instanceof ApiError ? `${e.message || t('error.INTERNAL')} (${e.code})` : t('error.INTERNAL'));
+      s.setError(e instanceof ApiError ? `${e.message || t('error.INTERNAL')}` : t('error.INTERNAL'));
     } finally {
       setUploading(false);
     }
   };
-  const closedError = s.error?.includes('CASH_DAY_CLOSED');
+  const closedError = s.closedDay !== null;
   const title = mode?.kind === 'edit' ? t('cash.manual.editTitle') : mode?.kind === 'correct' ? t('cash.manual.correctTitle') : t('cash.manual.title');
   const guard = useCloseGuard(typed.dirty || !!proof, title, onClose);
   return (
@@ -136,7 +141,7 @@ export function ManualEntryDialog({ mode, onClose, defaultDay }: { mode: ManualM
             <Select id="cm-method" value={method} onChange={(e) => setMethod(e.target.value as CashMethod)}>
               {PAYMENT_METHODS.map((m) => (
                 <option key={m} value={m}>
-                  {t(`orders.payment.method.${m}`)}
+                  {t(`sales.method.${m}`)}
                 </option>
               ))}
             </Select>
@@ -152,9 +157,14 @@ export function ManualEntryDialog({ mode, onClose, defaultDay }: { mode: ManualM
               ))}
             </Select>
           </Field>
-          <Field label={t('common.date')} htmlFor="cm-date" error={s.fieldError('date')}>
-            <Input id="cm-date" type="date" value={day} max={algiersDay()} onChange={(e) => setDay(e.target.value || defaultDay)} className="[color-scheme:dark]" />
-          </Field>
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <Field label={t('common.date')} htmlFor="cm-date" error={s.fieldError('date')}>
+              <Input id="cm-date" type="date" value={day} max={algiersDay()} onChange={(e) => setDay(e.target.value || defaultDay)} className="[color-scheme:dark]" />
+            </Field>
+            <Field label={t('cash.col.time')} htmlFor="cm-time">
+              <Input id="cm-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className="w-28 [color-scheme:dark]" />
+            </Field>
+          </div>
         </div>
         <Field label={t('cash.manual.label')} htmlFor="cm-label" required error={touched ? errs.label : s.fieldError('description')}>
           <Input id="cm-label" value={label} maxLength={500} onChange={(e) => setLabel(e.target.value)} placeholder={t('cash.manual.labelPlaceholder')} />
@@ -162,7 +172,17 @@ export function ManualEntryDialog({ mode, onClose, defaultDay }: { mode: ManualM
         <Field label={t('cash.manual.proof')} htmlFor="cm-proof" hint={proof ? proof.name : t('cash.manual.proofHint')}>
           <Input id="cm-proof" type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading} onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])} />
         </Field>
-        {s.error ? <FormAlert>{closedError ? `${t('error.CASH_DAY_CLOSED', { date: dayLabel(day) })} (CASH_DAY_CLOSED)` : s.error}</FormAlert> : null}
+        {mode?.kind === 'edit' && row?.proofUrl && !proof ? (
+          <a href={row.proofUrl} target="_blank" rel="noopener noreferrer" className="-mt-2 w-fit text-[12px] text-text-secondary underline hover:text-text-primary" data-testid="cash-proof-current">
+            {t('cash.proof.current')}
+          </a>
+        ) : null}
+        {s.error ? (
+          <FormAlert>
+            {closedError ? t('error.CASH_DAY_CLOSED', { date: closedDayLabel(s.closedDay || day) }) : s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
     {guard.element}
@@ -216,9 +236,16 @@ export function CloseDayDialog({ day, theoretical, onClose }: { day: string | nu
         <div className="flex items-baseline justify-between gap-3 text-[14px]">
           <span>{t('cash.close.theoretical')}</span>
           <span data-testid="cash-theoretical">
-            <Ltr className="font-semibold tabular-nums">{formatMoney(theoretical)}</Ltr>
+            <Ltr className="font-semibold tabular-nums">{signedMoney(theoretical)}</Ltr>
           </span>
         </div>
+        {/* full-test 15/11 SALES-CASH-13: cash counted is never negative — a negative theoretical balance means cash went out
+            that never came in on record (opening float, apport): said before a big correction is written */}
+        {theoretical < 0 ? (
+          <p className="ts-label-meta !normal-case text-accent-starred" data-testid="cash-theoretical-negative">
+            {t('cash.close.negativeTheoretical')}
+          </p>
+        ) : null}
         <Field label={t('cash.close.counted')} htmlFor="cc-counted" required error={touched && gap === null ? t('validation.required') : s.fieldError('countedBalance')}>
           <MoneyInput id="cc-counted" value={counted} onValueChange={setCounted} />
         </Field>
@@ -228,10 +255,15 @@ export function CloseDayDialog({ day, theoretical, onClose }: { day: string | nu
             <Ltr className={`font-semibold tabular-nums ${gap ? (gap < 0 ? 'text-accent-alert' : 'text-accent-money') : ''}`}>{gap === null ? '—' : `${gap > 0 ? '+' : gap < 0 ? '−' : ''}${formatMoney(Math.abs(gap))}`}</Ltr>
           </span>
         </div>
-        <Field label={t('cash.close.note')} htmlFor="cc-note" error={touched && noteMissing ? t('validation.required') : s.fieldError('note')}>
+        <Field label={t('cash.close.note')} htmlFor="cc-note" error={touched && noteMissing ? (note.trim() ? t('validation.min_length', { min: 2 }) : t('validation.required')) : s.fieldError('note')}>
           <Input id="cc-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder={t('cash.close.notePlaceholder')} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -269,10 +301,15 @@ export function ReopenDayDialog({ day, onClose }: { day: string | null; onClose:
       footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('cash.reopen.action')} />}
     >
       <div className="flex flex-col gap-4" data-testid="cash-reopen-dialog">
-        <Field label={t('common.reasonRequired')} htmlFor="cr-reason" error={touched && reason.trim().length < 3 ? t('validation.required') : s.fieldError('reason')}>
+        <Field label={t('common.reasonRequired')} htmlFor="cr-reason" error={touched && reason.trim().length < 3 ? (reason.trim() ? t('validation.min_length', { min: 3 }) : t('validation.required')) : s.fieldError('reason')}>
           <Input id="cr-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );

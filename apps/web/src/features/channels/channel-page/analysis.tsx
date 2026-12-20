@@ -4,7 +4,7 @@
 // States: idle · PERMISSION REQUISE (+ Reconnecter) · EN COURS (job progress) · AUCUN PRODUIT · TERMINÉ (review grid
 // with NOUVEAU / EXISTE DÉJÀ / PRIX MANQUANT, validation price > 0 and stock > 0) · importing · done counts ·
 // partial failure (retry the remaining) · ÉCHEC · rate-limited (3 analyses / day, free).
-import { formatNumber } from '@djaber/shared';
+import { formatDate, formatNumber, type AppLocale } from '@djaber/shared';
 import type { AnalysisDto, AnalysisItem } from '@djaber/shared';
 import { Button, Card, Checkbox, cn, FormAlert, Input, Ltr, MiniField, MoneyInput, MonoChip, NumberInput, Pill, ProgressBar, Skeleton, toast, type Tone } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
@@ -16,7 +16,7 @@ import { flattenCategories } from '@/features/catalog/contracts';
 import { reasonText } from '@/lib/actions';
 import { ApiError } from '@/lib/api';
 import { errorMessage, fieldError } from '@/lib/forms';
-import { useT } from '@/lib/i18n';
+import { useLocaleCode, useT } from '@/lib/i18n';
 import { isJobFinished, useJob } from '@/lib/jobs';
 import { useSession, useWorkspaceId } from '@/lib/session';
 import {
@@ -59,7 +59,9 @@ export function ChannelAnalysis() {
   const qc = useQueryClient();
   const { channel: c, actions, connect } = useChannelPage();
   const manage = actions.manage;
-  const q = useChannelAnalysis(c.id, manage);
+  // full-test 15/11 CHANNELS-INBOX-01: a disconnected page has no analysis (the API answers 404): its own state, no request
+  const disconnected = c.status === 'disconnected';
+  const q = useChannelAnalysis(c.id, manage && !disconnected);
   const dto = q.data ?? null;
   const [startCode, setStartCode] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
@@ -86,7 +88,7 @@ export function ChannelAnalysis() {
     } catch (e) {
       const code = codeOf(e);
       if (code === 'PAGE_ANALYSIS_PERMISSION_REQUIRED' || code === 'ANALYSIS_RATE_LIMITED') setStartCode(code);
-      if (code === 'ANALYSIS_RATE_LIMITED') toast({ tone: 'danger', message: `${errorMessage(e, t)} (ANALYSIS_RATE_LIMITED)` });
+      if (code === 'ANALYSIS_RATE_LIMITED') toast({ tone: 'danger', message: errorMessage(e, t) });
       else if (code !== 'PAGE_ANALYSIS_PERMISSION_REQUIRED') setStartError(errorMessage(e, t));
     } finally {
       setStarting(false);
@@ -98,6 +100,13 @@ export function ChannelAnalysis() {
     return (
       <Card className="px-6 py-10 text-center text-[13px] text-text-secondary" data-testid="analysis-forbidden">
         {t('channels.analysis.forbidden')}
+      </Card>
+    );
+  }
+  if (disconnected) {
+    return (
+      <Card className="px-6 py-10 text-center text-[13px] text-text-secondary" data-testid="analysis-disconnected">
+        {t('channels.analysis.disconnected')}
       </Card>
     );
   }
@@ -147,7 +156,7 @@ export function ChannelAnalysis() {
             </Button>
           }
         >
-          {t('channels.analysis.permission.description')} <Ltr>(PAGE_ANALYSIS_PERMISSION_REQUIRED)</Ltr>
+          {t('channels.analysis.permission.description')}
         </StateCard>
       ) : null}
 
@@ -213,6 +222,7 @@ function Review({ channelId, dto, rerun }: { channelId: string; dto: AnalysisDto
 
   const imported = useMemo(() => new Set(Object.keys(outcome.created)), [outcome.created]);
   const counts = summaryCounts(dto);
+  const locale = useLocaleCode() as AppLocale;
   const seconds = durationSeconds(dto.startedAt, dto.finishedAt);
   const selected = selectedKeys(items, edits, imported);
   const invalid = invalidSelected(items, edits, imported);
@@ -249,7 +259,7 @@ function Review({ channelId, dto, rerun }: { channelId: string; dto: AnalysisDto
       void qc.invalidateQueries({ queryKey: [ws, 'workspace'] });
       void qc.invalidateQueries({ queryKey: [ws, 'categories'] });
     } catch (e) {
-      setError(e instanceof ApiError && e.code === 'PLAN_LIMIT' ? `${errorMessage(e, t)} (PLAN_LIMIT)` : errorMessage(e, t));
+      setError(errorMessage(e, t));
     } finally {
       setPending(false);
     }
@@ -264,6 +274,8 @@ function Review({ channelId, dto, rerun }: { channelId: string; dto: AnalysisDto
         <span className="min-w-0 flex-1">
           {t('channels.analysis.done.summary', { posts: counts.posts, detected: counts.detected, duplicates: counts.duplicates })}
           {seconds !== null ? ` · ${t('channels.analysis.done.duration', { seconds })}` : ''}
+          {/* UX-090: an older result is shown again when the page is reopened — say from when it is */}
+          {dto.finishedAt ? ` · ${t('channels.analysis.done.on', { date: formatDate(dto.finishedAt, locale) })}` : ''}
         </span>
         {rerun}
       </Card>
@@ -321,7 +333,7 @@ function Review({ channelId, dto, rerun }: { channelId: string; dto: AnalysisDto
         </FormAlert>
       ) : null}
 
-      <footer data-testid="analysis-footer" className="sticky -bottom-6 z-10 -mx-4 -mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-hairline bg-ink-base/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
+      <footer data-testid="analysis-footer" data-sticky-footer className="sticky -bottom-6 z-10 -mx-4 -mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-hairline bg-ink-base/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
         <p className="min-w-0 flex-1 basis-64 ts-label-meta uppercase text-text-muted">
           {t('channels.analysis.footer.note')}
           {room ? (
@@ -385,6 +397,7 @@ function ItemCard({
   // a missing price is shown at once on a selected row (PRIX MANQUANT); the other fields after a first attempt
   const issues = edit.selected && !created ? rowIssues(edit) : {};
   const priceIssue = issues.price && (showIssues || status === 'price_missing') ? issues.price : undefined;
+  const [imageGone, setImageGone] = useState(false);
   return (
     <li
       data-testid="analysis-item"
@@ -395,8 +408,9 @@ function ItemCard({
     >
       <div className="flex items-start gap-3">
         <Checkbox className="mt-1" checked={edit.selected} disabled={locked} onChange={(e) => onChange({ selected: e.target.checked })} aria-label={t('channels.analysis.item.select', { name: edit.name || item.name })} />
-        {item.imageUrl ? (
-          <img src={item.imageUrl} alt="" loading="lazy" className="size-14 shrink-0 rounded-[6px] object-cover" />
+        {item.imageUrl && !imageGone ? (
+          // the post picture is a Facebook link that expires after some days: an old result shows the placeholder, not a broken image
+          <img src={item.imageUrl} alt="" loading="lazy" className="size-14 shrink-0 rounded-[6px] object-cover" onError={() => setImageGone(true)} />
         ) : (
           <span aria-hidden className="flex size-14 shrink-0 items-center justify-center rounded-[6px] bg-ink-raised text-text-muted">
             <ImageOff className="size-4" />
@@ -423,7 +437,14 @@ function ItemCard({
           <MoneyInput id={`${id}-price`} className="!h-9 text-[13px]" value={edit.price} disabled={locked} aria-invalid={!!priceIssue || undefined} onValueChange={(v) => onChange({ price: v })} />
         </MiniField>
         <MiniField label={t('channels.analysis.field.stock')} htmlFor={`${id}-qty`} error={showIssues ? fieldError(t, issues.quantity) : undefined}>
-          <NumberInput id={`${id}-qty`} className="!h-9 text-[13px]" maxDigits={6} value={edit.quantity} disabled={locked} aria-invalid={(showIssues && !!issues.quantity) || undefined} onValueChange={(v) => onChange({ quantity: v })} />
+          {/* A2: a service / digital offer has no stock — it can be switched back to a product with stock */}
+          {edit.isService ? (
+            <button type="button" id={`${id}-qty`} className="h-9 w-full rounded-[6px] border border-line-edge px-2 text-start text-[13px] text-text-secondary hover:text-text-primary" disabled={locked} onClick={() => onChange({ isService: false })} title={t('channels.analysis.service.toProduct')}>
+              {t('channels.analysis.service.label')}
+            </button>
+          ) : (
+            <NumberInput id={`${id}-qty`} className="!h-9 text-[13px]" maxDigits={6} value={edit.quantity} disabled={locked} aria-invalid={(showIssues && !!issues.quantity) || undefined} onValueChange={(v) => onChange({ quantity: v })} />
+          )}
         </MiniField>
       </div>
       <MiniField label={isNewCategory(edit.category) ? t('channels.analysis.field.categoryNew') : t('channels.analysis.field.category')} htmlFor={`${id}-cat`}>
@@ -431,7 +452,7 @@ function ItemCard({
       </MiniField>
       {failure ? (
         <p role="alert" className="text-[12px] text-accent-alert" data-testid="analysis-item-error">
-          {failure.message && failure.message !== failure.code ? failure.message : t('channels.analysis.item.failed')} <Ltr>({failure.code})</Ltr>
+          {failure.message && failure.message !== failure.code ? failure.message : t('channels.analysis.item.failed')}
         </p>
       ) : null}
     </li>

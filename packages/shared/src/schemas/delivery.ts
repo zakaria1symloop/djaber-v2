@@ -19,6 +19,36 @@ export type FailureReasonCode = (typeof FailureReasonValues)[number];
 export const ACTIVE_SHIPMENT_STATUSES: readonly ShipmentStatusName[] = ['pending', 'sent', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered'];
 /** Courier-side terminal statuses: tracking stops (05-integrations §2.6). `failed` is not terminal (re-attempts). */
 export const SHIPMENT_TERMINAL_STATUSES: readonly ShipmentStatusName[] = ['delivered', 'returned', 'cancelled', 'stale'];
+/**
+ * UX-064 (04 §22 "Order closed"): an order delivered, cancelled or returned is never sent to a courier again (send,
+ * fix and resend, change courier, mark shipped) and a failed parcel of such an order counts as handled (it leaves Home
+ * "À traiter", Livraison › Échecs and the failure state of the order's LIVRAISON block). Derived from the current
+ * statuses — one rule for the API presenters, the services and the web.
+ */
+export const ORDER_SEND_CLOSED_STATUSES = ['delivered', 'cancelled', 'returned'] as const;
+export type OrderSendClosedStatus = (typeof ORDER_SEND_CLOSED_STATUSES)[number];
+export const isOrderSendClosed = (orderStatus: string): orderStatus is OrderSendClosedStatus => (ORDER_SEND_CLOSED_STATUSES as readonly string[]).includes(orderStatus);
+/** Error code of a send refused because the order is closed (11 §6), `null` while the order can still be sent. */
+export const sendClosedCode = (orderStatus: string): 'DELIVERY_ORDER_DELIVERED' | 'DELIVERY_ORDER_CANCELLED' | 'DELIVERY_ORDER_RETURNED' | null =>
+  orderStatus === 'delivered' ? 'DELIVERY_ORDER_DELIVERED' : orderStatus === 'cancelled' ? 'DELIVERY_ORDER_CANCELLED' : orderStatus === 'returned' ? 'DELIVERY_ORDER_RETURNED' : null;
+/**
+ * journey J08v-1 (19/11): the i18n key of a parcel status as the merchant sees it — ONE mapping for the screens (delivery list, order
+ * block, tracking panel, orders list), the order history, the exports and the public page. A self-delivered parcel (`provider=manual`)
+ * that is `sent` is on its way with the merchant: « ENVOYÉE » (`parcel.manual.sent`), not the courier wording « CRÉÉE » (created at the
+ * courier, waiting for pickup; full-test ORDERS-23).
+ */
+export const parcelStatusKey = (status: string, provider?: string | null): string => (provider === 'manual' && status === 'sent' ? 'parcel.manual.sent' : `enum.Shipment.status.${status}`);
+/**
+ * journey J08v-1: the provider of the parcel an order had at a moment (a history line) — the last parcel created by then (a few seconds
+ * of slack: the parcel and its history line are written in one transaction), else none.
+ */
+export const parcelProviderAt = (parcels: readonly { provider: string; createdAt: string }[], at: string): string | null => {
+  const t = Date.parse(at) + 5_000;
+  const before = parcels.filter((p) => Date.parse(p.createdAt) <= t).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return before[0]?.provider ?? null;
+};
+/** How the failure of a `failed` parcel was handled: the order was closed this way meanwhile (`null` = still to handle). */
+export const failureHandledAs = (shipmentStatus: string, orderStatus: string): OrderSendClosedStatus | null => (shipmentStatus === 'failed' && isOrderSendClosed(orderStatus) ? orderStatus : null);
 /** Statuses still polled by `sched-tracking-sync` (a failed attempt keeps being tracked: the courier re-attempts or returns). */
 export const SHIPMENT_TRACKED_STATUSES: readonly ShipmentStatusName[] = ['sent', 'picked_up', 'in_transit', 'out_for_delivery', 'failed'];
 /** Forward order of a parcel; courier events never move a shipment backwards along it (05-integrations §2.6). */
@@ -133,29 +163,65 @@ export const COURIER_CREDENTIAL_FIELDS = {
   ecotrack: ['baseUrl', 'token'],
   yalidine: ['apiId', 'apiToken'],
 } as const satisfies Record<CourierProviderName, readonly string[]>;
-export type CourierCredentialField = 'token' | 'key' | 'baseUrl' | 'apiId' | 'apiToken';
+/** ZR Express new platform (api.zrexpress.app, 05-integrations §2.2b): API key + tenant id instead of Procolis token + key. */
+export const ZR_APP_CREDENTIAL_FIELDS = ['apiKey', 'tenantId'] as const;
+/** The two ZR Express platforms: `app` = api.zrexpress.app (account `baseUrl` = `ZR_APP_BASE_URL`), `procolis` = procolis.com (`baseUrl` ''). */
+export type ZrPlatform = 'app' | 'procolis';
+export const ZR_APP_BASE_URL = 'https://api.zrexpress.app';
+/**
+ * Yalidine runs the same API on two hosts (03/12, a shop's keys refused by api.yalidine.app were Guepex keys): `yalidine` =
+ * api.yalidine.app (account `baseUrl` ''), `guepex` = api.guepex.app (account `baseUrl` = `GUEPEX_BASE_URL`). Same fields
+ * (API ID + token), same statuses; the keys of one host are refused by the other.
+ */
+export type YalidinePlatform = 'yalidine' | 'guepex';
+export const YALIDINE_PLATFORMS = ['yalidine', 'guepex'] as const satisfies readonly YalidinePlatform[];
+export const GUEPEX_BASE_URL = 'https://api.guepex.app';
+/** Platform of a courier account: ZR Express (`app` / `procolis`) or Yalidine (`yalidine` / `guepex`). */
+export type CourierPlatform = ZrPlatform | YalidinePlatform;
+export type CourierCredentialField = 'token' | 'key' | 'baseUrl' | 'apiId' | 'apiToken' | 'apiKey' | 'tenantId';
 /** What a provider can do (adapter `capabilities`, api-contract `CourierAccountDto.capabilities`). */
 export type CourierCapabilities = { parcel: boolean; tracking: boolean; label: boolean; rates: boolean; stopdesk: boolean; cancel: boolean; retry: boolean; webhook: boolean; batchTrack: boolean };
 /**
  * `GET /delivery/couriers/providers` — the add dialog (provider → dynamic fields). `manual` = "Livraison propre"
  * (no account, no credentials: `POST /orders/:id/ship-manual`), listed with `account: false`.
  */
+export type CourierProviderField = { key: CourierCredentialField; type: 'text' | 'secret' | 'url'; required: true; labelKey: string; placeholder: string | null };
 export type CourierProviderView = {
   provider: ShipmentProviderName;
   name: string;
   account: boolean;
-  fields: { key: CourierCredentialField; type: 'text' | 'secret' | 'url'; required: true; labelKey: string; placeholder: string | null }[];
+  fields: CourierProviderField[];
   capabilities: CourierCapabilities;
   portalUrl: string | null;
-  /** courier label PDF offered by the provider (else the Djaber label is printed — ZR Express, manual) */
+  /** courier label PDF offered by the provider (else the Djaber label is printed — ZR Express Procolis, manual) */
   labelSource: 'courier' | 'djaber';
+  /**
+   * ZR Express: the platform picked in the dialog (first = default: the new one); the fields above stay Procolis'.
+   * Yalidine: `yalidine` (first) or `guepex`, same fields.
+   */
+  platforms?: { key: CourierPlatform; name: string; fields: CourierProviderField[]; capabilities: CourierCapabilities; portalUrl: string | null; labelSource: 'courier' | 'djaber' }[];
+  /**
+   * Tester report 25/10 UX-009 (« the orders do not appear in ZR Express »): the server runs the simulated courier driver
+   * (`COURIER_DRIVER=fake`) — nothing reaches the courier, the connection test and the tracking numbers are simulated.
+   */
+  simulated?: boolean;
 };
 
 /** https://<instance>.ecotrack.dz (05-integrations §2.3). */
-export const ECOTRACK_URL_RE = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ecotrack\.dz\/?$/i;
+// 26/10 (« intégrer EcoTrack »): the couriers on the EcoTrack platform also run on their own hosts (DHD, Conexlog); a
+// pasted `/api/v1` is accepted and stripped. Only these hosts are ever called with the merchant's token.
+export const ECOTRACK_URL_RE = /^https:\/\/([a-z0-9-]+(\.[a-z0-9-]+)*\.ecotrack\.dz|platform\.dhd-dz\.com|app\.conexlog-dz\.com)(\/api\/v1)?\/?$/i;
 export const ZrCredentialsSchema = z.object({ token: secret(), key: secret() }).strict();
+export const ZrAppCredentialsSchema = z.object({ apiKey: secret(), tenantId: secret(100) }).strict();
+/** ZR Express: the new platform when `apiKey` / `tenantId` is sent, else Procolis (field errors of the platform meant). */
+const ZrAnyCredentialsSchema = z.record(z.unknown(), { errorMap: () => ({ message: 'validation.required' }) }).transform((v, ctx) => {
+  const r = ('apiKey' in v || 'tenantId' in v ? ZrAppCredentialsSchema : ZrCredentialsSchema).safeParse(v);
+  if (r.success) return r.data;
+  for (const issue of r.error.issues) ctx.addIssue(issue);
+  return z.NEVER;
+});
 export const EcotrackCredentialsSchema = z
-  .object({ baseUrl: z.string({ required_error: 'validation.required' }).trim().min(1, 'validation.required').max(200, 'validation.length').regex(ECOTRACK_URL_RE, 'validation.url_https').transform((u) => u.replace(/\/$/, '').toLowerCase()), token: secret() })
+  .object({ baseUrl: z.string({ required_error: 'validation.required' }).trim().min(1, 'validation.required').max(200, 'validation.length').regex(ECOTRACK_URL_RE, 'validation.url_https').transform((u) => u.replace(/\/$/, '').replace(/\/api\/v1$/i, '').toLowerCase()), token: secret() })
   .strict();
 export const YalidineCredentialsSchema = z.object({ apiId: secret(100), apiToken: secret() }).strict();
 const sender = z
@@ -176,15 +242,17 @@ const accountCommon = {
 };
 /**
  * `POST /delivery/couriers` (`delivery.manage`, audited) — per-provider required fields (DLV-03 fix); credentials are
- * stored AES-256-GCM and never returned. `409 CONFLICT` when the same provider (+ EcoTrack instance) already exists.
+ * stored AES-256-GCM and never returned. `409 CONFLICT` when the same provider (+ EcoTrack instance / ZR platform) already exists.
  * The provider is not called here: the dialog calls `POST /delivery/couriers/:id/test` right after.
  */
 export const CreateCourierAccountSchema = z.discriminatedUnion(
   'provider',
   [
-    z.object({ provider: z.literal('zrexpress'), credentials: ZrCredentialsSchema, ...accountCommon }).strict(),
+    // new platform (apiKey + tenantId) or Procolis (token + key); the platform is stored as the account `baseUrl`
+    z.object({ provider: z.literal('zrexpress'), credentials: ZrAnyCredentialsSchema, ...accountCommon }).strict(),
     z.object({ provider: z.literal('ecotrack'), credentials: EcotrackCredentialsSchema, ...accountCommon }).strict(),
-    z.object({ provider: z.literal('yalidine'), credentials: YalidineCredentialsSchema, ...accountCommon }).strict(),
+    // `platform`: the host of the keys (Yalidine by default, Guepex = api.guepex.app), stored as the account `baseUrl`
+    z.object({ provider: z.literal('yalidine'), platform: z.enum(YALIDINE_PLATFORMS).optional(), credentials: YalidineCredentialsSchema, ...accountCommon }).strict(),
   ],
   { errorMap: () => ({ message: 'validation.required' }) },
 );
@@ -196,7 +264,9 @@ export type CreateCourierAccountInput = z.infer<typeof CreateCourierAccountSchem
 export const UpdateCourierAccountSchema = z
   .object({
     ...accountCommon,
-    credentials: z.union([ZrCredentialsSchema, EcotrackCredentialsSchema, YalidineCredentialsSchema]).optional(),
+    credentials: z.union([ZrCredentialsSchema, ZrAppCredentialsSchema, EcotrackCredentialsSchema, YalidineCredentialsSchema]).optional(),
+    /** Yalidine accounts only: move the keys to the other host (keys of Guepex saved as Yalidine); refused while parcels are in flight */
+    platform: z.enum(YALIDINE_PLATFORMS).optional(),
   })
   .strict();
 export type UpdateCourierAccountInput = z.infer<typeof UpdateCourierAccountSchema>;
@@ -204,13 +274,22 @@ export type UpdateCourierAccountInput = z.infer<typeof UpdateCourierAccountSchem
 /** Last connection test (stored on the account). `error` = `COURIER_CREDENTIALS_INVALID` | `COURIER_UNAVAILABLE`. */
 export type CourierTestView = { at: string; ok: boolean; latencyMs: number | null; error: 'COURIER_CREDENTIALS_INVALID' | 'COURIER_UNAVAILABLE' | null };
 /** `POST /delivery/couriers/:id/test` (provider called with a 10 s timeout — the one allowed synchronous courier call). */
-export type CourierTestResultView = CourierTestView & { message: string | null; accountName: string | null; wilayasServed: number | null; account: CourierAccountView };
+export type CourierTestResultView = CourierTestView & {
+  message: string | null;
+  accountName: string | null;
+  wilayasServed: number | null;
+  /** Yalidine (03/12): the keys were refused on the account's host and accepted on the other one — the account now uses it */
+  hostSwitched: YalidinePlatform | null;
+  account: CourierAccountView;
+};
 /** api-contract §3.8 `CourierAccountDto` (+ masked hints, webhook URL, actions). */
 export type CourierAccountView = {
   id: string;
   provider: CourierProviderName;
   displayName: string;
   baseUrl: string;
+  /** ZR Express (`app` when `baseUrl` = `ZR_APP_BASE_URL`, else `procolis`) or Yalidine (`guepex` when `baseUrl` = `GUEPEX_BASE_URL`, else `yalidine`); null for EcoTrack */
+  platform: CourierPlatform | null;
   isActive: boolean;
   isDefault: boolean;
   sender: { name: string | null; phone: string | null; address: string | null; wilayaId: number | null };
@@ -408,6 +487,8 @@ export type ShipmentView = {
   returnPending: boolean;
   /** courier label available (else the Djaber label is printed) */
   labelSource: 'courier' | 'djaber';
+  /** UX-064: `failed` parcel of an order delivered / cancelled / returned meanwhile — the failure is handled (`failureHandledAs`) */
+  failureHandled: OrderSendClosedStatus | null;
   events: ShipmentEventView[];
   createdAt: string;
   /**
@@ -505,9 +586,15 @@ export type DeliveryRowView = {
     codAmount: number;
     courierCost: number | null;
     lastEventAt: string | null;
+    /** full-test DELIVERY-07: source of the last event — `courier` (webhook / poll) or `djaber` (member, system, creation) */
+    lastEventSource: 'courier' | 'djaber';
     lastSyncedAt: string | null;
+    /** UX-056 leftovers: end of the « Actualiser » wait (1 / 5 min), same as `ShipmentView.syncAvailableAt` — the row menu greys the item with the live countdown */
+    syncAvailableAt: string | null;
     noMovement: boolean;
     returnPending: boolean;
+    /** UX-064: the order was delivered / cancelled / returned while this parcel had failed (not a failure to handle) */
+    failureHandled: OrderSendClosedStatus | null;
     createdAt: string;
   } | null;
   /** `send_courier`, `ship_manual`, `open_order`, `call_client` + the parcel actions of `ShipmentView.actions` */
@@ -542,11 +629,11 @@ export type DeliveryOverviewView = {
 export const RatesQuerySchema = z.object({ courierAccountId: id, wilayaId: wilayaId.optional(), stopdesk: flag.optional() }).strict();
 export type RatesQuery = z.infer<typeof RatesQuerySchema>;
 export type CourierRateView = { wilayaId: number; homePrice: number | null; stopdeskPrice: number | null; price: number | null; fetchedAt: string };
-export type CourierRatesView = { courierAccountId: string; provider: CourierProviderName; rates: CourierRateView[]; fetchedAt: string | null; stale: boolean; refreshing: boolean; supported: boolean };
+export type CourierRatesView = { courierAccountId: string; provider: CourierProviderName; rates: CourierRateView[]; fetchedAt: string | null; stale: boolean; refreshing: boolean; supported: boolean; /** UX-101: the last fetch failed or gave no price — nothing is being fetched, the screen says so instead of waiting */ failed?: boolean };
 /** `POST /delivery/fees/copy-from-courier { courierAccountId, wilayaIds?, dryRun? }` ("copier les tarifs du transporteur dans ma grille", diff preview with `dryRun`). */
 export const CopyFeesFromCourierSchema = z.object({ courierAccountId: id, wilayaIds: z.array(z.number().int().min(1).max(WILAYA_COUNT)).max(WILAYA_COUNT).optional(), dryRun: z.boolean().default(false) }).strict();
 export type CopyFeesFromCourierInput = z.infer<typeof CopyFeesFromCourierSchema>;
-export type CopyFeesDiffView = { rows: { wilayaId: number; nameFr: string; before: { homePrice: number; stopdeskPrice: number }; after: { homePrice: number; stopdeskPrice: number }; changed: boolean }[]; missing: number[]; written: number; dryRun: boolean; refreshing: boolean };
+export type CopyFeesDiffView = { rows: { wilayaId: number; nameFr: string; before: { homePrice: number; stopdeskPrice: number }; after: { homePrice: number; stopdeskPrice: number }; changed: boolean }[]; missing: number[]; written: number; dryRun: boolean; refreshing: boolean; /** UX-101: the courier did not give its prices (see `CourierRatesView.failed`) */ failed?: boolean };
 
 // --- public tracking (06 §12, `/s/[code]`) -------------------------------------------------------------------------------
 /**
@@ -563,6 +650,8 @@ export type TrackingPublicView = {
   trackingNumber: string | null;
   wilayaName: string | null;
   isStopdesk: boolean;
+  /** journey J08-12 #9: the merchant delivers it himself (`provider=manual`) — no courier pick-up step on the page */
+  selfDelivery: boolean;
   updatedAt: string;
   reportUrl: string;
 };

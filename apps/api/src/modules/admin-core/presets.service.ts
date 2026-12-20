@@ -2,24 +2,41 @@
 // completeness, publish checks, publish (⇒ merchant "Mise à jour disponible" via `sched-preset-updates`), archive / restore.
 // Publishing never changes existing agents (D53): they apply the update themselves.
 import { Injectable } from '@nestjs/common';
-import { PRESET_PROMPT_VARIABLES, type ActionDescriptor, type AdminCreatePresetInput, type AdminPatchPresetInput, type AdminPatchPresetVersionInput, type AgentPresetAdminDto, type AgentPresetVersionDto, type PresetCheckDto } from '@djaber/shared';
+import { unknownPresetVariables, type ActionDescriptor, type AdminCreatePresetInput, type AdminPatchPresetInput, type AdminPatchPresetVersionInput, type AgentPresetAdminDto, type AgentPresetVersionDto, type PresetCheckDto } from '@djaber/shared';
 import { Prisma, prisma, type AgentPreset, type AgentPresetVersion } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { canPlatform } from '../../core/rbac/permission-matrix';
-import { assertUuid, fromLocalized, iso, toLocalized, userRef, userSelect, type AdminActor } from './admin.util';
+import { STATE_REFUSED, assertUuid, fromLocalized, iso, offered, toLocalized, userRef, userSelect, type AdminActor } from './admin.util';
 
 const LOCALES = ['fr', 'ar', 'en'] as const;
 type Loc = (typeof LOCALES)[number];
 type Locales = Record<Loc, { name: string; tagline: string; systemPrompt: string }>;
 type VersionRow = AgentPresetVersion & { publishedBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null };
 
+/** Characters that differ between two texts (the part between their common start and end). */
+const changedChars = (a: string, b: string): number => {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  let j = 0;
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  return Math.max(a.length, b.length) - i - j;
+};
+/**
+ * The « Diff » check: what changes for the shops — names, taglines and prompts of the three languages, then the settings (tone, handoff
+ * rules, capabilities…). QA 10/12: it compared the length of the French prompt only, so an Arabic text or a tone read « 0 changed ».
+ */
+export const presetDiff = (now: { locales: Locales; config: Record<string, unknown> }, before: { locales: Locales; config: Record<string, unknown> }): { changedChars: number; changedSettings: number } => ({
+  changedChars: LOCALES.reduce((n, l) => n + (['name', 'tagline', 'systemPrompt'] as const).reduce((m, f) => m + changedChars(now.locales[l][f], before.locales[l][f]), 0), 0),
+  changedSettings: [...new Set([...Object.keys(now.config), ...Object.keys(before.config)])].filter((k) => JSON.stringify(now.config[k] ?? null) !== JSON.stringify(before.config[k] ?? null)).length,
+});
+
 @Injectable()
 export class PresetAdminService {
   constructor(private readonly audit: AuditService) {}
 
-  private async log(actor: AdminActor, action: string, entityId: string, before: unknown, after: unknown) {
-    await this.audit.write({ actorType: 'admin', actorId: actor.userId, actorRole: actor.platformRole, action, entity: 'AgentPreset', entityId, before, after, ip: actor.ip, userAgent: actor.userAgent });
+  private async log(actor: AdminActor, action: string, entityId: string, before: unknown, after: unknown, reason: string | null = null) {
+    await this.audit.write({ actorType: 'admin', actorId: actor.userId, actorRole: actor.platformRole, action, entity: 'AgentPreset', entityId, before, after, reason, ip: actor.ip, userAgent: actor.userAgent });
   }
 
   private locales(v: unknown): Locales {
@@ -47,7 +64,7 @@ export class PresetAdminService {
   private dto(p: AgentPreset & { versions: VersionRow[] }, agents: number, actor: AdminActor, withVersions: boolean): AgentPresetAdminDto {
     const draft = p.versions.find((v) => v.status === 'draft');
     const can = canPlatform(actor.platformRole, 'admin.presets.write');
-    const a = (key: string, ok: boolean, reasonCode = 'CONFLICT'): ActionDescriptor => (can && ok ? { key, enabled: true } : { key, enabled: false, reasonCode: can ? reasonCode : 'FORBIDDEN' });
+    const a = (key: string, ok: boolean, reasonCode = STATE_REFUSED): ActionDescriptor => (can && ok ? { key, enabled: true } : { key, enabled: false, reasonCode: can ? reasonCode : 'FORBIDDEN' });
     return {
       id: p.id,
       key: p.key,
@@ -62,13 +79,14 @@ export class PresetAdminService {
       sortOrder: p.sortOrder,
       archivedAt: iso(p.archivedAt),
       agents,
-      actions: [
-        { ...a('edit', !p.archivedAt, 'PRESET_ARCHIVED'), primary: true },
+      // ADMIN-05 (UX-060): an archived preset is restored, not edited — « Modifier » is not offered
+      actions: offered([
+        { ...a('edit', !p.archivedAt), primary: true },
         a('duplicate', true),
         { key: 'preview', enabled: true },
         p.archivedAt ? a('restore', true) : a('archive', true),
         a('delete', p.currentVersion === 0, 'PRESET_PUBLISHED_IMMUTABLE'),
-      ],
+      ]),
       ...(withVersions ? { versions: p.versions.map((v) => this.versionDto(v)) } : {}),
     };
   }
@@ -159,19 +177,17 @@ export class PresetAdminService {
     return this.versionDto(row);
   }
 
-  /** Publish checks of ADM-07 (static: no AI call from the HTTP handler — rule 4). */
+  /** Publish checks of ADM-07 (static: no AI call from the HTTP handler — rule 4; `test` = the French prompt is there, UX-157). */
   private checks(v: AgentPresetVersion, previous: AgentPresetVersion | undefined, agents: number): PresetCheckDto[] {
     const l = this.locales(v.locales);
     const missing = LOCALES.filter((k) => !l[k].systemPrompt.trim());
-    const used = new Set<string>();
-    for (const k of LOCALES) for (const m of l[k].systemPrompt.matchAll(/\{\{\s*([a-z_]+)\s*\}\}/g)) used.add(m[1]!);
-    const unknown = [...used].filter((x) => !(PRESET_PROMPT_VARIABLES as readonly string[]).includes(x));
-    const prev = previous ? this.locales(previous.locales).fr.systemPrompt : '';
+    const unknown = [...new Set(LOCALES.flatMap((k) => unknownPresetVariables(l[k].systemPrompt)))];
+    const diff = presetDiff({ locales: l, config: (v.config ?? {}) as Record<string, unknown> }, { locales: this.locales(previous?.locales), config: (previous?.config ?? {}) as Record<string, unknown> });
     return [
       { key: 'locales', ok: !missing.includes('fr'), params: { missing: missing.join(',') } },
       { key: 'variables', ok: unknown.length === 0, params: { unknown: unknown.join(',') } },
       { key: 'test', ok: !!l.fr.systemPrompt.trim(), params: { scenarios: 5 } },
-      { key: 'diff', ok: true, params: { from: previous?.version ?? 0, to: v.version, changedChars: Math.abs(l.fr.systemPrompt.length - prev.length) } },
+      { key: 'diff', ok: true, params: { from: previous?.version ?? 0, to: v.version, ...diff } },
       { key: 'agents', ok: true, params: { count: agents } },
     ];
   }
@@ -205,11 +221,12 @@ export class PresetAdminService {
     return this.get(id, actor);
   }
 
-  async archive(id: string, archive: boolean, actor: AdminActor) {
+  /** journeys 16/11 J13-4: the reason the admin gives is kept (AuditLog.reason); merchants keep their agents, so it stays optional. */
+  async archive(id: string, archive: boolean, actor: AdminActor, reason?: string) {
     const p = await this.row(id);
     if (archive === !!p.archivedAt) throw new AppException(archive ? 'PRESET_ARCHIVED' : 'CONFLICT');
     await prisma.agentPreset.update({ where: { id }, data: archive ? { archivedAt: new Date() } : { archivedAt: null } });
-    await this.log(actor, archive ? 'preset.archive' : 'preset.restore', id, { archivedAt: iso(p.archivedAt) }, { archived: archive });
+    await this.log(actor, archive ? 'preset.archive' : 'preset.restore', id, { archivedAt: iso(p.archivedAt) }, { archived: archive }, reason?.trim() || null);
     return this.get(id, actor);
   }
 

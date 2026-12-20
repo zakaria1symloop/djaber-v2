@@ -2,6 +2,8 @@
 
 Single source for API error codes (`packages/shared/errors`). Every error: HTTP status, code, message fr / ar / en (shown to merchants), **UI behaviour** (how web & mobile present it) and **recovery** (what the user can do). Codes reuse V1 names where they existed (`errors/catalog.*.ts`). Field-level validation errors come as `fields: { field: key }` with keys from 04 §2 and are always rendered **inline next to the field, inside the dialog**.
 
+**Merchant screens never show the code** (UX-056 / UX-059, retest 11–12/11): the fr / ar / en message only, every `{param}` filled (a reason given without its value drops the slot, never `{name}` on screen); the code stays in the API envelope, in `data-code` attributes, in the « Code (support) » column of import error files and on the platform admin screens.
+
 UI behaviour legend: **inline** (field), **toast** (transient, auto-dismiss 5 s, with action), **dialog** (blocking, needs acknowledgement), **banner** (persistent until condition clears), **state** (replaces screen content), **silent** (logged only).
 
 ## 1. Generic
@@ -41,9 +43,10 @@ UI behaviour legend: **inline** (field), **toast** (transient, auto-dismiss 5 s,
 | 410 | `AUTH_RESET_TOKEN_EXPIRED` | Lien expiré, demandez-en un nouveau. | انتهت صلاحية الرابط، اطلب رابطًا جديدًا. | Link expired, request a new one. | state (reset page) | resend |
 | 400 | `AUTH_RESET_TOKEN_INVALID` | Lien invalide. | رابط غير صالح. | Invalid link. | state | resend |
 | 410 | `AUTH_VERIFY_TOKEN_EXPIRED` | Lien de vérification expiré. | انتهت صلاحية رابط التحقق. | Verification link expired. | state | resend |
+| 400 | `AUTH_VERIFY_TOKEN_INVALID` | Lien de vérification invalide. | رابط التحقق غير صالح. | Invalid verification link. | state « Lien invalide » (full-test 15/11 PUBLIC-11: an unknown / mistyped token, not « expiré ») | resend |
 | 403 | `AUTH_EMAIL_UNVERIFIED` | Vérifiez votre e-mail pour continuer. | تحقق من بريدك للمتابعة. | Verify your email to continue. | dialog with resend | verify |
 | 503 | `MAIL_NOT_CONFIGURED` | Envoi d'e-mail indisponible. | إرسال البريد غير متاح. | Email sending unavailable. | toast | contact support |
-| 422 | `ACCOUNT_OWNS_WORKSPACE` | Supprimez votre espace d'abord. | احذف مساحتك أولًا. | Delete your workspace first. | dialog | go to danger zone |
+| 422 | `ACCOUNT_OWNS_WORKSPACE` | Supprimez votre espace d'abord. | احذف مساحتك أولًا. | Delete your workspace first. | dialog | go to danger zone · admin « Créer un espace (pour un client) » with an owner who already owns one: `fields.ownerEmail = validation.owns_workspace` under the field (full-test 15/11 ADMIN-06) |
 | 403 | `TWO_FA_REQUIRED_FOR_ROLE` | La 2FA est obligatoire pour ce rôle. | المصادقة الثنائية إلزامية لهذا الدور. | 2FA is mandatory for this role. | toast | — |
 | 401 | `AUTH_MFA_TOKEN_EXPIRED` | Vérification expirée, reconnectez-vous. | انتهت صلاحية التحقق، سجّل الدخول مجددًا. | Verification expired, sign in again. | state → login | — |
 | 401 | `AUTH_REFRESH_REUSED` | Session révoquée par sécurité, reconnectez-vous. | أُلغيت الجلسة لأسباب أمنية، سجّل الدخول من جديد. | Session revoked for security, sign in again. | state → login (all sessions of the family revoked) | sign in again |
@@ -66,6 +69,8 @@ UI behaviour legend: **inline** (field), **toast** (transient, auto-dismiss 5 s,
 | 403 | `PAGE_ANALYSIS_PERMISSION_REQUIRED` | Reconnectez la page avec la permission "contenu". | أعد ربط الصفحة مع صلاحية "المحتوى". | Reconnect the page with the "content" permission. | state + Reconnect | reconnect |
 | 401 | `PAGE_TOKEN_EXPIRED` | Page déconnectée par Meta, reconnectez-la. | فصلت ميتا الصفحة، أعد ربطها. | Page disconnected by Meta, reconnect it. | banner + card state | reconnect |
 | 409 | `CHANNEL_PAUSED_BY_PLAN` | Page en pause (limite du plan). | الصفحة متوقفة (حد الخطة). | Page paused (plan limit). | badge + banner | upgrade |
+| 409 | `CHANNEL_DISCONNECTED` | Page déconnectée : reconnectez-la d’abord. | الصفحة غير متصلة: أعد ربطها أولًا. | Page disconnected: reconnect it first. | greyed reason of the page actions (full-test 15/11 CHANNELS-INBOX-10) | reconnect |
+| 409 | `CHANNEL_ALREADY_DISCONNECTED` | Page déjà déconnectée. | الصفحة غير متصلة بالفعل. | Page already disconnected. | greyed « Déconnecter la page » reason (full-test 15/11 CHANNELS-INBOX-04) | — |
 | 503 | `META_UNAVAILABLE` | Meta ne répond pas, réessayez. | ميتا لا تستجيب، أعد المحاولة. | Meta is not responding, retry. | toast | retry |
 | 422 | `REPLY_OUTSIDE_WINDOW` | Hors fenêtre de 24 h : le client doit écrire d'abord. | خارج نافذة 24 ساعة: يجب أن يكتب العميل أولًا. | Outside the 24 h window: the customer must write first. | inline in composer | wait for customer |
 | 422 | `REPLY_CHANNEL_INACTIVE` | Page en pause ou déconnectée. | الصفحة متوقفة أو مفصولة. | Page paused or disconnected. | composer disabled + reason | reconnect/resume |
@@ -79,7 +84,7 @@ UI behaviour legend: **inline** (field), **toast** (transient, auto-dismiss 5 s,
 |---|---|---|---|---|---|---|
 | 409 | `AGENT_PAGE_ALREADY_ASSIGNED` {agentName} | Page déjà liée à « {agentName} ». La déplacer ? | الصفحة مرتبطة بـ «{agentName}». نقلها؟ | Page already linked to "{agentName}". Move it? | dialog (Move / Cancel) | confirm move |
 | 422 | `AGENT_MODEL_UNAVAILABLE` | Modèle IA indisponible, un modèle de secours est utilisé. | نموذج الذكاء الاصطناعي غير متاح، يُستخدم نموذج احتياطي. | AI model unavailable, a fallback model is used. | toast (merchant) / inline (admin AI routes) | platform routing falls back (`AiRoute`); admin fixes the route |
-| 429 | `PLAYGROUND_RATE_LIMITED` | Limite de test atteinte (60/h). | بلغت حد الاختبار (60/س). | Test limit reached (60/h). | inline in playground | wait |
+| 429 | `PLAYGROUND_RATE_LIMITED` {retryAfter} | Limite de test atteinte (60/h). | بلغت حد الاختبار (60/س). | Test limit reached (60/h). | inline in playground (+ « réessayez dans m:ss » from `retryAfter` = seconds left in the hour; full-test 15/11 AI-CHAT-11) | wait |
 | 429 | `ANALYSIS_RATE_LIMITED` | 3 analyses par jour max. | 3 تحليلات يوميًا كحد أقصى. | Max 3 analyses per day. | toast | tomorrow |
 | 503 | `AI_PROVIDER_ERROR` | L'IA ne répond pas ; la conversation passe en file. | الذكاء الاصطناعي لا يستجيب؛ المحادثة في قائمة الانتظار. | AI not responding; conversation queued for a human. | thread banner | human reply; retry later |
 | 422 | `INSIGHT_ALREADY_RESOLVED` | Déjà traité. | تمت معالجته. | Already handled. | toast | — |
@@ -97,11 +102,12 @@ UI behaviour legend: **inline** (field), **toast** (transient, auto-dismiss 5 s,
 | 422 | `VARIANT_REQUIRED` | Choisissez une variante. | اختر متغيّرًا. | Choose a variant. | inline on line | pick |
 | 404 | `VARIANT_NOT_FOUND` | Variante introuvable. | المتغيّر غير موجود. | Variant not found. | inline | pick |
 | 409 | `CATEGORY_ALREADY_EXISTS` | Catégorie existante. | الفئة موجودة. | Category exists. | inline | — |
+| 409 | `ANALYSIS_PRODUCT_EXISTS` {name} | Déjà dans le catalogue : {name}. | موجود مسبقًا في الكتالوج: {name}. | Already in the catalogue: {name}. | per-row result (page analysis import) | edit the existing product |
 | 409 | `CATEGORY_IN_USE` {count} | Utilisée par {count} produits. Réassigner ? | مستخدمة في {count} منتجات. إعادة تعيين؟ | Used by {count} products. Reassign? | dialog with reassign select | reassign |
 | 409 | `UNIT_IN_USE` {count} | Utilisée par {count} produits. Réassigner ? | مستخدمة في {count} منتجات. إعادة تعيين؟ | Used by {count} products. Reassign? | dialog with reassign select | reassign |
-| 403 | `UNIT_SYSTEM_READONLY` | Unité système non modifiable. | وحدة النظام غير قابلة للتعديل. | System unit is read-only. | toast | — |
+| 403 | `UNIT_SYSTEM_READONLY` | Unité système : ni modifiable ni supprimable. | وحدة النظام غير قابلة للتعديل أو الحذف. | System unit: it can't be edited or deleted. | toast | — |
 | 422 | `IMPORT_COLUMNS_MISSING` {columns} | Colonnes manquantes : {columns}. | أعمدة ناقصة: {columns}. | Missing columns: {columns}. | state (import step 1) | fix file |
-| 422 | `IMPORT_TOO_LARGE` | Max 5 Mo et 2000 lignes. | 5 م.ب و2000 سطر كحد أقصى. | Max 5 MB and 2000 rows. | inline | split file |
+| 422 | `IMPORT_TOO_LARGE` | Max 5 Mo et 2 000 lignes. | 5 م.ب و2 000 سطر كحد أقصى. | Max 5 MB and 2 000 rows. | inline | split file |
 | — | `IMPORT_DUPLICATE_SKU_IN_FILE` {row} | Ligne {row} : SKU en double dans le fichier. | السطر {row}: رمز مكرر في الملف. | Row {row}: duplicate SKU in file. | row error in preview | fix file |
 | 413 | `IMAGE_TOO_LARGE` | Image trop lourde (5 Mo max). | الصورة كبيرة جدًا (5 م.ب كحد أقصى). | Image too large (5 MB max). | inline | compress |
 | 415 | `IMAGE_TYPE_INVALID` | Format non supporté (jpg, png, webp, gif). | صيغة غير مدعومة (jpg, png, webp, gif). | Unsupported format (jpg, png, webp, gif). | inline | — |
@@ -115,15 +121,24 @@ UI behaviour legend: **inline** (field), **toast** (transient, auto-dismiss 5 s,
 | 409 | `CLIENT_PHONE_EXISTS` {clientName} | Numéro déjà utilisé par {clientName}. | الرقم مستخدم من {clientName}. | Number already used by {clientName}. | inline + "use existing" action | pick existing |
 | 422 | `ORDER_INVALID_TRANSITION` {from, to} | Passage {from} → {to} impossible. | الانتقال {from} → {to} غير ممكن. | Transition {from} → {to} not allowed. | toast (action normally hidden) | reload |
 | 422 | `ORDER_TERMINAL` | Commande clôturée. | الطلب مغلق. | Order is closed. | read-only state | — |
+| 422 | `ORDER_LINE_VARIANT_MISSING` {product} | « {product} » a maintenant des variantes : modifiez la commande et choisissez la variante de cette ligne. | «{product}» له الآن متغيّرات: عدّل الطلب واختر متغيّر هذا السطر. | “{product}” now has variants: edit the order and choose the variant of this line. | dialog | edit the order (client list L95, 24/11) |
 | 422 | `ORDER_INSUFFICIENT_STOCK` {product, available} | Stock insuffisant pour {product} ({available}). | المخزون غير كافٍ لـ {product} ({available}). | Insufficient stock for {product} ({available}). | inline on line | adjust |
 | 422 | `ORDER_ADDRESS_REQUIRED` | Adresse et wilaya requises pour confirmer. | العنوان والولاية مطلوبان للتأكيد. | Address and wilaya required before confirming. | dialog state "address missing" | fill |
 | 422 | `ORDER_DELETE_DELIVERED` | Commande livrée : non supprimable. | طلب مُسلَّم: لا يمكن حذفه. | Delivered order can't be deleted. | toast | mark returned instead |
-| 422 | `ORDER_PAYMENT_LOCKED` | Paiement verrouillé (commande clôturée). | الدفع مقفل (طلب مغلق). | Payment locked (closed order). | read-only | — |
+| 422 | `ORDER_PAYMENT_LOCKED` | Paiement verrouillé (commande clôturée). | الدفع مقفل (طلب مغلق). | Payment locked (closed order). | read-only — only for a closed order (cancelled / returned / delivered and settled), UX-060 | — |
+| 422 | `ORDER_NOTHING_TO_REFUND` | Aucun paiement à rembourser. | لا يوجد دفع لاسترداده. | No payment to refund. | greyed "Rembourser" reason · inline in the refund dialog (UX-060: nothing paid yet) | record a payment first |
+| 422 | `ORDER_ALREADY_REFUNDED` | Paiement déjà remboursé. | تم استرداد الدفع مسبقًا. | Payment already refunded. | greyed "Rembourser" / "Lien de paiement" reason (UX-060) | — |
+| 422 | `ORDER_TOTAL_BELOW_PAID` {paid} | Le nouveau total serait inférieur au montant déjà payé ({paid} DA) : corrigez d'abord le paiement ou faites un remboursement. | سيصبح المجموع الجديد أقل من المبلغ المدفوع ({paid} دج): صحّح الدفع أولًا أو قم باسترداد. | The new total would be lower than the amount already paid ({paid} DA): correct the payment or make a refund first. | inline in the order edit (full-test 15/11 ROLES-02: the paid amount was clamped silently) | correct the payment / refund |
+| 422 | `ORDER_ALREADY_PAID` | Commande déjà entièrement payée. | الطلب مدفوع بالكامل. | Order already fully paid. | greyed "Enregistrer un paiement" / "Lien de paiement" reason (UX-060) | — |
+| 422 | `ORDER_CONFIRMATION_REQUIRED` | Le client n'a pas encore confirmé : confirmez d'abord la commande. | لم يؤكد العميل الطلب بعد: أكّد الطلب أولًا. | The customer has not confirmed yet: confirm the order first. | greyed « Préparer » / « Marquer expédiée » / « Marquer livrée » reason on a `new` order whose last call was not answered or that waits for a callback (04 §1.2, journey J05v-1) · inline in « Changer le statut » | log an answered call or « Confirmer » |
 | 422 | `ORDER_CALL_ON_TERMINAL` (warning) | Appel enregistré ; commande inchangée. | تم تسجيل المكالمة؛ الطلب دون تغيير. | Call logged; order unchanged. | toast (warning) | — |
 | 422 | `WILAYA_NOT_SERVED` | Livraison non assurée dans cette wilaya. | التوصيل غير متاح في هذه الولاية. | Delivery not available in this wilaya. | inline | choose stop-desk / activate wilaya |
 | 422 | `DELIVERY_ORDER_NOT_CONFIRMED` | Confirmez la commande avant l'envoi. | أكّد الطلب قبل الإرسال. | Confirm the order before sending. | dialog | confirm |
 | 409 | `DELIVERY_ORDER_ALREADY_SENT` | Déjà envoyée (colis actif). | أُرسلت مسبقًا (طرد نشط). | Already sent (active parcel). | toast | track / cancel parcel |
-| 422 | `DELIVERY_NO_COURIER` | Aucun transporteur configuré. | لا يوجد ناقل مُعدّ. | No courier configured. | dialog state with link | configure |
+| 422 | `DELIVERY_ORDER_DELIVERED` | Cette commande est déjà livrée : elle ne peut plus être envoyée à un transporteur. | هذا الطلب مُسلَّم بالفعل: لا يمكن إرساله إلى ناقل بعد الآن. | This order is already delivered: it can't be sent to a courier. | greyed reason / inline in the send dialog (UX-064: send, fix and resend, change courier, mark shipped on a delivered order) | — |
+| 422 | `DELIVERY_ORDER_CANCELLED` | Cette commande est annulée : elle ne peut plus être envoyée à un transporteur. | هذا الطلب ملغى: لا يمكن إرساله إلى ناقل بعد الآن. | This order is cancelled: it can't be sent to a courier. | greyed reason / inline in the send dialog (UX-064) | — |
+| 422 | `DELIVERY_ORDER_RETURNED` | Cette commande est retournée : elle ne peut plus être envoyée à un transporteur. | هذا الطلب مُرتجَع: لا يمكن إرساله إلى ناقل بعد الآن. | This order is returned: it can't be sent to a courier. | greyed reason / inline in the send dialog (UX-064) | — |
+| 422 | `DELIVERY_NO_COURIER` | Aucun transporteur actif : ajoutez-en un ou activez-en un (Livraison › Transporteurs), ou utilisez la livraison propre. | لا توجد شركة توصيل مفعّلة: أضيفوا واحدة أو فعّلوها (التوصيل › شركات التوصيل) أو استعملوا التوصيل الذاتي. | No active courier: add or activate one (Delivery › Couriers), or use self-delivery. | dialog state with link (full-test 15/11 DELIVERY-04: couriers may exist but be deactivated; journey J08-12: a shop may have none at all); also the greyed reason of « Changer de transporteur » and the refusal of `PATCH /workspace { autoSendToCourier: true }` without a courier (J08-9 / J08-11) | configure |
 | 422 | `COURIER_VALIDATION` {field, message} | Transporteur : {message}. | الناقل: {message}. | Courier: {message}. | inline mapped to field | fix and retry |
 | 401 | `COURIER_CREDENTIALS_INVALID` | Identifiants transporteur refusés. | بيانات الناقل مرفوضة. | Courier credentials rejected. | inline (settings) / banner | update credentials |
 | 503 | `COURIER_UNAVAILABLE` | Transporteur indisponible, envoi mis en attente. | الناقل غير متاح، الإرسال في الانتظار. | Courier unavailable, sending queued. | toast + order state "sending…" | auto-retry; manual retry |
@@ -155,7 +170,9 @@ Usage rule: `STOCK_INSUFFICIENT` is returned by stock adjustments and **sale** l
 |---|---|---|---|---|---|---|
 | 404 | `PLAN_NOT_FOUND` | Plan indisponible. | الخطة غير متاحة. | Plan unavailable. | toast | reload plans |
 | 422 | `PLAN_IS_FREE` | Aucun paiement requis pour ce plan. | لا يلزم دفع لهذه الخطة. | No payment required for this plan. | toast | — |
-| 409 | `PLAN_IN_USE` {count} | Plan utilisé par {count} espaces : désactivez-le. | الخطة مستخدمة من {count} مساحات: عطّلها. | Plan used by {count} workspaces: deactivate it. | dialog (admin) | deactivate |
+| 422 | `RENEWAL_NOT_OPEN` | Renouvellement possible 7 jours avant l’échéance. | التجديد ممكن قبل 7 أيام من تاريخ الاستحقاق. | Renewal opens 7 days before the due date. | inline in « Changer de plan » (full-test 15/11 SETTINGS-04: same plan + cycle before J−7, outside dunning) | wait for J−7 |
+| 409 | `PLAN_IN_USE` {count} | Plan utilisé par {count} espaces : archivez-le ou migrez ses abonnés. | الخطة مستخدمة من {count} مساحات: أرشفها أو انقل مشتركيها. | Plan used by {count} workspaces: archive it or migrate its subscribers. | dialog (admin) | archive / migrate |
+| 409 | `CREDIT_PACK_HAS_PURCHASES` {count} | Pack déjà acheté {count} fois : désactivez-le plutôt que de le supprimer. | تم شراء هذه الباقة {count, plural, one {مرة واحدة} two {مرتين} few {# مرات} many {# مرة} other {# مرة}}: عطّلها بدل حذفها. | Pack already bought {count, plural, one {once} other {# times}}: deactivate it instead of deleting it. | dialog (admin) | deactivate |
 | 409 | `SUBSCRIPTION_ALREADY_ACTIVE` | Un abonnement actif existe déjà. | يوجد اشتراك نشط بالفعل. | An active subscription already exists. | dialog (admin) | end it first |
 | 402 | `PAYMENT_FAILED` | Paiement refusé. | تم رفض الدفع. | Payment declined. | state (return page) | retry |
 | 410 | `PAYMENT_EXPIRED` | Session de paiement expirée. | انتهت جلسة الدفع. | Payment session expired. | state | new checkout |
@@ -163,14 +180,18 @@ Usage rule: `STOCK_INSUFFICIENT` is returned by stock adjustments and **sale** l
 | 401 | `WEBHOOK_SIGNATURE_INVALID` | — | — | — | silent (logged, admin alert) | — |
 | 422 | `SHEETS_NOT_CONNECTED` | Google Sheets non connecté. | Google Sheets غير متصل. | Google Sheets not connected. | state (integration card) | connect |
 | 401 | `SHEETS_TOKEN_REVOKED` | Accès Google révoqué, reconnectez-vous. | تم إلغاء وصول Google، أعد الربط. | Google access revoked, reconnect. | banner | reconnect |
+| 409 | `SHEETS_BACKFILL_RUNNING` | Un export de l’historique est déjà en cours. | تصدير السجل جارٍ بالفعل. | A history export is already running. | greyed « Exporter l’historique » reason (full-test 15/11 SETTINGS-05) | wait for the job |
 | 404 | `SHEETS_SPREADSHEET_NOT_FOUND` | Feuille introuvable (supprimée ?). | الجدول غير موجود (محذوف؟). | Spreadsheet not found (deleted?). | banner | pick another |
 | 429 | `SHEETS_QUOTA` | Quota Google atteint, nouvel essai automatique. | بلغ حصة Google، إعادة المحاولة تلقائيًا. | Google quota reached, retrying automatically. | silent | — |
 | 401 | `API_KEY_REVOKED` | Clé API révoquée. | مفتاح API ملغى. | API key revoked. | — (API) | new key |
 | 403 | `API_SCOPE_FORBIDDEN` {scope} | Portée requise : {scope}. | النطاق المطلوب: {scope}. | Required scope: {scope}. | — (API) | add scope |
 | 422 | `WEBHOOK_ENDPOINT_DISABLED` | Webhook désactivé après 50 échecs. | عُطّل الويبهوك بعد 50 فشلًا. | Webhook disabled after 50 failures. | banner | fix endpoint, re-enable |
+| 409 | `WEBHOOK_ENDPOINT_ACTIVE` | Webhook actif : rien à réactiver. | الويبهوك نشط: لا حاجة لإعادة تفعيله. | Webhook active: nothing to re-enable. | greyed « Réactiver » reason (journeys 16/11 J12-5) | — |
+| 409 | `WEBHOOK_DELIVERY_PENDING` | Envoi en cours : attendez son résultat pour le renvoyer. | الإرسال جارٍ: انتظر نتيجته لإعادة إرساله. | Delivery in progress: wait for its result to replay it. | greyed « Renvoyer » reason (journeys 16/11 J12-5) | wait |
 | 401 | `AI_PROVIDER_KEY_REJECTED` | Clé refusée par {provider}. | رفض {provider} المفتاح. | Key rejected by {provider}. | inline (admin test) | replace key |
 | 503 | `AI_PROVIDER_UNREACHABLE` | {provider} injoignable. | تعذّر الوصول إلى {provider}. | {provider} unreachable. | inline (admin test) | retry |
 | 422 | `AI_PROVIDER_NO_KEY` | Aucune clé configurée. | لا يوجد مفتاح مُعدّ. | No key configured. | inline | add key |
+| 409 | `AI_MODEL_IN_ROUTE` {count} | Modèle utilisé par {count, plural, one {# route} other {# routes}} : choisissez un autre modèle pour {count, plural, one {cette route} other {ces routes}} avant de le supprimer. | النموذج مستخدم في {count, plural, one {مسار واحد} two {مسارين} few {# مسارات} many {# مسارًا} other {# مسار}}: اختر نموذجًا آخر قبل حذفه. | Model used by {count, plural, one {# route} other {# routes}}: pick another model for {count, plural, one {this route} other {these routes}} before deleting it. | dialog (admin) | change the routes |
 | 422 | `ADMIN_CANNOT_DEMOTE_SELF` | Vous ne pouvez pas retirer vos propres droits. | لا يمكنك إزالة صلاحياتك. | You can't remove your own rights. | toast | — |
 | 422 | `CMS_SLUG_INVALID` | Slug invalide (lettres, chiffres, tirets). | معرّف غير صالح (أحرف، أرقام، شرطات). | Invalid slug (letters, digits, dashes). | inline | — |
 
@@ -294,8 +315,10 @@ Every code drawn in a Figma frame (dialog footers, greyed menu items, grey "ÉTA
 | 404 | `INVENTORY_NOT_FOUND` | Inventaire introuvable. | الجرد غير موجود. | Inventory not found. | state | back |
 | 409 | `SALE_BLOCKED_BY_INVENTORY` | Ventes comptoir bloquées pendant l'inventaire. | مبيعات المحل متوقفة أثناء الجرد. | Counter sales blocked during the inventory. | dialog state | finish the count |
 | 429 | `RECO_RATE_LIMITED` {retryAfter} | Régénération possible dans {retryAfter} (1 fois / 10 min). | إعادة التوليد ممكنة بعد {retryAfter} (مرة كل 10 د). | Regeneration possible in {retryAfter} (1 per 10 min). | tooltip (disabled) | wait |
+| 409 | `RECOMMENDATION_ALREADY_EXISTS` {product} {recommended} | Cette règle existe déjà ({product} et {recommended}) : modifiez-la. | هذه القاعدة موجودة مسبقًا ({product} و{recommended}): عدّلوها. | This rule already exists ({product} and {recommended}): edit it. | inline (rule dialog), `details.recommendation` = the existing rule (journeys 16/11 J11-5) | « Modifier la règle existante » |
 | 409 | `PURCHASE_ALREADY_RECEIVED` | Achat reçu : annulation impossible, corrigez le stock. | تم استلام الشراء: لا يمكن الإلغاء، صحّح المخزون. | Purchase received: cannot cancel, adjust stock instead. | greyed action + tooltip | adjust stock |
 | 409 | `SUPPLIER_HAS_PURCHASES` {count} | {count} achats liés : désactivez le fournisseur. | {count} مشتريات مرتبطة: عطّل المورّد. | {count} linked purchases: deactivate the supplier. | dialog | deactivate |
+| 409 | `SUPPLIER_ALREADY_EXISTS` {name} | Ce fournisseur existe déjà : {name} (même téléphone ou e-mail). | هذا المورّد موجود مسبقًا: {name} (نفس الهاتف أو البريد). | This supplier already exists: {name} (same phone or e-mail). | inline (phone / e-mail field) | open the existing supplier |
 | 422 | `SALE_PARTIAL_REQUIRES_CUSTOMER` | Paiement partiel : identifiez le client. | دفع جزئي: حدّد العميل. | Partial payment: identify the client. | inline (client field) | pick client |
 | 422 | `SALE_CANNOT_CANCEL_AFTER_7D` | Vente de plus de 7 jours : annulation impossible. | البيع أقدم من 7 أيام: لا يمكن الإلغاء. | Sale older than 7 days: cannot cancel. | greyed action + tooltip | adjustment + manual cash row |
 | 422 | `SALE_IMMUTABLE` | Vente validée : annulez et refaites-la. | البيع مؤكّد: ألغِه وأعده. | Validated sale: cancel and redo. | toast | cancel + redo |
@@ -310,10 +333,13 @@ Every code drawn in a Figma frame (dialog footers, greyed menu items, grey "ÉTA
 | 422 | `ORDER_CALLBACK_IN_PAST` | Choisissez une heure à venir. | اختر وقتًا لاحقًا. | Pick a future time. | inline | — |
 | 422 | `SHIPMENT_NOT_CREATED` | Pas de colis créé pour cette commande. | لا يوجد طرد لهذا الطلب. | No parcel created for this order. | row "ignorée" in labels dialog | send first |
 | 409 | `COURIER_CANCEL_NOT_ALLOWED` | Colis déjà ramassé : annulation impossible, utilisez « Retournée ». | تم استلام الطرد: لا يمكن الإلغاء، استخدم «مرتجع». | Parcel already picked up: cannot cancel, use "Returned". | dialog | mark returned at reception |
+| 409 | `COURIER_CANCEL_UNSUPPORTED` | Annulation impossible depuis Djaber chez ce transporteur : annulez le colis dans votre espace transporteur ou appelez-le. | لا يمكن الإلغاء من جابر لدى شركة التوصيل هذه: ألغِ الطرد من حسابك لديها أو اتصل بها. | This courier doesn't allow cancelling from Djaber: cancel the parcel in your courier account or call them. | menu reason · dialog | cancel at the courier (its space / phone) |
+| 409 | `COURIER_RETRY_UNSUPPORTED` | Relance impossible depuis Djaber chez ce transporteur : demandez une nouvelle tentative dans votre espace transporteur ou appelez-le. | لا يمكن إعادة المحاولة من جابر لدى شركة التوصيل هذه: اطلبها من حسابك لديها أو اتصل بها. | This courier doesn't allow re-attempting from Djaber: ask for a new attempt in your courier account or call them. | menu reason · dialog · parcel error | ask the courier (its space / phone) |
+| 409 | `SHIPMENT_CANCEL_FIRST` | Colis déjà créé chez le transporteur : annulez-le d'abord, puis envoyez avec l'autre transporteur. | الطرد مُنشأ لدى شركة التوصيل: ألغِه أولًا ثم أرسله مع شركة أخرى. | Parcel already created at the courier: cancel it first, then send with the other courier. | menu reason (Changer de transporteur) · dialog | cancel the parcel |
 | 409 | `COURIER_ADDRESS_LOCKED` | Adresse verrouillée : annulez le colis d'abord. | العنوان مقفل: ألغِ الطرد أولًا. | Address locked: cancel the parcel first. | dialog (Annuler le colis) | cancel parcel |
 | 429 | `TRACKING_SYNC_RATE_LIMITED` {retryAfter} | Actualisation possible dans {retryAfter} (1 / 5 min). | التحديث ممكن بعد {retryAfter} (مرة كل 5 د). | Refresh possible in {retryAfter} (1 per 5 min). | disabled button "Limite 1 / 5 min" | wait |
 | 409 | `CUSTOMER_MERGE_IRREVERSIBLE` | Fusion irréversible : confirmez. | الدمج لا رجعة فيه: أكّد. | Merge is irreversible: confirm. | dialog (confirm flag) | confirm |
-| 409 | `CUSTOMER_HAS_ORDERS` {count} | {count} commandes : archivez plutôt le client. | {count} طلبات: أرشف العميل بدلًا من ذلك. | {count} orders: archive the client instead. | dialog (Archiver) | archive |
+| 409 | `CUSTOMER_HAS_ORDERS` {count} | Ce client a des commandes ou des ventes ({count}) : archivez-le plutôt. | لهذا العميل طلبات أو مبيعات ({count}): أرشفوه بدلًا من ذلك. | This client has orders or sales ({count}): archive it instead. | dialog (Archiver; the dialog opens in « Archiver » mode from the `archive` descriptor — full-test 15/11 CLIENTS-02) | archive |
 | 409 | `CUSTOMER_BLOCKED` {clientName} | Client bloqué : commande refusée. | العميل محظور: الطلب مرفوض. | Client blocked: order refused. | dialog (confirm flag, manual orders: re-send with `confirm=true`) · silent (AI) | unblock (Admin+) |
 | 403 | `CUSTOMER_BLOCKED_BY_PLATFORM` | Bloqué par la plateforme : contestez via le support. | محظور من المنصة: اعترض عبر الدعم. | Blocked by the platform: contest through support. | tooltip (no Débloquer) | support |
 
@@ -324,6 +350,7 @@ Every code drawn in a Figma frame (dialog footers, greyed menu items, grey "ÉTA
 | 409 | `MODERATION_APPEAL_ALREADY_USED` | Contestation déjà utilisée pour ce produit. | تم استخدام الاعتراض مسبقًا لهذا المنتج. | Appeal already used for this product. | button hidden / toast | resubmit |
 | 410 | `MODERATION_APPEAL_WINDOW_EXPIRED` | Délai de contestation dépassé (7 j). | انتهت مهلة الاعتراض (7 أيام). | Appeal window expired (7 d). | state | resubmit |
 | 409 | `MODERATION_ITEM_ALREADY_DECIDED` | Déjà traité par un autre modérateur. | تمت معالجته من مشرف آخر. | Already decided by another moderator. | toast (admin) + refresh | — |
+| 403 | `MODERATION_APPEAL_SAME_REVIEWER` | Un autre modérateur doit décider de cet appel. | يجب أن يبتّ مشرف آخر في هذا الاعتراض. | Another moderator must decide this appeal. | disabled reason of the appeal decision controls (admin) · inline | another moderator (03 MOD « second modérateur décide », journey J13v-3) |
 | 422 | `MODERATION_REASON_REQUIRED` | Motif et message au marchand obligatoires. | السبب والرسالة إلى التاجر إلزاميان. | Reason and message to the merchant required. | inline (admin) | — |
 | 422 | `MODERATION_REJECTED` | Produit refusé : modifiez-le et resoumettez. | المنتج مرفوض: عدّله وأعد إرساله. | Product rejected: edit and resubmit. | banner (product) | resubmit / appeal |
 | 409 | `MODERATION_NOT_REJECTED` | Ce produit n'est pas refusé : rien à resoumettre. | هذا المنتج غير مرفوض: لا شيء لإعادة إرساله. | This product is not rejected: nothing to resubmit. | toast (action hidden normally) | reload |
@@ -337,7 +364,9 @@ Every code drawn in a Figma frame (dialog footers, greyed menu items, grey "ÉTA
 | HTTP | Code | fr | ar | en | UI | Recovery |
 |---|---|---|---|---|---|---|
 | 422 | `WEBHOOK_URL_INVALID` | URL invalide (HTTPS obligatoire). | رابط غير صالح (HTTPS إلزامي). | Invalid URL (HTTPS required). | inline | — |
+| 422 | `WEBHOOK_URL_PRIVATE` | Adresse privée ou locale refusée : utilisez une adresse publique. | عنوان خاص أو محلي مرفوض: استخدم عنوانًا عامًّا. | Private or local address refused: use a public address. | inline (full-test 15/11 SETTINGS-12: https on localhost / 10.x / 127.x / 169.254.x in production) | — |
 | 409 | `QUICK_REPLY_TITLE_TAKEN` | Titre déjà utilisé. | العنوان مستخدم مسبقًا. | Title already used. | inline | — |
+| 409 | `QUICK_REPLY_SHORTCUT_TAKEN` | Raccourci déjà utilisé par une autre réponse. | الاختصار مستخدم في رد آخر. | Shortcut already used by another reply. | inline under « Raccourci » (full-test 15/11 SETTINGS-11: unique per workspace, case-insensitive) | pick another shortcut |
 | 422 | `CMS_LOCALE_MISSING` {locales} | Langue(s) manquante(s) : {locales}. Cochez « replier sur FR » ou traduisez. | لغات ناقصة: {locales}. فعّل «الرجوع إلى FR» أو ترجم. | Missing language(s): {locales}. Tick "fallback to FR" or translate. | inline (admin) | translate / fallback |
 | 409 | `CMS_SLUG_TAKEN` | Slug déjà utilisé. | المعرّف مستخدم مسبقًا. | Slug already used. | inline | — |
 | 500 | `REPORT_EXPORT_FAILED` {ref} | Export échoué (réf. {ref}). Réessayez. | فشل التصدير (مرجع {ref}). أعد المحاولة. | Export failed (ref. {ref}). Retry. | row state ÉCHEC + Réessayer | retry |

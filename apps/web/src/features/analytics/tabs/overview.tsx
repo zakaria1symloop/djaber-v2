@@ -12,7 +12,7 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { useAnalytics, usePeriod } from '../api';
 import { bestPoint, dayLabel } from '../format';
 import { periodHref } from '../period';
-import { axis, hintNum, Kpi, KpiRow, RevenueDefinition, TabFrame, toBuckets, useFigure } from '../parts';
+import { axis, hintNum, Kpi, KpiRow, RevenueDefinition, TabFrame, toBuckets, useDeltaText, useFigure } from '../parts';
 import { useReportRange } from '../shell';
 import { listRange } from './links';
 
@@ -27,6 +27,7 @@ function Overview({ d }: { d: AnalyticsOverviewView }) {
   const t = useT();
   const locale = useLocaleCode();
   const fig = useFigure();
+  const deltaText = useDeltaText();
   const { period } = usePeriod();
   const [measure, setMeasure] = useState<'revenue' | 'orders'>('revenue');
   const k = d.kpis;
@@ -43,12 +44,13 @@ function Overview({ d }: { d: AnalyticsOverviewView }) {
           k={k.revenue}
           name="revenue"
           label={t('analytics.figure.revenue')}
-          meta={k.revenue.deltaPct !== undefined ? t('analytics.vsPrevious') : undefined}
-          sub={t('analytics.overview.revenueSub', { sales: formatNumber(hintNum(k.revenue, 'salesCount') ?? 0), orders: formatNumber(hintNum(k.revenue, 'deliveredOrders') ?? 0) })}
+          // J11-7 (e): an empty previous period has no change to show — the line says so (it read « vs période précédente » alone)
+          meta={k.revenue.deltaPct === undefined ? undefined : k.revenue.deltaPct === null ? t('analytics.vsPreviousEmpty') : t('analytics.vsPrevious')}
+          sub={t('analytics.overview.revenueSub', { sales: formatNumber(hintNum(k.revenue, 'salesCount') ?? 0), salesN: hintNum(k.revenue, 'salesCount') ?? 0, orders: formatNumber(hintNum(k.revenue, 'deliveredOrders') ?? 0), ordersN: hintNum(k.revenue, 'deliveredOrders') ?? 0 })}
           title={t('analytics.revenueDefinition')}
         />
         <Kpi k={k.orders} name="orders" label={t('analytics.unit.orders')} meta={t('analytics.overview.confirmedPct', { pct: fig(hintNum(k.orders, 'confirmedPct'), 'pct') })} sub={t('analytics.overview.aiOrders', { count: formatNumber(hintNum(k.orders, 'aiOrders') ?? 0) })} />
-        <Kpi k={k.deliveryRate} name="deliveryRate" label={t('analytics.unit.deliveryRate')} meta={t('analytics.overview.returns', { count: formatNumber(hintNum(k.deliveryRate, 'returned') ?? 0) })} sub={t('analytics.overview.ofShipped', { count: formatNumber(hintNum(k.deliveryRate, 'shipped') ?? 0) })} />
+        <Kpi k={k.deliveryRate} name="deliveryRate" label={t('analytics.unit.deliveryRate')} meta={t('analytics.overview.returns', { count: hintNum(k.deliveryRate, 'returned') ?? 0 })} sub={t('analytics.overview.ofShipped', { count: formatNumber(hintNum(k.deliveryRate, 'shipped') ?? 0) })} />
         <Kpi k={k.conversations} name="conversations" label={t('analytics.unit.conversations')} meta={t('analytics.overview.aiHandled', { pct: fig(hintNum(k.conversations, 'aiHandledPct'), 'pct') })} sub={t('analytics.overview.handoffs', { count: formatNumber(hintNum(k.conversations, 'handoffs') ?? 0) })} />
         <Kpi
           k={credits}
@@ -101,9 +103,9 @@ function Overview({ d }: { d: AnalyticsOverviewView }) {
             rows={[
               { key: 'conversations', label: t('analytics.funnel.conversations'), value: d.funnel.conversations, formatted: formatNumber(d.funnel.conversations), tone: 'inbound' },
               { key: 'purchaseIntent', label: t('analytics.funnel.purchaseIntent'), value: d.funnel.purchaseIntent, formatted: formatNumber(d.funnel.purchaseIntent), tone: 'inbound' },
-              { key: 'ordersCreated', label: t('analytics.funnel.ordersCreated'), value: d.funnel.ordersCreated, formatted: formatNumber(d.funnel.ordersCreated), tone: 'orders' },
-              { key: 'confirmed', label: t('analytics.funnel.confirmed'), value: d.funnel.confirmed, formatted: formatNumber(d.funnel.confirmed), tone: 'orders' },
-              { key: 'delivered', label: t('analytics.funnel.delivered'), value: d.funnel.delivered, formatted: formatNumber(d.funnel.delivered), tone: 'money' },
+              // ANALYTICS-07: AI orders only, from the conversations above (all sources: the Commandes tab)
+              { key: 'ordersCreated', label: t('analytics.funnel.aiOrdersCreated'), value: d.funnel.ordersCreated, formatted: formatNumber(d.funnel.ordersCreated), tone: 'orders' },
+              { key: 'delivered', label: t('analytics.funnel.aiDelivered'), value: d.funnel.delivered, formatted: formatNumber(d.funnel.delivered), tone: 'money' },
             ]}
           />
         </ChartPanel>
@@ -123,7 +125,7 @@ function Overview({ d }: { d: AnalyticsOverviewView }) {
             key: p.productId,
             label: p.name,
             value: `${formatNumber(p.revenue)} DA`,
-            delta: p.isNew ? <span className="ts-label-micro text-text-muted">{t('analytics.new')}</span> : <DeltaBadge value={p.deltaPct} />,
+            delta: p.isNew ? <span className="ts-label-micro text-text-muted">{t('analytics.new')}</span> : <DeltaBadge value={p.deltaPct} {...deltaText} />,
             href: `/products/${p.productId}`,
           }))}
         />
@@ -141,7 +143,7 @@ function Overview({ d }: { d: AnalyticsOverviewView }) {
             key: String(w.wilayaId),
             label: `${w.code} ${locale === 'ar' ? w.nameAr : w.name}`,
             value: `${formatNumber(w.delivered)} · ${fig(w.deliveredPct, 'pct')}`,
-            delta: <DeltaBadge value={w.deltaPts} unit="pts" />,
+            delta: <DeltaBadge value={w.deltaPts} unit="pts" {...deltaText} />,
             href: `/orders?wilayaId=${w.wilayaId}&${range}`,
           }))}
         />
@@ -157,10 +159,11 @@ function Overview({ d }: { d: AnalyticsOverviewView }) {
           )}
           rows={d.byChannel.map((c) => ({
             key: c.channelId ?? 'manual',
-            label: c.channelId ? `${c.name ?? '—'}${c.platform ? ` (${c.platform === 'facebook' ? 'FB' : 'IG'})` : ''}${c.agent ? ` · ${c.agent.name}` : ''}` : t('analytics.overview.manual'),
-            value: t('analytics.overview.channelLine', { orders: formatNumber(c.orders), conversations: formatNumber(c.conversations) }),
-            delta: <DeltaBadge value={c.deltaPct} />,
-            href: c.channelId ? `/orders?channelId=${c.channelId}&${range}` : `/orders?source=manual&${range}`,
+            label: c.channelId ? `${c.name ?? '—'}${c.platform ? ` (${c.platform === 'facebook' ? 'FB' : 'IG'})` : ''}${c.agent ? ` · ${c.agent.name}` : ''}` : t('analytics.overview.noChannel'),
+            value: t('analytics.overview.channelLine', { orders: c.orders, ordersN: formatNumber(c.orders), conversations: c.conversations, conversationsN: formatNumber(c.conversations) }),
+            delta: <DeltaBadge value={c.deltaPct} {...deltaText} />,
+            // ANALYTICS-07: the row counts every order without a page (manual, import, mobile, API): the link opens the same ones
+            href: c.channelId ? `/orders?channelId=${c.channelId}&${range}` : `/orders?source=manual,import,mobile,api&${range}`,
           }))}
         />
       </div>
@@ -189,9 +192,11 @@ function MoneyFigures({ d }: { d: AnalyticsOverviewView }) {
 }
 
 export function SeeAll({ href, label }: { href: string; label: string }) {
+  // J11-7 (i): the arrow points the reading way — « ← » in Arabic like « تقارير مفصلة ← » (the mirrored « → » was not)
+  const rtl = useLocaleCode() === 'ar';
   return (
     <Link href={href} className="ts-label-micro !normal-case text-accent-inbound hover:underline">
-      {label} <span className="inline-block rtl:-scale-x-100">→</span>
+      {label} <span aria-hidden>{rtl ? '←' : '→'}</span>
     </Link>
   );
 }

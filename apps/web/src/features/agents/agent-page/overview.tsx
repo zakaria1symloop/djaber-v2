@@ -17,6 +17,7 @@ import { agentKeys, agentsApi, useAgentMetrics, useAgentsRefresh, useAgentVersio
 import type { Agent, AgentVersion } from '../contracts';
 import { creditsPerConv, draftFromAgent, enabledCapabilities, enabledRuleCount, handledPct, policyCount, secondsLabel, type AgentDraft } from '../logic';
 import { channelLabel } from '../ui';
+import { diffFieldLabel, diffValue } from '../version-diff';
 import { useAgentPage } from './agent-shell';
 
 const PERIODS = ['7', '30', '90'] as const;
@@ -60,9 +61,11 @@ export function AgentOverview() {
     else next.set('period', p);
     router.replace(next.size ? `${pathname}?${next}` : pathname, { scroll: false });
   };
-  const metricsQ = useAgentMetrics(a.id, lastDays(Number(period)), period !== '30');
-  const m = period === '30' ? a.metrics30d : metricsQ.data;
-  const extra = period === '30' ? null : (metricsQ.data ?? null);
+  // full-test 15/11 AGENTS-15: the same tiles for every period — 30 j reads the metrics endpoint too (the embedded 30-day
+  // figures, which have no AI replies / hand-offs, only fill the tiles while it loads; the metas wait for it)
+  const metricsQ = useAgentMetrics(a.id, lastDays(Number(period)), true);
+  const m = metricsQ.data ?? (period === '30' ? a.metrics30d : undefined);
+  const extra = metricsQ.data ?? null;
   const draft = draftFromAgent(a);
   const lines = summaryLines(t, a, draft);
   const base = `/agents/${a.id}/configuration`;
@@ -92,8 +95,8 @@ export function AgentOverview() {
         </div>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" data-testid="agent-kpis">
-          <KpiTile data-kpi="conversations" value={formatNumber(m.conversations)} label={t('agents.kpi.conversations', { days: Number(period) })} meta={extra ? t('agents.kpi.aiMessages', { count: formatNumber(extra.aiMessages) }) : undefined} />
-          <KpiTile data-kpi="handled" value={pct === null ? '—' : `${pct} %`} label={t('agents.kpi.handled')} meta={extra ? t('agents.kpi.handoffs', { count: formatNumber(extra.handoffs) }) : t('agents.kpi.handledCount', { count: formatNumber(m.handledWithoutHuman) })} />
+          <KpiTile data-kpi="conversations" value={formatNumber(m.conversations)} label={t('agents.kpi.conversations', { days: Number(period) })} meta={extra ? t('agents.kpi.aiMessages', { count: extra.aiMessages }) : undefined} />
+          <KpiTile data-kpi="handled" value={pct === null ? '—' : `${pct} %`} label={t('agents.kpi.handled')} meta={extra ? t('agents.kpi.handoffs', { count: extra.handoffs }) : undefined} />
           <KpiTile data-kpi="orders" value={formatNumber(m.orders)} label={t('agents.kpi.orders')} meta={t('agents.kpi.ordersMeta', { confirmed: m.confirmedPct, delivered: formatNumber(m.delivered) })} />
           <KpiTile data-kpi="latency" value={secondsLabel(m.avgLatencyMs, locale)} label={t('agents.kpi.latency')} meta={t('agents.kpi.p95', { value: secondsLabel(m.p95LatencyMs, locale) })} />
           <KpiTile data-kpi="credits" value={formatNumber(m.credits)} label={t('agents.kpi.credits')} meta={perConv === null ? undefined : t('agents.kpi.perConv', { value: locale === 'en' ? String(perConv) : String(perConv).replace('.', ',') })} />
@@ -158,7 +161,6 @@ function Versions({ agent: a }: { agent: Agent }) {
     enabled: !!ws && diffOf !== null,
     retry: false,
   });
-  const show = (v: unknown): string => (v === null || v === undefined || v === '' ? '—' : typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v));
 
   const run = async (fn: () => Promise<Agent>, done: (next: Agent) => string) => {
     setPending(true);
@@ -226,7 +228,7 @@ function Versions({ agent: a }: { agent: Agent }) {
                       <p className="ts-label-micro mb-2 text-text-muted">
                         <Ltr>{t('agents.versions.compare', { version: diff.data.version, against: diff.data.against })}</Ltr>
                       </p>
-                      <DiffList empty={t('agents.versions.noChange')} rows={diff.data.changes.map((c) => ({ key: c.field, label: t.has(`agents.field.${c.field}`) ? t(`agents.field.${c.field}`) : c.field, before: show(c.before), after: show(c.after) }))} />
+                      <DiffList empty={t('agents.versions.noChange')} rows={diff.data.changes.map((c) => ({ key: c.field, label: diffFieldLabel(t, c.field), before: diffValue(t, c.field, c.before), after: diffValue(t, c.field, c.after) }))} />
                     </>
                   )}
                 </div>

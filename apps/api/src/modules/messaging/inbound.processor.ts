@@ -18,14 +18,19 @@ import { ChannelTokens } from '../channels/channel.util';
 import { MetaError } from '../meta/meta-errors';
 import { META_GATEWAY, type MetaGateway, type MetaProfile } from '../meta/meta.gateway';
 import { NotificationProducer } from '../notifications/notification.producer';
-import { CREDIT_COST } from '@djaber/shared';
 import { CreditService } from '../credits/credit.service';
 import { BatchingService } from './batching.service';
+import { isGreetingOnly } from './greeting';
 import { ConversationResolver } from './conversation-resolver';
 import { ConversationService } from './conversation.service';
 import { parseInbound, previewOf, type ParsedInbound, type ParsedMessage, type StoredInbound } from './inbound-parser';
-import { attachmentsOf, contextOf, detectLanguage, messageInclude, type ConversationContext, type StoredAttachment } from './messaging.presenter';
+import { plannedCost } from '../ai/ai.constants';
+import { detectLanguage, type AiLanguage } from '../ai/language';
+import { attachmentsOf, contextOf, messageInclude, type ConversationContext, type StoredAttachment } from './messaging.presenter';
+import { CARD_POSTBACK } from './product-card';
 import { OutboundSendService } from './outbound-send.service';
+import { OrderReviewService } from './order-review.service';
+import { UnfinishedOrderService } from './unfinished-order.service';
 import { containsBlockedWord, SafetyService } from './safety.service';
 
 type Postback = Extract<ParsedInbound, { kind: 'postback' }>;
@@ -52,6 +57,8 @@ export class InboundProcessor implements OnModuleInit {
     private readonly resolver: ConversationResolver,
     private readonly safety: SafetyService,
     private readonly outbound: OutboundSendService,
+    private readonly reviews: OrderReviewService,
+    private readonly unfinished: UnfinishedOrderService,
     private readonly conversations: ConversationService,
     private readonly batching: BatchingService,
     private readonly credits: CreditService,
@@ -137,7 +144,11 @@ export class InboundProcessor implements OnModuleInit {
     const words = await this.blockedWords(channel.workspaceId);
     const msg = p.kind === 'postback' ? null : p;
     const post = p.kind === 'postback' ? p : null;
-    const text = msg ? msg.text : (post!.title ?? post!.data);
+    // PV 09/11: a card button (« Commander » / « Plus de photos ») says which product it is about — the AI and the team
+    // read « Commander · Robe satin bordeaux », not a bare « Commander »
+    const card = post ? CARD_POSTBACK.exec(post.data ?? '') : null;
+    const product = card ? await prisma.product.findFirst({ where: { id: card[2]!, workspaceId: channel.workspaceId }, select: { name: true } }) : null;
+    const text = msg ? msg.text : product ? `${post!.title ?? card![1]} · ${product.name}` : (post!.title ?? post!.data);
     const attachments: StoredAttachment[] = msg
       ? msg.attachments.map((a) => ({
           type: a.type,
@@ -176,7 +187,9 @@ export class InboundProcessor implements OnModuleInit {
         include: messageInclude,
       });
       const prev = contextOf(conv);
-      const context: ConversationContext = { ...prev, lastDirection: 'in', lastLanguage: detectLanguage(msg ? msg.text : null, prev.lastLanguage) };
+      // the same language detector as the AI (tester notes 25/10: the old one took any Latin text for French — quick
+      // replies, system texts and order messages went out in French to a customer writing English until the AI answered)
+      const context: ConversationContext = { ...prev, lastDirection: 'in', lastLanguage: detectLanguage(msg ? msg.text : null, prev.lastLanguage as AiLanguage | undefined, { neutral: 'previous' }) };
       // INB-05: a new customer message reopens a resolved / archived thread (and brings back a deleted one)
       const reopened = conv.status === 'resolved' || conv.status === 'archived' || conv.deletedAt !== null;
       const newer = !conv.lastMessageAt || p.at >= conv.lastMessageAt;
@@ -194,6 +207,10 @@ export class InboundProcessor implements OnModuleInit {
       });
       await tx.channel.update({ where: { id: channel.id }, data: { lastSeenAt: new Date() } });
       const blocked = (await this.safety.index(tx)).has(updated, updated.client?.phone);
+      // PV-DJABER-02 D5: the answer to the review question (a « 4 ⭐ » button or a bare « 4 ») is saved and thanked here, whatever the AI's state
+      if (msg && !blocked) await this.reviews.answer(tx, updated, message);
+      // ORD-13 (PV-DJABER-02 R5): a number left without an order is kept, whoever answers this thread
+      if (msg && !blocked) await this.unfinished.messageIn(tx, updated, text, p.at);
 
       for (let index = 0; index < attachments.length; index++) {
         if (!attachments[index]!.pending) continue;
@@ -222,7 +239,13 @@ export class InboundProcessor implements OnModuleInit {
    * `ai-reply / reply` job the AI pipeline consumes.
    */
   private async afterInbound(channel: Channel, s: Stored, unsupportedOnly: boolean) {
-    const conv = s.conversation;
+    let conv = s.conversation;
+    const message = await prisma.message.findFirst({ where: { id: s.messageId }, select: { text: true, attachments: true, createdAt: true, sentAt: true } });
+    // A3 + retest 12/11: a thread the AI handed off (its failure, or a rule while nobody of the team answered) goes back to
+    // the AI with this customer message — a greeting starts a new conversation (ConversationService.resumeAfterHandoff)
+    if (!s.blocked && conv.status === 'needs_human' && (await this.conversations.resumeAfterHandoff(conv.id, message?.text ?? null, new Date(), message?.createdAt))) conv = { ...conv, status: 'active', aiPaused: false };
+    // client 25/11: a pause the team put ends by itself once nobody of the team has written for 24 h and the customer comes back
+    if (!s.blocked && (conv.status === 'needs_human' || conv.aiPaused) && (await this.conversations.resumeAfterIdlePause(conv.id, new Date(), message?.createdAt))) conv = { ...conv, status: 'active', aiPaused: false };
     if (s.blocked || conv.status === 'needs_human' || conv.aiPaused) return;
     const link = await prisma.agentChannel.findUnique({ where: { channelId: channel.id }, include: { agent: { select: { id: true, status: true, deletedAt: true, responseDelaySec: true, imageRecognition: true, voiceTranscription: true } } } });
     if (!link || link.agent.status !== 'active' || link.agent.deletedAt) return;
@@ -232,7 +255,6 @@ export class InboundProcessor implements OnModuleInit {
       await this.conversations.handoff(conv.id, 'abuse_guard');
       return;
     }
-    const message = await prisma.message.findFirst({ where: { id: s.messageId }, select: { text: true, attachments: true } });
     const attachments = message ? attachmentsOf(message) : [];
     const hasText = !!message?.text?.trim();
     const hasAudio = attachments.some((a) => a.type === 'audio');
@@ -243,9 +265,9 @@ export class InboundProcessor implements OnModuleInit {
       await this.outbound.sendSystemText(conv.id, 'unsupportedMedia', {}, { oncePer24h: true });
       return;
     }
-    // step 8 — credit gate (per-turn cost = the highest of text 1 / voice 3 / image 5) and monthly conversation quota
+    // step 8 — credit gate (per-turn cost = the highest of text / voice / image at the shop's prices) and monthly conversation quota
     if (this.batching.enabled) {
-      const cost = Math.max(CREDIT_COST.text, hasAudio ? CREDIT_COST.voice : 0, hasImage && agent.imageRecognition ? CREDIT_COST.image : 0);
+      const cost = plannedCost({ hasAudio, hasImage: hasImage && agent.imageRecognition }, await this.credits.costs(channel.workspaceId));
       const balance = await this.credits.balance(channel.workspaceId);
       if (!balance.unlimited && balance.total < cost) {
         await this.conversations.aiUnavailable(conv.id, 'credits', { used: balance.planUsed, limit: balance.planLimit });
@@ -261,7 +283,9 @@ export class InboundProcessor implements OnModuleInit {
       }
     }
     // a voice note is answered once its transcript exists: the reply job is parked (≤ 30 s) and released by `media / transcribe`
-    const scheduled = await this.batching.schedule({ workspaceId: channel.workspaceId, conversationId: conv.id, messageId: s.messageId, delaySec: hasAudio ? VOICE_WAIT_S : agent.responseDelaySec, burst: guard.burst });
+    // (a message that only greets keeps the whole wait: the customer's question comes right behind it)
+    const early = hasText && !hasAudio && !hasImage && !isGreetingOnly(message?.text ?? '');
+    const scheduled = await this.batching.schedule({ early, join: !hasAudio, workspaceId: channel.workspaceId, conversationId: conv.id, messageId: s.messageId, delaySec: hasAudio ? VOICE_WAIT_S : agent.responseDelaySec, burst: guard.burst, sentAt: hasAudio ? null : message?.sentAt });
     if (scheduled) {
       const auth = this.tokens.auth(channel);
       // typing indicator at the start of the window (best effort)
@@ -320,7 +344,7 @@ export class InboundProcessor implements OnModuleInit {
         data: {
           ...(newer ? { lastMessageAt: p.at, lastMessagePreview: previewOf(message) } : {}),
           ...(pause ? { aiPaused: true, version: { increment: 1 } } : {}),
-          context: { ...contextOf(conv), lastDirection: 'out', ...(pause ? { aiPausedById: null } : {}) } as Prisma.InputJsonValue,
+          context: { ...contextOf(conv), lastDirection: 'out', ...(pause ? { aiPausedById: null, aiPausedAt: p.at.toISOString() } : {}) } as Prisma.InputJsonValue,
         },
       });
       for (let index = 0; index < attachments.length; index++) {
@@ -328,6 +352,8 @@ export class InboundProcessor implements OnModuleInit {
       }
       await this.outbound.emitCreated(tx, message, updated);
       if (pause) await this.conversations.emitUpdated(tx, updated);
+      // owner 26/11: an answer typed in the Page inbox / Instagram app to a thread the AI handed off teaches the agent too
+      if (p.text?.trim()) await this.conversations.queueLearning(tx, conv);
       return 'stored';
     });
   }

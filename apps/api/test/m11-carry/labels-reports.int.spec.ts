@@ -92,7 +92,7 @@ describe('report filters of ANA-04 (M8 row)', () => {
     const now = new Date();
     await order(owner.workspaceId, { total: 2000, status: 'delivered', orderedAt: now, deliveredAt: now, channelId: pageA.id, productId: sac.id, productName: 'Sac', quantity: 1 });
     await order(owner.workspaceId, { total: 6000, status: 'delivered', orderedAt: now, deliveredAt: now, channelId: pageB.id, productId: robe.id, productName: 'Robe', quantity: 2 });
-    const rows = async (q: string) => ((await owner.get(`/reports/sales_by_product?period=30d${q}`).expect(200)).body.data.rows as any[]).map((r) => [r.product, r.quantity, r.revenue]).sort();
+    const rows = async (q: string) => ((await owner.get(`/reports/sales_by_product?period=30d${q}`).expect(200)).body.data.rows as any[]).map((r) => [r.product, r.quantity, r.grossSales]).sort();
     expect(await rows('')).toEqual([['Robe', 4, 12000], ['Sac', 1, 2000]]);
     expect(await rows('&source=sales')).toEqual([['Robe', 2, 6000]]);
     expect(await rows('&source=orders')).toEqual([['Robe', 2, 6000], ['Sac', 1, 2000]]);
@@ -103,7 +103,7 @@ describe('report filters of ANA-04 (M8 row)', () => {
     const def = (await owner.get('/reports/sales_by_product?period=30d').expect(200)).body.data.definition;
     expect(def.filters).toEqual(['categoryId', 'productId', 'source', 'channelId', 'groupBy', 'q']);
     expect((await owner.get('/reports/top_products?period=30d&source=orders').expect(200)).body.data.rows.map((r: any) => [r.product, r.quantity])).toEqual([['Robe', 2], ['Sac', 1]]);
-    expect((await owner.get('/reports/sales_by_category?period=30d&source=sales').expect(200)).body.data.kpis.find((k: any) => k.key === 'revenue').value).toBe(6000);
+    expect((await owner.get('/reports/sales_by_category?period=30d&source=sales').expect(200)).body.data.kpis.find((k: any) => k.key === 'grossSales').value).toBe(6000);
     expect((await owner.get('/reports/sales_by_period?period=30d&source=sales').expect(422)).body.error.fields).toEqual({ source: 'validation.invalid' });
     await owner.get('/reports/sales_by_product?period=30d&source=pos').expect(422);
     await owner.get('/reports/sales_by_product?period=30d&groupBy=week').expect(422);
@@ -123,7 +123,8 @@ describe('report filters of ANA-04 (M8 row)', () => {
     const byVariant = (await owner.get('/reports/sales_by_product?period=30d').expect(200)).body.data;
     expect(byVariant.rows.map((r: any) => [r.variant, r.quantity]).sort()).toEqual([['L', 2], ['M', 1]]);
     const byProduct = (await owner.get('/reports/sales_by_product?period=30d&groupBy=product').expect(200)).body.data;
-    expect(byProduct.rows).toEqual([expect.objectContaining({ product: 'Robe kabyle', variant: null, quantity: 3, revenue: 12000, sharePct: 100, _ref: { type: 'product', id: p.id } })]);
-    expect(byProduct.totals).toMatchObject({ quantity: 3, revenue: 12000 });
+    // full-test 15/11 ANALYTICS-01…03 (assumptions-log 2026-11-16): the product reports show `grossSales` (before discounts)
+    expect(byProduct.rows).toEqual([expect.objectContaining({ product: 'Robe kabyle', variant: null, quantity: 3, grossSales: 12000, sharePct: 100, _ref: { type: 'product', id: p.id } })]);
+    expect(byProduct.totals).toMatchObject({ quantity: 3, grossSales: 12000 });
   });
 });

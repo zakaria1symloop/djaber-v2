@@ -5,8 +5,8 @@
 import { BulkBar, Button, Dialog, FormAlert, Pill, Select, toast, type BulkAction } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { useCredits } from '@/features/credits/api';
 import { useMembers } from '@/features/workspace/api';
-import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
@@ -19,6 +19,7 @@ type Run = { action: InboxBulkAction; title: string; body: { assigneeId?: string
 export function InboxBulkBar({ ids, names, visibleIds, onSelect, onClear }: { ids: string[]; names: Record<string, string>; visibleIds: string[]; onSelect: (ids: string[]) => void; onClear: () => void }) {
   const t = useT();
   const { me, can, readOnly } = useSession();
+  const creditsOut = !!useCredits().data?.exhausted;
   const refresh = useInboxRefresh();
   const members = useMembers(true);
   const [busy, setBusy] = useState<InboxBulkAction | null>(null);
@@ -49,7 +50,7 @@ export function InboxBulkBar({ ids, names, visibleIds, onSelect, onClear }: { id
       }
       return true;
     } catch (e) {
-      const text = e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t);
+      const text = errorMessage(e, t);
       if (inDialog) setError(text);
       else toast({ tone: 'danger', message: text });
       return false;
@@ -58,12 +59,12 @@ export function InboxBulkBar({ ids, names, visibleIds, onSelect, onClear }: { id
     }
   };
 
-  const forbidden = readOnly ? `${t('error.READ_ONLY_MEMBER')} (READ_ONLY_MEMBER)` : undefined;
+  const forbidden = readOnly ? t('error.READ_ONLY_MEMBER') : undefined;
   const actions: BulkAction[] = [
     { key: 'resolve', label: t('action.markResolved'), onSelect: () => void exec('resolve', t('action.markResolved')), disabledReason: forbidden },
     { key: 'archive', label: t('action.archive'), onSelect: () => void exec('archive', t('action.archive')), disabledReason: forbidden },
     { key: 'assign', label: t('action.assign'), onSelect: () => setAssign(true), disabledReason: forbidden },
-    { key: 'resume-ai', label: t('action.resumeAi'), onSelect: () => void exec('resume-ai', t('action.resumeAi')), disabledReason: forbidden },
+    { key: 'resume-ai', label: t('action.resumeAi'), onSelect: () => void exec('resume-ai', t('action.resumeAi')), disabledReason: forbidden ?? (creditsOut ? t('error.INSUFFICIENT_CREDITS') : undefined) },
     ...(can('safety.block') ? [{ key: 'block', label: t('inbox.bulk.block'), onSelect: () => setBlock(true), destructive: true, disabledReason: forbidden }] : []),
   ];
   const allVisible = visibleIds.length > 0 && visibleIds.every((id) => ids.includes(id));
@@ -184,7 +185,7 @@ function BulkResultDialog({ run, names, onClose, onRetried }: { run: Run | null;
       const results = run!.outcome.results.map((r) => byId.get(r.id) ?? r);
       onRetried({ results, ok: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length });
     } catch (e) {
-      setError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      setError(errorMessage(e, t));
     }
   };
   return (
@@ -216,7 +217,7 @@ function BulkResultDialog({ run, names, onClose, onRetried }: { run: Run | null;
             <span className="min-w-0 flex-1 truncate" dir="auto">
               {names[r.id] ?? r.id}
             </span>
-            {r.error ? <span className="max-w-[55%] text-end ts-label-meta text-accent-alert">{`${r.error.message} (${r.error.code})`}</span> : null}
+            {r.error ? <span className="max-w-[55%] text-end ts-label-meta text-accent-alert">{r.error.message}</span> : null}
           </li>
         ))}
       </ul>

@@ -19,6 +19,7 @@ import {
   Field,
   FilterChips,
   FilterDropdown,
+  focusSoon,
   FormAlert,
   Input,
   JobBanner,
@@ -47,7 +48,8 @@ import { DialogFooter, RadioList, refusal, useDialogSubmit, useOnOpen } from '@/
 import { useOffline } from '@/features/orders/offline';
 import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
-import { toMenuActions } from '@/lib/actions';
+import { toMenuActions, forbiddenReason, reasonText } from '@/lib/actions';
+import { decimal } from '@/features/analytics/format';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { isJobRunning, useJob } from '@/lib/jobs';
 import { filterList, filterText, type ListSpec } from '@/lib/list-state';
@@ -67,7 +69,7 @@ export function RecommendationsPage() {
   const list = useListState(RECOS_SPEC);
   const view = filterText(list.state, 'view') || 'cards';
   const offline = useOffline();
-  const writeReason = !can('catalog.write') ? t('toast.forbidden') : offline ? t('banner.offline') : undefined;
+  const writeReason = !can('catalog.write') ? forbiddenReason(t) : offline ? t('banner.offline') : undefined;
   const simple = workspace?.stockMode !== 'advanced';
   const tabs = [
     { key: 'cards', label: t('recos.view.cards') },
@@ -119,7 +121,7 @@ function RegenerateButton({ list, reason }: { list: ReturnType<typeof useListSta
       variant="primary"
       onClick={() => void run()}
       loading={busy}
-      disabledReason={reason ?? (wait > 0 ? `${t('error.RECO_RATE_LIMITED', { retryAfter: `${Math.ceil(wait / 60)} min` })} (RECO_RATE_LIMITED)` : undefined)}
+      disabledReason={reason ?? (wait > 0 ? `${t('error.RECO_RATE_LIMITED', { retryAfter: `${Math.ceil(wait / 60)} min` })}` : undefined)}
       data-testid="reco-generate"
     >
       {t('recos.generate')}
@@ -152,7 +154,7 @@ function GenerationBanner({ jobId, lastRunAt, onDone }: { jobId: string | null; 
     );
   return (
     <JobBanner state="failed" pill={t('recos.job.failed')}>
-      <span data-testid="reco-job">{j.error ? `${j.error.message} (${j.error.code})` : t('recos.job.failedText')}</span>
+      <span data-testid="reco-job">{j.error ? j.error.message : t('recos.job.failedText')}</span>
     </JobBanner>
   );
 }
@@ -160,6 +162,7 @@ function GenerationBanner({ jobId, lastRunAt, onDone }: { jobId: string | null; 
 /* ---------- cards ---------- */
 function Cards({ list, offline, simple }: { list: ReturnType<typeof useListState>; offline: boolean; simple: boolean }) {
   const t = useT();
+  const locale = useLocaleCode();
   const router = useRouter();
   const day = useDayLabel();
   const { can } = useSession();
@@ -176,7 +179,7 @@ function Cards({ list, offline, simple }: { list: ReturnType<typeof useListState
   const cats = flattenCategories(categories.data ?? []);
   const k = stats.data;
   const rows = q.data ?? [];
-  const writeReason = !can('catalog.write') ? t('toast.forbidden') : offline ? t('banner.offline') : undefined;
+  const writeReason = !can('catalog.write') ? forbiddenReason(t) : offline ? t('banner.offline') : undefined;
   const jobId = filterText(s, 'job') || null;
   // "Désactiver cette règle pour ce produit" cannot be undone from the screen: confirmed first
   const [mute, setMute] = useState<StockReco | null>(null);
@@ -196,6 +199,12 @@ function Cards({ list, offline, simple }: { list: ReturnType<typeof useListState
     if (a.kind === 'create_purchase') {
       const qs = new URLSearchParams(Object.entries({ productId: p.productId ?? r.product?.id, variantId: p.variantId ?? r.product?.variant?.id, quantity: p.quantity, supplierId: p.supplierId ?? r.supplier?.id, unitCost: p.unitCost, reco: r.id }).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k2, v]) => [k2, String(v)]));
       router.push(`/purchases/new?${qs.toString()}`);
+      return;
+    }
+    // a price or promo change is applied by the product form once a price is really saved (tester report 2026-10-20:
+    // the card turned APPLIQUÉE and left the list as soon as the form opened, saved or not)
+    if ((a.kind === 'update_price' || a.kind === 'create_promo') && r.product) {
+      router.push(`/products/${r.product.id}/edit?reco=${r.id}&recoRef=${a.kind === 'create_promo' ? 'promo' : 'product'}`);
       return;
     }
     const target =
@@ -237,7 +246,7 @@ function Cards({ list, offline, simple }: { list: ReturnType<typeof useListState
             <KpiTile value={formatNumber(k.active)} label={t('recos.kpi.active')} meta={t('recos.kpi.high', { count: k.highPriority })} data-kpi="active" />
             <KpiTile value={formatNumber(k.restock.count)} label={t('recos.kpi.restock')} meta={t('recos.kpi.value', { amount: formatMoney(k.restock.estimatedValue) })} data-kpi="restock" />
             <KpiTile value={formatNumber(k.promote.count)} label={t('recos.kpi.promote')} meta={t('recos.kpi.dormant')} data-kpi="promote" />
-            <KpiTile value={k.last30d.applicationRatePct === null ? '—' : `${k.last30d.applicationRatePct} %`} label={t('recos.kpi.rate')} meta={t('recos.kpi.rateMeta', { applied: k.last30d.applied, dismissed: k.last30d.dismissed, expired: k.last30d.expired })} data-kpi="rate" />
+            <KpiTile value={k.last30d.applicationRatePct === null ? '—' : `${decimal(k.last30d.applicationRatePct, locale)} %`} label={t('recos.kpi.rate')} meta={t('recos.kpi.rateMeta', { applied: k.last30d.applied, dismissed: k.last30d.dismissed, expired: k.last30d.expired })} data-kpi="rate" />
           </>
         ) : (
           [0, 1, 2, 3].map((i) => <KpiTileSkeleton key={i} />)
@@ -328,7 +337,7 @@ function Cards({ list, offline, simple }: { list: ReturnType<typeof useListState
                   r.status === 'active' || r.status === 'snoozed' ? (
                     <>
                       {applyAction ? (
-                        <Button size="sm" variant="primary" onClick={() => void apply(r)} disabledReason={writeReason ?? (applyAction.enabled ? undefined : `${t(`error.${applyAction.reasonCode ?? 'FORBIDDEN'}`)} (${applyAction.reasonCode})`)} data-testid="reco-apply">
+                        <Button size="sm" variant="primary" onClick={() => void apply(r)} disabledReason={writeReason ?? (applyAction.enabled ? undefined : reasonText(t, applyAction.reasonCode))} data-testid="reco-apply">
                           {t(`recos.apply.${r.suggestedAction.kind}`)}
                         </Button>
                       ) : null}
@@ -388,7 +397,8 @@ function History({ list }: { list: ReturnType<typeof useListState> }) {
       header: t('common.status'),
       cell: (r) => (
         <StatusPill enumKey="Recommendation.status" value={r.status} className="!rounded-[4px]">
-          {t(`enum.StockReco.status.${r.status}`)}
+          {/* one row's state (« Appliquée »), not the plural filter label (ANALYTICS-09) */}
+          {t(`recos.status.row.${r.status}`)}
         </StatusPill>
       ),
     },
@@ -444,6 +454,7 @@ function CrossSellActions({ reason }: { reason?: string }) {
 
 function CrossSell({ list, offline }: { list: ReturnType<typeof useListState>; offline: boolean }) {
   const t = useT();
+  const locale = useLocaleCode();
   const params = useSearchParams();
   const pathname = usePathname();
   const router = useNextRouter();
@@ -506,6 +517,7 @@ function CrossSell({ list, offline }: { list: ReturnType<typeof useListState>; o
       cell: (r) => (
         <StatusPill enumKey="Recommendation.kind" value={r.type} className="!rounded-[4px]">
           {t(`enum.Recommendation.type.${r.type}`)}
+          {r.type === 'bundle' && r.discount ? <Ltr>{` -${formatMoney(r.discount)}`}</Ltr> : null}
         </StatusPill>
       ),
     },
@@ -524,8 +536,8 @@ function CrossSell({ list, offline }: { list: ReturnType<typeof useListState>; o
         {k ? (
           <>
             <KpiTile value={formatNumber(k.active)} label={t('recos.cross.kpi.active')} meta={t('recos.cross.kpi.rules', { count: k.rules, manual: k.manual, generated: k.generated })} />
-            <KpiTile value={formatNumber(k.impressions30d)} label={t('recos.cross.kpi.impressions')} meta={t('recos.cross.kpi.period')} />
-            <KpiTile value={formatNumber(k.conversions30d)} label={t('recos.cross.kpi.conversions')} meta={k.conversionRatePct30d === null ? '—' : `${k.conversionRatePct30d} %`} />
+            <KpiTile value={formatNumber(k.impressions30d)} label={t('recos.cross.kpi.impressions', { count: k.impressions30d })} meta={t('recos.cross.kpi.period')} />
+            <KpiTile value={formatNumber(k.conversions30d)} label={t('recos.cross.kpi.conversions')} meta={k.conversionRatePct30d === null ? '—' : `${decimal(k.conversionRatePct30d, locale)} %`} />
             <KpiTile value={formatNumber(k.revenue30d)} label={t('recos.cross.kpi.revenue')} meta={k.lastRun.at ? t('recos.cross.kpi.lastRun', { date: day(k.lastRun.at.slice(0, 10)) }) : t('recos.cross.kpi.neverRun')} />
           </>
         ) : (
@@ -601,7 +613,9 @@ function CrossJobBanner({ jobId, onDone }: { jobId: string | null; onDone: () =>
     );
   return (
     <JobBanner state={j.status === 'failed' ? 'failed' : 'done'} pill={j.status === 'failed' ? t('recos.job.failed') : t('recos.job.done')}>
-      <span data-testid="cross-job">{j.status === 'failed' ? (j.error ? `${j.error.message} (${j.error.code})` : t('recos.job.failedText')) : t('recos.job.doneText', { created: j.result?.created ?? 0, removed: j.result?.removed ?? 0 })}</span>
+      <span data-testid="cross-job">{j.status === 'failed' ? (j.error ? j.error.message : t('recos.job.failedText')) : t('recos.job.doneText', { created: j.result?.created ?? 0, removed: j.result?.removed ?? 0 })}</span>
+      {/* client 29/11: an analysis that finds nothing says why and what to do */}
+      {j.status !== 'failed' && !(j.result?.created ?? 0) && !(j.result?.updated ?? 0) ? <span className="mt-1 block text-[12px] text-text-secondary" data-testid="cross-job-none">{t('recos.cross.job.none')}</span> : null}
     </JobBanner>
   );
 }
@@ -611,33 +625,61 @@ type Pick1 = { id: string; name: string } | null;
 export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | null; onClose: () => void }) {
   const t = useT();
   const refresh = useGdsRefresh();
-  const editing = rule && rule !== 'new' ? rule : null;
+  // journeys 16/11 J11-5: a duplicate pair is refused with the existing rule — « Modifier la règle existante » edits it here
+  const [existing, setExisting] = useState<CrossSellRule | null>(null);
+  const [switched, setSwitched] = useState<CrossSellRule | null>(null);
+  const editing = switched ?? (rule && rule !== 'new' ? rule : null);
   const typed = useTypedFlag(!!rule);
   const [product, setProduct] = useState<Pick1>(null);
   const [recommended, setRecommended] = useState<Pick1>(null);
-  const [type, setType] = useState<'cross_sell' | 'up_sell'>('cross_sell');
+  const [type, setType] = useState<CrossSellRule['type']>('cross_sell');
+  /** R8: DA off the order when both products of the pack are in it */
+  const [discount, setDiscount] = useState('');
   const [score, setScore] = useState('80');
   const [active, setActive] = useState('1');
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
+  const load = (r: CrossSellRule | null) => {
+    setProduct(r ? { id: r.product.id, name: r.product.name } : null);
+    setRecommended(r ? { id: r.recommended.id, name: r.recommended.name } : null);
+    setType(r?.type ?? 'cross_sell');
+    setDiscount(r?.discount ? String(r.discount) : '');
+    setScore(String(r?.score ?? 80));
+    setActive(r && !r.isActive ? '0' : '1');
+    setReason(r?.reason ?? '');
+  };
   useOnOpen(!!rule, () => {
-    setProduct(editing ? { id: editing.product.id, name: editing.product.name } : null);
-    setRecommended(editing ? { id: editing.recommended.id, name: editing.recommended.name } : null);
-    setType(editing?.type ?? 'cross_sell');
-    setScore(String(editing?.score ?? 80));
-    setActive(editing && !editing.isActive ? '0' : '1');
-    setReason(editing?.reason ?? '');
+    setExisting(null);
+    setSwitched(null);
+    load(rule && rule !== 'new' ? rule : null);
     setTouched(false);
   });
   const same = !!product && !!recommended && product.id === recommended.id;
-  const s = useDialogSubmit(() =>
-    editing
-      ? gdsApi.updateCrossSell(editing.id, { type, score: Number(score) || 0, reason: reason.trim() || null, isActive: active === '1' })
-      : gdsApi.createCrossSell({ productId: product!.id, recommendedId: recommended!.id, type, score: Math.min(100, Number(score) || 0), reason: reason.trim() || null, isActive: active === '1' }),
-  );
+  // full-test 15/11 ANALYTICS-13 / J11: the score is 0–100 — « -1 » stays in the field as invalid and is never saved
+  const scoreBad = score !== '' && (score.startsWith('-') || Number(score) < 0 || Number(score) > 100);
+  const pack = type === 'bundle';
+  const noDiscount = pack && !(Number(discount) > 0);
+  const s = useDialogSubmit(async () => {
+    const off = pack ? { discount: Number(discount) } : {};
+    try {
+      return await (editing
+        ? gdsApi.updateCrossSell(editing.id, { type, ...off, score: Number(score) || 0, reason: reason.trim() || null, isActive: active === '1' })
+        : gdsApi.createCrossSell({ productId: product!.id, recommendedId: recommended!.id, type, ...off, score: Number(score) || 0, reason: reason.trim() || null, isActive: active === '1' }));
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'RECOMMENDATION_ALREADY_EXISTS') setExisting(((e.body.details ?? {}) as { recommendation?: CrossSellRule | null }).recommendation ?? null);
+      throw e;
+    }
+  });
+  const editExisting = () => {
+    if (!existing) return;
+    setSwitched(existing);
+    load(existing);
+    setExisting(null);
+    s.setError(null);
+  };
   const submit = async () => {
     setTouched(true);
-    if (!product || !recommended || same) return;
+    if (!product || !recommended || same || scoreBad || noDiscount) return;
     const r = await s.submit();
     if (!r) return;
     toast(t(editing ? 'recos.cross.saved' : 'recos.cross.created'));
@@ -647,15 +689,16 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
   const picked = (p: Pick1, set: (v: Pick1) => void, id: string, disabled: boolean) =>
     p ? (
       <div className="flex items-center gap-2 rounded-card border border-line-edge px-3 py-2 text-[13px]" data-testid={`${id}-picked`}>
-        <span className="min-w-0 flex-1 truncate">{p.name}</span>
+        <span className="min-w-0 flex-1 truncate [text-align:match-parent]" dir="auto">{p.name}</span>
         {!disabled ? (
-          <button type="button" className="ts-label-meta text-text-muted hover:text-text-primary" onClick={() => set(null)}>
+          // journey J14-3: the focus follows the field that replaces the one it was on (search ⇄ picked card)
+          <button type="button" className="ts-label-meta text-text-muted hover:text-text-primary" onClick={() => (set(null), focusSoon(`#${id}`))}>
             {t('action.remove')}
           </button>
         ) : null}
       </div>
     ) : (
-      <ProductPicker id={id} onPick={(x: PickedProduct) => set({ id: x.id, name: x.name })} placeholder={t('recos.rule.search')} />
+      <ProductPicker id={id} onPick={(x: PickedProduct) => (set({ id: x.id, name: x.name }), focusSoon(`[data-testid="${id}-picked"] button`))} placeholder={t('recos.rule.search')} />
     );
   const guard = useCloseGuard(typed.dirty || (!editing && (!!product || !!recommended)), t('recos.rule.title'), onClose);
   return (
@@ -678,18 +721,27 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
             {picked(recommended, setRecommended, 'rule-recommended', !!editing)}
           </Field>
         </div>
-        <RadioList<'cross_sell' | 'up_sell'>
+        <RadioList<CrossSellRule['type']>
           label={t('recos.col.type')}
           value={type}
           onChange={setType}
           options={[
             { value: 'cross_sell', label: t('recos.rule.cross'), description: t('recos.rule.crossHint') },
             { value: 'up_sell', label: t('recos.rule.up'), description: t('recos.rule.upHint') },
+            { value: 'bundle', label: t('recos.rule.pack'), description: t('recos.rule.packHint') },
           ]}
         />
+        {pack ? (
+          <Field label={t('recos.rule.discount')} htmlFor="rule-discount" required hint={t('recos.rule.discountHint')} error={touched && noDiscount ? t('validation.required') : s.fieldError('discount')}>
+            <NumberInput id="rule-discount" value={discount} onValueChange={setDiscount} maxDigits={9} aria-invalid={(touched && noDiscount) || !!s.fieldError('discount') || undefined} suffix={t('common.currency')} />
+          </Field>
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t('recos.rule.score')} htmlFor="rule-score" error={s.fieldError('score')}>
-            <NumberInput id="rule-score" value={score} onValueChange={(v) => setScore(String(Math.min(100, Number(v) || 0)))} maxDigits={3} />
+          {/* full-test 15/11 ANALYTICS-13: 101 is refused with its bounds, never saved as 100 without a word */}
+          <Field label={t('recos.rule.score')} htmlFor="rule-score" error={scoreBad ? t('validation.range', { min: 0, max: 100 }) : s.fieldError('score', { min: 0, max: 100 })}>
+            {/* journeys 18/11 ANALYTICS-13: the minus is typed (`allowNegative`) so « -1 » stays in the field, refused by `scoreBad`
+              and never saved (03 REC-01) — the integer field drops a refused « - », which turned « -1 » into a saved 1 */}
+          <NumberInput id="rule-score" value={score} onValueChange={setScore} maxDigits={3} allowNegative aria-invalid={scoreBad || undefined} />
           </Field>
           <Field label={t('recos.rule.active')} htmlFor="rule-active">
             <Select id="rule-active" value={active} onChange={(e) => setActive(e.target.value)}>
@@ -701,7 +753,18 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
         <Field label={t('recos.rule.reason')} htmlFor="rule-reason" error={s.fieldError('reason')}>
           <Input id="rule-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder={t('recos.rule.reasonPlaceholder')} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            <div className="flex flex-wrap items-center justify-between gap-2" data-testid="rule-error">
+              <span>{s.error}</span>
+              {existing && existing.id !== editing?.id ? (
+                <Button size="sm" variant="secondary" onClick={editExisting} data-testid="rule-edit-existing">
+                  {t('recos.rule.editExisting')}
+                </Button>
+              ) : null}
+            </div>
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
     {guard.element}

@@ -2,6 +2,8 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import { ZodValidationException } from 'nestjs-zod';
 import { ZodError } from 'zod';
+import { Prisma } from '@djaber/db';
+import { formatDate, isAppLocale } from '@djaber/shared';
 import { AppException } from './app.exception';
 import { I18nService } from '../i18n/i18n.service';
 
@@ -13,6 +15,28 @@ const fieldsOf = (err: ZodError) => {
     fields[path] ??= issue.message.startsWith('validation.') ? issue.message : 'validation.invalid';
   }
   return fields;
+};
+
+/**
+ * full-test 15/11 SALES-CASH-10: a day in a message is written as the screens write it (« 01 nov. 2026 »), never
+ * `2026-11-01`; `params` keep the ISO value for the clients that format it themselves.
+ */
+const DATE_PARAMS = new Set(['date', 'deadline']);
+export const readableDates = (params: Record<string, string | number>, locale: string): Record<string, string | number> =>
+  Object.fromEntries(
+    Object.entries(params).map(([k, v]) => [k, DATE_PARAMS.has(k) && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? formatDate(v.length === 10 ? `${v}T12:00:00Z` : v, isAppLocale(locale) ? locale : 'fr') : v]),
+  );
+
+/**
+ * Two actions in the same instant that the database settles (04 §11): unique value taken meanwhile (P2002), deadlock / write conflict
+ * (P2034, 40P01, 40001) ⇒ 409 CONFLICT; the row to change was removed meanwhile (P2025) ⇒ 404 NOT_FOUND. They answered 500.
+ */
+export const databaseRace = (err: unknown): 'CONFLICT' | 'NOT_FOUND' | null => {
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError)) return null;
+  if (err.code === 'P2002' || err.code === 'P2034') return 'CONFLICT';
+  if (err.code === 'P2025') return 'NOT_FOUND';
+  if (err.code === 'P2010' && ['40P01', '40001'].includes(String(err.meta?.code ?? ''))) return 'CONFLICT';
+  return null;
 };
 
 @Catch()
@@ -33,7 +57,7 @@ export class AppExceptionFilter implements ExceptionFilter {
     ) => ({
       error: {
         code,
-        message: this.i18n.t(locale, `error.${code}`, { ...params, ref }),
+        message: this.i18n.t(locale, `error.${code}`, { ...readableDates(params, locale), ref }),
         params,
         fields,
         details: details ?? null,
@@ -54,6 +78,9 @@ export class AppExceptionFilter implements ExceptionFilter {
       return res.status(422).json(body('VALIDATION_ERROR', {}, fieldsOf(err), null));
     }
     if (err instanceof HttpException) {
+      // full-test 15/11 PRODUCTS-08 / HOME-13: a malformed id in the path (`ParseUUIDPipe`) names no record — 404 like an
+      // unknown id, so the screen shows « Introuvable » instead of a « Réessayer » that can never succeed
+      if (err.getStatus() === 400 && /^Validation failed \(uuid[ )]/.test(err.message)) return res.status(404).json(body('NOT_FOUND', {}, {}, null));
       const status = err.getStatus();
       const code =
         status === 401
@@ -68,6 +95,11 @@ export class AppExceptionFilter implements ExceptionFilter {
                   ? 'RATE_LIMITED'
                   : 'BAD_REQUEST';
       return res.status(status).json(body(code, {}, {}, null));
+    }
+    const race = databaseRace(err);
+    if (race) {
+      this.log.warn({ ref, code: (err as Prisma.PrismaClientKnownRequestError).code, meta: (err as Prisma.PrismaClientKnownRequestError).meta }, 'simultaneous change');
+      return res.status(race === 'CONFLICT' ? 409 : 404).json(body(race, {}, {}, null));
     }
     this.log.error({ ref, err: err instanceof Error ? { message: err.message, stack: err.stack } : err }, 'unhandled');
     return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json(body('INTERNAL', {}, {}, null));

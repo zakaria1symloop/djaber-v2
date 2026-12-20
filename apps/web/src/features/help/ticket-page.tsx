@@ -11,15 +11,22 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { AppPage } from '@/components/app-page';
 import { QueryError } from '@/components/global-states';
-import { ApiError } from '@/lib/api';
 import { errorMessage, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useWorkspaceId } from '@/lib/session';
 import { useStickToBottom } from '@/lib/stick-to-bottom';
 import { useWsEvent } from '@/lib/ws';
+import { useTicketAttachments } from './attachments';
 import { helpApi, helpKeys, useTicket, type Ticket } from './api';
-import { canRate, canReply } from './logic';
+import { canRate, canReply, labelContextLines } from './logic';
 import { TicketPill } from './shared';
+
+/**
+ * full-test 15/11 HELP-04: « #T-2026-00012 — subject » with the number kept left to right and the subject in its own
+ * direction (bidi isolates), so the Arabic page never shows « …traiter. Te# ».
+ */
+const [LRI, FSI, PDI] = [String.fromCharCode(0x2066), String.fromCharCode(0x2068), String.fromCharCode(0x2069)];
+export const ticketTitle = (tk: { number: string; subject: string }) => `${LRI}#${tk.number.replace(/^#/, '')}${PDI} — ${FSI}${tk.subject}${PDI}`;
 
 export function TicketPage({ id }: { id: string }) {
   const t = useT();
@@ -38,7 +45,7 @@ export function TicketPage({ id }: { id: string }) {
   // the thread scrolls inside its own box (sized to the viewport) so the reply form stays on screen (M11 layout pass)
   const thread = useStickToBottom<HTMLDivElement>(tk ? `${tk.id}:${tk.messages.length}` : null);
   return (
-    <AppPage title={tk ? `#${tk.number.replace(/^#/, '')} — ${tk.subject}` : t('help.ticket.title')} permission="support.write" back={{ href: '/help/tickets', label: t('help.tickets.title') }} badges={tk ? <TicketPill ticket={tk} /> : undefined}>
+    <AppPage title={tk ? ticketTitle(tk) : t('help.ticket.title')} permission="support.write" back={{ href: '/help/tickets', label: t('help.tickets.title') }} badges={tk ? <TicketPill ticket={tk} /> : undefined}>
       {q.isPending ? (
         <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-3">
           {Array.from({ length: 3 }).map((_, i) => (
@@ -59,7 +66,7 @@ export function TicketPage({ id }: { id: string }) {
                 kind={m.authorKind}
                 author={m.authorKind === 'system' ? t('help.ticket.author.system') : m.author ? `${m.author.firstName} ${m.author.lastName.slice(0, 1)}.${m.authorKind === 'support' ? ` (${t('help.ticket.author.support')})` : ''}` : t('help.ticket.author.support')}
                 at={formatDateTime(m.at, locale)}
-                body={m.body}
+                body={m.authorKind === 'system' ? labelContextLines(m.body, (k) => t(`help.contact.context.${k}`)) : m.body}
                 attachments={m.attachments.map((a) => ({ name: a.name, url: a.url }))}
               />
             ))}
@@ -89,9 +96,10 @@ function ReplyForm({ ticket, onDone }: { ticket: Ticket; onDone: (t: Ticket) => 
   const [body, setBody] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
-  const reply = useMutation({ mutationFn: (b: string) => helpApi.reply(ticket.id, TicketReplySchema.parse({ body: b })) });
+  const attachments = useTicketAttachments();
+  const reply = useMutation({ mutationFn: (b: string) => helpApi.reply(ticket.id, TicketReplySchema.parse({ body: b, attachments: attachments.ids })) });
   const close = useMutation({ mutationFn: () => helpApi.close(ticket.id) });
-  const { guard } = useLeaveGuard(body.trim().length > 0, t('help.ticket.reply.entity'));
+  const { guard } = useLeaveGuard(body.trim().length > 0 || attachments.files.length > 0, t('help.ticket.reply.entity'));
   const send = async () => {
     setError(null);
     if (!body.trim()) {
@@ -101,9 +109,10 @@ function ReplyForm({ ticket, onDone }: { ticket: Ticket; onDone: (t: Ticket) => 
     try {
       onDone(await reply.mutateAsync(body));
       setBody('');
+      attachments.clear();
       toast({ tone: 'success', message: t('help.ticket.reply.sent') });
     } catch (e) {
-      setError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      setError(errorMessage(e, t));
     }
   };
   const doClose = async () => {
@@ -119,7 +128,8 @@ function ReplyForm({ ticket, onDone }: { ticket: Ticket; onDone: (t: Ticket) => 
   return (
     <Card className="flex flex-col gap-3 p-4" data-testid="ticket-reply">
       <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={4} placeholder={t('help.ticket.reply.placeholder')} aria-label={t('help.ticket.reply.label')} maxLength={5000} data-testid="ticket-reply-body" />
-      {error ? <FormAlert>{error}</FormAlert> : null}
+      {attachments.picker}
+      {error || attachments.error ? <FormAlert>{error ?? attachments.error}</FormAlert> : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {ticket.status !== 'resolved' ? (
           <Button variant="ghost" size="sm" onClick={() => setClosing(true)} data-testid="ticket-close">
@@ -128,7 +138,7 @@ function ReplyForm({ ticket, onDone }: { ticket: Ticket; onDone: (t: Ticket) => 
         ) : (
           <span />
         )}
-        <Button variant="primary" onClick={() => void send()} loading={reply.isPending} data-testid="ticket-reply-send">
+        <Button variant="primary" onClick={() => void send()} loading={reply.isPending} disabled={attachments.uploading} data-testid="ticket-reply-send">
           {t('action.send')}
         </Button>
       </div>

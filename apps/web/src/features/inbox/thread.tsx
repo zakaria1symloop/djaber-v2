@@ -174,7 +174,7 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
   // "Reconnecter" of the banner starts the Meta flow for this page at once (same flow as the channel page)
   const connect = useConnectFlow();
   // a read-only member sees the header actions greyed with the reason (same text as the bulk bar)
-  const readOnlyReason = readOnly ? `${t('error.READ_ONLY_MEMBER')} (READ_ONLY_MEMBER)` : undefined;
+  const readOnlyReason = readOnly ? t('error.READ_ONLY_MEMBER') : undefined;
   const [draft, setDraft] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -209,7 +209,7 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
           outbox.current.delete(key);
           writeMessages(qc, ws, c.id, (list) => dropOptimistic(list, key));
           setDraft((d) => d || o.text);
-          setInlineError(`${errorMessage(e, t)} (${code})`);
+          setInlineError(errorMessage(e, t));
           if (code === 'REPLY_OUTSIDE_WINDOW' || code === 'REPLY_CHANNEL_INACTIVE' || code === 'CUSTOMER_BLOCKED') void refresh({ id: c.id });
         } else {
           writeMessages(qc, ws, c.id, (list) => markSendFailed(list, key, code || 'META_UNAVAILABLE'));
@@ -273,7 +273,7 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
         void refresh({ id: c.id });
       }
     } catch (e) {
-      toast({ tone: 'danger', message: e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t) });
+      toast({ tone: 'danger', message: errorMessage(e, t) });
     } finally {
       setRetrying(null);
     }
@@ -283,20 +283,24 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
     const code = imageError(f);
     setFile(f);
     setPreview(URL.createObjectURL(f));
-    setFileError(code ? `${t(`error.${code}`)} (${code})` : null);
+    setFileError(code ? t(`error.${code}`) : null);
     setInlineError(null);
   };
 
   const list = useMemo(() => replies.data ?? [], [replies.data]);
+  // the replies in the customer's language first (`c.language`, now detected like the AI does — tester notes 25/10: English
+  // was taken for French), then the others, each labelled with its language in the « / » list
+  const replyLocale = c.language === 'ar' || c.language === 'en' ? c.language : c.language ? 'fr' : locale;
   const localized = useMemo(() => {
-    const own = list.filter((r) => r.locale === (c.language ?? locale));
-    return own.length ? own : list.filter((r) => r.locale === locale).length ? list.filter((r) => r.locale === locale) : list;
-  }, [list, c.language, locale]);
+    const own = list.filter((r) => r.locale === replyLocale);
+    return [...own, ...list.filter((r) => r.locale !== replyLocale)];
+  }, [list, replyLocale]);
+  const multiLocale = new Set(list.map((r) => r.locale)).size > 1;
   const slash = slashQuery(draft);
   const pickReply = (rid: string) => {
     const r = list.find((x) => x.id === rid);
     if (!r) return;
-    setDraft(fillQuickReply(r.body, { firstName: firstNameOf(c.client?.isPlaceholder ? '' : c.client?.name) }));
+    setDraft(fillQuickReply(r.body, { firstName: firstNameOf(c.client?.isPlaceholder ? '' : c.client?.name), shop: workspace?.name, total: c.clientPanel?.orders?.[0]?.total ?? null }));
     setInlineError(null);
     input.current?.focus();
   };
@@ -355,7 +359,8 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
               </StatusPill>
             ) : null}
             {c.aiPaused ? <Pill>{t('enum.Conversation.aiPaused')}</Pill> : null}
-            {c.assignee ? <Pill tone="info">{shortUserName(c.assignee)}</Pill> : null}
+            {/* full-test 15/11 CHANNELS-INBOX-13: a Latin name keeps its period on the right side in Arabic (« .KARIM P ») */}
+            {c.assignee ? <Pill tone="info">{isolate(shortUserName(c.assignee))}</Pill> : null}
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -439,7 +444,7 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
           kind={banner}
           tone="danger"
           title={t('inbox.banner.reconnect.title', { page: isolate(c.channel.name) })}
-          description={t('inbox.banner.reconnect.description')}
+          description={c.channel.status === 'disconnected' ? t('inbox.banner.reconnect.disconnected') : t('inbox.banner.reconnect.description')}
           actions={
             can('channels.manage') ? (
               <button type="button" onClick={() => void connect.reconnect(c.channel)} disabled={connect.busy} className="ts-label-meta uppercase text-accent-inbound hover:underline disabled:opacity-50" data-testid="thread-reconnect">
@@ -470,12 +475,12 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
         <ThreadBanner
           kind={banner}
           tone="neutral"
-          title={c.blockedAt ? t('inbox.banner.blocked.by', { date: dayLabel(c.blockedAt.slice(0, 10), t, locale, now), name: shortUserName(c.blockedBy) || t('inbox.banner.blocked.system') }) : t('inbox.banner.blocked.title')}
+          title={c.blockedAt ? t('inbox.banner.blocked.by', { date: dayLabel(c.blockedAt.slice(0, 10), t, locale, now), name: isolate(shortUserName(c.blockedBy)) || t('inbox.banner.blocked.system') }) : t('inbox.banner.blocked.title')}
           description={t('inbox.banner.blocked.description')}
           actions={
             can('safety.manage') ? (
               c.blockSource === 'platform' ? (
-                <Tooltip content={`${t('error.CUSTOMER_BLOCKED_BY_PLATFORM')} (CUSTOMER_BLOCKED_BY_PLATFORM)`}>
+                <Tooltip content={t('error.CUSTOMER_BLOCKED_BY_PLATFORM')}>
                   <span tabIndex={0} className="ts-label-meta uppercase text-text-muted">
                     {t('inbox.banner.blocked.platform')}
                   </span>
@@ -492,7 +497,7 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
         <ThreadBanner
           kind={banner}
           title={t('enum.Conversation.outsideWindow')}
-          description={c.channel.platform === 'facebook' ? t('inbox.banner.outsideWindow.facebook') : t('inbox.banner.outsideWindow.instagram')}
+          description={c.channel.platform !== 'facebook' ? t('inbox.banner.outsideWindow.instagram') : 'template' in state && !state.template ? t('inbox.banner.outsideWindow.facebookNoTag') : t('inbox.banner.outsideWindow.facebook')}
         />
       ) : null}
 
@@ -569,7 +574,7 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
               ? {
                   tone: 'danger',
                   tag: t('inbox.composer.inactive.tag'),
-                  reason: `${t('error.REPLY_CHANNEL_INACTIVE')} (REPLY_CHANNEL_INACTIVE)`,
+                  reason: t('error.REPLY_CHANNEL_INACTIVE'),
                   action: can('channels.manage') ? (
                     <Link href={`/channels/${c.channel.id}`} className="ts-label-meta uppercase text-accent-inbound hover:underline" data-testid="composer-reconnect">
                       {state.reconnect ? t('action.reconnect') : t('inbox.composer.inactive.open')}
@@ -580,7 +585,7 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
                 ? { tone: 'neutral', tag: t('enum.Client.blocked'), reason: t('inbox.composer.blocked') }
                 : {
                     tag: t('enum.Conversation.outsideWindow'),
-                    reason: `${t('error.REPLY_OUTSIDE_WINDOW')} (REPLY_OUTSIDE_WINDOW)${state.template ? '' : ` — ${t('inbox.composer.outside.instagram')}`}`,
+                    reason: `${t('error.REPLY_OUTSIDE_WINDOW')}${state.template || c.channel.platform === 'facebook' ? '' : ` — ${t('inbox.composer.outside.instagram')}`}`,
                     action: state.template ? (
                       <Button size="sm" onClick={() => setTemplateOpen(true)} data-testid="send-template">
                         {t('inbox.composer.template')}
@@ -605,7 +610,7 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
           canSend={check.ok && slash === null}
           counter={check.length > REPLY_MAX_CHARS - 200 ? t('inbox.composer.counter', { count: check.length, max: REPLY_MAX_CHARS }) : undefined}
           tooLong={check.tooLong}
-          error={check.tooLong ? `${t('error.REPLY_TOO_LONG', { max: REPLY_MAX_CHARS })} (REPLY_TOO_LONG)` : inlineError}
+          error={check.tooLong ? t('error.REPLY_TOO_LONG', { max: REPLY_MAX_CHARS }) : inlineError}
           attachLabel={t('inbox.composer.attach')}
           accept={IMAGE_TYPES.join(',')}
           onAttach={onAttach}
@@ -624,13 +629,13 @@ function LiveThread({ c, backHref, actions, onTogglePanel, onFocusNote }: { c: C
                 }
               : null
           }
-          chips={slash === null && !draft ? localized.slice(0, 4).map((r) => ({ id: r.id, label: r.title })) : undefined}
+          chips={slash === null && !draft ? localized.filter((r) => r.locale === replyLocale).slice(0, 4).map((r) => ({ id: r.id, label: r.title })) : undefined}
           slash={
             slash !== null
               ? {
                   heading: t('inbox.quickReplies.heading'),
                   emptyLabel: list.length ? t('inbox.quickReplies.noMatch') : t('inbox.quickReplies.empty'),
-                  items: filterQuickReplies(localized, slash).map((r) => ({ id: r.id, title: r.title, preview: r.body, shortcut: r.shortcut })),
+                  items: filterQuickReplies(localized, slash).map((r) => ({ id: r.id, title: multiLocale ? `${r.title} · ${r.locale.toUpperCase()}` : r.title, preview: r.body, shortcut: r.shortcut })),
                 }
               : null
           }
@@ -703,7 +708,7 @@ function TemplateDialog({ open, onClose, conversation: c }: { open: boolean; onC
       onClose();
     } catch (e) {
       // inside the dialog, choice preserved
-      setError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      setError(errorMessage(e, t));
     } finally {
       setSending(false);
     }

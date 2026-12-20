@@ -92,6 +92,12 @@ describe('stock warnings', () => {
     expect(lineStockWarning(line({ trackStock: false, stock: null, quantity: 99 }))).toBeNull();
     expect(lineStockWarning(line({ stock: 3, quantity: 2 }))).toBeNull();
   });
+  it('a product sold at zero stock (PV 22/10): more than the stock is a back-order warning, the items check stays ok', () => {
+    expect(lineStockWarning(line({ stock: 0, quantity: 2, sellOutOfStock: true }))).toBe('backorder');
+    expect(lineStockWarning(line({ stock: 0, quantity: 2 }))).toBe('insufficient');
+    const items = validationChecklist(filled({ lines: [line({ stock: 0, quantity: 2, sellOutOfStock: true })] }), { wilayaServed: true });
+    expect(items.find((i) => i.key === 'items')?.state).toBe('ok');
+  });
 });
 
 describe('validation', () => {
@@ -100,6 +106,16 @@ describe('validation', () => {
     expect(e['client.name']?.key).toBe('validation.name');
     expect(e['client.phone']?.key).toBe('validation.phone');
     expect(validateOrderForm(filled({ client: { id: 'c1', name: '', phone: '', phone2: '' } }))['client.name']).toBeUndefined();
+  });
+  it('a picked client without a phone (« À compléter ») is ordered for once its phone is given — sent with the client id (tester report 2026-10-20)', () => {
+    const noPhone = { id: 'c1', name: 'Amina', phone: '', phone2: '', hasPhone: false };
+    expect(validateOrderForm(filled({ client: noPhone }))['client.phone']?.key).toBe('validation.required');
+    expect(validateOrderForm(filled({ client: { ...noPhone, phone: '12' } }))['client.phone']?.key).toBe('validation.phone');
+    const ok = filled({ client: { ...noPhone, phone: '0555 12 34 56' } });
+    expect(validateOrderForm(ok)['client.phone']).toBeUndefined();
+    expect(toCreatePayload(ok, { status: 'new', canMoney: false }).client).toEqual({ id: 'c1', phone: '0555123456' });
+    // a client with a phone on record is sent by id only
+    expect(toCreatePayload(filled({ client: { id: 'c1', name: 'A', phone: '0555123456', phone2: '', hasPhone: true } }), { status: 'new', canMoney: false }).client).toEqual({ id: 'c1' });
   });
   it('at least one line, variant required, quantity and price', () => {
     expect(validateOrderForm(filled({ lines: [] })).lines?.key).toBe('orderForm.error.noItems');
@@ -253,6 +269,7 @@ describe('cancelHref — "Annuler" goes back where the order was started', () =>
     expect(cancelHref({ conversationId: 'c1', clientId: 'cl1' })).toBe('/inbox/c1');
     expect(cancelHref({ clientId: 'cl1' })).toBe('/clients?sheet=cl1');
     expect(cancelHref({ duplicateId: 'o1' })).toBe('/orders/o1');
+    expect(cancelHref({ unfinishedId: 'u1' })).toBe('/orders/unfinished');
     expect(cancelHref({})).toBe('/orders');
     expect(cancelHref({ conversationId: null, clientId: null, duplicateId: null })).toBe('/orders');
   });

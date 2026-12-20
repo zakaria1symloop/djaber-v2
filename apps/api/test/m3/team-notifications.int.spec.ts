@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 // Carry-over M1 → M3: in-app notifications for team events (`member.invited`, `member.joined`, `member.role_changed`,
 // `workspace.deletion_scheduled`), produced through the notification producer and read through the notification centre.
 import { asAdmin, asOperator, asOwner } from '../support/actors';
@@ -67,6 +68,29 @@ describe('team notifications', () => {
     expect((await owner.get('/notifications?group=platform').expect(200)).body.data[0]).toMatchObject({ type: 'workspace_deletion_scheduled', deepLink: { web: '/settings/danger' } });
   });
 
+  it('UX-128 a product added to the grouped « Produits validés » makes it unread and puts it back on top; a replay changes nothing', async () => {
+    const owner = await asOwner(app);
+    const producer = app.app.get(NotificationProducer);
+    const day = new Date().toISOString().slice(0, 10);
+    const group = `product_approved:${owner.workspaceId}:${day}`;
+    const ev = (id: string) => ({ type: 'product_approved' as const, workspaceId: owner.workspaceId, target: { owner: true as const }, key: `${group}:${id}`, group, data: { productIds: [id], count: 1, nameById: { [id]: 'P' + id.slice(0, 4) }, names: 'P' + id.slice(0, 4) } });
+    const [p1, p2] = [randomUUID(), randomUUID()];
+    await producer.deliver(ev(p1));
+    const row = async () => db.notification.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, userId: owner.userId, type: 'product_approved' } });
+    const old = new Date(Date.now() - 4 * 3_600_000);
+    await db.notification.update({ where: { id: (await row()).id }, data: { readAt: old, createdAt: old } });
+    expect(await producer.deliver(ev(p2))).toBe(1);
+    const grown = await row();
+    expect(grown.readAt).toBeNull();
+    expect(grown.createdAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+    expect((grown.data as any).count).toBe(2);
+    expect((grown.data as any).names).toBe(`P${p1.slice(0, 4)}, P${p2.slice(0, 4)}`);
+    await db.notification.update({ where: { id: grown.id }, data: { readAt: old, createdAt: old } });
+    expect(await producer.deliver(ev(p2))).toBe(0);
+    expect((await row()).readAt).toEqual(old);
+    expect(await db.notification.count({ where: { workspaceId: owner.workspaceId, userId: owner.userId, type: 'product_approved' } })).toBe(1);
+  });
+
   it('notification texts reach the reader fully rendered: no {placeholder} in titles or bodies (centre and WebSocket)', async () => {
     const owner = await asOwner(app);
     const product = await createProduct(owner, { name: 'Théière en cuivre', stock: 10, minStock: 4 });
@@ -78,9 +102,9 @@ describe('team notifications', () => {
 
     const rows = (await owner.get('/notifications').expect(200)).body.data as { type: string; title: string; body: string }[];
     const by = (type: string) => rows.find((n) => n.type === type)!;
-    expect(by('stock_low')).toMatchObject({ title: 'Stock faible : Théière en cuivre (3 restants)', body: 'Seuil : 4. Une seule alerte par jour et par produit.' });
+    expect(by('stock_low')).toMatchObject({ title: 'Stock faible : Théière en cuivre (stock 3)', body: 'Seuil : 4. Une seule alerte par jour et par produit.' });
     expect(by('stock_out')).toMatchObject({ title: 'Rupture : Plateau' });
-    expect(by('job_finished').title).toBe('Tâche terminée : export');
+    expect(by('job_finished').title).toBe('Tâche terminée : Export des produits (XLSX)'); // UX-059 + journey J06-10c: what was exported and the format
     expect(exported.body.data.jobId).toBeTruthy();
     expect(rows.length).toBeGreaterThanOrEqual(3);
     for (const locale of ['fr', 'ar', 'en']) {
@@ -91,7 +115,7 @@ describe('team notifications', () => {
     await db.notification.create({ data: { workspaceId: owner.workspaceId, userId: owner.userId, type: 'stock_low', title: {}, body: {}, data: { productId: product.id, name: 'Ancien produit', stock: 1, minStock: 2 } } });
     await db.notification.create({ data: { workspaceId: owner.workspaceId, userId: owner.userId, type: 'stock_out', title: {}, body: {}, data: {} } });
     const again = (await owner.get('/notifications').expect(200)).body.data as { type: string; title: string; body: string }[];
-    expect(again.map((n) => n.title)).toEqual(expect.arrayContaining(['Stock faible : Ancien produit (1 restants)', 'Rupture :']));
+    expect(again.map((n) => n.title)).toEqual(expect.arrayContaining(['Stock faible : Ancien produit (stock 1)', 'Rupture :']));
     for (const n of again) expect(`${n.title}\n${n.body}`).not.toMatch(/[{}]/);
     // a producer that forgets a declared text parameter is caught when it emits (tests) instead of showing "{product}"
     const producer = app.app.get(NotificationProducer);

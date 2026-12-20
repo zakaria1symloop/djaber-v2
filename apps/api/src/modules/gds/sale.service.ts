@@ -2,11 +2,12 @@
 // immutable after validation (cancel + redo), cancel ≤ 7 d with restock and refund, "Encaisser le reste", delete only
 // unpaid, ticket PDF. Blocked by an open blocking inventory count (04 §19). Effects only through SaleEffects.
 import { Injectable } from '@nestjs/common';
-import { SALE_CANCEL_MAX_DAYS, SALE_SORTS, deriveGdsPaymentStatus, type CancelSaleInput, type CreateSaleInput, type SaleClientInput, type SaleListItemView, type SalePaymentInput, type SalesQuery, type SaleStatsView, type SaleView, type UpdateSaleInput } from '@djaber/shared';
+import { deriveGdsPaymentStatus, renderStoredTextIn, SALE_CANCEL_MAX_DAYS, SALE_SORTS, storedText, textIn, type CancelSaleInput, type CreateSaleInput, type SaleClientInput, type SaleListItemView, type SalePaymentInput, type SalesQuery, type SaleStatsView, type SaleView, type UpdateSaleInput } from '@djaber/shared';
 import { prisma, TenantContext, type Prisma, type Sale, type Tx } from '@djaber/db';
 import { CounterService } from '../../core/counter/counter.service';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
 import { page, type Page } from '../../core/http/pagination';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { lastDays } from '../../core/time/period';
 import { action } from '../catalog/catalog.util';
 import { ClientService } from '../clients/client.service';
@@ -28,6 +29,8 @@ export const SALE_INCLUDE = {
 type SaleRow = Prisma.SaleGetPayload<{ include: typeof SALE_INCLUDE }>;
 
 export const cancellableUntil = (s: Pick<Sale, 'soldAt'>) => new Date(s.soldAt.getTime() + SALE_CANCEL_MAX_DAYS * DAY_MS);
+/** 04 §19: an open count started with « Bloquer les ventes comptoir » blocks the counter sales. */
+const BLOCKING_COUNT: Prisma.InventoryCountWhereInput = { status: { in: ['draft', 'counting'] }, blockCounterSales: true };
 const remainingOf = (s: Pick<Sale, 'status' | 'total' | 'amountPaid'>) => (s.status === 'completed' ? Math.max(0, s.total - s.amountPaid) : 0);
 
 /** Row menu of a sale (contract-ready.md "Sales"). */
@@ -120,10 +123,11 @@ export class SaleService {
     const now = new Date();
     const span = (range.lt ?? now).getTime() - (range.gte ?? new Date(0)).getTime();
     const window = (gte: Date | null, lt: Date | null): Prisma.SaleWhereInput => ({ AND: [base, { status: 'completed' }, { soldAt: { ...(gte ? { gte } : {}), ...(lt ? { lt } : {}) } }] });
-    const [cur, prev, partial] = await Promise.all([
+    const [cur, prev, partial, blocking] = await Promise.all([
       prisma.sale.aggregate({ where: window(range.gte, range.lt), _sum: { total: true }, _count: { _all: true } }),
       range.gte ? prisma.sale.aggregate({ where: window(new Date(range.gte.getTime() - span), range.gte), _sum: { total: true }, _count: { _all: true } }) : null,
       prisma.sale.findMany({ where: { AND: [window(range.gte, range.lt), { paymentStatus: { in: ['unpaid', 'partial'] } }] }, select: { total: true, amountPaid: true } }),
+      prisma.inventoryCount.findFirst({ where: BLOCKING_COUNT, select: { id: true, number: true } }),
     ]);
     const count = cur._count._all;
     const revenue = cur._sum.total ?? 0;
@@ -138,6 +142,7 @@ export class SaleService {
       averageBasket: avg,
       averageBasketPrevious: prevAvg,
       averageBasketDeltaPct: deltaPct(avg, prevAvg),
+      blockedByInventory: blocking,
     };
   }
 
@@ -154,6 +159,8 @@ export class SaleService {
     return {
       ...head,
       customerPhone: s.client ? null : s.customerPhone,
+      draftAmountReceived: s.status === 'draft' ? s.draftAmountReceived : null,
+      amountReceived: s.status === 'draft' ? null : s.amountReceived,
       items: s.items.map((i) => ({
         id: i.id,
         product: productRef(i.product),
@@ -172,7 +179,7 @@ export class SaleService {
       tax: s.tax,
       payments: payments.get(id) ?? [],
       notes: s.notes,
-      cancelReason: s.cancelReason,
+      cancelReason: renderStoredTextIn(s.cancelReason, viewerLocale()),
       cancelledAt: iso(s.cancelledAt),
       cancelledBy: userRef(s.cancelledBy),
       stockRestored: s.stockRestored,
@@ -190,7 +197,7 @@ export class SaleService {
 
   /** 04 §19: `blockCounterSales` on an open count ⇒ 409 SALE_BLOCKED_BY_INVENTORY (orders and the AI are never blocked). */
   private async assertNotBlocked(tx: Tx) {
-    const count = await tx.inventoryCount.findFirst({ where: { status: { in: ['draft', 'counting'] }, blockCounterSales: true }, select: { id: true } });
+    const count = await tx.inventoryCount.findFirst({ where: BLOCKING_COUNT, select: { id: true } });
     if (count) throw new AppException('SALE_BLOCKED_BY_INVENTORY');
   }
 
@@ -228,8 +235,9 @@ export class SaleService {
     if (amountPaid < sale.total && !sale.clientId) throw new AppException('SALE_PARTIAL_REQUIRES_CUSTOMER', {}, { clientId: 'validation.required' });
     await this.effects.syncStock(tx, sale, lines.map((l) => ({ productId: l.productId, variantId: l.variantId, quantity: l.quantity, trackStock: l.trackStock })));
     const paid = Math.min(amountPaid, sale.total);
-    if (paid > 0) await this.effects.addPayment(tx, sale, { amount: paid, method: sale.paymentMethod, paidAt: sale.soldAt, description: `Vente #${sale.number}${paid < sale.total ? ' (acompte)' : ''}` });
-    await tx.sale.update({ where: { id: sale.id }, data: { status: 'completed', ...(await this.effects.recomputePaid(tx, sale)) } });
+    if (paid > 0) await this.effects.addPayment(tx, sale, { amount: paid, method: sale.paymentMethod, paidAt: sale.soldAt, description: storedText(paid < sale.total ? 'stored.cash.saleDeposit' : 'stored.cash.sale', { number: sale.number }) });
+    // journey J06r-5b: the amount typed as received is kept for the ticket (« Montant reçu 7 000 DA · Rendu 700 DA »)
+    await tx.sale.update({ where: { id: sale.id }, data: { status: 'completed', draftAmountReceived: null, amountReceived: Math.max(0, amountPaid), ...(await this.effects.recomputePaid(tx, sale)) } });
     await this.effects.recomputeClient(tx, sale.clientId);
   }
 
@@ -257,6 +265,8 @@ export class SaleService {
           total: t.total,
           paymentMethod: input.paymentMethod,
           paymentStatus: deriveGdsPaymentStatus(0, t.total),
+          // full-test 15/11 SALES-CASH-02: a draft keeps the amount typed as received (no cash moves until it is validated)
+          draftAmountReceived: input.status === 'draft' ? Math.min(input.amountPaid, t.total) : null,
           notes: input.notes ?? null,
           createdById: TenantContext.get().userId!,
           soldAt,
@@ -278,6 +288,8 @@ export class SaleService {
       if (s.status === 'completed') {
         const locked = input.items !== undefined || input.discount !== undefined || input.tax !== undefined || input.clientId !== undefined || !!input.client || input.amountPaid !== undefined || input.soldAt !== undefined;
         if (locked) throw new AppException('SALE_IMMUTABLE');
+        // journey J06r-1: the mode is the mode of the money taken — its payments and cash rows follow (closed day ⇒ 409)
+        if (input.paymentMethod && input.paymentMethod !== s.paymentMethod) await this.effects.changeMethod(tx, s, input.paymentMethod);
         await tx.sale.update({ where: { id }, data: { ...(input.notes !== undefined ? { notes: input.notes } : {}), ...(input.paymentMethod ? { paymentMethod: input.paymentMethod } : {}) } });
         return;
       }
@@ -303,12 +315,15 @@ export class SaleService {
           tax,
           total: t.total,
           paymentStatus: deriveGdsPaymentStatus(0, t.total),
+          ...(input.amountPaid !== undefined ? { draftAmountReceived: Math.min(input.amountPaid, t.total) } : {}),
           ...(input.paymentMethod ? { paymentMethod: input.paymentMethod } : {}),
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
           ...(soldAt ? { soldAt } : {}),
         },
       });
-      if (input.status === 'completed') await this.complete(tx, updated, lines, input.amountPaid ?? 0);
+      // full-test 15/11 SALES-CASH-01: « Valider la vente » from the row menu sends no amount — the draft's amount received is
+      // taken (a draft saved before 16/11 has none: the full total, as the sheet proposes it), never 0
+      if (input.status === 'completed') await this.complete(tx, updated, lines, input.amountPaid ?? s.draftAmountReceived ?? t.total);
     });
     return this.get(id);
   }
@@ -335,7 +350,7 @@ export class SaleService {
       if (s.status === 'cancelled') throw new AppException('SALE_IMMUTABLE');
       if (s.status === 'draft') throw conflict({ reason: 'SALE_DRAFT', status: s.status });
       if (input.amount > s.total - s.amountPaid) throw validationError({ amount: 'validation.range' });
-      await this.effects.addPayment(tx, s, { amount: input.amount, method: input.method, reference: input.reference, note: input.note, paidAt, description: `Vente #${s.number} (reste encaissé)` });
+      await this.effects.addPayment(tx, s, { amount: input.amount, method: input.method, reference: input.reference, note: input.note, paidAt, description: storedText('stored.cash.saleBalance', { number: s.number }) });
       await tx.sale.update({ where: { id }, data: await this.effects.recomputePaid(tx, s) });
     });
     return this.get(id);
@@ -353,7 +368,8 @@ export class SaleService {
         if (input.refund) await this.effects.refund(tx, s, input.reason);
         else await this.effects.clearPayments(tx, id);
       }
-      const paid = input.refund ? {} : await this.effects.recomputePaid(tx, s);
+      // full-test 15/11 SALES-CASH-05: refunded ⇒ nothing is kept (it stayed « Partielle · Payé 300 » in the filter and the export)
+      const paid = input.refund && s.amountPaid > 0 ? { amountPaid: 0, paymentStatus: 'unpaid' as const } : input.refund ? {} : await this.effects.recomputePaid(tx, s);
       await tx.sale.update({ where: { id }, data: { status: 'cancelled', cancelledAt: new Date(), cancelledById: TenantContext.get().userId ?? null, cancelReason: input.reason, stockRestored: input.restoreStock, ...paid } });
       await this.effects.recomputeClient(tx, s.clientId);
     });
@@ -399,10 +415,16 @@ export class SaleService {
         rows: s.items.map((i) => [i.variantName ? `${i.productName} · ${i.variantName}` : i.productName, String(i.quantity), money(i.unitPrice), money(i.total)]),
         totals: [
           { label: t.subtotal!, value: money(s.subtotal) },
-          ...(s.discount ? [{ label: t.discount!, value: `-${money(s.discount)}` }] : []),
+          // journey J06r-5b / J06v-2: the PDF minus « –700 DA » (en dash glued, like every negative amount of the PDFs — the
+          // embedded fonts have no « − »)
+          ...(s.discount ? [{ label: t.discount!, value: money(-s.discount) }] : []),
           ...(s.tax ? [{ label: t.tax!, value: money(s.tax) }] : []),
           { label: t.total!, value: money(s.total), bold: true },
           { label: t.paid!, value: money(s.amountPaid) },
+          // journeys 16/11 J06-10g: the ticket says how it was paid (« Espèces », « 1 000 DA Espèces + 3 400 DA CCP / BaridiMob »)
+          ...(s.amountPaid > 0 ? [{ label: t.payment!, value: receiptMethods(s, l) }] : []),
+          // journey J06r-5b (J06-10g): what the customer handed over and the change given back
+          ...(s.amountReceived !== null && s.amountReceived > s.amountPaid ? [{ label: t.amountReceived!, value: money(s.amountReceived) }, { label: t.change!, value: money(s.amountReceived - s.amountPaid) }] : []),
           ...(s.remaining ? [{ label: t.remaining!, value: money(s.remaining) }] : []),
         ],
         note: s.notes,
@@ -410,4 +432,13 @@ export class SaleService {
       s.number,
     );
   }
+}
+
+const methodLabel = (m: string, l: string) => textIn(`sales.method.${m}`, l) ?? m;
+/** One method ⇒ its name; several (a sale completed in two payments) ⇒ « amount method + amount method ». */
+function receiptMethods(s: Pick<SaleView, 'payments' | 'paymentMethod'>, l: string): string {
+  const by = new Map<string, number>();
+  for (const p of s.payments) by.set(p.method, (by.get(p.method) ?? 0) + p.amount);
+  if (by.size <= 1) return methodLabel([...by.keys()][0] ?? s.paymentMethod, l);
+  return [...by].map(([m, a]) => `${money(a)} ${methodLabel(m, l)}`).join(' + ');
 }

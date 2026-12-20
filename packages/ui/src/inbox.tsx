@@ -6,6 +6,7 @@
 import { AlertTriangle, ArrowUpRight, Check, Clock, Download, FileText, Flag, MapPin, Paperclip, Pause, Play, X } from 'lucide-react';
 import * as React from 'react';
 import { Avatar } from './forms';
+import { isolateNumbers } from './bidi';
 import { Button, cn, type Tone } from './primitives';
 
 /* ---------- Three panes: list · thread · panel (≥ 1280), list · thread (1024–1279, panel as a drawer), one pane below ---------- */
@@ -185,7 +186,8 @@ export function DaySeparator({ children }: { children: React.ReactNode }) {
 /** "— Commande #CMD-1042 créée par l'IA · 10:58 —" */
 export function SystemEvent({ children, tone }: { children: React.ReactNode; tone?: 'warning' }) {
   return (
-    <div data-message="system" className={cn('mx-auto max-w-[90%] text-center ts-label-meta', tone === 'warning' ? 'text-accent-starred' : 'text-text-muted')}>
+    // F9 (10/12): `auto` — an Arabic line was laid out left to right in a French / English inbox
+    <div data-message="system" dir="auto" className={cn('mx-auto max-w-[90%] text-center ts-label-meta', tone === 'warning' ? 'text-accent-starred' : 'text-text-muted')}>
       <span aria-hidden>— </span>
       {children}
       <span aria-hidden> —</span>
@@ -197,7 +199,7 @@ export function HandoffNote({ children }: { children: React.ReactNode }) {
   return (
     <div data-message="handoff" className="mx-auto inline-flex max-w-[90%] items-center gap-2 self-center rounded-[4px] border border-accent-starred/40 px-2.5 py-1 ts-label-micro text-accent-starred">
       <Flag aria-hidden className="size-3 shrink-0" />
-      <span>{children}</span>
+      <span dir="auto">{children}</span>
     </div>
   );
 }
@@ -295,7 +297,7 @@ export function MessageBubble({
 export function BubbleText({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <p dir="auto" className={cn('whitespace-pre-wrap break-words', className)}>
-      {children}
+      {typeof children === 'string' ? isolateNumbers(children) : children}
     </p>
   );
 }
@@ -426,6 +428,54 @@ export function ProductCards({ cards, label }: { cards: ProductCardItem[]; label
         </li>
       ))}
     </ul>
+  );
+}
+export type ProductGalleryProps = {
+  name: string;
+  price?: string;
+  photos: readonly string[];
+  /** « 5 photos · Robe satin » */
+  label: string;
+  photoLabel: (n: number) => string;
+  onOpen?: (url: string) => void;
+};
+/**
+ * Every picture of one product (« Plus de photos »), as the carousel the customer gets on Messenger: a row that scrolls in the
+ * reading direction, each picture opens full screen.
+ */
+export function ProductGallery({ name, price, photos, label, photoLabel, onOpen }: ProductGalleryProps) {
+  return (
+    <div className="w-80 max-w-full" data-testid="product-gallery" data-photos={photos.length}>
+      <ul aria-label={label} tabIndex={0} className="flex snap-x snap-mandatory gap-2 overflow-x-auto rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-inbound">
+        {photos.map((src, i) => {
+          const img = <img src={src} alt={photoLabel(i + 1)} loading="lazy" className="size-44 object-cover" />;
+          return (
+            <li key={`${i}:${src}`} className="relative shrink-0 snap-start overflow-hidden rounded-card border border-line-edge bg-ink-raised">
+              {onOpen ? (
+                <button type="button" onClick={() => onOpen(src)} title={photoLabel(i + 1)} className="block focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-inbound">
+                  {img}
+                </button>
+              ) : (
+                img
+              )}
+              <bdi dir="ltr" aria-hidden className="pointer-events-none absolute bottom-1 end-1 rounded-[4px] bg-ink-base px-1.5 py-0.5 ts-label-micro text-text-secondary">
+                {i + 1}/{photos.length}
+              </bdi>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="mt-1.5 flex items-baseline gap-2">
+        <span className="min-w-0 truncate text-[13px] font-medium" dir="auto">
+          {name}
+        </span>
+        {price ? (
+          <bdi dir="ltr" className="shrink-0 ts-label-micro text-accent-money">
+            {price}
+          </bdi>
+        ) : null}
+      </div>
+    </div>
   );
 }
 /** Order created from the conversation: number, total and status pill (the full card arrives with the orders module). */
@@ -590,7 +640,7 @@ export function Composer(p: ComposerProps) {
       ) : null}
       <div className="relative">
         {open ? (
-          <div id={popId} role="listbox" aria-label={p.slash!.heading} className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-64 overflow-y-auto rounded-card border border-line-edge bg-ink-raised p-1 shadow-xl">
+          <div id={popId} role="listbox" tabIndex={-1} aria-label={p.slash!.heading} className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-64 overflow-y-auto rounded-card border border-line-edge bg-ink-raised p-1 shadow-xl">
             <div className="px-2.5 py-1.5 ts-label-micro text-text-muted">{p.slash!.heading}</div>
             {items.length === 0 ? (
               <div className="px-2.5 py-2 ts-label-meta text-text-muted">{p.slash!.emptyLabel}</div>

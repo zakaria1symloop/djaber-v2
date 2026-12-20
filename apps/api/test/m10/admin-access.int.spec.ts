@@ -133,11 +133,11 @@ describe('platform team & 2FA (PRL-02, AT-PRL-02)', () => {
   it('force-2fa resets the member 2FA (access blocked) and revoking an invitation removes the role; 404 on unknown ids', async () => {
     const sa = await asPlatform(app);
     const fin = await asPlatform(app, 'finance');
-    const team = (await sa.post(`/admin/platform-members/${fin.userId}/force-2fa`, {}).expect(200)).body.data;
+    const team = (await sa.post(`/admin/platform-members/${fin.userId}/force-2fa`, { reason: 'Téléphone perdu' }).expect(200)).body.data;
     expect(team.members.find((m: any) => m.userId === fin.userId)).toMatchObject({ totpEnabled: false, accessBlocked: true });
     expect((await fin.get('/admin/workspaces').expect(403)).body.error.code).toBe('TWO_FA_REQUIRED_FOR_ROLE');
     expect(await audit('platform_member.force_2fa', fin.userId)).toBeTruthy();
-    await sa.post(`/admin/platform-members/${randomUUID()}/force-2fa`, {}).expect(404);
+    await sa.post(`/admin/platform-members/${randomUUID()}/force-2fa`, { reason: 'Téléphone perdu' }).expect(404);
     const email = `rev-${randomUUID().slice(0, 6)}@djaber.ai`;
     const inv = (await sa.post('/admin/platform-members/invitations', { email, platformRole: 'read' }).expect(201)).body.data;
     await sa.delete(`/admin/platform-members/invitations/${inv.id}`).expect(204);
@@ -147,6 +147,24 @@ describe('platform team & 2FA (PRL-02, AT-PRL-02)', () => {
 });
 
 describe('read-only impersonation (D21-bis, AT-IMP-01, AT-IMP-02)', () => {
+  it('tester report 22/10 UX-023: the session and its token last the « impersonationMinutes » of the platform settings', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const before = await db.platformSetting.findUnique({ where: { key: 'limits' } });
+    try {
+      const value = { apiRatePerMin: 600, webhookRetries: 6, trialDays: 14, trialCredits: 300, deletionGraceDays: 30, impersonationMinutes: 5, maxDevices: 20 };
+      await sa.put('/admin/settings/limits', { value, reason: REASON }).expect(200);
+      const started = (await sa.post('/admin/impersonation/sessions', { workspaceId: owner.workspaceId, reason: REASON }).expect(201)).body.data;
+      const session = await db.impersonationSession.findUniqueOrThrow({ where: { id: started.sessionId } });
+      expect(session.expiresAt.getTime() - session.startedAt.getTime()).toBe(5 * 60_000);
+      const payload = JSON.parse(Buffer.from(String(started.token).split('.')[1]!, 'base64url').toString('utf8'));
+      expect(payload.exp - payload.iat).toBe(5 * 60);
+    } finally {
+      if (before) await db.platformSetting.update({ where: { key: 'limits' }, data: { value: before.value as object } });
+      else await db.platformSetting.deleteMany({ where: { key: 'limits' } });
+    }
+  });
+
   it('AT-IMP-01 reason rules, roles, session token, GET audited + counted, expiry ⇒ 401, stop ⇒ endedAt + impersonation.stop, no e-mail', async () => {
     const owner = await asOwner(app);
     const sa = await asPlatform(app);
@@ -178,6 +196,7 @@ describe('read-only impersonation (D21-bis, AT-IMP-01, AT-IMP-02)', () => {
     expect((await db.impersonationSession.findUniqueOrThrow({ where: { id: session.id } })).actionsCount).toBe(2);
     const actions = await db.auditLog.findMany({ where: { action: 'impersonation.action', impersonationSessionId: session.id } });
     expect(actions).toHaveLength(2);
+
     expect(actions[0]).toMatchObject({ actorType: 'admin', actorId: support.userId, workspaceId: owner.workspaceId });
 
     // listed (super_admin sees every session; filters)
@@ -199,6 +218,40 @@ describe('read-only impersonation (D21-bis, AT-IMP-01, AT-IMP-02)', () => {
     await (await asPlatform(app, 'support')).delete(`/admin/impersonation/sessions/${session.id}`).expect(404);
     // no e-mail to the Owner
     expect(await db.outbox.count({ where: { topic: 'mail', key: { contains: session.id } } })).toBe(0);
+  });
+
+  it('journey J13r-1: the per-user screens show the shop owner, never the admin (notifications, preferences, sessions)', async () => {
+    const owner = await asOwner(app);
+    const support = await asPlatform(app, 'support');
+    const started = (await support.post('/admin/impersonation/sessions', { workspaceId: owner.workspaceId, reason: REASON }).expect(201)).body.data;
+    const imp = (url: string) => request(app.http()).get(`/api/v1${url}`).set('Authorization', `Bearer ${started.token}`).set('X-Impersonation-Session', started.sessionId);
+    const shopRow = await db.notification.create({ data: { workspaceId: owner.workspaceId, userId: owner.userId, type: 'credits_granted', title: {}, body: {}, data: { credits: 10, reason: 'test' } } });
+    const adminRow = await db.notification.create({ data: { workspaceId: null, userId: support.userId, type: 'platform_admin', title: {}, body: {}, data: {} } });
+    const listed = (await imp('/notifications').expect(200)).body.data.map((n: any) => n.id);
+    expect(listed).toContain(shopRow.id);
+    expect(listed).not.toContain(adminRow.id);
+    await imp('/notifications/unread-count').expect(200);
+    // the admin has no membership: the owner's matrix is read (it answered 404)
+    await imp('/notification-preferences').expect(200);
+    const sessions = (await imp('/me/sessions').expect(200)).body.data;
+    expect(sessions.every((x: any) => x.current === false && (x.ip === null || /x\.x$/.test(x.ip)))).toBe(true);
+    // the data export is an action: refused like every write
+    expect((await imp('/me/data-export').expect(403)).body.error.code).toBe('ADMIN_IMPERSONATION_FORBIDDEN_ACTION');
+    // journey J13v-1: « me » on Home / Profil / Sécurité / the user menu is the owner; the account itself stays the admin's,
+    // and its profile cannot be edited from inside the shop
+    const ownerUser = await db.user.findUniqueOrThrow({ where: { id: owner.userId } });
+    const viewer = (await imp('/me/viewer').expect(200)).body.data;
+    expect(viewer).toMatchObject({ id: owner.userId, email: ownerUser.email, firstName: ownerUser.firstName, totpEnabled: ownerUser.totpEnabled });
+    expect(viewer).not.toHaveProperty('totpSecret');
+    expect(viewer).not.toHaveProperty('passwordHash');
+    expect((await imp('/me').expect(200)).body.data.id).toBe(support.userId);
+    expect((await imp('/dashboard/home').expect(200)).body.data.greeting.firstName).toBe(ownerUser.firstName);
+    const write = request(app.http()).patch('/api/v1/me').set('Authorization', `Bearer ${started.token}`).set('X-Impersonation-Session', started.sessionId).send({ firstName: 'Piraté' });
+    expect((await write.expect(403)).body.error.code).toBe('ADMIN_IMPERSONATION_FORBIDDEN_ACTION');
+    expect((await db.user.findUniqueOrThrow({ where: { id: support.userId } })).firstName).not.toBe('Piraté');
+    // outside an impersonation the viewer is the signed-in user
+    expect((await support.get('/me/viewer').expect(200)).body.data.id).toBe(support.userId);
+    await support.delete(`/admin/impersonation/sessions/${started.sessionId}`).expect(200);
   });
 
   it('AT-IMP-02 every non-GET merchant route under the session ⇒ 403 ADMIN_IMPERSONATION_FORBIDDEN_ACTION, nothing changed, action audited', async () => {

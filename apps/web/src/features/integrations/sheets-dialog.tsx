@@ -6,6 +6,7 @@
 import { OrderSourceValues, SheetsBackfillSchema, SPREADSHEET_URL_RE, type OrderSource, type SheetsFilters, type SheetsIntegrationDto } from '@djaber/shared';
 import { Button, Checkbox, CheckChip, Dialog, Field, FormAlert, Input, toast, UrlInput } from '@djaber/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useChannels } from '@/features/channels/api';
 import { ApiError } from '@/lib/api';
@@ -137,20 +138,29 @@ export function SheetsDialog({ mode, data, onClose }: { mode: SheetsDialogMode |
     } catch (e) {
       // the sheet may be saved while the backfill was refused: keep the card fresh
       void qc.invalidateQueries({ queryKey: integrationKeys.sheets(ws) });
-      if (e instanceof ApiError && e.code === 'SHEETS_SPREADSHEET_NOT_FOUND' && source === 'url') setUrlError(`${errorMessage(e, t)} (${e.code})`);
+      if (e instanceof ApiError && e.code === 'SHEETS_SPREADSHEET_NOT_FOUND' && source === 'url') setUrlError(errorMessage(e, t));
       else if (e instanceof ApiError && e.body.fields?.spreadsheetUrl) setUrlError(t('settings.integrations.sheets.dialog.urlInvalid'));
-      else if (e instanceof ApiError && (e.body.fields?.to || e.body.fields?.from || e.code === 'REPORT_RANGE_TOO_LONG')) setRangeError(`${errorMessage(e, t)} (${e.code})`);
-      else setFormError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      else if (e instanceof ApiError && (e.body.fields?.to || e.body.fields?.from || e.code === 'REPORT_RANGE_TOO_LONG')) setRangeError(errorMessage(e, t));
+      else setFormError(errorMessage(e, t));
     }
   };
 
+  // retest 12/11 (Badro: « choose from Drive: the sheet does not change after choosing it »): the Google Picker opens over
+  // the page, outside this modal dialog — its first click counted as a click outside and closed the dialog, so the file
+  // chosen next landed nowhere. The dialog steps aside while the Picker is open (its state is kept) and comes back with
+  // the chosen file selected, ready for « Connecter ».
+  const [pickerOpen, setPickerOpen] = useState(false);
   const openPicker = async () => {
     if (!picker.data) return;
+    setFormError(null);
+    setPickerOpen(true);
     try {
       const file = await openGooglePicker({ accessToken: picker.data.accessToken, developerKey: picker.data.developerKey, appId: picker.data.appId, locale });
       if (file) setPicked(file);
     } catch {
       setFormError(t('settings.integrations.sheets.dialog.pickerFailed'));
+    } finally {
+      setPickerOpen(false);
     }
   };
 
@@ -163,8 +173,8 @@ export function SheetsDialog({ mode, data, onClose }: { mode: SheetsDialogMode |
 
   return (
     <Dialog
-      open={open}
-      onOpenChange={(o) => !o && !busy && onClose()}
+      open={open && !pickerOpen}
+      onOpenChange={(o) => !o && !busy && !pickerOpen && onClose()}
       title={title}
       description={mode === 'choose' ? t('settings.integrations.sheets.dialog.context', { email: data.googleEmail ?? '' }) : mode === 'backfill' ? t('settings.integrations.sheets.backfill.context') : undefined}
       closeLabel={t('action.close')}
@@ -189,7 +199,7 @@ export function SheetsDialog({ mode, data, onClose }: { mode: SheetsDialogMode |
                 picker.isPending ? (
                   <p className="ts-label-meta text-text-muted">{t('settings.integrations.sheets.dialog.pickerLoading')}</p>
                 ) : picker.isError ? (
-                  <FormAlert>{picker.error instanceof ApiError ? `${errorMessage(picker.error, t)} (${picker.error.code})` : errorMessage(picker.error, t)}</FormAlert>
+                  <FormAlert>{errorMessage(picker.error, t)}</FormAlert>
                 ) : picker.data?.driver === 'fake' ? (
                   pickerFiles.length ? (
                     <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-card border border-line-edge p-1" aria-label={t('settings.integrations.sheets.dialog.files')} data-testid="sheets-files">
@@ -210,14 +220,17 @@ export function SheetsDialog({ mode, data, onClose }: { mode: SheetsDialogMode |
                     </p>
                   )
                 ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button size="sm" onClick={() => void openPicker()}>
+                  <div className="flex flex-col items-start gap-2">
+                    <Button size="sm" onClick={() => void openPicker()} data-testid="sheets-open-picker">
                       {t('settings.integrations.sheets.dialog.openPicker')}
                     </Button>
                     {picked ? (
-                      <span className="truncate text-[13px]" dir="auto">
-                        {picked.name}
-                      </span>
+                      <p className="flex max-w-full items-center gap-1.5 text-[13px]" role="status" data-testid="sheets-picked">
+                        <Check className="size-3.5 shrink-0 text-accent-money" aria-hidden />
+                        <span className="truncate" dir="auto" title={picked.name}>
+                          {t('settings.integrations.sheets.dialog.picked', { name: picked.name })}
+                        </span>
+                      </p>
                     ) : null}
                   </div>
                 )

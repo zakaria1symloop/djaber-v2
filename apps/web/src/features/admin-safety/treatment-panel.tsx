@@ -52,7 +52,9 @@ function Body({ report: r, canWrite, refetch }: { report: ReportAdminDto; canWri
     if (!d) return setError(t('adminSafety.panel.choose'));
     try {
       await send.mutateAsync(d);
-      toast({ tone: 'success', message: t(`adminSafety.toast.${d}`) });
+      // « auteur notifié » only when someone was: a system report has no author, an anonymous customer no address
+      const told = d !== 'more_info' && (r.reporterKind === 'merchant_user' || (r.reporterKind === 'end_customer' && !!r.reporterEmail));
+      toast({ tone: 'success', message: [t(`adminSafety.toast.${d}`), told ? t('adminSafety.toast.authorNotified') : null].filter(Boolean).join(' · ') });
       setNote('');
       void refresh();
     } catch (e) {
@@ -63,7 +65,9 @@ function Body({ report: r, canWrite, refetch }: { report: ReportAdminDto; canWri
       }
     }
   };
-  const lines = r.excerpt.map((l) => ({ author: l.author, text: l.text, time: excerptTime(l.at), reported: l.reported }));
+  // full-test 15/11 ADMIN-19.5: authors and signals in words, never `system : « » ` lines nor `MERCHANT_REPORTS_30D:1`
+  const lines = r.excerpt.filter((l) => l.text.trim()).map((l) => ({ author: t.has(`adminSafety.author.${l.author}`) ? t(`adminSafety.author.${l.author}`) : l.author, text: l.text, time: excerptTime(l.at), reported: l.reported }));
+  const signals = r.signals.map((sig) => signalText(t, sig)).filter((x): x is string => !!x);
   const workspace = r.workspace ? ` (${r.workspace.name})` : '';
   return (
     <div data-report={r.id} data-status={r.status}>
@@ -75,7 +79,7 @@ function Body({ report: r, canWrite, refetch }: { report: ReportAdminDto; canWri
         <div className="flex flex-col gap-2">
           <ReportExcerpt title={t('adminSafety.panel.excerpt', { count: lines.length })} lines={lines} emptyLabel={r.details ?? t('adminSafety.panel.noExcerpt')} />
           {r.details && lines.length ? <p className="ts-label-meta text-text-muted">{r.details}</p> : null}
-          {r.signals.length ? <p className="ts-label-micro text-accent-starred">{r.signals.join(' · ')}</p> : null}
+          {signals.length ? <p className="ts-label-micro text-accent-starred">{signals.join(' · ')}</p> : null}
         </div>
         <div>
           <div className="ts-label-micro uppercase text-text-muted">{t('adminSafety.panel.decision')}</div>
@@ -120,4 +124,12 @@ function Body({ report: r, canWrite, refetch }: { report: ReportAdminDto; canWri
       {guard}
     </div>
   );
+}
+
+/** `merchant_reports_30d:3` ⇒ « 3 signalements sur cette boutique en 30 j »; an unknown signal is left out (UX-059). */
+export function signalText(t: TFunction, signal: string): string | null {
+  const [code, n] = signal.split(':');
+  const key = `adminSafety.signal.${code}`;
+  if (!code || !t.has(key)) return null;
+  return t(key, { count: n !== undefined && /^\d+$/.test(n) ? Number(n) : 0 });
 }

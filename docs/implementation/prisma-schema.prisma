@@ -75,6 +75,7 @@ enum WorkspaceStatus {
   active
   suspended
   deletion_scheduled
+  purged // 07-non-functional §4: stub left by sched-workspace-purge, holds the billing rows kept 10 years
 }
 
 enum SuspendReason {
@@ -365,6 +366,12 @@ enum Personality {
   technical
 }
 
+enum AgentNameStatus {
+  pending
+  approved
+  rejected
+}
+
 enum AgentStatus {
   draft
   active
@@ -455,6 +462,8 @@ enum FaqSource {
   page_extraction
   ai_suggested
   file_import
+  /// owner 26/11: learnt from a team member's reply after a hand-off of the AI — a suggestion until the shop approves it
+  human_reply
 }
 
 enum AgentTone {
@@ -523,6 +532,8 @@ enum ExpenseCategory {
 enum RecommendationType {
   cross_sell
   up_sell
+  /// R8 (PV-DJABER-02, CDC §6.6.1): two products at a reduced price when ordered together
+  bundle
 }
 
 enum RecommendationSource {
@@ -561,6 +572,7 @@ enum MovementReason {
   archive
   import
   other
+  restock
 }
 
 enum MovementRefType {
@@ -867,11 +879,17 @@ enum NotificationType {
   product_approved
   product_rejected
   product_changes_requested
+  agent_name_approved
+  agent_name_rejected
   moderation_appeal_result
   report_resolved
   customer_auto_blocked
   support_reply
   credits_pack_purchased
+  credits_granted
+  credits_removed
+  platform_admin // super admin notifications (one per platform user; the event in data.kind)
+  subscription_trial_extended
   credits_negative
   invoice_unpaid
   workspace_suspended
@@ -973,6 +991,19 @@ enum ModerationItemType {
   product_image
   agent_prompt
   category
+  agent_name
+}
+
+enum UnfinishedOrderReason {
+  contact
+  cart
+  out_of_stock
+}
+
+enum UnfinishedOrderStatus {
+  open
+  ordered
+  dismissed
 }
 
 enum ModerationItemStatus {
@@ -1138,6 +1169,7 @@ enum DataDeletionStatus {
   pending
   done
   not_found
+  no_data // processed, but nothing held matched the request (PUB-05 « AUCUNE DONNÉE »)
 }
 
 // --- Platform settings -------------------------------------------------------------
@@ -1323,6 +1355,7 @@ model User {
   cmsVersions           CmsEntryVersion[]
   channelEvents         ChannelEvent[]
   salesCancelled        Sale[]                  @relation("SaleCancelledBy")
+  unfinishedClosed      UnfinishedOrder[]       @relation("UnfinishedOrderClosedBy")
   workspaceTrustChanges Workspace[]             @relation("WorkspaceTrustSetBy")
 
   @@index([platformRole])
@@ -1460,6 +1493,7 @@ model Workspace {
   reports              Report[]                @relation("ReportWorkspace")
   reportsTargeted      Report[]                @relation("ReportTargetWorkspace")
   customerBlocks       CustomerBlock[]
+  unfinishedOrders     UnfinishedOrder[]
   blockedWordRows      BlockedWord[]
   supportTickets       SupportTicket[]
   impersonations       ImpersonationSession[]
@@ -1472,6 +1506,8 @@ model Membership {
   userId      String     @db.Uuid
   role        MemberRole
   readOnly    Boolean    @default(false)
+  /// sections hidden from this member by the Owner (MEMBER_SECTIONS) — every key of a hidden section is refused
+  hiddenSections String[] @default([])
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
 
@@ -1493,6 +1529,8 @@ model Invitation {
   invitedById String     @db.Uuid
   expiresAt   DateTime
   acceptedAt  DateTime?
+  /// UX-103: a revoked invitation is kept so that its link says « annulée » instead of « lien invalide »
+  revokedAt   DateTime?
   lastSentAt  DateTime   @default(now())
   createdAt   DateTime   @default(now())
 
@@ -1829,7 +1867,7 @@ model PromoRedemption {
   ledgerEntry  CreditLedger? @relation(fields: [ledgerEntryId], references: [id])
   subscription Subscription?
 
-  @@unique([promoCodeId, workspaceId])
+  @@index([promoCodeId, workspaceId])
 }
 
 // =============================================================================
@@ -1924,14 +1962,49 @@ model Conversation {
   insights  AgentInsight[]
   aiRuns    AiRun[]
   orders    Order[]
+  unfinished UnfinishedOrder[]
   recoEvents RecommendationEvent[]
   reports   Report[]
+  learnedFaqs AgentFaq[] @relation("FaqSourceConversation")
 
   @@unique([channelId, externalSenderId])
   @@index([workspaceId, status, lastMessageAt])
   @@index([workspaceId, assigneeId])
   @@index([workspaceId, clientId])
   @@index([workspaceId, createdAt]) // M8 analytics day buckets
+}
+
+/// PV-DJABER-02 R5 (CDC §2.3, §6.3.1), client rows 55 / 88 « طلبات معلقة »: a customer who wanted something and has no order — one open row per conversation
+model UnfinishedOrder {
+  id             String                @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  workspaceId    String                @db.Uuid
+  conversationId String                @db.Uuid
+  reason         UnfinishedOrderReason
+  status         UnfinishedOrderStatus @default(open)
+  name           String?
+  phone          String?
+  phone2         String?
+  wilaya         String?
+  commune        String?
+  address        String?
+  /// [{ productId, variantId, name, variantName, quantity, missing, available }] — missing: out of stock or fewer units than asked
+  items          Json                  @default("[]")
+  recapShownAt   DateTime?
+  orderId        String?               @db.Uuid
+  closedById     String?               @db.Uuid
+  closedAt       DateTime?
+  lastActivityAt DateTime
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  order        Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  closedBy     User?        @relation("UnfinishedOrderClosedBy", fields: [closedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status, lastActivityAt])
+  @@index([conversationId, status])
+  @@index([workspaceId, phone])
 }
 
 model Message {
@@ -2165,6 +2238,12 @@ model Agent {
   version             Int           @default(1)
   // --- 05 §15 wizard fields (D54; compiled into customInstructions / humanHandoffRules at save) ---
   displayName         String?
+  // owner request 11/11: the names customers read are approved by a moderator first (ModerationItem type agent_name);
+  // the AI introduces itself with the approved ones (none yet ⇒ no personal name)
+  approvedName        String?
+  approvedDisplayName String?
+  nameStatus          AgentNameStatus @default(pending)
+  nameRejectReason    String?
   avatarUploadId      String?       @db.Uuid
   avatarMode          String?       // page | upload | initials
   languages           String[]      @default([])
@@ -2387,13 +2466,17 @@ model AgentFaq {
   askedCount  Int?
   sortOrder   Int       @default(0)
   isActive    Boolean   @default(true)
+  /// owner 26/11 (`source = human_reply`): the conversation whose team reply this entry was learnt from (« Voir la conversation »)
+  sourceConversationId String? @db.Uuid
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  sourceConversation Conversation? @relation("FaqSourceConversation", fields: [sourceConversationId], references: [id], onDelete: SetNull)
 
   @@index([agentId, sortOrder])
+  @@index([sourceConversationId])
 }
 
 // =============================================================================
@@ -2452,6 +2535,8 @@ model Product {
   categoryId       String?                 @db.Uuid
   unitId           String?                 @db.Uuid
   trackStock       Boolean                 @default(true)
+  /// orders accepted at zero stock (backorder, meeting PV 22/10): the stock may go below 0 for orders only; meaningful when trackStock
+  sellOutOfStock   Boolean                 @default(false)
   price            Int
   oldPrice         Int?
   costPrice        Int?
@@ -2577,6 +2662,8 @@ model Recommendation {
   score         Int                  @default(50)
   reason        String?
   source        RecommendationSource @default(manual)
+  /// bundle only: DA taken off the order when both products are in it
+  discount      Int?
   impressions   Int                  @default(0)
   conversions   Int                  @default(0)
   revenue       Int                  @default(0)
@@ -2845,6 +2932,8 @@ model Order {
   communeText        String?
   address            String?
   isStopdesk         Boolean            @default(false)
+  /// an order that is not delivered: every item is a service (CAT-11) — no wilaya / address, no courier (24/11 UX-084)
+  noDelivery         Boolean            @default(false)
   stopdeskId         String?
   subtotal           Int
   discount           Int                @default(0)
@@ -2877,6 +2966,7 @@ model Order {
   createdBy    User?                @relation("OrderCreatedBy", fields: [createdById], references: [id])
   apiKey       ApiKey?              @relation(fields: [apiKeyId], references: [id])
   importJob    Job?                 @relation("OrderImportJob", fields: [importJobId], references: [id])
+  unfinished   UnfinishedOrder[]
   assignee     User?                @relation("OrderAssignee", fields: [assigneeId], references: [id])
   wilaya       Wilaya?              @relation(fields: [wilayaId], references: [id])
   commune      Commune?             @relation(fields: [communeId], references: [id])
@@ -3324,6 +3414,10 @@ model Sale {
   tax           Int              @default(0)
   total         Int
   amountPaid    Int              @default(0)
+  /// full-test 15/11 SALES-CASH-01/-02: amount typed as received on a draft (no cash until validated)
+  draftAmountReceived Int?
+  /// journey J06r-5b: amount typed as received at validation (≥ amountPaid; the change = amountReceived − amountPaid)
+  amountReceived Int?
   paymentMethod PaymentMethod    @default(cash)
   paymentStatus GdsPaymentStatus @default(unpaid)
   notes         String?
@@ -4000,12 +4094,26 @@ model ImpersonationSession {
 model DataDeletionRequest {
   id                 String             @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   provider           String             @default("meta")
+  /// MSG-08: `callback` (Meta signed_request, app-scoped user id) · `admin` (request received by e-mail, run from ADM-16)
+  source             String             @default("callback")
   confirmationCode   String             @unique
-  externalUserId     String
+  /// callback: the app-scoped user id of the signed_request · admin: a page-scoped sender id, when the requester gave one
+  externalUserId     String?
+  /// admin request: the customer's phone (normalised), cleared once the request is processed
+  targetPhone        String?
+  /// admin request: limited to one workspace (no FK: platform table, survives the workspace)
+  workspaceId        String?            @db.Uuid
+  requestedById      String?            @db.Uuid
+  reason             String?
   status             DataDeletionStatus @default(pending)
   requestedAt        DateTime           @default(now())
   completedAt        DateTime?
   affectedWorkspaces Int                @default(0)
+  /// what was deleted / anonymised: { senderIds, conversations, identities, clientsDeleted, clientsAnonymised, orders, sales, resolution }
+  result             Json?
+
+  @@index([provider, externalUserId, status])
+  @@index([source, requestedAt])
 }
 
 // =============================================================================

@@ -2,7 +2,7 @@
 // /products/import — Figma "CAT-06 — Import wizard — preview with row errors" + DLG GDS I "Correspondance des colonnes".
 // FL-12: upload → analysis job → (column mapping) → preview with row errors → commit job → report. The job id lives
 // in the URL (`?job=<id>`, `&step=import` once the commit is requested) so a refresh resumes at the same step.
-import { IMPORT_FIELDS, IMPORT_MAX_ROWS, type ImportPreviewResult } from '@djaber/shared';
+import { formatNumber, IMPORT_FIELDS, IMPORT_MAX_ROWS, type ImportPreviewResult } from '@djaber/shared';
 import { Banner, Button, buttonClass, Card, FormAlert, ProgressBar, Skeleton, Steps, type StepItem } from '@djaber/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, FileUp } from 'lucide-react';
@@ -19,7 +19,7 @@ import { useSession, useWorkspaceId } from '@/lib/session';
 import { catalogApi, catalogKeys, useCatalogRefresh, useCategories, useModerationSummary } from '../api';
 import { flattenCategories } from '../contracts';
 import { Num } from '../ui';
-import { buildErrorsCsv, checkImportFile, IMPORT_ACCEPT, IMPORT_TABS, importableCount, importPhase, invalidRows, stepOfPhase, type ImportTab } from './logic';
+import { buildErrorsCsv, checkImportFile, IMPORT_ACCEPT, IMPORT_TABS, importableCount, importCountText, importPhase, importProductCount, type ImportTab, importTemplateCsv, invalidRows, stepOfPhase } from './logic';
 import { MappingDialog } from './mapping-dialog';
 import { describeRowError, FileCard, PreviewRows, PreviewTiles } from './preview';
 import { uuid } from '@/lib/uuid';
@@ -120,7 +120,7 @@ export function ImportWizard() {
     } catch (e) {
       // a refused request (4xx) will be corrected: new key; a lost answer (network, 5xx) is retried with the same key
       if (e instanceof ApiError && e.status < 500) attempt.current = null;
-      setCommitError(e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      setCommitError(errorMessage(e, t));
     }
   };
 
@@ -132,11 +132,14 @@ export function ImportWizard() {
 
   const describe = useCallback((e: Parameters<typeof describeRowError>[1]) => describeRowError(t, e), [t]);
   const downloadErrors = (j: Job | undefined) => {
-    if (j?.resultUrl && j.result?.stage === 'committed') return downloadUrl(j.resultUrl);
+    // recette 09/11 UX-044: the stored file (codes « validation.price », a random name) is only the fallback — the rows of
+    // the committed import are still on the job, so the file is built here with the reasons shown on screen and the
+    // imported file's name (« H-22-import-erreurs.csv »)
+    if (j?.resultUrl && j.result?.stage === 'committed' && !invalidRows(j.result.rows ?? []).length) return downloadUrl(j.resultUrl);
     if (!j?.result) return;
     const csv = buildErrorsCsv(j.result.rows, {
       fields: IMPORT_FIELDS.filter((f) => !!j.result!.mapping?.[f]),
-      headers: { row: t('import.col.row'), errors: t('import.col.error'), field: (f) => t(`import.field.${f}`) },
+      headers: { row: t('import.col.row'), errors: t('import.col.error'), code: t('import.col.code'), field: (f) => t(`import.field.${f}`) },
       describe,
     });
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -153,9 +156,10 @@ export function ImportWizard() {
   const plan = workspace?.plan ? { name: workspace.plan.name, current: workspace.plan.usage.products, limit: workspace.plan.limits.maxProducts } : null;
   const size = readSize(previewJobId);
   const usable = result ? importableCount(result.totals) : 0;
+  const commitText = importCountText('commit', result ? importProductCount(result.totals) : 0, result?.totals.variants);
 
   return (
-    <AppPage back={{ href: '/products', label: t('nav.products') }} title={t('import.title')} description={t('import.subtitle', { rows: IMPORT_MAX_ROWS })} permission="catalog.write">
+    <AppPage back={{ href: '/products', label: t('nav.products') }} title={t('import.title')} description={t('import.subtitle', { rows: formatNumber(IMPORT_MAX_ROWS), rowsN: IMPORT_MAX_ROWS })} permission="catalog.write">
       <Steps items={steps} label={t('import.steps.label')} />
 
       {job.isError && jobId ? (
@@ -189,7 +193,7 @@ export function ImportWizard() {
           <FileCard result={result} size={size} onChangeFile={startOver} />
           <Card className="flex flex-col gap-3 px-5 py-5" data-testid="import-mapping-state">
             {result.missingColumns?.length ? (
-              <FormAlert>{`${t('error.IMPORT_COLUMNS_MISSING', { columns: result.missingColumns.map((f) => t(`import.field.${f}`)).join(', ') })} (IMPORT_COLUMNS_MISSING)`}</FormAlert>
+              <FormAlert>{`${t('error.IMPORT_COLUMNS_MISSING', { columns: result.missingColumns.map((f) => t(`import.field.${f}`)).join(', ') })}`}</FormAlert>
             ) : null}
             <p className="text-[13px] text-text-secondary">{t('import.mapping.needed')}</p>
             <div className="flex flex-wrap gap-2">
@@ -206,8 +210,8 @@ export function ImportWizard() {
           <PreviewTiles totals={result.totals} plan={plan} />
           <PreviewRows result={result} tab={tab} onTabChange={(k) => setUrl({ tab: k === 'errors' ? null : k })} existingCategories={existingCategories} />
           {commitError ? <FormAlert>{commitError}</FormAlert> : null}
-          <div className="sticky -bottom-6 z-10 -mx-4 -mb-6 flex flex-wrap items-center justify-end gap-x-2 gap-y-2 border-t border-line-hairline bg-ink-base px-4 py-3 md:-mx-8 md:px-8" data-testid="import-footer">
-            <p className="ts-label-meta me-auto min-w-0 basis-72 uppercase text-text-muted">{t('import.footer.note', { count: result.totals.invalid })}</p>
+          <div className="sticky -bottom-6 z-10 -mx-4 -mb-6 flex flex-wrap items-center justify-end gap-x-2 gap-y-2 border-t border-line-hairline bg-ink-base px-4 py-3 md:-mx-8 md:px-8" data-testid="import-footer" data-sticky-footer>
+            <p className="ts-label-meta me-auto min-w-0 basis-72 uppercase text-text-muted">{t((result.totals.update ?? 0) > 0 ? 'import.footer.noteUpdate' : 'import.footer.note', { count: result.totals.invalid })}</p>
             <Button variant="ghost" onClick={() => downloadErrors(job.data)} disabledReason={invalidRows(result.rows).length ? undefined : t('import.errors.none')}>
               {t('import.errors.download')}
             </Button>
@@ -215,7 +219,7 @@ export function ImportWizard() {
               {t('action.back')}
             </Button>
             <Button variant="primary" onClick={onCommit} loading={commit.isPending} disabledReason={usable === 0 ? t('import.commit.none') : undefined} data-testid="import-commit">
-              {t('import.commit', { count: usable })}
+              {t(commitText.key, commitText.params)}
             </Button>
           </div>
         </>
@@ -235,7 +239,7 @@ export function ImportWizard() {
       ) : phase === 'importFailed' ? (
         <Card className="flex flex-col gap-3 px-5 py-6" data-testid="import-failed">
           <div className="ts-title">{t('import.failed.title')}</div>
-          <FormAlert>{job.data?.error ? `${job.data.error.message || t(`error.${job.data.error.code}`, job.data.error.params)} (${job.data.error.code})` : t('state.list.error.title')}</FormAlert>
+          <FormAlert>{job.data?.error ? `${job.data.error.message || t(`error.${job.data.error.code}`, job.data.error.params)}` : t('state.list.error.title')}</FormAlert>
           <p className="text-[13px] text-text-secondary">{t('import.failed.description')}</p>
           {commitError ? <FormAlert>{commitError}</FormAlert> : null}
           <div className="flex flex-wrap gap-2">
@@ -279,6 +283,7 @@ export function ImportWizard() {
 /* ---------- step 1: dropzone, client checks, upload progress ---------- */
 function UploadStep({ failure, onUploaded }: { failure: { code: string; message: string; params?: Record<string, string | number> } | null; onUploaded: (jobId: string, file: File) => void }) {
   const t = useT();
+  const locale = useLocaleCode();
   const input = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
   const [over, setOver] = useState(false);
@@ -337,7 +342,7 @@ function UploadStep({ failure, onUploaded }: { failure: { code: string; message:
         ) : (
           <>
             <div className="ts-title">{t('import.upload.title')}</div>
-            <p className="ts-label-meta max-w-md uppercase text-text-muted">{t('import.upload.limits', { rows: IMPORT_MAX_ROWS })}</p>
+            <p className="ts-label-meta max-w-md uppercase text-text-muted">{t('import.upload.limits', { rows: formatNumber(IMPORT_MAX_ROWS), rowsN: IMPORT_MAX_ROWS })}</p>
             <Button variant="primary" onClick={() => input.current?.click()}>
               {t('import.upload.choose')}
             </Button>
@@ -347,10 +352,23 @@ function UploadStep({ failure, onUploaded }: { failure: { code: string; message:
       </div>
       {shown ? (
         <div data-testid="import-error" data-code={shown.code}>
-          <FormAlert>{shown.code ? `${shown.message} (${shown.code})` : shown.message}</FormAlert>
+          <FormAlert>{shown.message}</FormAlert>
         </div>
       ) : null}
-      <p className="ts-label-meta text-text-muted">{t('import.upload.note')}</p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="ts-label-meta text-text-muted">{t('import.upload.note')}</p>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            const url = URL.createObjectURL(new Blob([importTemplateCsv(locale)], { type: 'text/csv;charset=utf-8' }));
+            void downloadUrl(url, t('import.template.fileName')).finally(() => window.setTimeout(() => URL.revokeObjectURL(url), 10_000));
+          }}
+          data-testid="import-template"
+        >
+          {t('import.template.download')}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -363,12 +381,24 @@ function DoneStep({ job, onDownload, onAnother }: { job: Job | undefined; onDown
   const report = job?.result?.report ?? null;
   const hasErrors = !!job?.resultUrl || (job?.result ? invalidRows(job.result.rows).length > 0 : false);
   const pending = moderation.data?.pending ?? 0;
+  // recette 09/11 UX-044: « 6 produits en attente » read as if the import created 6 — the banner gives this import's
+  // products waiting for validation (report.pendingReview) and the shop's total apart
+  const doneText = report ? importCountText('done', (report.created ?? 0) + (report.updated ?? 0), report.variants) : null;
+  const imported = Math.min(report?.pendingReview ?? 0, pending);
+  // F5 (10/12): « 2 products waiting for validation » after an import that sent none — the shop's total shows only beside this import's own,
+  // or for an old import whose report does not say (before 10/11)
+  const toReview = report?.pendingReview === undefined ? pending > 0 : imported > 0;
   return (
     <Card className="flex flex-col gap-4 px-5 py-6" data-testid="import-done" data-status={job?.status}>
       <div className="flex items-center gap-2">
         <CircleCheck className="size-5 text-accent-money" aria-hidden />
         <h2 className="ts-title">{t('import.done.title')}</h2>
       </div>
+      {doneText && Object.values(doneText.params).some((n) => n > 0) ? (
+        <p className="text-[14px]" data-testid="import-done-text">
+          {t(doneText.key, doneText.params)}
+        </p>
+      ) : null}
       {report ? (
         <dl className="grid gap-3 sm:grid-cols-3">
           {(['created', 'updated', 'skipped'] as const).map((k) => (
@@ -382,9 +412,11 @@ function DoneStep({ job, onDownload, onAnother }: { job: Job | undefined; onDown
         </dl>
       ) : null}
       {report?.categoriesCreated ? <p className="text-[13px] text-text-secondary">{t('import.done.categories', { count: report.categoriesCreated })}</p> : null}
-      {pending > 0 ? (
+      {toReview ? (
         <Banner tone="warning" action={{ label: t('action.view'), href: `/${locale}/products?tab=pending` }}>
-          {t('import.done.moderation', { count: pending })}
+          <span data-testid="import-pending" data-imported={imported} data-total={pending}>
+            {imported > 0 && imported < pending ? t('import.done.moderationSplit', { count: imported, total: pending }) : imported === pending && imported > 0 ? t('import.done.moderationImported', { count: imported }) : t('import.done.moderation', { count: pending })}
+          </span>
         </Banner>
       ) : null}
       <div className="flex flex-wrap gap-2">

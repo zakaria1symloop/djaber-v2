@@ -6,17 +6,19 @@
 // Every write is idempotent on `idempotencyKey` (`run:<id>:reserve|debit|unreserve|release`), so a retried job never
 // debits twice. Callers must be inside the workspace's tenant context.
 import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
-import { CREDIT_COST, type CreditLedgerRowDto, type CreditsCalculatorDto, type CreditsDto, type CreditsUpdatedEvent, type LedgerQuery } from '@djaber/shared';
+import { CREDIT_COST, type CreditCosts, type CreditLedgerRowDto, type CreditsCalculatorDto, type CreditsDto, type CreditsUpdatedEvent, type LedgerQuery } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type CreditAction, type CreditBucket, type Tx } from '@djaber/db';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { MetricsService } from '../../core/metrics/metrics.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { algiersDay, algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
 import { NotificationProducer } from '../notifications/notification.producer';
+import { CONSUMPTION_ACTIONS } from './consumption';
 
-export type Balance = { periodStart: Date; periodEnd: Date; planLimit: number; planUsed: number; plan: number; pack: number; total: number; reserved: number; unlimited: boolean; exhausted: boolean };
+export type Balance = { periodStart: Date; periodEnd: Date; /** the period is the trial's (J12-1) */ trial: boolean; planLimit: number; planUsed: number; plan: number; pack: number; total: number; reserved: number; unlimited: boolean; exhausted: boolean };
 export type SettleAction = Extract<CreditAction, 'text_reply' | 'image_recognition' | 'voice_transcription'>;
 type RunRef = { id: string; workspaceId: string; agentId?: string | null; conversationId?: string | null; channelId?: string | null };
 
@@ -36,6 +38,53 @@ export const creditPeriod = (anchor: Date, now = new Date()): { start: Date; end
   return { start: addMonths(anchor, n), end: addMonths(anchor, n + 1) };
 };
 
+/**
+ * Journey J12-1 (04 §Trial D60: `currentPeriodEnd = trialEndsAt = +14 d`): the trial credits last until the trial ends — the
+ * period shown (« renouvelés le … », « période du … au … ») is capped there; on that day the shop falls to the free plan
+ * (02 §5) and its own months start. The period start (and so the ledger rows it groups) is unchanged.
+ */
+export const trialPeriod = (period: { start: Date; end: Date }, trialEnd: Date | null): { start: Date; end: Date } =>
+  trialEnd && trialEnd > period.start && trialEnd < period.end ? { start: period.start, end: trialEnd } : period;
+
+/** The costs of a `CreditPricing` version (`costs` is JSON): a missing or invalid figure is the first grid's. */
+export const gridCosts = (costs: unknown): CreditCosts => {
+  const c = (costs && typeof costs === 'object' ? costs : {}) as Partial<Record<keyof CreditCosts, unknown>>;
+  const of = (k: keyof CreditCosts) => (typeof c[k] === 'number' && Number.isInteger(c[k]) && (c[k] as number) >= 0 ? (c[k] as number) : CREDIT_COST[k]);
+  return { text: of('text'), voice: of('voice'), image: of('image'), order: of('order') };
+};
+/**
+ * UX-160 (QA 10/12) — 04 §14 « Credit pricing » / D63: a new version applies at each workspace's next credit period, so a period keeps
+ * the version in force on the day it started. A period older than the first version takes that first one; no version ⇒ `CREDIT_COST`.
+ */
+export const pricingOfPeriod = <V extends { version: number; effectiveAt: Date }>(versions: V[], periodStart: Date): V | null => {
+  const sorted = [...versions].sort((a, b) => b.version - a.version);
+  return sorted.find((v) => v.effectiveAt <= periodStart) ?? sorted[sorted.length - 1] ?? null;
+};
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+/** Mean DA / credit of the packs on sale (unweighted: 0,90 · 0,75 · 0,65 ⇒ 0,77), null without packs (J12-4). */
+export const averagePackPrice = (packs: { credits: number; priceWebDzd: number }[]): number | null => {
+  const per = packs.filter((p) => p.credits > 0).map((p) => p.priceWebDzd / p.credits);
+  return per.length ? cents(per.reduce((a, b) => a + b, 0) / per.length) : null;
+};
+/** The plan's list price per credit (yearly cycle: the yearly price over 12 months), null for a free or unlimited plan (J12-4). */
+export const planCreditPrice = (sub: { billingCycle: string; plan: { priceMonthly: number; priceYearly: number; monthlyCredits: number } } | null): number | null => {
+  if (!sub || sub.plan.monthlyCredits <= 0) return null;
+  const monthly = sub.billingCycle === 'yearly' ? sub.plan.priceYearly / 12 : sub.plan.priceMonthly;
+  return monthly > 0 ? cents(monthly / sub.plan.monthlyCredits) : null;
+};
+
+/**
+ * `GET /credits` `exhaustedEta`: the day the credits left run out at the 7-day burn rate — only when that day falls inside
+ * the running period. The plan credits renew at `periodEnd`, so a later date cannot happen and is not shown (journey 16/11
+ * J01-6: « épuisés le 12 janv. 2028 ⚠ » after one AI fill on a 300-credit trial).
+ */
+export const exhaustionEta = (o: { total: number; burnPerDay: number; periodEnd: Date; unlimited?: boolean }, now = new Date()): string | null => {
+  if (o.unlimited || o.burnPerDay <= 0 || o.total <= 0) return null;
+  const at = new Date(now.getTime() + (o.total / o.burnPerDay) * DAY);
+  return at < o.periodEnd ? at.toISOString() : null;
+};
+
 @Injectable()
 export class CreditService implements OnModuleInit {
   constructor(
@@ -51,16 +100,20 @@ export class CreditService implements OnModuleInit {
     this.registry.cron('sched-credits-exhausted-daily', '0 9 * * *', () => this.remindExhausted());
   }
 
+  /** The per-workspace credits lock, for a caller that reads the balance before writing in the same transaction. */
+  lockIn(tx: Tx, workspaceId: string) {
+    return this.lock(tx, workspaceId);
+  }
   private lock(tx: Tx, workspaceId: string) {
     return tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceId} || ':credits', 0))`;
   }
 
   private async anchor(tx: Tx, workspaceId: string) {
-    const sub = await tx.subscription.findFirst({ where: { workspaceId, status: { in: ['trial', 'active', 'dunning'] } }, orderBy: { createdAt: 'desc' }, select: { id: true, status: true, currentPeriodStart: true } });
-    if (sub) return { key: sub.id, trial: sub.status === 'trial', at: sub.currentPeriodStart };
+    const sub = await tx.subscription.findFirst({ where: { workspaceId, status: { in: ['trial', 'active', 'dunning'] } }, orderBy: { createdAt: 'desc' }, select: { id: true, status: true, currentPeriodStart: true, currentPeriodEnd: true, trialEndsAt: true } });
+    if (sub) return { key: sub.id, trial: sub.status === 'trial', at: sub.currentPeriodStart, trialEnd: sub.status === 'trial' ? (sub.trialEndsAt ?? sub.currentPeriodEnd) : null };
     // expired / none ⇒ free plan: months anchored on the workspace creation day
     const ws = await tx.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { createdAt: true } });
-    return { key: `ws-${workspaceId}`, trial: false, at: ws.createdAt };
+    return { key: `ws-${workspaceId}`, trial: false, at: ws.createdAt, trialEnd: null };
   }
 
   /**
@@ -69,21 +122,34 @@ export class CreditService implements OnModuleInit {
    */
   async ensurePeriod(tx: Tx, workspaceId: string, monthlyCredits = TenantContext.get().limits.monthlyCredits, now = new Date()) {
     const a = await this.anchor(tx, workspaceId);
-    const period = creditPeriod(a.at, now);
+    const period = trialPeriod(creditPeriod(a.at, now), a.trialEnd);
     let opened = false;
     if (monthlyCredits >= 0) {
       const first = period.start.getTime() === a.at.getTime();
       const has = await tx.creditLedger.findFirst({ where: { workspaceId, bucket: 'plan', periodStart: period.start, kind: 'credit', action: { in: a.trial && first ? ['renewal', 'grant'] : ['renewal'] } }, select: { id: true } });
       if (!has) {
         const pack = await this.sum(tx, workspaceId, { bucket: 'pack' });
+        // QA 07/12 (referral test, holla): the first credits of a paid plan read « RENEWAL » with no detail — they are its start (a
+        // renewal moves the same subscription's period: « first » alone is true at every renewal, its earlier rows tell them apart)
+        const start = first && !a.trial && !a.key.startsWith('ws-') && !(await tx.creditLedger.findFirst({ where: { workspaceId, action: 'renewal', idempotencyKey: { startsWith: `renewal:${a.key}:` } }, select: { id: true } }));
         const r = await tx.creditLedger.createMany({
-          data: [{ workspaceId, periodStart: period.start, bucket: 'plan', action: 'renewal', kind: 'credit', credits: monthlyCredits, balanceAfter: monthlyCredits + pack, reason: 'renewal', idempotencyKey: `renewal:${a.key}:${period.start.toISOString()}` }],
+          data: [{ workspaceId, periodStart: period.start, bucket: 'plan', action: 'renewal', kind: 'credit', credits: monthlyCredits, balanceAfter: monthlyCredits + pack, reason: start ? 'planStart' : 'renewal', idempotencyKey: `renewal:${a.key}:${period.start.toISOString()}` }],
           skipDuplicates: true,
         });
         opened = r.count > 0;
       }
     }
-    return { ...period, opened };
+    return { ...period, trial: !!(a.trialEnd && period.end.getTime() === a.trialEnd.getTime()), opened };
+  }
+
+  /** What an AI action costs this shop now: the pricing version of its running credit period (UX-160). */
+  async costs(workspaceId: string = TenantContext.workspaceId(), now = new Date()): Promise<CreditCosts> {
+    const a = await this.anchor(prisma as unknown as Tx, workspaceId);
+    return this.costsOf(creditPeriod(a.at, now).start);
+  }
+  private async costsOf(periodStart: Date): Promise<CreditCosts> {
+    const versions = await TenantContext.runSystem(() => prisma.creditPricing.findMany({ select: { version: true, effectiveAt: true, costs: true } }));
+    return gridCosts(pricingOfPeriod(versions, periodStart)?.costs);
   }
 
   private async sum(tx: Tx, workspaceId: string, where: Prisma.CreditLedgerWhereInput) {
@@ -97,8 +163,10 @@ export class CreditService implements OnModuleInit {
     const inPeriod = { bucket: 'plan' as CreditBucket, periodStart: period.start };
     const [planNet, planLimit, planDebits, pack, reservedRows, unreserved] = await Promise.all([
       this.sum(tx, workspaceId, inPeriod),
-      this.sum(tx, workspaceId, { ...inPeriod, kind: 'credit' }),
-      this.sum(tx, workspaceId, { ...inPeriod, kind: 'debit' }),
+      // retest 11/11 M-31: credits taken back by an admin (`adjustment` debit) lower the month's limit — they were counted as
+      // « used » as if the AI had spent them; « used » is what the AI consumed
+      this.sum(tx, workspaceId, { ...inPeriod, OR: [{ kind: 'credit' }, { kind: 'debit', action: 'adjustment' }] }),
+      this.sum(tx, workspaceId, { ...inPeriod, kind: 'debit', NOT: { action: 'adjustment' } }),
       this.sum(tx, workspaceId, { bucket: 'pack' }),
       this.sum(tx, workspaceId, { kind: 'reserved', OR: [{ periodStart: period.start }, { bucket: 'pack' }] }),
       this.sum(tx, workspaceId, { kind: 'release', OR: [{ periodStart: period.start }, { bucket: 'pack' }] }),
@@ -106,7 +174,7 @@ export class CreditService implements OnModuleInit {
     const unlimited = monthlyCredits < 0;
     const plan = unlimited ? Number.MAX_SAFE_INTEGER : planNet;
     const total = unlimited ? Number.MAX_SAFE_INTEGER : planNet + pack;
-    return { periodStart: period.start, periodEnd: period.end, planLimit: unlimited ? -1 : planLimit, planUsed: 0 - planDebits, plan, pack, total, reserved: Math.max(0, -(reservedRows + unreserved)), unlimited, exhausted: !unlimited && total <= 0 };
+    return { periodStart: period.start, periodEnd: period.end, trial: period.trial, planLimit: unlimited ? -1 : planLimit, planUsed: 0 - planDebits, plan, pack, total, reserved: Math.max(0, -(reservedRows + unreserved)), unlimited, exhausted: !unlimited && total <= 0 };
   }
 
   balance(workspaceId: string = TenantContext.workspaceId()): Promise<Balance> {
@@ -149,6 +217,28 @@ export class CreditService implements OnModuleInit {
     });
   }
 
+  /** MSG-05: a photo joined a turn reserved for a text reply — the difference is reserved too (false: the balance cannot cover it). */
+  async reserveMore(run: RunRef, cost: number): Promise<boolean> {
+    return prisma.$transaction(async (db) => {
+      const tx = db as Tx;
+      await this.lock(tx, run.workspaceId);
+      const held = await this.reservation(tx, run.id);
+      const more = held ? cost - held.reserved : 0;
+      if (!held || more <= 0 || held.rows > 1) return !!held;
+      const b = await this.balanceIn(tx, run.workspaceId);
+      if (!b.unlimited && b.total < more) return false;
+      const { periodStart, bucket, aiRunId, agentId, conversationId, channelId } = held.row;
+      await tx.creditLedger.create({ data: { workspaceId: run.workspaceId, periodStart, bucket, action: 'reserve', kind: 'reserved', credits: -more, balanceAfter: b.unlimited ? 0 : b.total - more, aiRunId, agentId, conversationId, channelId, idempotencyKey: `run:${run.id}:reserve:more` } });
+      return true;
+    });
+  }
+
+  /** What a run holds: its reservation and, when a photo joined it, the difference. */
+  private async reservation(tx: Tx, runId: string) {
+    const rows = await tx.creditLedger.findMany({ where: { idempotencyKey: { in: [`run:${runId}:reserve`, `run:${runId}:reserve:more`] } }, orderBy: { createdAt: 'asc' } });
+    return rows.length ? { row: rows[0]!, rows: rows.length, reserved: rows.reduce((n, r) => n - r.credits, 0) } : null;
+  }
+
   /**
    * Turns the reservation of a run into a debit (`text_reply` | `image_recognition` | `voice_transcription`). Safe to call
    * twice; a run without an open reservation is left alone. Returns the credits charged by this call.
@@ -159,11 +249,11 @@ export class CreditService implements OnModuleInit {
     const outer = o.tx;
     const work = async (tx: Tx) => {
       await this.lock(tx, run.workspaceId);
-      const reserve = await tx.creditLedger.findUnique({ where: { idempotencyKey: `run:${run.id}:reserve` } });
-      if (!reserve) return 0;
+      const held = await this.reservation(tx, run.id);
+      if (!held) return 0;
       const closed = await tx.creditLedger.findFirst({ where: { idempotencyKey: { in: [`run:${run.id}:debit`, `run:${run.id}:release`] } }, select: { id: true } });
       if (closed) return 0;
-      const reserved = -reserve.credits;
+      const { row: reserve, reserved } = held;
       const cost = Math.max(0, Math.min(reserved, o.amount ?? reserved));
       const before = await this.balanceIn(tx, run.workspaceId);
       const base = { workspaceId: run.workspaceId, periodStart: reserve.periodStart, bucket: reserve.bucket, aiRunId: run.id, agentId: reserve.agentId, conversationId: reserve.conversationId, channelId: reserve.channelId };
@@ -190,11 +280,11 @@ export class CreditService implements OnModuleInit {
   async release(run: Pick<RunRef, 'id' | 'workspaceId'>, outer?: Tx): Promise<number> {
     const work = async (tx: Tx) => {
       await this.lock(tx, run.workspaceId);
-      const reserve = await tx.creditLedger.findUnique({ where: { idempotencyKey: `run:${run.id}:reserve` } });
-      if (!reserve) return 0;
+      const held = await this.reservation(tx, run.id);
+      if (!held) return 0;
       const closed = await tx.creditLedger.findFirst({ where: { idempotencyKey: { in: [`run:${run.id}:debit`, `run:${run.id}:release`] } }, select: { id: true } });
       if (closed) return 0;
-      const cost = -reserve.credits;
+      const { row: reserve, reserved: cost } = held;
       const b = await this.balanceIn(tx, run.workspaceId);
       await tx.creditLedger.create({
         data: { workspaceId: run.workspaceId, periodStart: reserve.periodStart, bucket: reserve.bucket, action: 'release', kind: 'release', credits: cost, balanceAfter: b.unlimited ? 0 : b.total + cost, aiRunId: run.id, agentId: reserve.agentId, conversationId: reserve.conversationId, channelId: reserve.channelId, idempotencyKey: `run:${run.id}:release` },
@@ -222,6 +312,40 @@ export class CreditService implements OnModuleInit {
       const after = await this.balanceIn(tx, workspaceId);
       await this.emit(tx, workspaceId, after, o.key);
       return after;
+    });
+  }
+
+  /**
+   * UX-133 (owner 02/12): a plan change that opens a new period drops what is left of the plan's credits — the ledger says so. Called
+   * before the running subscription is closed (the row belongs to its period). Packs are kept.
+   */
+  async closePlanPeriod(tx: Tx, workspaceId: string, subscriptionId: string, planSlug: string, monthlyCredits: number): Promise<void> {
+    await this.lock(tx, workspaceId);
+    const b = await this.balanceIn(tx, workspaceId, monthlyCredits);
+    await this.closePlanCredits(tx, workspaceId, b, planSlug, subscriptionId);
+  }
+  private async closePlanCredits(tx: Tx, workspaceId: string, b: Balance, planSlug: string, key: string): Promise<void> {
+    if (b.unlimited || b.plan <= 0) return;
+    await tx.creditLedger.createMany({
+      data: [{ workspaceId, periodStart: b.periodStart, bucket: 'plan', action: 'adjustment', kind: 'debit', credits: -b.plan, balanceAfter: b.total - b.plan, reason: `plan_change:${planSlug}`, idempotencyKey: `plan-change:${key}` }],
+      skipDuplicates: true,
+    });
+  }
+
+  /**
+   * QA 13/12 (D5): the plan of a running subscription replaced at once, its paid period kept (« Migrer les abonnés »). The credit period does
+   * not restart, so nothing opened the new plan's credits: what is left of the old plan is closed, the new plan's month is given. `key` names
+   * the change (the same subscription may be moved more than once).
+   */
+  async swapPlan(tx: Tx, workspaceId: string, from: { slug: string; monthlyCredits: number }, to: { monthlyCredits: number }, key: string): Promise<void> {
+    await this.lock(tx, workspaceId);
+    const b = await this.balanceIn(tx, workspaceId, from.monthlyCredits);
+    await this.closePlanCredits(tx, workspaceId, b, from.slug, key);
+    if (to.monthlyCredits < 0) return;
+    const pack = b.unlimited ? await this.sum(tx, workspaceId, { bucket: 'pack' }) : b.total - b.plan;
+    await tx.creditLedger.createMany({
+      data: [{ workspaceId, periodStart: b.periodStart, bucket: 'plan', action: 'renewal', kind: 'credit', credits: to.monthlyCredits, balanceAfter: to.monthlyCredits + pack, reason: 'planStart', idempotencyKey: `plan-start:${key}` }],
+      skipDuplicates: true,
     });
   }
 
@@ -270,26 +394,41 @@ export class CreditService implements OnModuleInit {
   }
 
   // --- reads (HTTP) ---------------------------------------------------------------------------------------------------------
+  /**
+   * Pack credits bought or granted, minus what was taken back (store refund, admin adjustment): with `packs.remaining` the
+   * screens show « used / total » counting up like the plan (recette 11/11, Badro).
+   */
+  async packTotal(workspaceId: string): Promise<number> {
+    const r = await prisma.creditLedger.aggregate({ where: { workspaceId, bucket: 'pack', OR: [{ kind: 'credit' }, { action: { in: ['store_refund', 'adjustment'] } }] }, _sum: { credits: true } });
+    return r._sum.credits ?? 0;
+  }
+
   /** `GET /credits` (also the header pill). */
   async summary(): Promise<CreditsDto> {
     const workspaceId = TenantContext.workspaceId();
     const b = await this.balance(workspaceId);
     const since = new Date(Date.now() - 7 * DAY);
-    const week = await prisma.creditLedger.aggregate({ where: { workspaceId, kind: 'debit', createdAt: { gte: since } }, _sum: { credits: true } });
+    const week = await prisma.creditLedger.aggregate({ where: { workspaceId, kind: 'debit', action: { in: CONSUMPTION_ACTIONS }, createdAt: { gte: since } }, _sum: { credits: true } });
     const burn = Math.round((-(week._sum.credits ?? 0) / 7) * 10) / 10;
     const pricing = await TenantContext.runSystem(() => prisma.creditPricing.findFirst({ where: { effectiveAt: { lte: new Date() } }, orderBy: { version: 'desc' } }));
-    const pack = await TenantContext.runSystem(() => prisma.creditPack.findFirst({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }).catch(() => null));
+    // journey J12-4: « pack moyen » is the average DA / credit of the packs on sale (it was the first pack's price), and the
+    // plan tile is the plan's own price per credit (Pro 4 900 DA / 5 000 = 0,98 — it was the platform `creditPriceDzd`)
+    const packs = await TenantContext.runSystem(() => prisma.creditPack.findMany({ where: { isActive: true, visibleWeb: true, credits: { gt: 0 } }, select: { credits: true, priceWebDzd: true } }).catch(() => []));
+    const sub = await prisma.subscription.findFirst({ where: { workspaceId, status: { in: ['trial', 'active', 'dunning'] } }, orderBy: { createdAt: 'desc' }, select: { billingCycle: true, plan: { select: { priceMonthly: true, priceYearly: true, monthlyCredits: true } } } });
+    const packTotal = await this.packTotal(workspaceId);
     return {
-      plan: { used: b.planUsed, limit: b.planLimit, remaining: b.unlimited ? -1 : Math.max(0, b.plan), periodStart: b.periodStart.toISOString(), periodEnd: b.periodEnd.toISOString() },
-      packs: { remaining: Math.max(0, b.pack) },
+      plan: { used: b.planUsed, limit: b.planLimit, remaining: b.unlimited ? -1 : Math.max(0, b.plan), periodStart: b.periodStart.toISOString(), periodEnd: b.periodEnd.toISOString(), trial: b.trial },
+      packs: { remaining: Math.max(0, b.pack), total: Math.max(0, packTotal, b.pack) },
       total: b.unlimited ? -1 : b.total,
       reserved: b.reserved,
       negative: !b.unlimited && b.total < 0,
       exhausted: b.exhausted,
       burnRatePerDay: burn,
-      exhaustedEta: !b.unlimited && burn > 0 && b.total > 0 ? new Date(Date.now() + (b.total / burn) * DAY).toISOString() : null,
+      exhaustedEta: exhaustionEta({ total: b.total, burnPerDay: burn, periodEnd: b.periodEnd, unlimited: b.unlimited }),
       pricePerCreditDzd: pricing ? Number(pricing.creditPriceDzd) : 0,
-      packPricePerCreditDzd: pack && pack.credits > 0 ? Math.round((pack.priceWebDzd / pack.credits) * 100) / 100 : null,
+      packPricePerCreditDzd: averagePackPrice(packs),
+      planPricePerCreditDzd: planCreditPrice(sub),
+      costs: await this.costsOf(b.periodStart),
     };
   }
 
@@ -319,13 +458,13 @@ export class CreditService implements OnModuleInit {
    * conversation with a photo adds the image cost, one with a voice note adds the voice cost
    * (1 200 conv × 4 msgs, 15 % photo, 8 % voice ⇒ 4 800 + 180 × 5 + 96 × 3 = 5 988 credits). Suggestion: the cheapest plan
    * whose monthly credits cover the estimate, else the largest plan + the fewest packs covering the rest (one pack when a
-   * single pack is enough — the smallest such pack).
+   * single pack is enough — the smallest such pack). The costs are those of the current pricing version (04 §14), the one the next
+   * credit period is charged with.
    */
   async calculator(q: { conversations: number; photoPct: number; voicePct: number; msgsPerConv: number }): Promise<CreditsCalculatorDto> {
     const textTurns = Math.round(q.conversations * q.msgsPerConv);
     const imageTurns = Math.round(q.conversations * (q.photoPct / 100));
     const voiceTurns = Math.round(q.conversations * (q.voicePct / 100));
-    const credits = textTurns * CREDIT_COST.text + imageTurns * CREDIT_COST.image + voiceTurns * CREDIT_COST.voice;
     const [pricing, plans, packs] = await TenantContext.runSystem(() =>
       Promise.all([
         prisma.creditPricing.findFirst({ where: { effectiveAt: { lte: new Date() } }, orderBy: { version: 'desc' } }),
@@ -333,7 +472,9 @@ export class CreditService implements OnModuleInit {
         prisma.creditPack.findMany({ where: { isActive: true, visibleWeb: true }, orderBy: [{ credits: 'asc' }] }),
       ]),
     );
-    const locale = TenantContext.maybe()?.locale ?? 'fr';
+    const cost = gridCosts(pricing?.costs);
+    const credits = textTurns * cost.text + imageTurns * cost.image + voiceTurns * cost.voice;
+    const locale = viewerLocale();
     const pick = (v: unknown) => (v && typeof v === 'object' ? String((v as Record<string, string>)[locale] ?? (v as Record<string, string>).fr ?? '') : String(v ?? ''));
     const rows = plans.map((p) => ({ planId: p.id, slug: p.slug, name: pick(p.name), monthlyCredits: p.monthlyCredits, priceMonthly: p.priceMonthly, coversPct: p.monthlyCredits < 0 ? 100 : credits === 0 ? 100 : Math.min(100, Math.round((p.monthlyCredits / credits) * 1000) / 10), missingCredits: p.monthlyCredits < 0 ? 0 : Math.max(0, credits - p.monthlyCredits) }));
     let suggestion: CreditsCalculatorDto['suggestion'] = null;

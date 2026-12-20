@@ -43,6 +43,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { ClosedDayHint } from '@/components/closed-day-hint';
 import { AppPage } from '@/components/app-page';
 import { ListEmpty, ListFilteredEmpty, ListLoading, OfflineBanner, QueryError } from '@/components/global-states';
 import { ListPagination } from '@/features/catalog/ui';
@@ -50,7 +51,7 @@ import { DialogFooter, refusal, useDialogSubmit, useOnOpen } from '@/features/or
 import { useOffline } from '@/features/orders/offline';
 import { Link, useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
-import { toMenuActions } from '@/lib/actions';
+import { toMenuActions, forbiddenReason } from '@/lib/actions';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { filterText, type ListSpec } from '@/lib/list-state';
 import { digitsToInt, moneyDigits } from '@/lib/money';
@@ -59,10 +60,12 @@ import { relativeTime } from '@/lib/time';
 import { useListState } from '@/lib/use-list-state';
 import { gdsApi, useGdsRefresh, useSupplier, useSuppliers } from './api';
 import { PAYMENT_METHODS, type CashMethod, type Supplier, type SupplierRow } from './contracts';
+import { supplierTermsLine } from './logic';
 import { AdvancedOnly, PaymentPill, PurchaseStatusPill, useDayLabel } from './ui';
 import { emailError, emailOrNull } from '@/lib/email';
 import { fieldError } from '@/lib/forms';
 import { formatPhoneOnBlur, phoneError, phonePreviewLine } from '@/lib/phone';
+import { docRef } from '@/lib/format-message';
 
 export const SUPPLIERS_SPEC: ListSpec = {
   filters: { hasBalance: 'bool', lastPurchase: 'text', isActive: 'text' },
@@ -103,6 +106,8 @@ export function useSupplierActions() {
     }
   };
   const menu = (s: SupplierRow, o: { onOpen?: () => void } = {}): MenuAction[] =>
+    // full-test 15/11 STOCK-09: nothing owed ⇒ « Enregistrer un paiement » greyed with its reason
+    withNothingDue(s, t('suppliers.payment.nothingDue'),
     // an inactive supplier is not offered in the purchase form: "Nouvel achat" stays visible, greyed with its reason
     withInactiveReason(s, t('suppliers.inactivePurchaseReason'), toMenuActions(
       s.actions,
@@ -116,7 +121,7 @@ export function useSupplierActions() {
         delete: { label: t('action.delete'), onSelect: () => setDel(s), destructive: true },
       },
       t,
-    ));
+    )));
   const element = (
     <>
       <SupplierDialog open={edit !== null} supplier={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />
@@ -200,7 +205,7 @@ function SuppliersList() {
       description={t('suppliers.subtitle')}
       permission="gds.read"
       actions={
-        <Button variant="primary" onClick={actions.create} disabledReason={!can('gds.write') ? t('toast.forbidden') : offline ? t('banner.offline') : undefined} data-testid="supplier-new">
+        <Button variant="primary" onClick={actions.create} disabledReason={!can('gds.write') ? forbiddenReason(t) : offline ? t('banner.offline') : undefined} data-testid="supplier-new">
           {t('suppliers.new')}
         </Button>
       }
@@ -311,7 +316,7 @@ function SupplierSheet({
   const s = q.data;
   const day = useDayLabel();
   const month = (iso: string) => formatDate(iso, locale).split(' ').slice(1).join(' ');
-  const writeReason = !actions.canWrite ? t('toast.forbidden') : offline ? t('banner.offline') : undefined;
+  const writeReason = !actions.canWrite ? forbiddenReason(t) : offline ? t('banner.offline') : undefined;
   return (
     <SideSheet
       open={!!supplierId}
@@ -344,7 +349,8 @@ function SupplierSheet({
           <div className="grid grid-cols-3 gap-2">
             <KpiTile value={formatNumber(s.totalSpent)} label={t('suppliers.sheet.kpi.spent')} data-kpi="spent" />
             <KpiTile value={formatNumber(s.balance)} label={t('suppliers.sheet.kpi.due')} tone={s.balance > 0 ? 'warning' : undefined} data-kpi="balance" />
-            <KpiTile value={s.avgLeadDays ?? s.leadDaysMeasured ?? '—'} label={t('suppliers.sheet.kpi.lead')} data-kpi="lead" />
+            {/* J07-11: the delay measured on the received purchases (the figure of the report « Meilleurs fournisseurs »), else the typed one */}
+            <KpiTile value={s.leadDaysMeasured ?? s.avgLeadDays ?? '—'} label={t('suppliers.sheet.kpi.lead')} data-kpi="lead" />
           </div>
           <DetailRows
             rows={[
@@ -354,7 +360,8 @@ function SupplierSheet({
               {
                 key: 'terms',
                 label: t('suppliers.sheet.terms'),
-                value: [s.paymentTermsDays !== null ? t('suppliers.sheet.paymentDays', { count: s.paymentTermsDays }) : null, s.terms].filter(Boolean).join(' · ') || '—',
+                // J07-11: terms typed as the same words as the payment days (« Paiement à 30 j ») are said once
+                value: supplierTermsLine(s.paymentTermsDays !== null ? t('suppliers.sheet.paymentDays', { count: s.paymentTermsDays }) : null, s.terms) || '—',
               },
               { key: 'notes', label: t('suppliers.dialog.notes'), value: s.notes ? <span className="whitespace-pre-wrap">{s.notes}</span> : '—' },
             ]}
@@ -369,10 +376,10 @@ function SupplierSheet({
                         <span className="block truncate text-[14px] text-accent-inbound">
                           <Ltr>{`#${p.number} · ${formatMoney(p.total)}`}</Ltr>
                         </span>
-                        <span className="ts-label-micro text-text-muted">{`${day(p.purchasedAt.slice(0, 10))} · ${t('gds.units', { count: p.units.ordered })}`}</span>
+                        <span className="ts-label-micro text-text-muted">{`${day(p.purchasedAt.slice(0, 10))} · ${t('gds.units', { count: p.units.ordered, n: formatNumber(p.units.ordered) })}`}</span>
                       </span>
                       {p.status === 'received' || p.status === 'cancelled' ? (
-                        p.status === 'received' && p.remaining > 0 ? (
+                        p.remaining > 0 ? (
                           <PaymentPill status={p.paymentStatus} remaining={p.remaining} />
                         ) : (
                           <PurchaseStatusPill status={p.status} />
@@ -442,6 +449,9 @@ const toForm = (s: Supplier | SupplierRow | null): SupplierForm => ({
   notes: (s && 'notes' in s ? s.notes : null) ?? '',
 });
 
+/** "Pedro · 0550 11 22 33 · pedro@example.com": a supplier told apart from the others of the same name. */
+export const supplierLabel = (s: { name: string; phone: string | null; email: string | null }) => [s.name, s.phone ? formatPhoneDz(s.phone) : null, s.email].filter(Boolean).join(' · ');
+
 export function SupplierDialog({ open, supplier, onClose, onCreated }: { open: boolean; supplier: Supplier | SupplierRow | null; onClose: () => void; onCreated?: (s: Supplier) => void }) {
   const t = useT();
   const refresh = useGdsRefresh();
@@ -453,10 +463,16 @@ export function SupplierDialog({ open, supplier, onClose, onCreated }: { open: b
   const [touched, setTouched] = useState(false);
   const [emailTouched, setEmailTouched] = useState(false);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  // tester report 2026-10-20 (UX-003): a supplier with the same name is pointed out (allowed: two suppliers may share a
+  // name); the same phone or e-mail is refused by the API (SUPPLIER_ALREADY_EXISTS)
+  const [nameChecked, setNameChecked] = useState('');
+  const twins = useSuppliers({ q: nameChecked, pageSize: 25 }, open && nameChecked.length >= 2); // 25 | 50 | 100 only (api-contract §1.6, STOCK-03)
+  const sameName = (twins.data?.rows ?? []).filter((x) => x.id !== supplier?.id && x.name.trim().toLowerCase() === f.name.trim().toLowerCase());
   useOnOpen(open, () => {
     setF(toForm(source));
     setTouched(false);
     setEmailTouched(false);
+    setNameChecked('');
     setLoadedFor(source && 'notes' in source ? source.id : null);
   });
   if (open && source && 'notes' in source && loadedFor !== source.id) {
@@ -498,8 +514,18 @@ export function SupplierDialog({ open, supplier, onClose, onCreated }: { open: b
     >
       <div className="flex flex-col gap-4" data-testid="supplier-dialog">
         <Field label={t('common.name')} htmlFor="sup-name" required error={nameError ?? s.fieldError('name')}>
-          <Input id="sup-name" value={f.name} maxLength={120} onChange={(e) => set('name')(e.target.value)} placeholder="Textile Sétif" />
+          <Input id="sup-name" value={f.name} maxLength={120} onChange={(e) => set('name')(e.target.value)} onBlur={() => setNameChecked(f.name.trim())} placeholder="Textile Sétif" />
         </Field>
+        {sameName.length ? (
+          <Banner tone="warning">
+            <span data-testid="supplier-same-name">
+              {t('suppliers.dialog.sameName', { list: sameName.map(supplierLabel).join(' ; ') })}{' '}
+              <Link href={`/suppliers?sheet=${sameName[0]!.id}`} target="_blank" rel="noopener noreferrer" className="underline">
+                {t('suppliers.dialog.seeExisting')}
+              </Link>
+            </span>
+          </Banner>
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('common.phone')} htmlFor="sup-phone" error={s.fieldError('phone')}>
             <PhoneInput
@@ -528,10 +554,10 @@ export function SupplierDialog({ open, supplier, onClose, onCreated }: { open: b
           <Input id="sup-address" value={f.address} maxLength={500} onChange={(e) => set('address')(e.target.value)} />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t('suppliers.dialog.paymentDays')} htmlFor="sup-pay-days" error={s.fieldError('paymentTermsDays')}>
+          <Field label={t('suppliers.dialog.paymentDays')} htmlFor="sup-pay-days" error={s.fieldError('paymentTermsDays', { min: 0, max: 365 })}>
             <NumberInput id="sup-pay-days" value={f.paymentTermsDays} onValueChange={set('paymentTermsDays')} maxDigits={3} placeholder="30" />
           </Field>
-          <Field label={t('suppliers.dialog.leadDays')} htmlFor="sup-lead" error={s.fieldError('avgLeadDays')}>
+          <Field label={t('suppliers.dialog.leadDays')} htmlFor="sup-lead" error={s.fieldError('avgLeadDays', { min: 0, max: 365 })}>
             <NumberInput id="sup-lead" value={f.avgLeadDays} onValueChange={set('avgLeadDays')} maxDigits={3} placeholder="5" />
           </Field>
         </div>
@@ -541,13 +567,22 @@ export function SupplierDialog({ open, supplier, onClose, onCreated }: { open: b
         <Field label={t('suppliers.dialog.notes')} htmlFor="sup-notes" error={s.fieldError('notes')}>
           <Textarea id="sup-notes" value={f.notes} maxLength={2000} onChange={(e) => set('notes')(e.target.value)} className="min-h-14" />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );
 }
 
 /* ---------- Enregistrer un paiement fournisseur ---------- */
+/** `record_payment` greyed when the supplier is owed nothing (its balance is the sum of what its purchases still owe). */
+const withNothingDue = (s: SupplierRow, reason: string, items: MenuAction[]): MenuAction[] =>
+  s.balance > 0 ? items : items.map((a) => (a.key === 'record_payment' && a.onSelect ? { ...a, onSelect: undefined, disabledReason: reason } : a));
+
 export function SupplierPaymentDialog({ supplier, onClose, purchaseId }: { supplier: SupplierRow | null; onClose: () => void; purchaseId?: string | null }) {
   const t = useT();
   const ws = useWorkspaceId();
@@ -555,7 +590,7 @@ export function SupplierPaymentDialog({ supplier, onClose, purchaseId }: { suppl
   const open = !!supplier;
   const due = useQuery({
     queryKey: [ws, 'suppliers', 'due', supplier?.id ?? ''],
-    queryFn: () => gdsApi.supplierPurchases(supplier!.id, { paymentStatus: ['unpaid', 'partial'], status: ['pending', 'partial', 'received'], sort: 'purchasedAt', pageSize: 100 }),
+    queryFn: () => gdsApi.supplierPurchases(supplier!.id, { paymentStatus: ['unpaid', 'partial'], status: ['pending', 'partial', 'received', 'cancelled'], sort: 'purchasedAt', pageSize: 100 }),
     enabled: open,
   });
   const dueRows = (due.data?.rows ?? []).filter((p) => p.remaining > 0);
@@ -573,14 +608,14 @@ export function SupplierPaymentDialog({ supplier, onClose, purchaseId }: { suppl
   });
   const max = target ? (dueRows.find((p) => p.id === target)?.remaining ?? supplier?.balance ?? 0) : (supplier?.balance ?? 0);
   const value = digitsToInt(amount);
-  const err = !value ? 'validation.required' : value > max ? 'suppliers.payment.overDue' : null;
+  const err = value === null ? 'validation.required' : value === 0 ? 'validation.amount_positive' : value > max ? 'suppliers.payment.overDue' : null;
   const s = useDialogSubmit((key) => gdsApi.supplierPayment(supplier!.id, { amount: value!, method, purchaseId: target || null, reference: reference.trim() || null }, key));
   const submit = async () => {
     setTouched(true);
     if (err) return;
     const r = await s.submit();
     if (!r) return;
-    toast(t('suppliers.payment.done', { amount: formatMoney(value!), numbers: r.allocations.map((a) => `#${a.number}`).join(', ') }));
+    toast(t('suppliers.payment.done', { amount: formatMoney(value!), numbers: r.allocations.map((a) => `${docRef(t, a.number)}`).join(', ') }));
     await refresh();
     onClose();
   };
@@ -597,14 +632,14 @@ export function SupplierPaymentDialog({ supplier, onClose, purchaseId }: { suppl
     >
       <div className="flex flex-col gap-4" data-testid="supplier-payment-dialog">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t('gds.amount')} htmlFor="sp-amount" required hint={t('suppliers.payment.maxHint')} error={touched && err ? t(err, { amount: formatMoney(max) }) : s.fieldError('amount')}>
+          <Field label={t('gds.amount')} htmlFor="sp-amount" required hint={t('suppliers.payment.maxHint')} error={(touched || err === 'suppliers.payment.overDue') && err ? t(err, { amount: formatMoney(max) }) : s.fieldError('amount')}>
             <MoneyInput id="sp-amount" value={amount} onValueChange={setAmount} aria-invalid={(touched && !!err) || undefined} />
           </Field>
           <Field label={t('gds.method')} htmlFor="sp-method">
             <Select id="sp-method" value={method} onChange={(e) => setMethod(e.target.value as CashMethod)}>
               {PAYMENT_METHODS.map((m) => (
                 <option key={m} value={m}>
-                  {t(`orders.payment.method.${m}`)}
+                  {t(`sales.method.${m}`)}
                 </option>
               ))}
             </Select>
@@ -615,7 +650,7 @@ export function SupplierPaymentDialog({ supplier, onClose, purchaseId }: { suppl
             <option value="">{t('suppliers.payment.oldest')}</option>
             {dueRows.map((p) => (
               <option key={p.id} value={p.id}>
-                {`#${p.number} (${formatMoney(p.remaining)})`}
+                {`${docRef(t, p.number)} (${formatMoney(p.remaining)})`}
               </option>
             ))}
           </Select>
@@ -623,8 +658,13 @@ export function SupplierPaymentDialog({ supplier, onClose, purchaseId }: { suppl
         <Field label={t('suppliers.payment.reference')} htmlFor="sp-ref">
           <CodeInput id="sp-ref" value={reference} maxLength={120} onChange={(e) => setReference(e.target.value)} />
         </Field>
-        <p className="ts-label-micro !normal-case text-text-muted">{t('suppliers.payment.note', { number: first ? `#${first.number}` : '—' })}</p>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {first ? <p className="ts-label-micro !normal-case text-text-muted">{t('suppliers.payment.note', { number: `${docRef(t, first.number)}` })}</p> : null}
+        {s.error ? (
+          <FormAlert>
+            {s.error}
+            <ClosedDayHint day={s.closedDay} />
+          </FormAlert>
+        ) : null}
       </div>
     </Dialog>
   );

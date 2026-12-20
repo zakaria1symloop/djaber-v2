@@ -117,12 +117,15 @@ export type StockRecoStatsView = {
 };
 
 // --- cross-sell rules (REC-01…03) -------------------------------------------------------------------------------------
+/** R8: the amount off of a pack (`bundle` rules only: required there, refused elsewhere; below the price of both products — checked by the server). */
+const packDiscount = z.number().int('validation.price_integer').min(1, 'validation.amount_positive').max(100_000_000, 'validation.price_max').nullish();
 /** `POST /recommendations` — manual rule (409 CONFLICT when the pair + type exists; same product ⇒ 422 `fields.recommendedId`). */
 export const CreateRecommendationSchema = z
   .object({
     productId: id,
     recommendedId: id,
     type: z.enum(RecommendationTypeValues).default('cross_sell'),
+    discount: packDiscount,
     score: z.number().int().min(0, 'validation.range').max(100, 'validation.range').default(50),
     reason: emptyToNull(z.string().trim().max(500, 'validation.length')),
     isActive: z.boolean().default(true),
@@ -130,12 +133,14 @@ export const CreateRecommendationSchema = z
   .strict()
   .superRefine((v, ctx) => {
     if (v.productId === v.recommendedId) ctx.addIssue({ code: 'custom', path: ['recommendedId'], message: 'validation.invalid' });
+    if (v.type === 'bundle' && !v.discount) ctx.addIssue({ code: 'custom', path: ['discount'], message: 'validation.required' });
   });
 export type CreateRecommendationInput = z.infer<typeof CreateRecommendationSchema>;
 /** `PATCH /recommendations/:id` — a rule-generated pair edited by a person becomes `source=manual` (kept by the next run). */
 export const UpdateRecommendationSchema = z
   .object({
     type: z.enum(RecommendationTypeValues).optional(),
+    discount: packDiscount,
     score: z.number().int().min(0, 'validation.range').max(100, 'validation.range').optional(),
     reason: emptyToNull(z.string().trim().max(500, 'validation.length')),
     isActive: z.boolean().optional(),
@@ -169,6 +174,8 @@ export type RecommendationView = {
   product: RecoProductRef;
   recommended: RecoProductRef;
   type: RecommendationTypeName;
+  /** bundle: DA off when both products are ordered together */
+  discount: number | null;
   score: number;
   reason: string | null;
   source: (typeof RecommendationSourceValues)[number];

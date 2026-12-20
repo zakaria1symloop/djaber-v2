@@ -48,19 +48,19 @@ describe('ADM-04 plans', () => {
     expect((await fin.delete(`/admin/plans/${plan.id}`).expect(409)).body.error).toMatchObject({ code: 'PLAN_IN_USE', params: { count: 2 } });
     const list = (await fin.get('/admin/plans').expect(200)).body.data;
     expect(list.find((p: any) => p.id === plan.id)).toMatchObject({ subscribers: 2 });
-    expect(list.find((p: any) => p.id === plan.id).actions.find((x: any) => x.key === 'delete')).toEqual({ key: 'delete', enabled: false, reasonCode: 'PLAN_IN_USE' });
+    expect(list.find((p: any) => p.id === plan.id).actions.find((x: any) => x.key === 'delete')).toMatchObject({ key: 'delete', enabled: false, reasonCode: 'PLAN_IN_USE', reasonParams: { count: expect.any(Number) } });
     // migrate subscribers to starter now
     const starter = await planId('starter');
     await fin.post(`/admin/plans/${plan.id}/migrate`, { toPlanId: starter, when: 'now' }).expect(422);
     expect((await fin.post(`/admin/plans/${plan.id}/migrate`, { toPlanId: starter, when: 'now', reason: REASON }).expect(200)).body.data).toEqual({ migrated: 2 });
     for (const w of [a, b]) expect((await db.subscription.findFirstOrThrow({ where: { workspaceId: w.workspaceId, status: 'active' } })).planId).toBe(starter);
     // archive / restore, then delete without subscribers ⇒ archived (history) → 204
-    expect((await fin.post(`/admin/plans/${plan.id}/archive`, {}).expect(200)).body.data.archivedAt).not.toBeNull();
-    expect((await fin.post(`/admin/plans/${plan.id}/archive`, {}).expect(409)).body.error.code).toBe('CONFLICT');
-    expect((await fin.post(`/admin/plans/${plan.id}/restore`, {}).expect(200)).body.data.archivedAt).toBeNull();
+    expect((await fin.post(`/admin/plans/${plan.id}/archive`, { reason: 'QA archive et restauration' }).expect(200)).body.data.archivedAt).not.toBeNull();
+    expect((await fin.post(`/admin/plans/${plan.id}/archive`, { reason: 'QA archive et restauration' }).expect(409)).body.error.code).toBe('CONFLICT');
+    expect((await fin.post(`/admin/plans/${plan.id}/restore`, { reason: 'QA archive et restauration' }).expect(200)).body.data.archivedAt).toBeNull();
     expect((await fin.get(`/admin/plans/${plan.id}/versions`).expect(200)).body.data.map((v: any) => v.version)).toEqual([1]);
     // migrated subscriptions no longer reference the plan ⇒ deleted
-    await fin.delete(`/admin/plans/${plan.id}`).expect(204);
+    await fin.delete(`/admin/plans/${plan.id}`).send({ reason: 'QA suppression du plan' }).expect(204);
     expect(await db.plan.findUnique({ where: { id: plan.id } })).toBeNull();
     await fin.get(`/admin/plans/${randomUUID()}`).expect(404);
     expect((await fin.delete(`/admin/plans/${(await db.plan.findUniqueOrThrow({ where: { slug: 'free' } })).id}`).expect(409)).body.error.code).toBe('CONFLICT');
@@ -71,6 +71,7 @@ describe('ADM-04 plans', () => {
     const slug = `g-${randomUUID().slice(0, 6)}`;
     const plan = (await sa.post('/admin/plans', planBody(slug)).expect(201)).body.data;
     const owner = await asOwner(app, slug);
+    const paid = await makePaid(app, owner.workspaceId, slug); // a price reaches the subscribers who pay
     const meta = fakeMeta(app);
     for (let i = 0; i < 3; i++) {
       const s = await startConnect(owner);
@@ -82,9 +83,11 @@ describe('ADM-04 plans', () => {
     const dry = (await sa.patch(`/admin/plans/${plan.id}`, { maxPages: 2, dryRun: true }).expect(200)).body.data;
     expect(dry).toEqual({ plan: null, impact: { subscribers: 1, overLimit: [{ limit: 'pages', count: 1 }], priceChangeAt: null, emailDueBy: null } });
     expect((await db.plan.findUniqueOrThrow({ where: { id: plan.id } })).version).toBe(1);
+    // journeys 16/11 J13-4: a saved version needs a reason (the dry run above does not)
+    expect((await sa.patch(`/admin/plans/${plan.id}`, { maxPages: 2, priceMonthly: 3200 }).expect(422)).body.error.code).toBe('ADMIN_REASON_REQUIRED');
     const res = (await sa.patch(`/admin/plans/${plan.id}`, { maxPages: 2, priceMonthly: 3200, reason: 'Ajustement grille' }).expect(200)).body.data;
     expect(res.plan).toMatchObject({ version: 2, limits: { maxPages: 2 }, priceMonthly: 3200 });
-    expect(res.impact.priceChangeAt).not.toBeNull();
+    expect(res.impact.priceChangeAt).toBe(paid.currentPeriodEnd.toISOString());
     expect(await db.channel.count({ where: { workspaceId: owner.workspaceId, status: 'active', parentChannelId: null } })).toBe(3);
     const s = await startConnect(owner);
     meta.setPages(s.seed, [{ id: `8${Date.now()}`.slice(0, 15), name: 'P4', accessToken: 'fake-page-token.x', tasks: ['MANAGE', 'MESSAGING'], pictureUrl: null, followersCount: 1 }]);
@@ -151,6 +154,12 @@ describe('ADM-05 subscriptions, invoices, payments', () => {
     await fin.post(`/admin/invoices/${inv.id}/mark-paid`, { method: 'manual_ccp', amount: 900, reference: 'CCP-0098', paidAt: '2026-10-05', reason: REASON }).expect(200);
     const pays = (await fin.get(`/admin/payments?q=CCP-0098`).expect(200)).body.data;
     expect(pays[0]).toMatchObject({ amount: 900, provider: 'manual', method: 'manual_ccp', reference: 'CCP-0098', invoice: { id: inv.id } });
+    // the rest with a proof: a platform file of this admin is accepted, a workspace upload is not (UX-012)
+    const mine = await db.upload.create({ data: { workspaceId: null, storageKey: `users/${fin.userId}/payment_proof/${randomUUID()}.pdf`, url: '/files/proof.pdf', mime: 'application/pdf', size: 10, kind: 'payment_proof', createdById: fin.userId } });
+    const wsFile = await db.upload.create({ data: { workspaceId: d.workspaceId, storageKey: `ws/${d.workspaceId}/cash_proof/${randomUUID()}.pdf`, url: '/files/x.pdf', mime: 'application/pdf', size: 10, kind: 'cash_proof', createdById: fin.userId } });
+    expect((await fin.post(`/admin/invoices/${inv.id}/mark-paid`, { method: 'manual_ccp', amount: 1000, reference: 'CCP-0099', paidAt: '2026-10-06', proofUploadId: wsFile.id, reason: REASON }).expect(422)).body.error.fields).toMatchObject({ proofUploadId: 'validation.id' });
+    await fin.post(`/admin/invoices/${inv.id}/mark-paid`, { method: 'manual_ccp', amount: 1000, reference: 'CCP-0099', paidAt: '2026-10-06', proofUploadId: mine.id, reason: REASON }).expect(200);
+    expect((await fin.get(`/admin/payments?q=CCP-0099`).expect(200)).body.data[0].proofUrl).toBeTruthy();
     const exp = (await fin.get('/admin/invoices/export?from=2026-01-01&to=2026-12-31').expect(202)).body.data;
     await drainAll(app, ['job']);
     const job = (await fin.get(`/admin/jobs/${exp.jobId}`).expect(200)).body.data;
@@ -160,6 +169,9 @@ describe('ADM-05 subscriptions, invoices, payments', () => {
     await fin.get('/admin/invoices/export?from=2026-12-31&to=2026-01-01').expect(422);
   });
 });
+
+/** YYYY-MM-DD, `offset` days from today. */
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
 describe('ADM-15 packs, promo codes, pricing history', () => {
   it('packs list with KPIs, create (slug / store id unique), patch (hide on mobile), purchases; promo codes CRUD + state + deactivate + redemptions; pricing versions; read role 403 on writes', async () => {
@@ -182,7 +194,7 @@ describe('ADM-15 packs, promo codes, pricing history', () => {
     const code = `LANCE-${randomUUID().slice(0, 4).toUpperCase()}`;
     await fin.post('/admin/promo-codes', { code, kind: 'percent_discount', value: 150 }).expect(422);
     await fin.post('/admin/promo-codes', { code, kind: 'credits', value: 100, target: 'workspace' }).expect(422);
-    const promo = (await fin.post('/admin/promo-codes', { code: code.toLowerCase(), kind: 'percent_discount', value: 20, periods: 2, planSlugs: ['starter', 'pro'], maxUses: 500, validFrom: '2026-10-06', validTo: '2026-11-06' }).expect(201)).body.data;
+    const promo = (await fin.post('/admin/promo-codes', { code: code.toLowerCase(), kind: 'percent_discount', value: 20, periods: 2, planSlugs: ['starter', 'pro'], maxUses: 500, validFrom: day(-30), validTo: day(30) }).expect(201)).body.data; // around today: the fixed 2026-11-06 expired on the calendar
     expect(promo).toMatchObject({ code, kind: 'percent_discount', value: 20, uses: 0, state: 'active', perWorkspaceLimit: 1 });
     expect((await fin.post('/admin/promo-codes', { code, kind: 'credits', value: 10 }).expect(409)).body.error.code).toBe('CONFLICT');
     expect((await fin.get(`/admin/promo-codes?q=${code}`).expect(200)).body.data[0].id).toBe(promo.id);
@@ -198,6 +210,30 @@ describe('ADM-15 packs, promo codes, pricing history', () => {
     const versions = (await fin.get('/admin/credit-pricing/versions').expect(200)).body.data;
     expect(versions[0]).toMatchObject({ version: expect.any(Number), costs: { text: expect.any(Number) } });
     expect(versions.filter((v: any) => v.current)).toHaveLength(1);
+  });
+
+  it('UX-010 delete a pack: allowed while never bought (audited), refused CREDIT_PACK_HAS_PURCHASES {count} once a purchase exists (any status); read role 403', async () => {
+    const fin = await asPlatform(app, 'finance');
+    const make = async () => {
+      const slug = `test-${randomUUID().slice(0, 6)}`;
+      createdPacks.push(slug);
+      return (await fin.post('/admin/credit-packs', { slug, name: { fr: 'Pack test' }, credits: 100, priceWebDzd: 500 }).expect(201)).body.data;
+    };
+    const unused = await make();
+    expect(unused).toMatchObject({ purchases: 0, actions: expect.arrayContaining([{ key: 'delete', enabled: true }]) });
+    await (await asPlatform(app, 'read')).delete(`/admin/credit-packs/${unused.id}`).expect(403);
+    await fin.delete(`/admin/credit-packs/${unused.id}`).expect(204);
+    expect(await db.creditPack.findUnique({ where: { id: unused.id } })).toBeNull();
+    expect(await lastAudit('credit_pack.delete', unused.id)).toBeTruthy();
+    await fin.delete(`/admin/credit-packs/${unused.id}`).expect(404);
+
+    const bought = await make();
+    const owner = await asOwner(app);
+    await db.creditPackPurchase.create({ data: { workspaceId: owner.workspaceId, creditPackId: bought.id, channel: 'web', status: 'failed', amount: 500, purchasedById: owner.userId } });
+    const row = (await fin.get('/admin/credit-packs').expect(200)).body.data.find((p: any) => p.id === bought.id);
+    expect(row).toMatchObject({ purchases: 1, actions: expect.arrayContaining([{ key: 'delete', enabled: false, reasonCode: 'CREDIT_PACK_HAS_PURCHASES' }]) });
+    expect((await fin.delete(`/admin/credit-packs/${bought.id}`).expect(409)).body.error).toMatchObject({ code: 'CREDIT_PACK_HAS_PURCHASES', params: { count: 1 } });
+    await db.creditPackPurchase.deleteMany({ where: { creditPackId: bought.id } });
   });
 
   it('AT-PRM-03 credit grants: support 1 200 ⇒ ADMIN_CREDIT_GRANT_LIMIT {1000}; finance ⇒ ok, audit credits.grant with reason; moderator 403', async () => {

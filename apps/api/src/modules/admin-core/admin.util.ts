@@ -1,8 +1,9 @@
 // Shared helpers of the platform admin core (M10, api-a): actor, reason rule, masking, small presenters.
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-import { ADMIN_REASON_MIN, type AdminUserRef } from '@djaber/shared';
+import { ADMIN_REASON_MIN, type ActionDescriptor, type AdminUserRef } from '@djaber/shared';
 import { TenantContext } from '@djaber/db';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { viewerLocale } from '../../core/i18n/viewer-locale';
 
 export type AdminActor = { userId: string; platformRole: string; ip: string | null; userAgent: string | null };
 
@@ -20,26 +21,21 @@ export const requireReason = (r: string | null | undefined, field = 'reason'): s
   return v;
 };
 
+/**
+ * 12 §16 « Disabled reasons » (UX-060, full-test 15/11 ADMIN-05): an action the record's state does not allow (resend the
+ * verification of a verified e-mail, publish a published entry, resolve a request that is not blocked…) is not offered at
+ * all. The builders mark it with the internal `STATE_REFUSED` reason and this drops it, so a menu never shows the generic
+ * « Modifié entre-temps, rechargez. » as a reason; greyed items keep a reason the admin can act on (permission, a named blocker).
+ */
+export const STATE_REFUSED = 'CONFLICT';
+export const offered = <T extends Pick<ActionDescriptor, 'enabled' | 'reasonCode'>>(list: T[]): T[] => list.filter((d) => d.enabled || d.reasonCode !== STATE_REFUSED);
+
 export const assertUuid = (id: string) => {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw notFound();
   return id;
 };
 
-/** PII masking of admin viewers and lists (07-non-functional: masked in admin viewers and logs). `0661987654` ⇒ `06•• •• •• 54`. */
-export const maskPhone = (p: string | null | undefined): string | null => {
-  if (!p) return null;
-  const d = p.replace(/\s+/g, '');
-  if (d.length < 5) return '••••';
-  return `${d.slice(0, 2)}•• •• •• ${d.slice(-2)}`;
-};
-/** "Mehdi Hadj" ⇒ "Mehdi H." */
-export const maskName = (n: string | null | undefined): string => {
-  const parts = (n ?? '').trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return '—';
-  return parts.length === 1 ? parts[0]! : `${parts[0]} ${parts[parts.length - 1]![0]}.`;
-};
-/** Phone-like digit runs inside a text (≥ 8 digits) are masked too. */
-export const maskText = (t: string | null | undefined): string | null => (t ? t.replace(/(\+?\d[\d .-]{7,}\d)/g, (m) => maskPhone(m.replace(/[ .-]/g, '')) ?? m) : t ?? null);
+export { maskLinks, maskName, maskPhone, maskText } from '../../core/privacy/mask';
 export const maskEmail = (e: string): string => {
   const [u, d] = e.split('@');
   return `${(u ?? '').slice(0, 1)}•••@${d ?? ''}`;
@@ -49,6 +45,8 @@ export const userRef = (u: { id: string; firstName: string; lastName: string; em
   u ? { id: u.id, firstName: u.firstName, lastName: u.lastName, email: u.email, avatarUrl: u.avatarUrl ?? null } : null;
 export const userSelect = { id: true, firstName: true, lastName: true, email: true, avatarUrl: true } as const;
 
+/** `agent_preset` ⇒ `AgentPreset` (AuditLog.entity holds the model name — the audit « Type de cible » filter, J13-1). */
+export const entityName = (slug: string) => slug.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('');
 export const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 export const DAY = 86_400_000;
 
@@ -59,8 +57,8 @@ export const fromLocalized = (v: unknown): { fr: string; ar: string; en: string 
   const o = (v ?? {}) as Record<string, unknown>;
   return { fr: String(o.fr ?? ''), ar: String(o.ar ?? ''), en: String(o.en ?? '') };
 };
-/** Language the admin is viewed in (request `Accept-Language`), French by default. */
-export const adminLocale = (): 'fr' | 'ar' | 'en' => TenantContext.maybe()?.requestLocale ?? 'fr';
+/** Language the admin is viewed in (request `Accept-Language`, else the admin's account language), French by default. */
+export const adminLocale = (): 'fr' | 'ar' | 'en' => viewerLocale();
 /** Localized name in the admin's language, French when that translation is empty. */
 export const pickLocal = (v: unknown) => {
   const l = fromLocalized(v);

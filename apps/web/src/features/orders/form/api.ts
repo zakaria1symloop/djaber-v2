@@ -9,6 +9,7 @@ import type { CreateOrderInput, Order, OrderDraft } from '@/features/orders/cont
 import { api, apiRaw } from '@/lib/api';
 import { searchTerm } from '@/lib/phone';
 import { useWorkspaceId } from '@/lib/session';
+import { invalidateFigures } from '@/lib/figures';
 
 export const orderFormApi = {
   /** `GET /clients?q=` — a phone fragment is sent normalised ("0555 12" → "055512"); min 2 characters (§1.6). */
@@ -16,6 +17,13 @@ export const orderFormApi = {
     (
       await apiRaw<ClientListItem[]>('/clients', {
         query: { q: searchTerm(q), pageSize: 25, sort: '-lastOrderAt' },
+      })
+    ).data,
+  /** journey J09-10: the archived card holding this exact phone (the order restores it), else null */
+  archivedOwner: async (phone: string) =>
+    (
+      await apiRaw<ClientListItem[]>('/clients', {
+        query: { q: searchTerm(phone), archived: 1, pageSize: 25 },
       })
     ).data,
   client: (id: string) => api<Client>(`/clients/${id}`),
@@ -40,6 +48,15 @@ export const useClientSearch = (q: string) => {
     queryKey: orderFormKeys.clientSearch(ws, searchTerm(term)),
     queryFn: () => orderFormApi.searchClients(term),
     enabled: !!ws && term.length >= 2,
+    staleTime: 10_000,
+  });
+};
+export const useArchivedOwnerSearch = (phone: string) => {
+  const ws = useWorkspaceId();
+  return useQuery({
+    queryKey: [...orderFormKeys.clientSearch(ws, searchTerm(phone)), 'archived'] as const,
+    queryFn: () => orderFormApi.archivedOwner(phone),
+    enabled: !!ws && phone.length >= 9,
     staleTime: 10_000,
   });
 };
@@ -72,7 +89,7 @@ export function useOrderCreatedRefresh() {
         qc.invalidateQueries({ queryKey: [ws, 'orders'] }),
         qc.invalidateQueries({ queryKey: [ws, 'clients'] }),
         qc.invalidateQueries({ queryKey: [ws, 'client'] }),
-        qc.invalidateQueries({ queryKey: [ws, 'dashboard'] }),
+        invalidateFigures(qc, ws),
         qc.invalidateQueries({ queryKey: [ws, 'products'] }),
         qc.invalidateQueries({ queryKey: [ws, 'stock'] }),
       ]),

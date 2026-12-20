@@ -109,6 +109,9 @@ describe('merchant tickets (HELP-03 / HELP-04)', () => {
     // merchant close
     const c = await ticket(owner);
     expect((await owner.post(`/support/tickets/${c.id}/close`).expect(200)).body.data.status).toBe('closed');
+    // full-test 15/11 HELP-09: the satisfaction note 1–5 is asked at close too (once)
+    expect((await owner.post(`/support/tickets/${c.id}/rate`, { score: 4 }).expect(200)).body.data).toMatchObject({ status: 'closed', satisfaction: 4 });
+    expect((await owner.post(`/support/tickets/${c.id}/rate`, { score: 5 }).expect(409)).body.error.code).toBe('TICKET_CLOSED');
   });
 
   it('AT-HELP-04 SLA from the plan (Pro 1 business hour, Free one business day); overdue ⇒ slaBreached, sorted first, counted in stats and the SLA sweep', async () => {
@@ -230,15 +233,28 @@ describe('attachments and help center', () => {
     const t = await ticket(op, { attachments: [pdf.id, csv.id] });
     const msgs = (await op.get(`/support/tickets/${t.id}`).expect(200)).body.data.messages;
     expect(msgs.at(-1).attachments).toHaveLength(2);
+    // full-test 15/11 HELP-06: the chips show the picked names, not the storage UUID; HELP-12: a .txt is not a CSV
+    expect(msgs.at(-1).attachments.map((a: any) => a.name).sort()).toEqual(['export.csv', 'facture.pdf']);
+    await uploadFile(op, 'ticket_attachment', Buffer.from('notes'), 'notes.txt', 'text/plain').expect(415);
     const other = await asOwner(app);
     const foreign = (await uploadFile(other, 'ticket_attachment', PDF, 'f.pdf', 'application/pdf').expect(201)).body.data;
     expect((await op.post(`/support/tickets/${t.id}/messages`, { body: 'Voici', attachments: [foreign.id] }).expect(422)).body.error.fields.attachments).toBe('validation.invalid');
+    // tester report 25/10 UX-002: the merchant attaches files to a reply too
+    const shot = (await uploadFile(op, 'ticket_attachment', PDF, 'capture.pdf', 'application/pdf').expect(201)).body.data;
+    await op.post(`/support/tickets/${t.id}/messages`, { body: 'Voici la capture', attachments: [shot.id] }).expect(201);
+    expect((await op.get(`/support/tickets/${t.id}`).expect(200)).body.data.messages.at(-1)).toMatchObject({ body: 'Voici la capture', attachments: [expect.objectContaining({ url: expect.stringContaining('/ticket_attachment/') })] });
     // platform user answer with its own attachment (no workspace)
     const support = await platform('support');
     const { token } = await app.app.get(TokenService).signAccess({ sub: support.userId, pr: 'support' });
     const own = (await uploadFile({ headers: { Authorization: `Bearer ${token}` } }, 'ticket_attachment', PDF, 'guide.pdf', 'application/pdf').expect(201)).body.data;
     await support.post(`/admin/support/tickets/${t.id}/messages`, { body: 'Le guide', attachments: [own.id] }).expect(201);
     await support.post(`/admin/support/tickets/${t.id}/messages`, { body: 'Le guide', attachments: [foreign.id] }).expect(422);
+    // UX-012 (2026-10-21): a payment proof (manual billing payment, D71) is a platform file of finance; merchants are refused
+    const fin = await platform('finance');
+    const { token: finToken } = await app.app.get(TokenService).signAccess({ sub: fin.userId, pr: 'finance' });
+    const proof = (await uploadFile({ headers: { Authorization: `Bearer ${finToken}` } }, 'payment_proof', PDF, 'recu.pdf', 'application/pdf').expect(201)).body.data;
+    expect(await db.upload.findUnique({ where: { id: proof.id } })).toMatchObject({ workspaceId: null, kind: 'payment_proof', createdById: fin.userId });
+    expect((await uploadFile(owner, 'payment_proof', PDF, 'x.pdf', 'application/pdf').expect(422)).body.error.fields.kind).toBe('validation.invalid');
     // carry-over M2: appeal attachment PDF (Admin+)
     expect((await uploadFile(owner, 'appeal_attachment', PDF, 'certificat.pdf', 'application/pdf').expect(201)).body.data.mime).toBe('application/pdf');
   });
@@ -274,5 +290,32 @@ describe('attachments and help center', () => {
     await anon.get(`/help/articles/${k}-draft`).expect(404);
     const owner = await asOwner(app);
     expect((await owner.get('/help/articles').expect(200)).body.data.map((a: any) => a.key)).toContain(k);
+  });
+
+  it('journey J01r-3: the help-guide data migration corrects the first seeded text only, and a second run changes nothing', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const sql = readFileSync(join(__dirname, '../../../../packages/db/prisma/migrations/20261118120000_help_guides_wizard_stock/migration.sql'), 'utf8');
+    const statements = sql.split(/;\n/).map((x) => x.replace(/^(--[^\n]*\n)+/, '').trim()).filter(Boolean);
+    expect(statements).toHaveLength(6);
+    const admin = await db.user.findFirstOrThrow({ where: { platformRole: 'super_admin' } });
+    const OLD_AGENT = 'L’assistant de création vous guide en 5 étapes : identité, catalogue, politiques, horaires et activation. Testez-le dans le bac à sable avant de l’activer.';
+    const OLD_STOCK_EN = 'Every confirmed order reserves stock; adjustments and counts are logged in Movements. Set a minimum stock to get an alert.';
+    const row = async (key: string, locale: 'fr' | 'ar' | 'en', body: string) => {
+      const entry = await db.cmsEntry.upsert({ where: { key }, update: {}, create: { key, type: 'help', category: 'ai_agent', status: 'published', currentVersion: 1, createdById: admin.id } });
+      await db.cmsEntryLocale.upsert({ where: { entryId_locale: { entryId: entry.id, locale } }, update: { body }, create: { entryId: entry.id, locale, title: key, body, status: 'published', updatedById: admin.id } });
+    };
+    const body = async (key: string, locale: 'fr' | 'ar' | 'en') => (await db.cmsEntryLocale.findFirstOrThrow({ where: { entry: { key }, locale } })).body;
+    await row('help-ai-agent', 'fr', OLD_AGENT);
+    await row('help-stock', 'en', OLD_STOCK_EN);
+    await row('help-stock', 'fr', 'Texte modifié par un admin.');
+    for (const st of statements) await db.$executeRawUnsafe(st);
+    expect(await body('help-ai-agent', 'fr')).toContain('Identité, Connaissances, Comportement, Canaux, puis Test & activation');
+    expect(await body('help-ai-agent', 'fr')).toContain('bac à essai');
+    expect(await body('help-stock', 'en')).toMatch(/^A new order reserves the stock/);
+    expect(await body('help-stock', 'fr')).toBe('Texte modifié par un admin.'); // an admin edit is kept
+    const before = await db.cmsEntryLocale.findMany({ where: { entry: { key: { in: ['help-ai-agent', 'help-stock'] } } }, orderBy: { id: 'asc' }, select: { id: true, body: true, updatedAt: true } });
+    for (const st of statements) await db.$executeRawUnsafe(st);
+    expect(await db.cmsEntryLocale.findMany({ where: { entry: { key: { in: ['help-ai-agent', 'help-stock'] } } }, orderBy: { id: 'asc' }, select: { id: true, body: true, updatedAt: true } })).toEqual(before);
   });
 });

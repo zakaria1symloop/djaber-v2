@@ -1,5 +1,6 @@
 // Clients list — URL state definition (06 §10 "Clients [CLI-03 filter panel]", api-contract §4 `ClientsQuery`), date
 // presets, active filter chips, list pill. Pure functions (unit tested); the page wires them to `useListState`.
+import { clientPillOf } from '@djaber/shared';
 import type { PillEnum } from '@djaber/ui';
 import { matchPreset, presetRange, type DatePreset } from '@/features/catalog/products-list/spec';
 import type { ApiQuery, ListSpec, ListState } from '@/lib/list-state';
@@ -18,6 +19,7 @@ export const CLIENTS_LIST: ListSpec = {
     minOrders: 'int',
     maxOrders: 'int',
     neverOrdered: 'bool',
+    unconfirmed: 'bool',
     returned: 'bool',
     minSpent: 'int',
     maxSpent: 'int',
@@ -26,6 +28,7 @@ export const CLIENTS_LIST: ListSpec = {
     createdFrom: 'date',
     createdTo: 'date',
     blocked: 'bool',
+    archived: 'bool',
   },
   sorts: CLIENT_SORTS,
   defaultSort: '-lastOrderAt',
@@ -50,12 +53,8 @@ export function clientsQuery(base: ApiQuery): ApiQuery {
 /* ---------- list pill: blocked > risk > placeholder > reliable > unknown (server `pill`, recomputed when absent) ---------- */
 export function clientPill(c: Pick<ClientListItem, 'blocked' | 'riskLevel' | 'isPlaceholder' | 'orderCount'> & { pill?: ClientPill | null; deliveredCount?: number; returnCount?: number }): ClientPill | null {
   if (c.pill !== undefined) return c.pill;
-  if (c.blocked) return 'blocked';
-  if (c.riskLevel === 'high') return 'risk';
-  if (c.isPlaceholder) return 'placeholder';
-  if ((c.deliveredCount ?? 0) > 0 && (c.returnCount ?? 0) === 0) return 'reliable';
-  if (c.orderCount === 0) return 'unknown';
-  return null;
+  // one rule with the API and the orders export (shared `clientPillOf`, journey J05v-2)
+  return clientPillOf({ blocked: c.blocked, riskLevel: c.riskLevel, isPlaceholder: c.isPlaceholder, orderCount: c.orderCount, returnCount: c.returnCount ?? 0, deliveredCount: c.deliveredCount ?? 0 });
 }
 /** Label key and colour (the `StatusPill` maps of REF — Component sheet: FIABLE · INCONNU · RISQUE · BLOQUÉ · PLACEHOLDER). */
 export const CLIENT_PILL_VIEW: Record<ClientPill, { key: string; enumKey: PillEnum; value: string }> = {
@@ -81,6 +80,7 @@ export type ChipLabels = {
   noConversation: string;
   orders: (range: string) => string;
   neverOrdered: string;
+  unconfirmed: string;
   returned: string;
   spent: (range: string) => string;
   lastOrder: Record<string, string>;
@@ -88,6 +88,7 @@ export type ChipLabels = {
   wilayaName: (id: string) => string;
   created: (range: string) => string;
   blocked: string;
+  archived: string;
   date: (day: string) => string;
   money: (n: number) => string;
   number: (n: number) => string;
@@ -115,6 +116,7 @@ export function activeChips(s: ListState, l: ChipLabels): Chip[] {
   const orders = range(filterText(s, 'minOrders'), filterText(s, 'maxOrders'), l.number);
   if (orders) chips.push({ key: 'minOrders', label: l.orders(orders), clear: { minOrders: null, maxOrders: null } });
   if (filterBool(s, 'neverOrdered')) chips.push({ key: 'neverOrdered', label: l.neverOrdered, clear: { neverOrdered: null } });
+  if (filterBool(s, 'unconfirmed')) chips.push({ key: 'unconfirmed', label: l.unconfirmed, clear: { unconfirmed: null } });
   if (filterBool(s, 'returned')) chips.push({ key: 'returned', label: l.returned, clear: { returned: null } });
   const spent = range(filterText(s, 'minSpent'), filterText(s, 'maxSpent'), l.money);
   if (spent) chips.push({ key: 'minSpent', label: l.spent(spent), clear: { minSpent: null, maxSpent: null } });
@@ -126,6 +128,7 @@ export function activeChips(s: ListState, l: ChipLabels): Chip[] {
   const b = filterText(s, 'createdTo');
   if (a || b) chips.push({ key: 'createdFrom', label: l.created([a ? l.date(a) : '…', b ? l.date(b) : '…'].join(' → ')), clear: { createdFrom: null, createdTo: null } });
   if (filterBool(s, 'blocked')) chips.push({ key: 'blocked', label: l.blocked, clear: { blocked: null } });
+  if (filterBool(s, 'archived')) chips.push({ key: 'archived', label: l.archived, clear: { archived: null } });
   return chips;
 }
 

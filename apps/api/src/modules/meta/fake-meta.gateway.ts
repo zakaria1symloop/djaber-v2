@@ -15,6 +15,7 @@ import type {
   MetaInstagramToken,
   MetaPage,
   MetaPageInfo,
+  MetaPageScopedId,
   MetaPost,
   MetaPostsPage,
   MetaProfile,
@@ -38,6 +39,7 @@ export class FakeMetaGateway implements MetaGateway {
   private readonly history = new Map<string, MetaHistoryConversation[]>();
   private readonly profiles = new Map<string, MetaProfile | null>();
   private readonly postsByPage = new Map<string, MetaPost[]>();
+  private readonly pageIdsByAsid = new Map<string, MetaPageScopedId[]>();
   readonly invalidTokens = new Set<string>();
 
   // --- scripting (tests) ----------------------------------------------------------------------------------------------
@@ -66,6 +68,10 @@ export class FakeMetaGateway implements MetaGateway {
   setPosts(externalId: string, posts: MetaPost[]) {
     this.postsByPage.set(externalId, posts);
   }
+  /** Page-scoped ids returned by `idsForPages` for an app-scoped user id (MSG-08). Unknown ids answer `[]`. */
+  setIdsForPages(appScopedUserId: string, ids: MetaPageScopedId[]) {
+    this.pageIdsByAsid.set(appScopedUserId, ids);
+  }
   callsOf(op: string) {
     return this.calls.filter((c) => c.op === op);
   }
@@ -78,6 +84,7 @@ export class FakeMetaGateway implements MetaGateway {
     this.history.clear();
     this.profiles.clear();
     this.postsByPage.clear();
+    this.pageIdsByAsid.clear();
     this.invalidTokens.clear();
   }
 
@@ -222,10 +229,23 @@ export class FakeMetaGateway implements MetaGateway {
     return { posts, nextCursor: start + size < all.length ? String(start + size) : null };
   }
 
+  async idsForPages(appScopedUserId: string): Promise<MetaPageScopedId[]> {
+    this.record('idsForPages', { appScopedUserId });
+    return [...(this.pageIdsByAsid.get(appScopedUserId) ?? [])];
+  }
+
+  /** bytes a test serves for a media URL (a customer photo that is one of the shop's own pictures) */
+  private readonly media = new Map<string, MetaDownload>();
+  setMedia(url: string, body: Buffer, mime: string): void {
+    this.media.set(url, { body, mime });
+  }
+
   /** Media "download": a generated picture / tiny payload for fake URLs; any other host is refused (no network here). */
   async download(url: string): Promise<MetaDownload> {
     this.record('download', { url });
     if (!url.startsWith(`${FAKE_MEDIA_HOST}/`)) throw new MetaError('network', 'fake adapter: external media is never fetched');
+    const served = this.media.get(url);
+    if (served) return served;
     if (/\.(mp3|m4a|ogg|aac)(\?|$)/.test(url)) return { body: Buffer.from('fake-audio'), mime: 'audio/mpeg' };
     if (/\.(mp4|mov)(\?|$)/.test(url)) return { body: Buffer.from('fake-video'), mime: 'video/mp4' };
     if (/\.pdf(\?|$)/.test(url)) return { body: Buffer.from('%PDF-1.4 fake'), mime: 'application/pdf' };

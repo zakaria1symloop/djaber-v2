@@ -6,16 +6,18 @@ import type { AdminCmsCounts, CmsEntryAdminDto, CmsPreviewLinkDto } from '@djabe
 import { ActionsMenu, Button, Checkbox, Field, Input, PillTabs, Select, toast, type Column } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { useConfirmAction } from '@/components/confirm-action';
 import { AdminPage } from '@/features/admin/admin-page';
 import { adminWrite, useAdminGet, useAdminInvalidate, useAdminJobToast, useAdminList } from '@/features/admin/api';
+import { AnnouncementPreviewDialog, entryText } from '@/features/admin/cms/announcement-preview';
 import { CmsEditor } from '@/features/admin/cms/editor';
+import { PublishCmsDialog, UnpublishCmsDialog } from '@/features/admin/reason-confirm';
 import { AdminDialog, NO_ERRORS, toServerErrors, useOnOpen, type ServerErrors } from '@/features/admin/dialog-kit';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
 import { usePlatform } from '@/features/admin/platform';
 import { CMS_LIST } from '@/features/admin/specs';
 import { AdminPill, useFormats } from '@/features/admin/ui';
 import { toMenuActions } from '@/lib/actions';
+import { withAdminReasons } from '@/features/admin/reasons';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
@@ -35,19 +37,12 @@ export default function AdminCmsPage() {
   const query = useAdminList<CmsEntryAdminDto, { counts?: AdminCmsCounts }>('/admin/cms', { ...list.apiQuery(), type });
   const counts = query.data?.meta?.counts;
   const open = useAdminGet<CmsEntryAdminDto>(list.state.sheet ? `/admin/cms/${list.state.sheet}` : null);
-  const invalidate = useAdminInvalidate();
   const track = useAdminJobToast();
   const [create, setCreate] = useState(false);
-  const m = useMutation({ mutationFn: (fn: () => Promise<unknown>) => fn() });
-  const act = async (fn: () => Promise<unknown>, done: string) => {
-    try {
-      await m.mutateAsync(fn);
-      void invalidate('/admin/cms');
-      toast(done);
-    } catch (e) {
-      toast({ tone: 'danger', message: errorMessage(e, t) });
-    }
-  };
+  const [previewed, setPreviewed] = useState<CmsEntryAdminDto | null>(null);
+  const [unpublishing, setUnpublishing] = useState<CmsEntryAdminDto | null>(null);
+  // journey J13r (J13-4): « Publier » from the menu asks its reason (it published at once, unlogged)
+  const [publishingEntry, setPublishingEntry] = useState<CmsEntryAdminDto | null>(null);
   const quick: AdminFilter[] = useMemo(
     () => [
       { kind: 'multi', key: 'status', label: t('admin.common.status'), options: (['draft', 'scheduled', 'published', 'archived'] as const).map((v) => ({ value: v, label: t(`admin.cms.status.${v}`) })) },
@@ -63,6 +58,8 @@ export default function AdminCmsPage() {
   const windowOf = (e: CmsEntryAdminDto) =>
     e.status === 'scheduled' && e.startsAt ? t('admin.cms.window.scheduled', { date: f.shortTime(e.startsAt) }) : e.startsAt || e.endsAt ? `${e.startsAt ? f.shortTime(e.startsAt) : '…'} → ${e.endsAt ? f.shortTime(e.endsAt) : t('admin.cms.window.noEnd')}` : '—';
   const preview = async (e: CmsEntryAdminDto) => {
+    // UX-035: an announcement has no public page — it is shown as the clients see it (banner, notification, public site)
+    if (e.type === 'announcement') return setPreviewed(e);
     try {
       const r = await api<CmsPreviewLinkDto>(`/admin/cms/${e.id}/preview-link`);
       window.open(r.url, '_blank', 'noopener');
@@ -70,24 +67,23 @@ export default function AdminCmsPage() {
       toast({ tone: 'danger', message: errorMessage(err, t) });
     }
   };
-  const confirm = useConfirmAction();
   const menu = (e: CmsEntryAdminDto) => (
     <ActionsMenu
       label={t('action.actions')}
       heading={e.key}
-      actions={toMenuActions(
+      actions={withAdminReasons(toMenuActions(
         e.actions,
         {
           edit: { label: t('admin.cms.action.edit'), onSelect: () => list.openSheet(e.id) },
-          publish: { label: t('admin.cms.action.publish'), onSelect: () => void act(() => adminWrite(`/admin/cms/${e.id}/publish`, 'POST', {}), t('admin.cms.publishedToast')), hidden: !write },
+          publish: { label: t('admin.cms.action.publish'), onSelect: () => setPublishingEntry(e), hidden: !write },
           schedule: { label: t('admin.cms.action.schedule'), onSelect: () => list.openSheet(e.id), hidden: !write },
-          unpublish: { label: t('admin.cms.action.unpublish'), onSelect: () => confirm.ask({ title: t('admin.cms.unpublishConfirm.title', { key: e.key }), description: t('admin.cms.unpublishConfirm.description'), confirmLabel: t('admin.cms.action.unpublish'), destructive: true, run: () => act(() => adminWrite(`/admin/cms/${e.id}/unpublish`, 'POST', {}), t('admin.cms.unpublished')) }), destructive: true, hidden: !write },
+          unpublish: { label: t('admin.cms.action.unpublish'), onSelect: () => setUnpublishing(e), destructive: true, hidden: !write },
           translate: { label: t('admin.cms.action.translate'), onSelect: () => void track(() => adminWrite<{ jobId: string }>(`/admin/cms/${e.id}/translate`, 'POST', {}), { running: t('admin.cms.translating'), done: t('admin.cms.translated') }), hidden: !write },
-          preview: { label: t('admin.cms.action.preview'), onSelect: () => void preview(e) },
+          preview: { label: t(e.type === 'announcement' ? 'admin.cms.action.previewAnnouncement' : 'admin.cms.action.preview'), onSelect: () => void preview(e) },
           versions: { label: t('admin.cms.action.versions'), onSelect: () => list.openSheet(e.id) },
         },
         t,
-      )}
+      ), e.actions, t)}
     />
   );
   const columns: Column<CmsEntryAdminDto>[] = [
@@ -119,10 +115,12 @@ export default function AdminCmsPage() {
     >
       <PillTabs label={t('admin.cms.tabs')} value={type} onChange={(k) => list.set({ tab: k === 'announcement' ? null : k, sheet: null })} tabs={TYPES.map((k) => ({ key: k, label: t(`admin.cms.type.${k}`), count: counts?.[k] ?? null }))} />
       <AdminFilterBar list={list} search={t('admin.cms.search')} quick={quick} count={query.data ? t(`admin.cms.count`, { count: query.data.total }) : undefined} />
-      <AdminListBody testId="cms-list" query={query} list={list} columns={columns} rowKey={(e) => e.id} label={t('nav.admin.cms')} entity={t('admin.cms.entity')} empty={{ title: t('admin.cms.empty', { type: t(`admin.cms.type.${type}`) }), action: write ? { label: t('admin.cms.new'), onClick: () => setCreate(true) } : undefined }} rowActions={menu} onRowClick={(e) => list.openSheet(e.id)} />
+      <AdminListBody testId="cms-list" filters={quick} query={query} list={list} columns={columns} rowKey={(e) => e.id} label={t('nav.admin.cms')} entity={t('admin.cms.entity')} empty={{ title: t('admin.cms.empty', { type: t(`admin.cms.type.${type}`) }), action: write ? { label: t('admin.cms.new'), onClick: () => setCreate(true) } : undefined }} rowActions={menu} onRowClick={(e) => list.openSheet(e.id)} />
       {list.state.sheet && open.data ? <CmsEditor key={`${open.data.id}:${open.data.updatedAt}`} entry={open.data} canWrite={write} onClose={() => list.openSheet(null)} /> : null}
       <NewCmsDialog open={create} type={type} onClose={() => setCreate(false)} onCreated={(id, ty) => list.set({ tab: ty === 'announcement' ? null : ty, sheet: id })} />
-      {confirm.element}
+      {previewed ? <AnnouncementPreviewDialog open onClose={() => setPreviewed(null)} text={entryText(previewed)} channels={previewed.channels} link={previewed.link} /> : null}
+      <UnpublishCmsDialog entry={unpublishing} onClose={() => setUnpublishing(null)} />
+      <PublishCmsDialog entry={publishingEntry} onClose={() => setPublishingEntry(null)} />
     </AdminPage>
   );
 }
@@ -156,7 +154,7 @@ function NewCmsDialog({ open, type, onClose, onCreated }: { open: boolean; type:
     }
   };
   return (
-    <AdminDialog open={open} onClose={onClose} testId="dlg-cms" title={t('admin.cms.dialog.title')} context={t('admin.cms.dialog.context')} submitLabel={t('admin.cms.dialog.submit')} disabled={!slug.trim() || !title.trim()} pending={m.isPending} error={errors.form} note={t('admin.cms.dialog.note')} onSubmit={() => void submit()}>
+    <AdminDialog open={open} onClose={onClose} testId="dlg-cms" title={t('admin.cms.dialog.title')} context={t('admin.cms.dialog.context')} submitLabel={t('admin.cms.dialog.submit')} disabled={!slug.trim() || !title.trim()} pending={m.isPending} error={errors.form} note={t(ty === 'legal' || ty === 'help' || ty === 'page' ? 'admin.cms.dialog.note' : ty === 'announcement' ? 'admin.cms.dialog.noteAnnouncement' : 'admin.cms.dialog.noteOther')} onSubmit={() => void submit()}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('admin.cms.dialog.type')} htmlFor="nc-type">
           <Select id="nc-type" value={ty} onChange={(e) => setTy(e.target.value as CmsType)}>

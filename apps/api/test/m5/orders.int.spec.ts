@@ -1,5 +1,6 @@
 // M5 — orders: numbering, creation, status machine with OrderEffects (stock / cash / aggregates), calls, callbacks,
 // payments, address, delete, concurrency, bulk, export, print. AT ids from 13-acceptance-tests.md (API side).
+import { renderStoredTextIn, storedText } from '@djaber/shared';
 import { asAdmin, asOperator, asOwner, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { createProduct, drain, jobOf } from '../support/m2';
@@ -42,15 +43,20 @@ describe('creation (ORD-01 / ORD-02, 04 §3 "Order created")', () => {
     expect(future.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { orderedAt: 'validation.date' } });
   });
 
-  it('decrements stock with an `out` movement, snapshots prices, recomputes the client, emits WS + webhook + Sheets rows', async () => {
+  it('a new order reserves its stock (no movement); confirming it writes the `out` movement; snapshots prices, recomputes the client, emits WS + webhook + Sheets rows', async () => {
     const owner = await shop();
     const p = await createProduct(owner, { price: 4500, stock: 5, costPrice: 3000 });
     const res = await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 2 }] })).expect(201);
     const o = res.body.data;
     expect(o).toMatchObject({ status: 'new', source: { source: 'manual', user: { id: owner.userId } }, subtotal: 9000, deliveryFee: 400, total: 9400, paymentStatus: 'unpaid', confirmationStatus: 'pending', feeExplanation: 'GRILLE ALGER · DOMICILE 400' });
     expect(o.items[0]).toMatchObject({ productName: p.name, unitPrice: 4500, costPrice: 3000, quantity: 2, total: 9000 });
-    expect(await productStock(p.id)).toBe(3);
-    expect((await movementsOf(o.id)).map((m) => [m.type, m.reason, m.quantity])).toEqual([['out', 'order_created', -2]]);
+    // owner decision 2026-10-21 (tester report): held, not moved, until the merchant confirms
+    expect(await productStock(p.id)).toBe(5);
+    expect(await movementsOf(o.id)).toHaveLength(0);
+    expect((await owner.get(`/products/${p.id}`).expect(200)).body.data.stockDetail).toMatchObject({ total: 5, reserved: 2 });
+    // a second order cannot take the held units: 5 − 2 held = 3 available
+    const over = await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 4 }] })).expect(422);
+    expect(over.body.error).toMatchObject({ code: 'ORDER_INSUFFICIENT_STOCK', params: { available: 3 } });
     const client = await db.client.findUniqueOrThrow({ where: { id: o.client.id } });
     expect(client).toMatchObject({ orderCount: 1, totalSpent: 0, source: 'manual' });
     expect((await wsOf(`ws:${owner.workspaceId}`, 'order.created')).some((e) => e.payload.order.id === o.id)).toBe(true);
@@ -58,6 +64,29 @@ describe('creation (ORD-01 / ORD-02, 04 §3 "Order created")', () => {
     expect(await db.outbox.count({ where: { topic: 'sheets', key: { startsWith: `sheets:${o.id}` } } })).toBe(1);
     expect(o.history).toEqual([expect.objectContaining({ field: 'status', from: null, to: 'new', actor: expect.objectContaining({ type: 'user' }) })]);
     expect(o.actions[0]).toMatchObject({ key: 'confirm', primary: true, enabled: true });
+    // confirmed: the held units leave the stock with their `out` movement
+    await status(owner, o, 'confirmed').expect(200);
+    expect(await productStock(p.id)).toBe(3);
+    expect((await movementsOf(o.id)).map((m) => [m.type, m.reason, m.quantity])).toEqual([['out', 'order_created', -2]]);
+    expect((await owner.get(`/products/${p.id}`).expect(200)).body.data.stockDetail).toMatchObject({ total: 3, reserved: 0 });
+  });
+
+  it('PV 22/10 a product set to sell at zero stock takes orders at stock 0 (back-order, stock below 0 at confirmation); the others stay refused', async () => {
+    const owner = await shop();
+    const backorder = await createProduct(owner, { name: 'Coffret précommande', price: 3000, stock: 0, sellOutOfStock: true });
+    expect(backorder).toMatchObject({ sellOutOfStock: true, stock: 0 });
+    const plain = await createProduct(owner, { name: 'Coffret normal', price: 3000, stock: 0 });
+    const refused = await postOrder(owner, orderBody(plain.id)).expect(422);
+    expect(refused.body.error.code).toBe('ORDER_INSUFFICIENT_STOCK');
+    const res = await postOrder(owner, orderBody(backorder.id, { items: [{ productId: backorder.id, quantity: 2 }] })).expect(201);
+    expect(res.body.data.status).toBe('new');
+    await status(owner, res.body.data, 'confirmed').expect(200);
+    expect(await productStock(backorder.id)).toBe(-2);
+    expect((await movementsOf(res.body.data.id)).map((m) => m.quantity)).toEqual([-2]);
+    // switched off again: back to the normal rule
+    const p = (await owner.get(`/products/${backorder.id}`).expect(200)).body.data;
+    await owner.patch(`/products/${backorder.id}`, { sellOutOfStock: false, version: p.version }).expect(200);
+    expect((await postOrder(owner, orderBody(backorder.id)).expect(422)).body.error.code).toBe('ORDER_INSUFFICIENT_STOCK');
   });
 
   it('AT-CAT-02 a service product (trackStock=false) never decrements; AT-CAT-03 a variant product needs its variant', async () => {
@@ -72,9 +101,10 @@ describe('creation (ORD-01 / ORD-02, 04 §3 "Order created")', () => {
     const l = robe.variants.find((v: any) => v.name === 'L');
     const ok = await postOrder(owner, orderBody(robe.id, { items: [{ productId: robe.id, variantId: l.id, quantity: 2 }] })).expect(201);
     expect(ok.body.data.items[0]).toMatchObject({ variantName: 'L', unitPrice: 5200 });
-    expect((await db.productVariant.findUniqueOrThrow({ where: { id: l.id } })).stock).toBe(0);
-    expect(await productStock(robe.id)).toBe(4); // product stock = Σ active variants
-    // stock is a conditional decrement: ORDER_INSUFFICIENT_STOCK on the line, nothing written
+    // held by the new order (no movement yet): the variant keeps its 2 units, none available
+    expect((await db.productVariant.findUniqueOrThrow({ where: { id: l.id } })).stock).toBe(2);
+    expect(await productStock(robe.id)).toBe(6); // product stock = Σ active variants
+    // availability = stock − what the unconfirmed orders hold: ORDER_INSUFFICIENT_STOCK on the line, nothing written
     const short = await postOrder(owner, orderBody(robe.id, { items: [{ productId: robe.id, variantId: l.id, quantity: 1 }] })).expect(422);
     expect(short.body.error).toMatchObject({ code: 'ORDER_INSUFFICIENT_STOCK', params: { product: 'Robe kabyle · L', available: 0 } });
     expect(await db.order.count({ where: { workspaceId: owner.workspaceId } })).toBe(2);
@@ -107,6 +137,34 @@ describe('creation (ORD-01 / ORD-02, 04 §3 "Order created")', () => {
     expect((await postOrder(op, orderBody(p.id, { delivery: address({ deliveryFee: 150 }) })).expect(403)).body.error.code).toBe('FORBIDDEN');
   });
 
+  it('journey J08-1 / J08-2 / J08-3: negative fee or threshold refused; the threshold is read after the discount on every path; never for stop-desk', async () => {
+    const owner = await shop();
+    const p = await createProduct(owner, { price: 5000, stock: 50 });
+    const version = async () => (await db.workspace.findUniqueOrThrow({ where: { id: owner.workspaceId } })).version;
+    // J08-1: « -5 » / « -100 » never become 5 / 100 on the server either
+    expect((await owner.patch('/workspace', { freeDeliveryThreshold: -5, version: await version() }).expect(422)).body.error.fields).toMatchObject({ freeDeliveryThreshold: 'validation.price' });
+    expect((await owner.put('/delivery/fees/16', { homePrice: -100, stopdeskPrice: 250 }).expect(422)).body.error.fields).toMatchObject({ homePrice: 'validation.price' });
+    // journey J08r-1: a decimal, a string or a 0 threshold is a field error too (0 is not « off »: off is null)
+    for (const bad of [1.5, '1e3', 0, 12500.5]) expect((await owner.patch('/workspace', { freeDeliveryThreshold: bad, version: await version() }).expect(422)).body.error.fields).toMatchObject({ freeDeliveryThreshold: 'validation.price' });
+    for (const bad of [1.5, '1e3', 2.5]) expect((await owner.put('/delivery/fees/31', { homePrice: bad, stopdeskPrice: 250 }).expect(422)).body.error.fields).toMatchObject({ homePrice: 'validation.price' });
+    await owner.put('/delivery/fees/16', { homePrice: 400, stopdeskPrice: 250 }).expect(200);
+    await owner.patch('/workspace', { freeDeliveryThreshold: 10000, version: await version() }).expect(200);
+    // J08-2: 10 000 − 500 discount = 9 500 < threshold ⇒ grid fee, and the order page says so (no « MODIFIÉ »)
+    const discounted = await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 2 }], discount: 500 })).expect(201);
+    expect(discounted.body.data).toMatchObject({ subtotal: 10000, discount: 500, deliveryFee: 400 });
+    expect((await owner.get(`/orders/${discounted.body.data.id}`).expect(200)).body.data.feeExplanation).toBe('GRILLE ALGER · DOMICILE 400');
+    // J08-3: stop-desk pays its fee above the threshold (DeliveryFeeRule.freeAbove = free HOME delivery)
+    const desk = await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 3 }], delivery: address({ isStopdesk: true, address: null, stopdeskId: 'SD-1' }) })).expect(201);
+    expect(desk.body.data).toMatchObject({ subtotal: 15000, deliveryFee: 250 });
+    expect((await owner.get('/delivery/fees/quote?wilayaId=16&stopdesk=true&subtotal=15000').expect(200)).body.data).toMatchObject({ fee: 250, free: false, freeFrom: 10000, reason: 'grid' });
+    // journey J08r-5: an items edit under the threshold re-quotes the grid AND writes the fee's history line
+    const free = (await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 2 }] })).expect(201)).body.data;
+    expect(free).toMatchObject({ subtotal: 10000, deliveryFee: 0 });
+    const edited = (await owner.patch(`/orders/${free.id}`, { items: [{ productId: p.id, quantity: 1 }], version: free.version }).expect(200)).body.data;
+    expect(edited).toMatchObject({ subtotal: 5000, deliveryFee: 400, total: 5400 });
+    expect(edited.history).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'deliveryFee', from: '0', to: '400' }), expect.objectContaining({ field: 'total', from: '10000', to: '5400' })]));
+  });
+
   it('AT-DLV-10 a commune of another wilaya is refused (validation.commune)', async () => {
     const owner = await shop();
     const p = await createProduct(owner, { price: 1000, stock: 5 });
@@ -128,7 +186,8 @@ describe('creation (ORD-01 / ORD-02, 04 §3 "Order created")', () => {
     expect(b.headers['idempotent-replayed']).toBe('true');
     expect(b.body.data.id).toBe(a.body.data.id);
     expect(await db.order.count({ where: { workspaceId: owner.workspaceId } })).toBe(1);
-    expect(await productStock(p.id)).toBe(4);
+    expect(await productStock(p.id)).toBe(5); // held by the new order, not moved
+    expect((await owner.get(`/products/${p.id}`).expect(200)).body.data.stockDetail.reserved).toBe(1);
     expect((await owner.post('/orders', { ...body, notes: 'autre' }).set(key).expect(422)).body.error.code).toBe('IDEMPOTENCY_MISMATCH');
   });
 
@@ -150,6 +209,22 @@ describe('creation (ORD-01 / ORD-02, 04 §3 "Order created")', () => {
     expect(refused.body.error).toMatchObject({ code: 'CUSTOMER_BLOCKED' });
     await postOrder(owner, orderBody(p.id, { client: { name: 'Client bloqué', phone: number }, confirm: true })).expect(201);
   });
+
+  it('tester report 2026-10-20: no order for a client without a phone — the order gives the phone and completes the « À compléter » client; a phone of another client is refused', async () => {
+    const owner = await shop();
+    const p = await createProduct(owner, { price: 1000, stock: 5 });
+    const placeholder = await db.client.create({ data: { workspaceId: owner.workspaceId, name: 'Amina Benali', isPlaceholder: true, source: 'ai' } });
+    const refused = await postOrder(owner, orderBody(p.id, { client: { id: placeholder.id } })).expect(422);
+    expect(refused.body.error.fields).toEqual({ 'client.phone': 'validation.required' });
+    const taken = phone();
+    await postOrder(owner, orderBody(p.id, { client: { name: 'Autre client', phone: taken } })).expect(201);
+    const conflict = await postOrder(owner, orderBody(p.id, { client: { id: placeholder.id, phone: taken } })).expect(409);
+    expect(conflict.body.error).toMatchObject({ code: 'CLIENT_PHONE_EXISTS', fields: { 'client.phone': 'validation.phone_taken' } });
+    const number = phone();
+    const ok = await postOrder(owner, orderBody(p.id, { client: { id: placeholder.id, phone: number } })).expect(201);
+    expect(ok.body.data.client).toMatchObject({ id: placeholder.id, phone: number });
+    expect(await db.client.findUniqueOrThrow({ where: { id: placeholder.id } })).toMatchObject({ phone: number, isPlaceholder: false, name: 'Amina Benali' });
+  });
 });
 
 describe('status machine and effects (04 §1.2, §3)', () => {
@@ -161,7 +236,9 @@ describe('status machine and effects (04 §1.2, §3)', () => {
     expect(res.body.data).toMatchObject({ status: 'delivered', deliveryStatus: 'delivered', paymentStatus: 'paid', amountPaid: order.total, remaining: 0, deliveredAt: expect.any(String) });
     const cash = await cashOf(order.id);
     expect(cash.map((c) => [c.type, c.category, c.amount, c.isAutomatic, c.sourceType])).toEqual([['income', 'order', order.total, true, 'payment_entry']]);
-    expect(cash[0]!.description).toContain('(COD)');
+    // stored as a key, read in the viewer's language (UX-056 leftovers)
+    expect(cash[0]!.description).toBe(storedText('stored.cash.orderCod', { number: order.number }));
+    expect(renderStoredTextIn(cash[0]!.description, 'fr')).toContain('(COD)');
     expect(await db.client.findUniqueOrThrow({ where: { id: order.client.id } })).toMatchObject({ totalSpent: order.total, orderCount: 1 });
     // never applied twice; a second delivered is refused by the matrix
     expect((await status(op, res.body.data, 'delivered').expect(422)).body.error.code).toBe('ORDER_INVALID_TRANSITION');
@@ -170,7 +247,7 @@ describe('status machine and effects (04 §1.2, §3)', () => {
 
   it('AT-ORD-05 cancel after a partial payment ⇒ amountPaid 0, automatic rows removed, manual rows kept, stock restored', async () => {
     const owner = await shop();
-    const { order, product } = await newOrder(owner);
+    const { order, product } = await newOrder(owner, { status: 'confirmed' });
     const paid = await owner.post(`/orders/${order.id}/payments`, { amount: 1000, method: 'ccp' }).set(idem()).expect(200);
     expect(paid.body.data).toMatchObject({ amountPaid: 1000, paymentStatus: 'partial' });
     const manual = await db.cashTransaction.create({ data: { workspaceId: owner.workspaceId, type: 'income', amount: 50, category: 'other', description: 'pourboire', isAutomatic: false } });
@@ -183,9 +260,14 @@ describe('status machine and effects (04 §1.2, §3)', () => {
     expect((await movementsOf(order.id)).map((m) => [m.type, m.reason, m.quantity])).toEqual([['out', 'order_created', -1], ['return', 'order_cancelled', 1]]);
     expect((await owner.post(`/orders/${order.id}/cancel`, { reason: 'other' }).expect(422)).body.error.code).toBe('ORDER_TERMINAL');
     expect((await owner.post(`/orders/${order.id}/payments`, { amount: 100 }).set(idem()).expect(422)).body.error.code).toBe('ORDER_PAYMENT_LOCKED');
+    // a new order cancelled only releases what it held: no movement at all
+    const fresh = (await newOrder(owner, {}, product)).order;
+    await owner.post(`/orders/${fresh.id}/cancel`, { reason: 'other' }).expect(200);
+    expect(await movementsOf(fresh.id)).toHaveLength(0);
+    expect(await productStock(product.id)).toBe(10);
   });
 
-  it('AT-ORD-06 returned ⇒ stock back with the return, income rows removed, expense `shipping` = grid returnPrice (D27); client returnCount', async () => {
+  it('AT-ORD-06 returned ⇒ stock back with the return, income rows removed; a self-delivered parcel books no return fee (J08r-3; courier ⇒ grid returnPrice, AT-DLV-06); client returnCount', async () => {
     const owner = await shop();
     const { order, product } = await newOrder(owner, { status: 'confirmed' });
     const shipped = await owner.post(`/orders/${order.id}/ship-manual`, { trackingNumber: 'LIV-1' }).expect(200);
@@ -194,10 +276,10 @@ describe('status machine and effects (04 §1.2, §3)', () => {
     expect(delivered.body.data.paymentStatus).toBe('paid');
     expect(await productStock(product.id)).toBe(9);
     const returned = await owner.post(`/orders/${order.id}/return`, { reason: 'refused', restoreStock: true }).expect(200);
-    expect(returned.body.data).toMatchObject({ status: 'returned', deliveryStatus: 'returned', amountPaid: 0, paymentStatus: 'refunded', returnFee: 200 });
+    // journey J08r-3: no courier bills the return of a parcel the merchant delivered himself — no fee, no Caisse row
+    expect(returned.body.data).toMatchObject({ status: 'returned', deliveryStatus: 'returned', amountPaid: 0, paymentStatus: 'refunded', returnFee: 0 });
     expect(await productStock(product.id)).toBe(10);
-    const cash = await cashOf(order.id);
-    expect(cash.map((c) => [c.type, c.category, c.amount])).toEqual([['expense', 'shipping', 200]]);
+    expect(await cashOf(order.id)).toEqual([]);
     expect(await db.client.findUniqueOrThrow({ where: { id: order.client.id } })).toMatchObject({ returnCount: 1, totalSpent: 0, uncollectedCount: 1 });
     expect((await movementsOf(order.id)).map((m) => [m.type, m.reason])).toEqual([['out', 'order_created'], ['return', 'order_returned']]);
   });
@@ -252,7 +334,25 @@ describe('status machine and effects (04 §1.2, §3)', () => {
     expect((await cashOf(order.id)).map((c) => c.amount)).toEqual([8000]);
   });
 
-  it('AT-ORD-07 delete: delivered ⇒ ORDER_DELETE_DELIVERED; shipped (manual parcel) ⇒ rollback then deleted; live courier parcel ⇒ DELIVERY_ORDER_ALREADY_SENT; audited', async () => {
+  it('full-test 15/11 ORDERS-05 / ROLES-02: a deposit counts at delivery (default = what is due, added to it); an edit never brings the total below what was paid', async () => {
+    const owner = await shop();
+    const p = await createProduct(owner, { price: 7900, stock: 3 });
+    const { order } = await newOrder(owner, { amountPaid: 1200 }, p);
+    expect(order).toMatchObject({ total: 8300, amountPaid: 1200, remaining: 7100 });
+    // more than what is due ⇒ refused; the due amount ⇒ paid in full, one cash row for the cash taken at delivery
+    expect((await owner.post(`/orders/${order.id}/deliver`, { amountCollected: 8300, reason: 'x' }).expect(422)).body.error.fields).toEqual({ amountCollected: 'validation.range' });
+    const r = await owner.post(`/orders/${order.id}/deliver`, {}).expect(200);
+    expect(r.body.data).toMatchObject({ status: 'delivered', amountPaid: 8300, paymentStatus: 'paid', remaining: 0 });
+    expect((await cashOf(order.id)).map((c) => c.amount).sort((a, b) => a - b)).toEqual([1200, 7100]);
+    // lowering the total of another order below its 1 200 DA paid ⇒ ORDER_TOTAL_BELOW_PAID, nothing changed
+    const { order: b } = await newOrder(owner, { amountPaid: 1200 }, p);
+    const cheap = await createProduct(owner, { price: 100, stock: 3 });
+    const refused = await owner.patch(`/orders/${b.id}`, { items: [{ productId: cheap.id, quantity: 1 }], deliveryFee: 0, version: b.version }).expect(422);
+    expect(refused.body.error).toMatchObject({ code: 'ORDER_TOTAL_BELOW_PAID', params: { paid: 1200 } });
+    expect((await owner.get(`/orders/${b.id}`).expect(200)).body.data).toMatchObject({ total: 8300, amountPaid: 1200 });
+  });
+
+  it('AT-ORD-07 delete: delivered ⇒ ORDER_DELETE_DELIVERED; shipped (manual parcel) ⇒ DELIVERY_ORDER_ALREADY_SENT, stock stays out (J05r-6), returned then deleted; live courier parcel ⇒ DELIVERY_ORDER_ALREADY_SENT; audited', async () => {
     const owner = await shop();
     const op = await asOperator(app, owner.workspaceId);
     const a = await newOrder(owner);
@@ -263,6 +363,12 @@ describe('status machine and effects (04 §1.2, §3)', () => {
     expect(await productStock(b.product.id)).toBe(9);
     expect((await op.delete(`/orders/${b.order.id}`).expect(403)).body.error.code).toBe('FORBIDDEN'); // AT-AUTH-09 on the real route
     expect((await owner.delete(`/orders/${b.order.id}?confirmNumber=CMD-9999`).expect(422)).body.error.fields).toEqual({ confirmNumber: 'validation.invalid' });
+    // journey J05r-6: the parcel is with the merchant's delivery person — refused, nothing goes back to stock
+    expect((await owner.delete(`/orders/${b.order.id}?confirmNumber=${b.order.number}`).expect(409)).body.error.code).toBe('DELIVERY_ORDER_ALREADY_SENT');
+    expect((await owner.get(`/orders/${b.order.id}`).expect(200)).body.data.actions.find((x: any) => x.key === 'delete')).toMatchObject({ enabled: false, reasonCode: 'DELIVERY_ORDER_ALREADY_SENT' });
+    expect(await productStock(b.product.id)).toBe(9);
+    // the way out: « Marquer retournée » (restock), then the delete (a returned order already settled its stock)
+    await owner.post(`/orders/${b.order.id}/return`, { reason: 'refused', restoreStock: true }).expect(200);
     await owner.delete(`/orders/${b.order.id}?confirmNumber=${b.order.number}`).expect(200);
     expect(await productStock(b.product.id)).toBe(10);
     expect(await cashOf(b.order.id)).toHaveLength(0);
@@ -278,7 +384,7 @@ describe('status machine and effects (04 §1.2, §3)', () => {
   it('AT-ORD-08 two users change the status with the same version ⇒ one 409 CONFLICT, no double side effect', async () => {
     const owner = await shop();
     const admin = await asAdmin(app, owner.workspaceId);
-    const { order, product } = await newOrder(owner);
+    const { order, product } = await newOrder(owner, { status: 'confirmed' });
     const [r1, r2] = await Promise.all([status(owner, order, 'cancelled', { reason: 'other' }), status(admin, order, 'cancelled', { reason: 'duplicate' })]);
     expect([r1.status, r2.status].sort()).toEqual([200, 409]);
     const conflict = [r1, r2].find((r) => r.status === 409)!;
@@ -292,6 +398,58 @@ describe('status machine and effects (04 §1.2, §3)', () => {
 });
 
 describe('calls, callback, address, assignment, payments (04 §1.3, §1.4, §21)', () => {
+  it('client list L95 (Boutique de Lalla 22/11): a product that got variants after the order ⇒ the confirmation says to choose the variant of the line (it said « Ajustez le stock par variante »); once the line has its variant the order is confirmed', async () => {
+    const owner = await shop();
+    const { order, product } = await newOrder(owner);
+    const name = (await db.product.findUniqueOrThrow({ where: { id: product.id } })).name;
+    // the shop turns the product into a product with variants, and restocks the variant
+    await db.product.update({ where: { id: product.id }, data: { hasVariants: true } });
+    const variant = await db.productVariant.create({ data: { workspaceId: owner.workspaceId, productId: product.id, name: 'Taille M', price: 4500, stock: 10 } });
+    const refused = await status(owner, order, 'confirmed').expect(422);
+    expect(refused.body.error).toMatchObject({ code: 'ORDER_LINE_VARIANT_MISSING', params: { product: name } });
+    expect(refused.body.error.message).toContain(name);
+    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({ status: 'new' });
+    // the line gets its variant (Modifier la commande) ⇒ confirmed, the variant's stock is taken
+    const edited = (await owner.patch(`/orders/${order.id}`, { items: [{ productId: product.id, variantId: variant.id, quantity: 1 }], version: order.version }).expect(200)).body.data;
+    await status(owner, edited, 'confirmed').expect(200);
+    expect((await db.productVariant.findUniqueOrThrow({ where: { id: variant.id } })).stock).toBe(9);
+  });
+
+  it('row 106 (client list 29/11): the call dialog (« Appeler et confirmer ») refuses with the same message; a member without orders.money gives the line its variant and keeps the agreed price', async () => {
+    const owner = await shop();
+    const { order, product } = await newOrder(owner);
+    const price = order.items[0].unitPrice;
+    await db.product.update({ where: { id: product.id }, data: { hasVariants: true } });
+    const variant = await db.productVariant.create({ data: { workspaceId: owner.workspaceId, productId: product.id, name: 'Taille M', price: price + 700, stock: 10 } });
+    const refused = await owner.post(`/orders/${order.id}/calls`, { result: 'picked_up' }).expect(422);
+    expect(refused.body.error).toMatchObject({ code: 'ORDER_LINE_VARIANT_MISSING', details: { productId: product.id } });
+    expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('new');
+    const op = await asOperator(app, owner.workspaceId);
+    await op.patch(`/orders/${order.id}`, { items: [{ productId: product.id, variantId: variant.id, quantity: 1, unitPrice: 1 }], version: order.version }).expect(403);
+    const edited = (await op.patch(`/orders/${order.id}`, { items: [{ productId: product.id, variantId: variant.id, quantity: 1, unitPrice: price }], version: order.version }).expect(200)).body.data;
+    expect(edited.items[0]).toMatchObject({ variantId: variant.id, unitPrice: price });
+    await op.post(`/orders/${order.id}/calls`, { result: 'picked_up' }).expect(200);
+    expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('confirmed');
+  });
+
+  it('row 95 (client list 29/11): the stock refusal of a confirmation gives the physical, reserved and free units; the order line shows them', async () => {
+    const owner = await shop();
+    const p = await createProduct(owner, { name: 'Sac', price: 2000, stock: 50 });
+    const other = (await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 6 }] })).expect(201)).body.data;
+    const mine = (await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 20 }] })).expect(201)).body.data;
+    expect(mine.items[0].stock).toEqual({ physical: 50, reserved: 6, free: 44 });
+    await db.product.update({ where: { id: p.id }, data: { stock: 14 } });
+    const view = (await owner.get(`/orders/${mine.id}`).expect(200)).body.data;
+    expect(view.items[0]).toMatchObject({ stockWarning: 'insufficient', stock: { physical: 14, reserved: 6, free: 8 } });
+    const refused = await status(owner, mine, 'confirmed').expect(422);
+    expect(refused.body.error).toMatchObject({ code: 'ORDER_INSUFFICIENT_STOCK', params: { product: 'Sac', available: 14 }, details: { productId: p.id, physical: 14, reserved: 6, free: 8 } });
+    // a new order is refused on what is free: the same figures
+    const held = await postOrder(owner, orderBody(p.id, { items: [{ productId: p.id, quantity: 1 }] })).expect(422);
+    expect(held.body.error.details).toMatchObject({ physical: 14, reserved: 26, free: 0 });
+    // a confirmed order holds nothing any more: no figures
+    expect((await status(owner, other, 'confirmed').expect(200)).body.data.items[0].stock).toBeNull();
+  });
+
   it('AT-ORD-03 call "rejected" on new ⇒ cancelled + stock restored + cash removed; on shipped ⇒ logged, unchanged, warning', async () => {
     const owner = await shop();
     const { order, product } = await newOrder(owner, { amountPaid: 300 });
@@ -344,6 +502,12 @@ describe('calls, callback, address, assignment, payments (04 §1.3, §1.4, §21)
     const set = await owner.post(`/orders/${order.id}/callback`, { at, note: 'après 16 h' }).expect(200);
     expect(set.body.data).toMatchObject({ confirmationStatus: 'callback', callbackAt: at });
     expect(set.body.data.actions.find((a: any) => a.key === 'callback')).toMatchObject({ enabled: true, shortcut: 'R' });
+    // journey J05r-5: the « Rappel » history line keeps the ISO instant in every language (a server-formatted Arabic date
+    // crashed the Arabic page)
+    for (const lang of ['ar', 'fr']) {
+      const page = await owner.get(`/orders/${order.id}`).set('Accept-Language', lang).expect(200);
+      expect(page.body.data.history.filter((h: any) => h.field === 'callbackAt').map((h: any) => h.to)).toEqual([at]);
+    }
     // time passes: the scheduler emits once per (order, callbackAt)
     await db.order.update({ where: { id: order.id }, data: { callbackAt: new Date(Date.now() - 1000) } });
     const { OrderWorkflowService } = await import('../../src/modules/orders/order-workflow.service');
@@ -384,6 +548,8 @@ describe('calls, callback, address, assignment, payments (04 §1.3, §1.4, §21)
     expect(order.deliveryFee).toBe(400);
     const oran = await owner.post(`/orders/${order.id}/address`, address({ wilayaId: 31, communeText: 'Bir El Djir', phone2: '0661234567' })).expect(200);
     expect(oran.body.data).toMatchObject({ deliveryFee: 600, total: order.subtotal + 600, clientPhone2: '0661234567', address: expect.objectContaining({ wilayaId: 31, wilayaName: 'Oran' }) });
+    // UX-046 (10/11): the history shows the whole address with names, not « 16 → 31 »
+    expect(oran.body.data.history.find((h: any) => h.field === 'address')).toMatchObject({ from: expect.stringMatching(/^Alger · /), to: 'Oran · Bir El Djir · Cité 200 logements, Bt 4, Bab Ezzouar' });
     const fixed = await owner.patch(`/orders/${order.id}`, { deliveryFee: 100, version: oran.body.data.version }).expect(200);
     const moved = await owner.post(`/orders/${order.id}/address`, address({ wilayaId: 16 })).expect(200);
     expect(moved.body.data.deliveryFee).toBe(100); // the override survives the address change
@@ -409,13 +575,18 @@ describe('calls, callback, address, assignment, payments (04 §1.3, §1.4, §21)
     expect(await db.notification.count({ where: { userId: op.userId, type: 'order_status_changed' } })).toBe(1);
   });
 
-  it('notes and item edits (stock re-synced)', async () => {
+  it('notes and item edits (stock re-synced once confirmed, only held while new)', async () => {
     const owner = await shop();
     const { order, product } = await newOrder(owner);
     await owner.post(`/orders/${order.id}/notes`, { body: 'client préfère le matin' }).expect(201);
     const edited = await owner.patch(`/orders/${order.id}`, { items: [{ productId: product.id, quantity: 3 }], version: order.version }).expect(200);
     expect(edited.body.data).toMatchObject({ subtotal: 13500, total: 13900 });
+    expect(await productStock(product.id)).toBe(10); // new: held, not moved
+    expect((await owner.patch(`/orders/${order.id}`, { items: [{ productId: product.id, quantity: 11 }], version: edited.body.data.version }).expect(422)).body.error.code).toBe('ORDER_INSUFFICIENT_STOCK');
+    const confirmed = await status(owner, edited.body.data, 'confirmed').expect(200);
     expect(await productStock(product.id)).toBe(7);
+    await owner.patch(`/orders/${order.id}`, { items: [{ productId: product.id, quantity: 1 }], version: confirmed.body.data.version }).expect(200);
+    expect(await productStock(product.id)).toBe(9);
     expect((await owner.get(`/orders/${order.id}/notes`).expect(200)).body.data[0]).toMatchObject({ body: 'client préfère le matin' });
   });
 });
@@ -543,5 +714,78 @@ describe('roles and tenancy (AT-AUTH-11 for the M5 routes)', () => {
     const view = await reload(op, order.id);
     expect(view.actions.find((a: any) => a.key === 'delete')).toMatchObject({ enabled: false, reasonCode: 'FORBIDDEN' });
     expect(view.actions.find((a: any) => a.key === 'send_courier')).toMatchObject({ enabled: false, reasonCode: 'DELIVERY_ORDER_NOT_CONFIRMED' });
+  });
+});
+
+describe('journey J05v (19/11): unreached customer, export risk / confirmation, commune names, removed line', () => {
+  const xlsxOf = async (owner: Actor, query: string) => {
+    const res = await owner.get(`/orders/export?${query}`).set('Accept-Language', 'fr').expect(202);
+    await drain(app, owner.workspaceId);
+    const url = new URL((await jobOf(owner, res.body.data.jobId)).resultUrl);
+    const { default: request } = await import('supertest');
+    const { readXlsx } = await import('../../src/modules/jobs/xlsx');
+    const file = await request(app.http())
+      .get(`${url.pathname}${url.search}`)
+      .buffer(true)
+      .parse((r, cb) => {
+        const chunks: Buffer[] = [];
+        r.on('data', (c: Buffer) => chunks.push(c));
+        r.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    const [head, ...rows] = readXlsx(file.body as Buffer);
+    return { col: (row: string[], name: string) => row[head!.indexOf(name)], rows };
+  };
+
+  it('J05v-1: after « Sans réponse » a new order cannot be prepared / shipped / delivered (ORDER_CONFIRMATION_REQUIRED, greyed); « Confirmer » is the logged way on', async () => {
+    const owner = await shop();
+    const { order } = await newOrder(owner);
+    let o = (await owner.post(`/orders/${order.id}/calls`, { result: 'no_answer' }).expect(200)).body.data;
+    const before = await movementsOf(order.id);
+    for (const key of ['prepare', 'ship_manual', 'deliver']) expect(o.actions.find((a: any) => a.key === key)).toMatchObject({ enabled: false, reasonCode: 'ORDER_CONFIRMATION_REQUIRED' });
+    for (const to of ['preparing', 'shipped', 'delivered']) expect((await status(owner, o, to).expect(422)).body.error.code).toBe('ORDER_CONFIRMATION_REQUIRED');
+    expect((await owner.post(`/orders/${order.id}/ship-manual`, {}).expect(422)).body.error.code).toBe('ORDER_CONFIRMATION_REQUIRED');
+    expect(await movementsOf(order.id)).toEqual(before); // nothing taken out
+    o = (await status(owner, await reload(owner, order.id), 'confirmed').expect(200)).body.data;
+    expect(o).toMatchObject({ status: 'confirmed', confirmationStatus: 'confirmed' });
+    expect(o.history.find((h: any) => h.field === 'confirmationStatus' && h.to === 'confirmed')).toMatchObject({ from: 'no_answer', actor: expect.objectContaining({ type: 'user' }) });
+    expect(o.actions.find((a: any) => a.key === 'prepare')).toMatchObject({ enabled: true });
+    expect((await status(owner, o, 'preparing').expect(200)).body.data.status).toBe('preparing');
+  });
+
+  it('J05v-1 / J05v-3: a never-called new order keeps the direct path, confirmed and said in the history (it kept « À APPELER » when shipped)', async () => {
+    const owner = await shop();
+    const { order } = await newOrder(owner);
+    const o = (await owner.post(`/orders/${order.id}/ship-manual`, {}).expect(200)).body.data;
+    expect(o).toMatchObject({ status: 'shipped', confirmationStatus: 'confirmed' });
+    expect(o.history.find((h: any) => h.field === 'confirmationStatus')).toMatchObject({ from: 'pending', to: 'confirmed' });
+  });
+
+  it('J05v-3: a removed line reads « (retiré) »; commune display names (seat in the wilaya spelling, hyphens as spaces) while the stored name stays; J05v-2 / J05v-3 export', async () => {
+    const owner = await shop();
+    const robe = await createProduct(owner, { name: 'Robe J05v', price: 4500, stock: 10 });
+    const foulard = await createProduct(owner, { name: 'Foulard J05v', price: 1200, stock: 10 });
+    const seat = await db.commune.findFirstOrThrow({ where: { wilayaId: 19, nameFr: 'Setif' } });
+    const sebt = await db.commune.findFirstOrThrow({ where: { wilayaId: 19, nameFr: 'Ain-Sebt' } });
+    const two = (await postOrder(owner, orderBody(robe.id, { items: [{ productId: robe.id, quantity: 1 }, { productId: foulard.id, quantity: 1 }], delivery: address({ wilayaId: 19, communeId: seat.id, communeText: null }) })).expect(201)).body.data;
+    expect(two.address).toMatchObject({ wilayaName: 'Sétif', communeText: 'Sétif' });
+    const edited = (await owner.patch(`/orders/${two.id}`, { items: [{ productId: robe.id, quantity: 1 }], version: two.version }).expect(200)).body.data;
+    expect(edited.history.find((h: any) => h.field === 'items')).toMatchObject({ from: 'Foulard J05v ×1', to: 'Foulard J05v (retiré)' });
+    expect((await owner.get(`/orders/${two.id}`).set('Accept-Language', 'en').expect(200)).body.data.history.find((h: any) => h.field === 'items').to).toBe('Foulard J05v (removed)');
+    const other = (await postOrder(owner, orderBody(robe.id, { delivery: address({ wilayaId: 19, communeId: sebt.id, communeText: null }) })).expect(201)).body.data;
+    expect(other.address.communeText).toBe('Ain Sebt');
+    expect((await db.commune.findUniqueOrThrow({ where: { id: sebt.id } })).nameFr).toBe('Ain-Sebt');
+    // the delivered client is FIABLE, the other ones nothing (« normal » is not « reliable »); the cancelled order has no « À APPELER »
+    await owner.post(`/orders/${two.id}/deliver`, {}).expect(200);
+    const cancelled = (await newOrder(owner, {}, robe)).order;
+    await owner.post(`/orders/${cancelled.id}/cancel`, { reason: 'unreachable' }).expect(200);
+    const x = await xlsxOf(owner, 'format=xlsx&columns=all');
+    const row = (n: string) => x.rows.find((r) => x.col(r, 'N°') === n)!;
+    expect(x.col(row(two.number), 'Risque')).toBe('FIABLE');
+    expect(x.col(row(two.number), 'Commune')).toBe('Sétif');
+    expect(x.col(row(other.number), 'Commune')).toBe('Ain Sebt');
+    expect(x.col(row(cancelled.number), 'Risque') ?? '').toBe('');
+    expect(x.col(row(cancelled.number), 'Confirmation') ?? '').toBe('');
+    expect(x.col(row(other.number), 'Confirmation')).toBe('À APPELER');
   });
 });

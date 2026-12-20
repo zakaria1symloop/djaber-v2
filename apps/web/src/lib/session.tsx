@@ -4,8 +4,8 @@
 import { memberCan, type MemberRole, type MerchantPermission } from '@djaber/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, ApiError, apiSession, refreshSession } from './api';
-import type { AuthTokens, MeDto, Membership, WorkspaceDto } from './contracts';
+import { endOldCookie, api, ApiError, apiSession, refreshRefused, refreshSession } from './api';
+import type { AuthTokens, MeDto, Membership, ViewerDto, WorkspaceDto } from './contracts';
 import type { SessionStatus } from './guards';
 import { useImpersonation } from './impersonation';
 import { pickWorkspaceId } from './workspace-pick';
@@ -28,6 +28,12 @@ const storeWorkspace = (id: string | null) => {
 export type SessionValue = {
   status: SessionStatus;
   me: MeDto | null;
+  /**
+   * journey J13v-1: the person the merchant screens show as « me » (greeting, user menu, Profil, Sécurité, « Vous » in the
+   * members) — `me` itself, or during a read-only impersonation the shop owner (`GET /me/viewer`); null while it loads.
+   * `me` stays the signed-in account (memberships, platform role, legal acceptance).
+   */
+  viewer: ViewerDto | null;
   membership: Membership | null;
   workspaceId: string | null;
   workspace: WorkspaceDto | null;
@@ -55,6 +61,27 @@ export const meKey = ['me'] as const;
 export const workspaceKey = (ws: string | null) => [ws, 'workspace'] as const;
 const bootKey = ['session', 'boot'] as const;
 
+/**
+ * full-test 15/11 PUBLIC-12: whether this browser holds a session, so a plain visitor does not call `POST /auth/refresh`
+ * (a 401 in the console) on every public page. '1' after a sign-in or a good refresh, '0' after a refused refresh or a
+ * sign-out; unknown (first visit, older browsers) ⇒ one refresh decides.
+ */
+const SESSION_HINT = 'djaber.session';
+const readHint = (): string | null => {
+  try {
+    return window.localStorage.getItem(SESSION_HINT);
+  } catch {
+    return null;
+  }
+};
+const writeHint = (v: '0' | '1') => {
+  try {
+    window.localStorage.setItem(SESSION_HINT, v);
+  } catch {
+    /* storage unavailable: the refresh simply runs every time */
+  }
+};
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const [expired, setExpired] = useState(false);
@@ -63,7 +90,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const boot = useQuery({
     queryKey: bootKey,
-    queryFn: async () => (apiSession.get().accessToken ? true : refreshSession()),
+    queryFn: async () => {
+      if (apiSession.get().accessToken) return true;
+      if (readHint() === '0') return false;
+      const ok = await refreshSession();
+      if (ok) writeHint('1');
+      else if (refreshRefused()) writeHint('0');
+      return ok;
+    },
     staleTime: Infinity,
     gcTime: Infinity,
     retry: false,
@@ -72,6 +106,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const me = boot.data === true ? (meQ.data ?? null) : null;
 
   const imp = useImpersonation().session;
+  // journey J13v-1: under an impersonation the screens show the shop owner, keyed by the session (never mixed with `me`)
+  const viewerQ = useQuery({ queryKey: ['session', 'viewer', imp?.sessionId ?? null] as const, queryFn: () => api<ViewerDto>('/me/viewer'), enabled: !!me && !!imp, staleTime: 60_000 });
+  const viewer: ViewerDto | null = imp ? (viewerQ.data ?? null) : me;
   const ownWorkspaceId = useMemo(() => pickWorkspaceId(me, stored), [me, stored]);
   // an impersonation session shows the target workspace; the API sends it with the impersonation headers
   const workspaceId = imp ? imp.workspaceId : ownWorkspaceId;
@@ -81,7 +118,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const wsQ = useQuery({
     queryKey: workspaceKey(workspaceId),
     queryFn: () => api<WorkspaceDto>('/workspace'),
-    enabled: !!me && !!workspaceId,
+    // an account in its deletion grace is refused by every workspace route (401): the guards send it to « Compte désactivé »
+    enabled: !!me && !!workspaceId && (!!imp || !me.deletionScheduledAt),
     staleTime: 30_000,
   });
 
@@ -100,6 +138,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
   const role = membership?.role ?? null;
   const readOnly = membership?.readOnly ?? false;
+  const hiddenSections = membership?.hiddenSections;
 
   const status: SessionStatus = expired
     ? 'expired'
@@ -116,6 +155,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             : 'authenticated';
 
   const clear = useCallback(() => {
+    writeHint('0');
     apiSession.set({ accessToken: null, workspaceId: null });
     setExpired(false);
     qc.clear();
@@ -124,6 +164,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(
     (tokens: AuthTokens) => {
+      writeHint('1');
       apiSession.set({ accessToken: tokens.accessToken });
       setExpired(false);
       qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
@@ -140,6 +181,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       } catch {
         // the local session is dropped even when the server cannot be reached
       }
+      await endOldCookie();
       clear();
     },
     [clear],
@@ -162,6 +204,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({
       status,
       me,
+      viewer,
       membership,
       workspaceId,
       workspace: wsQ.data ?? null,
@@ -170,7 +213,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       role,
       readOnly,
       impersonating: !!imp,
-      can: (key) => memberCan({ role, readOnly }, key),
+      can: (key) => memberCan({ role, readOnly, hiddenSections }, key),
       signIn,
       logout,
       logoutAll,
@@ -179,7 +222,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refetchWorkspace: () => wsQ.refetch(),
       bootError: meQ.error,
     }),
-    [status, me, membership, workspaceId, wsQ, role, readOnly, imp, signIn, logout, logoutAll, switchWorkspace, meQ],
+    [status, me, viewer, membership, workspaceId, wsQ, role, readOnly, hiddenSections, imp, signIn, logout, logoutAll, switchWorkspace, meQ],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

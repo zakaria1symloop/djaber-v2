@@ -43,6 +43,7 @@ function slip(over: Partial<OrderSlipData> = {}): OrderSlipData {
     deliveryFee: 600,
     total: 10600,
     amountPaid: 0,
+    toCollect: 10600,
     paymentMethod: 'Paiement à la livraison',
     notes: 'Appeler avant de livrer.\nPas le vendredi.',
     trackingUrl: 'https://djaber.app/t/abc123XYZ',
@@ -63,6 +64,7 @@ const arabicSlip = (i: number): OrderSlipData =>
     isStopdesk: i === 2,
     stopdeskName: i === 2 ? 'Yalidine Oran Centre' : null,
     amountPaid: i === 1 ? 1000 : 0,
+    toCollect: i === 1 ? 9600 : 10600,
   });
 
 describe('order slip PDF (DLV-06 / ORD-09)', () => {
@@ -137,7 +139,7 @@ describe('order slip PDF (DLV-06 / ORD-09)', () => {
     expect(formatSlipAmount(12500)).toBe('12 500 DA');
     expect(formatSlipAmount(1234567)).toBe('1 234 567 DA');
     expect(formatSlipAmount(0)).toBe('0 DA');
-    expect(formatSlipAmount(-500)).toBe('-500 DA');
+    expect(formatSlipAmount(-500)).toBe('–500 DA'); // journey J06v-2: the PDF-safe minus, glued
     expect(formatSlipPhone('0555123456')).toBe('0555 12 34 56');
     expect(formatSlipPhone('٠٥٥٥١٢٣٤٥٦')).toBe('0555 12 34 56');
     expect(formatSlipPhone('021234567')).toBe('021 23 45 67');

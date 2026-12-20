@@ -15,6 +15,8 @@ import { TenantResolver } from '../../src/core/tenancy/tenant.resolver';
 import { ReportScheduleService, previousMonth } from '../../src/modules/gds/reports/report-schedule.service';
 import { at, client, daysAgo, db, order, todayAlgiers } from '../support/m8';
 import { addDays } from '../../src/modules/analytics/range';
+import { StorageService } from '../../src/core/storage/storage.service';
+import { readXlsx } from '../../src/modules/jobs/xlsx';
 
 let app: TestApp;
 beforeAll(async () => {
@@ -27,19 +29,19 @@ afterAll(async () => {
 const get = async (actor: { get: (u: string) => any }, url: string, code = 200) => (await actor.get(url).expect(code)).body;
 
 describe('reports hub (ANA-03)', () => {
-  it('23 reports in 5 groups; simple mode lists 9; favourites through PATCH /me/prefs; canSchedule follows the plan feature', async () => {
+  it('24 reports in 6 groups (+ IA, PV-DJABER-01 D3); simple mode lists 10; favourites through PATCH /me/prefs; canSchedule follows the plan feature', async () => {
     const owner = await asOwner(app);
     const hub = (await get(owner, '/reports')).data;
-    expect(hub.groups.map((g: any) => g.key)).toEqual(['sales', 'orders', 'stock', 'purchases_cash', 'clients']);
-    expect(hub.groups.flatMap((g: any) => g.reports)).toHaveLength(23);
-    expect(hub).toMatchObject({ stockMode: 'simple', visibleCount: 9, canSchedule: true, csvImmediateMaxRows: 5000 });
-    expect(hub.groups.flatMap((g: any) => g.reports).filter((r: any) => r.visible).map((r: any) => r.key)).toEqual(['sales_by_period', 'sales_by_product', 'sales_by_category', 'top_products', 'discounts', 'return_ratio', 'stock_alerts', 'top_customers', 'inactive_customers']);
+    expect(hub.groups.map((g: any) => g.key)).toEqual(['sales', 'orders', 'stock', 'purchases_cash', 'clients', 'ai']);
+    expect(hub.groups.flatMap((g: any) => g.reports)).toHaveLength(24);
+    expect(hub).toMatchObject({ stockMode: 'simple', visibleCount: 10, canSchedule: true, csvImmediateMaxRows: 5000 });
+    expect(hub.groups.flatMap((g: any) => g.reports).filter((r: any) => r.visible).map((r: any) => r.key)).toEqual(['sales_by_period', 'sales_by_product', 'sales_by_category', 'top_products', 'discounts', 'return_ratio', 'stock_alerts', 'top_customers', 'inactive_customers', 'ai_performance']);
     await owner.patch('/me/prefs', { reportFavorites: ['cash_register', 'top_products'] }).expect(200);
     const fav = (await get(owner, '/reports')).data;
     expect(fav.favorites).toEqual(['cash_register', 'top_products']);
     expect(fav.groups.flatMap((g: any) => g.reports).find((r: any) => r.key === 'top_products').favorite).toBe(true);
     const adv = await advancedShop(app);
-    expect((await get(adv, '/reports')).data).toMatchObject({ stockMode: 'advanced', visibleCount: 23 });
+    expect((await get(adv, '/reports')).data).toMatchObject({ stockMode: 'advanced', visibleCount: 24 });
     const starter = await asOwner(app, 'starter');
     expect((await get(starter, '/reports')).data.canSchedule).toBe(false);
   });
@@ -61,7 +63,7 @@ describe('reports hub (ANA-03)', () => {
 });
 
 describe('report template (ANA-04)', () => {
-  it('every one of the 23 reports renders (rows, totals, kpis, definition) on an empty and on a filled workspace', async () => {
+  it('every one of the 24 reports renders (rows, totals, kpis, definition) on an empty and on a filled workspace', async () => {
     const owner = await advancedShop(app);
     for (const key of REPORT_KEYS) {
       const body = await get(owner, `/reports/${key}?period=30d`);
@@ -73,14 +75,29 @@ describe('report template (ANA-04)', () => {
     await sale(owner, { items: [{ productId: p.id, quantity: 2 }], amountPaid: 6000, discount: 500 });
     for (const key of REPORT_KEYS) await owner.get(`/reports/${key}?period=30d`).expect(200);
     const byProduct = (await get(owner, '/reports/sales_by_product?period=30d')).data;
-    expect(byProduct.rows[0]).toMatchObject({ product: 'Sac cuir', quantity: 2, revenue: 6000, cogs: 2400, margin: 3600, marginPct: 60, sharePct: 100, _ref: { type: 'product', id: p.id } });
-    expect(byProduct.totals).toMatchObject({ quantity: 2, revenue: 6000, cogs: 2400 });
-    expect(byProduct.chart.points[0]).toMatchObject({ x: 'Sac cuir', values: { revenue: 6000 } });
+    expect(byProduct.rows[0]).toMatchObject({ product: 'Sac cuir', quantity: 2, grossSales: 6000, cogs: 2400, margin: 3600, marginPct: 60, sharePct: 100, _ref: { type: 'product', id: p.id } });
+    expect(byProduct.totals).toMatchObject({ quantity: 2, grossSales: 6000, cogs: 2400 });
+    expect(byProduct.chart.points[0]).toMatchObject({ x: 'Sac cuir', values: { grossSales: 6000 } });
     const alerts = (await get(owner, '/reports/stock_alerts')).data;
     expect(alerts.range).toBeNull();
     expect(alerts.rows[0]).toMatchObject({ product: 'Sac cuir', stock: 2, minStock: 5, state: 'low', reorderQty: 8 });
     const disc = (await get(owner, '/reports/discounts?period=30d')).data;
     expect(disc.kpis.find((k: any) => k.key === 'discount').value).toBe(500);
+  });
+
+  it('UX-003 (tester report 2026-10-19): Top clients splits the revenue between delivered orders and counter sales', async () => {
+    const owner = await advancedShop(app);
+    const c = await client(owner.workspaceId, { name: 'Lina Haddad' });
+    await order(owner.workspaceId, { total: 4000, status: 'delivered', orderedAt: at(daysAgo(3)), deliveredAt: at(daysAgo(2)), clientId: c.id });
+    const p = await product(owner, { price: 3000, stock: 5 });
+    await sale(owner, { clientId: c.id, items: [{ productId: p.id, quantity: 1 }], amountPaid: 3000 });
+    const top = (await get(owner, '/reports/top_customers?period=30d')).data;
+    // journeys 16/11 J11-4: the count column is named for what it counts (delivered orders of the period)
+    expect(top.rows[0]).toMatchObject({ client: 'Lina Haddad', deliveredOrders: 1, sales: 1, ordersRevenue: 4000, salesRevenue: 3000, revenue: 7000, lastPurchaseAt: expect.any(String), _ref: { type: 'client', id: c.id } });
+    expect(top.totals).toMatchObject({ deliveredOrders: 1, ordersRevenue: 4000, salesRevenue: 3000, revenue: 7000 });
+    // J11-2: the KPI is the revenue of the identified clients — its own name, not the named figure « Revenus »
+    expect(top.kpis.find((k: any) => k.key === 'identifiedRevenue')).toMatchObject({ value: 7000 });
+    expect(top.kpis.find((k: any) => k.key === 'identifiedRevenue').figure).toBeUndefined();
   });
 
   it('AT-ORD-11 on the P&L report: purchases paid 800 are listed, COGS 600 is subtracted, never both', async () => {
@@ -98,6 +115,68 @@ describe('report template (ANA-04)', () => {
     expect(line('purchasesPaid')).toBe(800);
     expect(line('net')).toBe(3400);
     expect(pl.rows.map((r: any) => r.line)).toEqual(['salesRevenue', 'ordersRevenue', 'revenue', 'cogs', 'grossMargin', 'manualExpenses', 'productExpenses', 'returnCosts', 'expenses', 'net', 'purchasesPaid']);
+  });
+
+  it('journeys 16/11 J06-4: a product sold without a cost price has no margin (« — »), stays out of the average margin, and the P&L names that revenue', async () => {
+    const owner = await advancedShop(app);
+    const known = await product(owner, { name: 'Tapis', price: 2000, costPrice: 1000, stock: 10 });
+    const unknown = await product(owner, { name: 'Savon olive', price: 450, stock: 10 });
+    await db.product.update({ where: { id: unknown.id }, data: { costPrice: null } });
+    await sale(owner, { items: [{ productId: known.id, quantity: 1 }, { productId: unknown.id, quantity: 2 }], amountPaid: 2900 });
+    const byProduct = (await get(owner, '/reports/sales_by_product?period=30d')).data;
+    expect(byProduct.rows.find((r: any) => r.product === 'Savon olive')).toMatchObject({ quantity: 2, grossSales: 900, cogs: null, margin: null, marginPct: null });
+    expect(byProduct.rows.find((r: any) => r.product === 'Tapis')).toMatchObject({ cogs: 1000, margin: 1000, marginPct: 50 });
+    expect(byProduct.kpis.find((k: any) => k.key === 'marginPct').value).toBe(50);
+    const pl = (await get(owner, '/reports/profit_loss?period=30d')).data;
+    expect(pl.rows.find((r: any) => r.line === 'unknownCostSales').amount).toBe(900);
+    expect(pl.rows.find((r: any) => r.line === 'cogs').amount).toBe(1000);
+    // J11-3: the same rule on Statistiques, the valuation, the stock dashboard and the products header
+    const ana = (await get(owner, '/analytics/products?period=30d')).data;
+    expect(ana.kpis.avgMarginPct).toMatchObject({ value: 50, hint: { advanced: 1, unknownCost: 900 } });
+    const val = (await get(owner, '/reports/inventory_valuation')).data;
+    expect(val.rows.find((r: any) => r.product === 'Savon olive')).toMatchObject({ stock: 8, costPrice: null, valueAtCost: null, valueAtRetail: 8 * 450 });
+    expect(val.kpis.find((k: any) => k.key === 'valueAtCost').value).toBe(9 * 1000);
+    expect(val.kpis.find((k: any) => k.key === 'unknownCostUnits').value).toBe(8);
+    const overview = (await get(owner, '/stock/overview')).data;
+    expect(overview).toMatchObject({ valueAtCost: 9000, unknownCostUnits: 8, valueAtRetail: 9 * 2000 + 8 * 450, potentialMargin: 9 * 2000 - 9000 });
+    expect((await get(owner, '/products/stats')).data).toMatchObject({ valueAtCost: 9000, unknownCostUnits: 8 });
+    expect((await get(owner, '/dashboard/home')).data.kpis.stockValue).toMatchObject({ cost: 9000, unknownCostUnits: 8 });
+  });
+
+  it('journeys 16/11 J11-1: the Paiements donut splits the money collected by mode, never the payments to suppliers', async () => {
+    const owner = await advancedShop(app);
+    const p = await product(owner, { price: 3000, costPrice: 1000, stock: 10 });
+    await sale(owner, { items: [{ productId: p.id, quantity: 1 }], amountPaid: 3000 });
+    const s = await supplier(owner);
+    await purchase(owner, { supplierId: s.id, status: 'pending', items: [{ productId: p.id, quantity: 2, unitCost: 1000 }], amountPaid: 2000 });
+    const pay = (await get(owner, '/reports/payments?period=30d')).data;
+    expect(pay.kpis.find((k: any) => k.key === 'received').value).toBe(3000);
+    expect(pay.chart.points.reduce((sum: number, x: any) => sum + x.values.received, 0)).toBe(3000);
+    expect(pay.chart.points.every((x: any) => x.values.received > 0)).toBe(true);
+  });
+
+  it('journeys 18/11 J10r-1 / J11r-1 / J11r-2: Paiements splits in / out — totals = KPIs on screen and in the XLSX (bold totals row)', async () => {
+    const owner = await advancedShop(app);
+    const p = await product(owner, { price: 3400, costPrice: 1000, stock: 10 });
+    await sale(owner, { items: [{ productId: p.id, quantity: 1 }], amountPaid: 3400 });
+    const s = await supplier(owner);
+    await purchase(owner, { supplierId: s.id, status: 'pending', items: [{ productId: p.id, quantity: 3, unitCost: 1000 }], amountPaid: 3000 });
+    const pay = (await get(owner, '/reports/payments?period=today')).data;
+    expect(pay.definition.columns.map((c: any) => c.key)).toEqual(['date', 'documentType', 'number', 'party', 'method', 'direction', 'received', 'paid', 'reference']);
+    expect(pay.kpis.find((k: any) => k.key === 'received').value).toBe(3400);
+    expect(pay.kpis.find((k: any) => k.key === 'paid').value).toBe(3000);
+    expect(pay.totals).toEqual({ received: 3400, paid: 3000 });
+    expect(pay.rows.find((r: any) => r.direction === 'out')).toMatchObject({ received: null, paid: 3000 });
+    expect(pay.rows.find((r: any) => r.direction === 'in')).toMatchObject({ received: 3400, paid: null });
+    const r = await owner.get('/reports/payments?period=today&format=xlsx').expect(202);
+    await work(app, [owner.workspaceId]);
+    const job = await jobOf(owner, r.body.data.jobId);
+    expect(job).toMatchObject({ status: 'done', result: { reportKey: 'payments', rows: 2, format: 'xlsx' } });
+    const upload = await rawPrisma.upload.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, kind: 'export' }, orderBy: { createdAt: 'desc' } });
+    const sheet = readXlsx((await app.app.get(StorageService).get(upload.storageKey)).body);
+    expect(sheet).toHaveLength(4);
+    // the label sits in the first column that is not summed, the two totals under « Encaissé » / « Payé »
+    expect(sheet[3]).toEqual(['Totaux', '', '', '', '', '', '3400', '3000']);
   });
 
   it('AT-INV-02 (report side): "Écarts d’inventaire" lists the inventory movement with its #INV reference', async () => {
@@ -194,6 +273,9 @@ describe('exports (D62, AT-RPT-01)', () => {
   it('carry-over exports: orders PDF, /delivery CSV, /purchases and /sales (202 + job), roles', async () => {
     const owner = await advancedShop(app);
     await order(owner.workspaceId, { total: 2500, orderedAt: new Date() });
+    // J11-7 (g): a sale in the export runs the « every payment mode » column
+    const sp = await product(owner, { price: 1000, stock: 2 });
+    await sale(owner, { items: [{ productId: sp.id, quantity: 1 }], amountPaid: 1000 });
     const o = await owner.get('/orders/export?format=pdf').expect(202);
     const d = await owner.get('/delivery/export?format=csv').expect(202);
     const pu = await owner.get('/purchases/export?format=xlsx').expect(202);
@@ -202,7 +284,7 @@ describe('exports (D62, AT-RPT-01)', () => {
     expect(await jobOf(owner, o.body.data.jobId)).toMatchObject({ status: 'done', result: { kind: 'orders', format: 'pdf', rows: 1 } });
     expect(await jobOf(owner, d.body.data.jobId)).toMatchObject({ status: 'done', result: { kind: 'shipments', format: 'csv' } });
     expect(await jobOf(owner, pu.body.data.jobId)).toMatchObject({ status: 'done', result: { kind: 'purchases', format: 'xlsx' } });
-    expect(await jobOf(owner, sa.body.data.jobId)).toMatchObject({ status: 'done', result: { kind: 'sales', format: 'csv' } });
+    expect(await jobOf(owner, sa.body.data.jobId)).toMatchObject({ status: 'done', result: { kind: 'sales', format: 'csv', rows: 1 } });
     const op = await asOperator(app, owner.workspaceId);
     await op.get('/purchases/export').expect(403);
     await op.get('/sales/export').expect(403);

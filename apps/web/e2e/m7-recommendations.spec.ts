@@ -45,7 +45,7 @@ test('GDS-10 — generate: job banner with progress, then cards; second run with
   // the stats now say "not before 10 min": the button is greyed with the code
   await page.reload();
   await expect(page.getByTestId('reco-generate')).toBeDisabled({ timeout: 30_000 });
-  await expect(page.getByTestId('reco-generate')).toHaveAttribute('title', /RECO_RATE_LIMITED/);
+  await expect(page.getByTestId('reco-generate')).toHaveAttribute('title', /Régénération possible dans/);
 });
 
 test('GDS-10 — card actions: Rappeler dans 7 j (status filter), Ignorer, Créer l\'achat → purchase prefilled → APPLIQUÉE', async ({ page, request }) => {
@@ -106,4 +106,39 @@ test('REC-01 — Règle de recommandation: manual rule (same product refused), t
 
   await page.locator('nav [data-view="history"]').click();
   await expect(page).toHaveURL(/view=history/);
+});
+
+test('REC-01 — Pack: the discount is required, below both prices, and shown on the rule; the reversed pair is refused', async ({ page }) => {
+  await signIn(page, owner);
+  await open(page, '/fr/recommendations?view=cross&rule=new', () => page.getByTestId('rule-dialog'));
+  const dlg = page.getByTestId('rule-dialog');
+  const pick = async (field: 'product' | 'recommended', p: SeedProduct) => {
+    await dlg.locator(`#rule-${field}`).fill(p.name);
+    await page.getByTestId('gds-product-results').locator(`[data-product="${p.id}"]`).click();
+  };
+  const submit = () => page.getByRole('dialog').getByTestId('dialog-submit').click();
+  await pick('product', oud);
+  await pick('recommended', musc);
+  await expect(dlg.locator('#rule-discount')).toHaveCount(0);
+  await dlg.getByRole('radio', { name: /Pack/ }).click();
+  await submit();
+  await expect(dlg.locator('#rule-discount')).toHaveAttribute('aria-invalid', 'true');
+  await dlg.locator('#rule-discount').fill('2500');
+  await submit();
+  await expect(dlg.getByText('La remise doit être inférieure au prix de chacun des deux produits.')).toBeVisible();
+  await dlg.locator('#rule-discount').fill('300');
+  await submit();
+  await expect(page.locator('[data-toast]').filter({ hasText: 'Règle ajoutée' })).toBeVisible();
+  const ruleRow = page.locator('tr').filter({ hasText: 'Parfum Musc 50 ml' }).filter({ hasText: 'Pack' }).first();
+  await expect(ruleRow).toContainText('300');
+
+  await page.getByTestId('cross-new').click();
+  await pick('product', musc);
+  await pick('recommended', oud);
+  await dlg.getByRole('radio', { name: /Pack/ }).click();
+  await dlg.locator('#rule-discount').fill('200');
+  await submit();
+  await expect(page.getByTestId('rule-error')).toBeVisible();
+  await page.getByTestId('rule-edit-existing').click();
+  await expect(dlg.locator('#rule-discount')).toHaveValue('300');
 });

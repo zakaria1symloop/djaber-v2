@@ -1,5 +1,6 @@
 // M10 (api-a) — ADM-02 workspaces (list filters, detail + tabs, suspend / reactivate, change plan, extend, create for a client,
 // schedule / cancel deletion, force-release channel AT-CHN-08, AT-DEL-05) and ADM-03 users + ADM-16 deletion requests (AT-DEL-03).
+import { renderNotification } from '../../src/modules/notifications/notification.catalog';
 import { randomUUID } from 'node:crypto';
 import { rawPrisma as db } from '@djaber/db';
 import { asOperator, asOwner, asPlatform, createUser } from '../support/actors';
@@ -34,7 +35,7 @@ describe('ADM-02 workspaces list & detail', () => {
     const row = list.data[0];
     expect(row).toMatchObject({ id: b.workspaceId, plan: { slug: 'starter' }, subscriptionStatus: 'active', status: 'active', pages: { count: 0 } });
     expect(row.owner.email).toContain('@');
-    expect(row.actions.map((x: any) => x.key)).toEqual(['open', 'impersonate', 'change_plan', 'add_credits', 'extend_trial', 'suspend', 'schedule_deletion']);
+    expect(row.actions.map((x: any) => x.key)).toEqual(['open', 'impersonate', 'change_plan', 'add_credits', 'remove_credits', 'extend_trial', 'trust_level', 'suspend', 'schedule_deletion']);
     expect((await sa.get(`/admin/workspaces?planSlug=starter&pageSize=100`).expect(200)).body.data.map((w: any) => w.id)).toContain(b.workspaceId);
     expect((await sa.get(`/admin/workspaces?planSlug=starter&pageSize=100`).expect(200)).body.data.map((w: any) => w.id)).not.toContain(a.workspaceId);
     expect((await sa.get(`/admin/workspaces?withPages=true&pageSize=100`).expect(200)).body.data.map((w: any) => w.id)).not.toContain(b.workspaceId);
@@ -104,7 +105,115 @@ describe('ADM-02 workspaces list & detail', () => {
     expect((await lastAudit('workspace.update', owner.workspaceId))!.reason).toBe(REASON);
   });
 
-  it('create a workspace for a client (owner created + invite link, plan, trial months, initial credits); duplicate owner ⇒ 409; idempotent replay', async () => {
+  it('UX-133 plan change by the platform: preview (price, end, credits, paid period that stops), the Owner told, a ledger line for the credits dropped, no refund · UX-130 owner blocked shown', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const [starter, pro, free] = await Promise.all(['starter', 'pro', 'free'].map((slug) => db.plan.findUniqueOrThrow({ where: { slug } })));
+    const base = `/admin/workspaces/${owner.workspaceId}`;
+    await sa.post(`${base}/plan`, { planId: pro!.id, cycle: 'monthly', when: 'now', reason: REASON });
+    const sub0 = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, status: { in: ['trial', 'active'] } } });
+    const end = new Date(Date.now() + 20 * 86_400_000);
+    await db.subscription.update({ where: { id: sub0.id }, data: { status: 'active', billingCycle: 'monthly', trialEndsAt: null, currentPeriodStart: new Date(Date.now() - 10 * 86_400_000), currentPeriodEnd: end, appliedPrice: pro!.priceMonthly } });
+    await owner.get('/credits').expect(200); // opens the period
+    const left = (await owner.get('/credits').expect(200)).body.data.plan.remaining as number;
+    expect(left).toBeGreaterThan(0);
+    const q = (planId: string, when = 'now') => sa.get(`${base}/plan-preview?planId=${planId}&cycle=monthly&when=${when}`);
+    const pv = (await q(starter!.id).expect(200)).body.data;
+    expect(pv).toMatchObject({ mode: 'now', lostPaidUntil: end.toISOString(), before: { price: pro!.priceMonthly, credits: left }, after: { price: starter!.priceMonthly, cycle: 'monthly', credits: starter!.monthlyCredits } });
+    expect((await q(starter!.id, 'next_period').expect(200)).body.data).toMatchObject({ mode: 'next_period', lostPaidUntil: null, after: { startsAt: end.toISOString() } });
+    expect((await q(free!.id).expect(200)).body.data.after).toMatchObject({ endsAt: null, cycle: 'none' });
+    await q(randomUUID()).expect(404);
+    await (await asPlatform(app, 'support')).get(`${base}/plan-preview?planId=${starter!.id}&cycle=monthly&when=now`).expect(403);
+    const invoices = await db.invoice.count({ where: { workspaceId: owner.workspaceId } });
+    await sa.post(`${base}/plan`, { planId: starter!.id, cycle: 'monthly', when: 'now', reason: REASON }).expect(200);
+    const line = await db.creditLedger.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, idempotencyKey: `plan-change:${sub0.id}` } });
+    expect(line).toMatchObject({ credits: -left, action: 'adjustment', kind: 'debit', reason: 'plan_change:pro' });
+    expect((await owner.get('/credits').expect(200)).body.data.plan).toMatchObject({ remaining: starter!.monthlyCredits });
+    expect(await db.invoice.count({ where: { workspaceId: owner.workspaceId } })).toBe(invoices);
+    expect(await db.billingPayment.count({ where: { workspaceId: owner.workspaceId } })).toBe(0);
+    const told = await db.outbox.findMany({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: { startsWith: 'subscription_plan_changed:' } } });
+    expect(JSON.stringify(told.map((x) => x.payload))).toContain('"kind":"plan"');
+    expect(renderNotification('subscription_trial_extended', { kind: 'plan', plan: 'Gratuit', plan_fr: 'Gratuit', plan_en: 'Free', date: '31/01/2027' }, 'en').title).toBe('Your plan is now Free');
+    // UX-130
+    const before = (await sa.get(base).expect(200)).body.data.owner;
+    expect(before.blocked).toBe(false);
+    await sa.post(`/admin/users/${before.id}/block`, { reason: REASON }).expect(200);
+    expect((await sa.get(base).expect(200)).body.data.owner.blocked).toBe(true);
+  });
+
+  it('Houssem live 24/11 UX-083: a shop on the Free plan has no trial or period to extend — the action is greyed with PLAN_IS_FREE and the route answers 422 PLAN_IS_FREE (it said 409 « Changed meanwhile, please reload. »)', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const free = await db.plan.findUniqueOrThrow({ where: { slug: 'free' } });
+    const sub = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId } });
+    await db.subscription.update({ where: { id: sub.id }, data: { planId: free.id, status: 'active', billingCycle: 'none', provider: 'none', trialEndsAt: null } });
+    const refused = await sa.post(`/admin/workspaces/${owner.workspaceId}/extend`, { days: 7, reason: REASON }).expect(422);
+    expect(refused.body.error.code).toBe('PLAN_IS_FREE');
+    const row = (await sa.get(`/admin/workspaces?planSlug=free&pageSize=100`).expect(200)).body.data.find((w: any) => w.id === owner.workspaceId);
+    expect(row.actions.find((a: any) => a.key === 'extend_trial')).toMatchObject({ enabled: false, reasonCode: 'PLAN_IS_FREE' });
+    expect(row.actions.find((a: any) => a.key === 'change_plan')).toMatchObject({ enabled: true });
+  });
+  it('tester report 22/10 UX-020: extending a trial tells the Owner (notification subscription.trial_extended, in-app + e-mail)', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const trialEnd = new Date(Date.now() + 5 * 86_400_000);
+    const sub = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId } });
+    await db.subscription.update({ where: { id: sub.id }, data: { status: 'trial', trialEndsAt: trialEnd, currentPeriodEnd: trialEnd } });
+    await sa.post(`/admin/workspaces/${owner.workspaceId}/extend`, { days: 7, reason: REASON }).expect(200);
+    const until = new Date(trialEnd.getTime() + 7 * 86_400_000);
+    const row = await db.outbox.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: { startsWith: `subscription_trial_extended:${sub.id}:${until.getTime()}` } } });
+    const day = new Date(until.getTime() + 3_600_000).toISOString().slice(0, 10);
+    expect(JSON.stringify(row.payload)).toContain(`${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`);
+  });
+
+  it('UX-120 extending a paid period tells the Owner too, as « abonnement » (trial text unchanged)', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const end = new Date(Date.now() + 20 * 86_400_000);
+    const starter = await db.plan.findUniqueOrThrow({ where: { slug: 'starter' } });
+    const sub = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId } });
+    await db.subscription.update({ where: { id: sub.id }, data: { planId: starter.id, status: 'active', billingCycle: 'monthly', trialEndsAt: null, currentPeriodEnd: end } });
+    await sa.post(`/admin/workspaces/${owner.workspaceId}/extend`, { days: 30, reason: REASON }).expect(200);
+    const until = new Date(end.getTime() + 30 * 86_400_000);
+    const row = await db.outbox.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: { startsWith: `subscription_trial_extended:${sub.id}:${until.getTime()}` } } });
+    expect(JSON.stringify(row.payload)).toContain('"kind":"period"');
+    const d = { date: '31/01/2027' };
+    expect(renderNotification('subscription_trial_extended', { ...d, kind: 'period' }, 'fr').title).toBe("Votre abonnement est prolongé jusqu'au 31/01/2027");
+    expect(renderNotification('subscription_trial_extended', d, 'fr').title).toBe("Votre essai est prolongé jusqu'au 31/01/2027");
+  });
+
+  it('UX-122 extension: one year at most, counted from the paid end; only a super admin brings a date back, not before today; the owner is told, the audit keeps the reason', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const fin = await asPlatform(app, 'finance');
+    const sub = await db.subscription.findFirstOrThrow({ where: { workspaceId: owner.workspaceId } });
+    const starter = await db.plan.findUniqueOrThrow({ where: { slug: 'starter' } });
+    const end = new Date(Date.now() + 40 * 86_400_000);
+    // the date of the old trial is not the one that counts
+    await db.subscription.update({ where: { id: sub.id }, data: { planId: starter.id, status: 'active', billingCycle: 'monthly', trialEndsAt: new Date(Date.now() - 60 * 86_400_000), currentPeriodEnd: end } });
+    const day = (n: number) => new Date(end.getTime() + n * 86_400_000 + 3_600_000).toISOString().slice(0, 10);
+    const path = `/admin/workspaces/${owner.workspaceId}/extend`;
+    const far = await sa.post(path, { until: day(400), reason: REASON }).expect(422);
+    expect(far.body.error.fields.until).toBe('validation.range');
+    await sa.post(path, { until: day(360), reason: REASON }).expect(200);
+    const after = await db.subscription.findUniqueOrThrow({ where: { id: sub.id } });
+    expect(after.currentPeriodEnd.getTime()).toBeGreaterThan(end.getTime() + 355 * 86_400_000);
+    // correction
+    await sa.post(path, { until: day(10), reason: REASON }).expect(422);
+    const denied = await fin.post(path, { until: day(10), correction: true, reason: REASON });
+    expect(denied.status).toBe(403);
+    await sa.post(path, { until: day(-60), correction: true, reason: REASON }).expect(422);
+    await sa.post(path, { until: day(365), correction: true, reason: REASON }).expect(422);
+    await sa.post(path, { days: 7, correction: true, reason: REASON }).expect(422);
+    await sa.post(path, { until: day(0), correction: true, reason: REASON }).expect(200);
+    expect((await db.subscription.findUniqueOrThrow({ where: { id: sub.id } })).currentPeriodEnd.toISOString().slice(0, 10)).toBe(day(0));
+    expect(await db.auditLog.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, action: 'subscription.end_corrected' } })).toMatchObject({ reason: REASON });
+    const told = await db.outbox.findMany({ where: { workspaceId: owner.workspaceId, topic: 'notification', key: { startsWith: `subscription_trial_extended:${sub.id}` } } });
+    expect(told.some((r) => JSON.stringify(r.payload).includes('"kind":"correction"'))).toBe(true);
+    expect(renderNotification('subscription_trial_extended', { date: '31/01/2027', kind: 'correction' }, 'fr').title).toBe('Nouvelle date de fin de votre abonnement : 31/01/2027');
+  });
+
+  it('create a workspace for a client (owner created + invite link, plan, trial months, initial credits); duplicate owner ⇒ 422 ACCOUNT_OWNS_WORKSPACE; idempotent replay', async () => {
     const sa = await asPlatform(app);
     const email = `client-${randomUUID().slice(0, 6)}@shop.dz`;
     const body = { name: 'Boutique Client', ownerEmail: email, ownerFirstName: 'Amel', planSlug: 'starter', trialMonths: 2, initialCredits: 500, sendInvite: true, assistedOnboarding: true, reason: REASON };
@@ -119,10 +228,22 @@ describe('ADM-02 workspaces list & detail', () => {
     expect(Math.round((sub.trialEndsAt!.getTime() - sub.currentPeriodStart.getTime()) / 86_400_000)).toBe(60);
     expect(await db.creditLedger.count({ where: { workspaceId: d.id, action: 'grant', credits: 500 } })).toBe(1);
     expect((await mailsTo(email)).length).toBeGreaterThanOrEqual(1);
+    // UX-119 (02/12): an invitation with a 7-day link, never the « mot de passe oublié » e-mail
+    const mail: any = (await mailsTo(email)).find((m: any) => m.template === 'workspace/created-for-you');
+    expect(mail?.params).toMatchObject({ workspaceName: 'Boutique Client' });
+    expect((await mailsTo(email)).some((m: any) => m.template === 'auth/reset')).toBe(false);
+    const link = await db.emailToken.findFirstOrThrow({ where: { kind: 'reset', user: { email } } });
+    expect(Math.round((link.expiresAt.getTime() - Date.now()) / 86_400_000)).toBe(7);
+    const account = await createUser();
+    await sa.post('/admin/workspaces', { ...body, name: 'Compte existant', ownerEmail: account.email }).expect(201);
+    const known = await mailsTo(account.email);
+    expect(known.some((m: any) => m.template === 'workspace/created-for-account')).toBe(true);
+    expect(await db.emailToken.count({ where: { kind: 'reset', user: { email: account.email } } })).toBe(0);
     expect((await lastAudit('workspace.create', d.id))!.reason).toBe(REASON);
     const replay = await sa.post('/admin/workspaces', body).set('Idempotency-Key', key).expect(201);
     expect(replay.body.data.id).toBe(d.id);
-    expect((await sa.post('/admin/workspaces', { ...body, name: 'Autre' }).expect(409)).body.error.code).toBe('CONFLICT');
+    // full-test 15/11 ADMIN-06: the owner already owns a workspace ⇒ 422 ACCOUNT_OWNS_WORKSPACE under « E-mail du propriétaire »
+    expect((await sa.post('/admin/workspaces', { ...body, name: 'Autre' }).expect(422)).body.error).toMatchObject({ code: 'ACCOUNT_OWNS_WORKSPACE', fields: { ownerEmail: 'validation.owns_workspace' } });
   });
 
   it('AT-DEL-05 schedule deletion ⇒ channels disconnected, subscription cancelled, Owner e-mail, mutations WORKSPACE_DELETION_SCHEDULED; cancel ⇒ active, channels stay disconnected', async () => {

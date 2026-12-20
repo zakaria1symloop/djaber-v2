@@ -3,7 +3,7 @@
 // "DLG — Orders, delivery & clients II — dialogs catalogue" (Grille des frais — actions). The client always pays this
 // grid (D15); courier rates feed cost and margin and can be copied into the grid (DLV-07, M6). 69 rows, inline edit saved on blur, ↺ back to the default
 // row, "Compléter les manquants", "Tout réinitialiser" (confirm), free-delivery rule (`Workspace.freeDeliveryThreshold`).
-import { formatMoney, formatNumber } from '@djaber/shared';
+import { formatMoney } from '@djaber/shared';
 import { Banner, Button, Card, ConfirmDialog, FeeCell, FreeDeliveryBar, IconButton, Ltr, RowSaveState, SearchInput, Skeleton, StatusPill, Switch, Td, Th, Table, Tooltip, toast, type CellState } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
@@ -11,8 +11,8 @@ import { useMemo, useState } from 'react';
 import { QueryError } from '@/components/global-states';
 import { conflictOf, usePatchWorkspace, useWorkspaceCache } from '@/features/workspace/api';
 import { actionState, reasonText } from '@/lib/actions';
-import { ApiError } from '@/lib/api';
 import type { WorkspaceDto } from '@/lib/contracts';
+import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession, useWorkspaceId } from '@/lib/session';
@@ -21,6 +21,10 @@ import { deliveryApi, deliveryKeys, useCouriers, useFees, type FeeGrid } from '.
 import { CopyRatesDialog } from './copy-rates-dialog';
 import type { FeeRule } from './contracts';
 import { canReset, filterRows, freeRule, isChange, rowBody, seedCount, thresholdOnToggle, type FeeField } from './fee-logic';
+
+/** Upper bounds of the server schemas (`UpdateFeeRuleSchema` money, `PATCH /workspace` freeDeliveryThreshold). */
+const FEE_MAX = 1_000_000;
+const THRESHOLD_MAX = 100_000_000;
 
 export function FeeGridView() {
   const t = useT();
@@ -46,6 +50,8 @@ export function FeeGridView() {
   const rows = useMemo(() => filterRows(fees.data?.rows ?? [], q), [fees.data, q]);
   const meta = fees.data?.meta;
   const rule = freeRule(workspace?.freeDeliveryThreshold);
+  // switched on, amount not typed yet: the field opens, nothing is saved (full-test DELIVERY-10)
+  const [pendingOn, setPendingOn] = useState(false);
 
   const setRow = (row: FeeRule) => qc.setQueryData<FeeGrid>(deliveryKeys.fees(ws), (old) => (old ? { ...old, rows: old.rows.map((r) => (r.wilayaId === row.wilayaId ? row : r)) } : old));
   const mark = (id: number, s: CellState, error?: string) => {
@@ -57,6 +63,8 @@ export function FeeGridView() {
       return next;
     });
   };
+  // journey J08-1: a refused amount says what is accepted (it was only « Vérifiez les champs. »)
+  const amountError = (e: unknown, key: string, max: number) => (e instanceof ApiError && e.code === 'VALIDATION_ERROR' && Object.keys(e.body.fields ?? {}).length ? t(key, { max: formatMoney(max) }) : errorMessage(e, t));
   const refreshCounters = () => qc.invalidateQueries({ queryKey: deliveryKeys.fees(ws) });
 
   const save = async (row: FeeRule, change: Partial<Pick<FeeRule, FeeField | 'isActive'>>) => {
@@ -70,7 +78,7 @@ export function FeeGridView() {
       void refreshCounters();
     } catch (e) {
       setRow(row);
-      mark(row.wilayaId, 'error', e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      mark(row.wilayaId, 'error', amountError(e, 'fees.amountRange', FEE_MAX));
     }
   };
   const reset = async (row: FeeRule) => {
@@ -82,7 +90,7 @@ export function FeeGridView() {
       void refreshCounters();
     } catch (e) {
       mark(row.wilayaId, 'idle');
-      toast({ tone: 'danger', message: e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t) });
+      toast({ tone: 'danger', message: errorMessage(e, t) });
     }
   };
   const seed = async (overwrite: boolean) => {
@@ -97,7 +105,7 @@ export function FeeGridView() {
       toast(overwrite ? t('fees.toast.resetAll') : n > 0 ? t('fees.toast.filled', { count: n }) : t('fees.toast.nothingMissing'));
       setConfirmReset(false);
     } catch (e) {
-      toast({ tone: 'danger', message: e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t) });
+      toast({ tone: 'danger', message: errorMessage(e, t) });
     } finally {
       setSeeding(null);
     }
@@ -115,7 +123,7 @@ export function FeeGridView() {
         writeWorkspace(c.current);
         return setThreshold(threshold, c.current.version);
       }
-      setRuleError(errorMessage(e, t));
+      setRuleError(amountError(e, 'fees.free.amountRange', THRESHOLD_MAX));
     }
   };
 
@@ -124,8 +132,10 @@ export function FeeGridView() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center gap-2">
-        <SearchInput value={q} onChange={setQ} label={t('action.search')} placeholder={t('fees.search')} clearLabel={t('list.clearSearch')} className="max-w-80" />
-        <span className="flex-1" />
+        <SearchInput value={q} onChange={setQ} label={t('action.search')} placeholder={t('fees.search')} clearLabel={t('list.clearSearch')} className="basis-full sm:w-80 sm:flex-none sm:basis-auto" />
+        {/* full-test DELIVERY-17: on a phone the search takes the whole line, the buttons go to the next one (SearchInput is
+            `flex-1` = basis 0: `w-full` alone left it ~150 px next to « Compléter les manquants », retest J08) */}
+        <span className="hidden flex-1 sm:block" />
         <Button onClick={() => void seed(false)} loading={seeding === 'fill'} disabledReason={readOnlyReason} disabled={!!seeding} data-testid="fees-fill">
           {t('fees.fillMissing')}
         </Button>
@@ -145,10 +155,15 @@ export function FeeGridView() {
       ) : null}
 
       <FreeDeliveryBar
-        enabled={rule.enabled}
-        onEnabledChange={(v) => void setThreshold(thresholdOnToggle(v, rule.amount))}
+        enabled={rule.enabled || pendingOn}
+        onEnabledChange={(v) => {
+          const next = thresholdOnToggle(v, rule.amount);
+          setPendingOn(next === undefined);
+          if (next === undefined || (next === null && !rule.enabled)) return;
+          void setThreshold(next);
+        }}
         amount={rule.amount}
-        onAmountCommit={(n) => void setThreshold(n)}
+        onAmountCommit={(n) => (setPendingOn(false), void setThreshold(n))}
         label={t('fees.free.label')}
         hint={t('fees.free.hint')}
         switchLabel={t('fees.free.switch')}
@@ -157,6 +172,7 @@ export function FeeGridView() {
         disabled={!editable || !can('workspace.settings') || !workspace}
         saving={patch.isPending}
         error={ruleError}
+        onAmountRefused={() => setRuleError(t('fees.free.amountRange', { max: formatMoney(THRESHOLD_MAX) }))}
       />
 
       <Card className="overflow-hidden">
@@ -211,6 +227,7 @@ export function FeeGridView() {
                             disabled={!editable || state === 'saving'}
                             state={state === 'error' ? 'error' : 'idle'}
                             onCommit={(v) => isChange(r, f, v) && void save(r, { [f]: v })}
+                            onRefused={() => mark(r.wilayaId, 'error', t('fees.amountRange', { max: formatMoney(FEE_MAX) }))}
                           />
                         </Td>
                       ))}
@@ -250,7 +267,7 @@ export function FeeGridView() {
             </Table>
             {rows.length === 0 ? <p className="px-3 py-6 text-center ts-label-meta text-text-muted">{t('fees.noMatch', { q })}</p> : null}
             <p className="border-t border-line-hairline px-3 py-2.5 ts-label-meta text-text-muted">
-              {meta ? t('fees.footer', { count: formatNumber(fees.data?.rows.length ?? 0), custom: meta.custom, inactive: meta.inactive }) : null}
+              {meta ? t('fees.footer', { count: fees.data?.rows.length ?? 0, custom: meta.custom, inactive: meta.inactive }) : null}
             </p>
           </>
         )}

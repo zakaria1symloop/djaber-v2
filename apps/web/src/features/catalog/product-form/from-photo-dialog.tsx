@@ -34,7 +34,11 @@ export function FromPhotoDialog({
   current,
   onResult,
   onUnavailable,
+  simple = false,
 }: {
+  /** full-test 15/11 ONBOARDING-14: opened outside the product form (onboarding step 3: name, price, stock, photo only) —
+   *  no « Produits › + Nouveau » breadcrumb, no pointer to « Générer des variantes » */
+  simple?: boolean;
   open: boolean;
   onClose: () => void;
   /** pictures already added to the form: offered as the photos to analyse */
@@ -57,7 +61,7 @@ export function FromPhotoDialog({
 
   const toPhoto = (file: File, i: number): Photo => {
     const code = checkImageFile(file);
-    return { key: `${Date.now()}-${i}-${file.name}`, file, url: URL.createObjectURL(file), error: code ? `${t(`error.${code}`)} (${code})` : null };
+    return { key: `${Date.now()}-${i}-${file.name}`, file, url: URL.createObjectURL(file), error: code ? t(`error.${code}`) : null };
   };
   useEffect(() => {
     if (!open) return;
@@ -113,7 +117,7 @@ export function FromPhotoDialog({
       if (e.code === 'INSUFFICIENT_CREDITS') return setPhase({ kind: 'credits' });
       if (e.code === 'ANALYSIS_RATE_LIMITED') return setPhase({ kind: 'limited' });
       if (e.code === 'AI_PROVIDER_ERROR' || e.code === 'PROVIDER_UNAVAILABLE') return setPhase({ kind: 'provider' });
-      setPhase({ kind: 'error', message: `${errorMessage(e, t)} (${e.code})` });
+      setPhase({ kind: 'error', message: errorMessage(e, t) });
     } finally {
       window.clearTimeout(timer);
     }
@@ -134,7 +138,7 @@ export function FromPhotoDialog({
         onClose();
       }}
       title={t('dialog.fromPhoto.title')}
-      description={t('products.form.photo.context', { credits: AI_FILL_CREDITS })}
+      description={simple ? t('products.form.photo.contextSimple', { credits: AI_FILL_CREDITS }) : t('products.form.photo.context', { credits: AI_FILL_CREDITS })}
       closeLabel={t('action.close')}
       size="md"
       footer={
@@ -154,9 +158,9 @@ export function FromPhotoDialog({
               disabled={!valid.length || photos.some((p) => p.error)}
               disabledReason={
                 phase.kind === 'unavailable'
-                  ? `${t('error.IMAGE_ANALYSIS_UNAVAILABLE')} (IMAGE_ANALYSIS_UNAVAILABLE)`
+                  ? t('error.IMAGE_ANALYSIS_UNAVAILABLE')
                   : phase.kind === 'limited'
-                    ? `${t('error.ANALYSIS_RATE_LIMITED')} (ANALYSIS_RATE_LIMITED)`
+                    ? t('error.ANALYSIS_RATE_LIMITED')
                     : undefined
               }
               data-testid="photo-analyse"
@@ -243,7 +247,7 @@ export function FromPhotoDialog({
               <span className="text-[13px]">{phase.filled.length ? t('products.form.photo.filled', { fields: phase.filled.map(fieldLabel).join(', ') }) : t('products.form.photo.nothing')}</span>
             </div>
             <p className="ts-label-meta text-text-muted">{t('products.form.photo.priceNote')}</p>
-            {phase.hints.length ? <p className="ts-label-meta text-text-secondary">{t('products.form.photo.attributes', { list: phase.hints.join(' · ') })}</p> : null}
+            {phase.hints.length ? <p className="ts-label-meta text-text-secondary">{t(simple ? 'products.form.photo.attributesSimple' : 'products.form.photo.attributes', { list: phase.hints.join(' · ') })}</p> : null}
           </div>
         ) : null}
         {phase.kind === 'failed' ? (
@@ -251,7 +255,7 @@ export function FromPhotoDialog({
             <Pill tone="danger" className="w-fit rounded-[4px]">
               {t('products.form.photo.state.failed')}
             </Pill>
-            <FormAlert>{`${t('error.IMAGE_ANALYSIS_FAILED')} (IMAGE_ANALYSIS_FAILED) · ${t('products.form.photo.notCharged')}`}</FormAlert>
+            <FormAlert>{`${t('error.IMAGE_ANALYSIS_FAILED')} · ${t('products.form.photo.notCharged')}`}</FormAlert>
           </div>
         ) : null}
         {phase.kind === 'unavailable' ? (
@@ -259,12 +263,12 @@ export function FromPhotoDialog({
             <Pill tone="warning" className="w-fit rounded-[4px]">
               {t('products.form.photo.state.unavailable')}
             </Pill>
-            <FormAlert tone="warning">{`${t('error.IMAGE_ANALYSIS_UNAVAILABLE')} (IMAGE_ANALYSIS_UNAVAILABLE) · ${t('products.form.photo.fillManually')}`}</FormAlert>
+            <FormAlert tone="warning">{`${t('error.IMAGE_ANALYSIS_UNAVAILABLE')} · ${t('products.form.photo.fillManually')}`}</FormAlert>
           </div>
         ) : null}
         {phase.kind === 'credits' ? (
           <FormAlert>
-            {`${t('error.INSUFFICIENT_CREDITS')} (INSUFFICIENT_CREDITS) `}
+            {`${t('error.INSUFFICIENT_CREDITS')} `}
             <Link href="/settings/credits" className="normal-case text-accent-inbound underline">
               {t('action.buyCredits')}
             </Link>
@@ -275,7 +279,7 @@ export function FromPhotoDialog({
             <Pill tone="warning" className="w-fit rounded-[4px]">
               {t('products.form.photo.state.limited')}
             </Pill>
-            <FormAlert tone="warning">{`${t('error.ANALYSIS_RATE_LIMITED')} (ANALYSIS_RATE_LIMITED) · ${t('products.form.photo.fillManually')}`}</FormAlert>
+            <FormAlert tone="warning">{`${t('error.ANALYSIS_RATE_LIMITED')} · ${t('products.form.photo.fillManually')}`}</FormAlert>
           </div>
         ) : null}
         {phase.kind === 'provider' ? (
@@ -283,7 +287,7 @@ export function FromPhotoDialog({
             <Pill tone="danger" className="w-fit rounded-[4px]">
               {t('products.form.photo.state.provider')}
             </Pill>
-            <FormAlert>{`${t('products.form.photo.provider')} (AI_PROVIDER_ERROR) · ${t('products.form.photo.notCharged')}`}</FormAlert>
+            <FormAlert>{`${t('products.form.photo.provider')} · ${t('products.form.photo.notCharged')}`}</FormAlert>
           </div>
         ) : null}
         {phase.kind === 'error' ? <FormAlert>{phase.message}</FormAlert> : null}

@@ -2,13 +2,12 @@
 // "Étiquettes" — product label sheet (Figma "CAT-08 — Products — bulk bar + row actions menu" + product page menu; M2
 // carry-over closed in M6): `POST /products/bulk/labels { ids, copies, withPrice, includeVariants }` → 202 job (A4 sheet,
 // 3 × 8 labels: name, variant, SKU, price, QR of the SKU) followed by the job toast (Ouvrir when ready).
-import { formatNumber } from '@djaber/shared';
 import { Checkbox, Dialog, Field, FormAlert, NumberInput, toast } from '@djaber/ui';
 import { useRef, useState } from 'react';
 import { DialogFooter, refusal, useOnOpen } from '@/features/orders/dialogs/common';
 import { deliveryApi } from '@/features/delivery/api';
 import { useT } from '@/lib/i18n';
-import { downloadUrl, trackJob } from '@/lib/jobs';
+import { downloadUrl, jobFileName, trackJob } from '@/lib/jobs';
 import { uuid } from '@/lib/uuid';
 
 export function ProductLabelsDialog({ open, ids, onClose, onStarted }: { open: boolean; ids: string[]; onClose: () => void; onStarted?: () => void }) {
@@ -39,8 +38,8 @@ export function ProductLabelsDialog({ open, ids, onClose, onStarted }: { open: b
         jobId,
         started: t('toast.jobStarted'),
         progress: (job) => t('products.labels.progress', { pct: job.progress }),
-        done: (job) => ({ message: t('products.labels.done'), action: job.resultUrl ? { label: t('action.open'), onClick: () => downloadUrl(job.resultUrl!) } : undefined }),
-        failed: (job, e) => (job?.error ? `${job.error.message} (${job.error.code})` : refusal(e, t)),
+        done: (job) => ({ message: t('products.labels.done'), action: job.resultUrl ? { label: t('action.open'), onClick: () => downloadUrl(job.resultUrl!, jobFileName(job)) } : undefined }),
+        failed: (job, e) => (job?.error ? job.error.message : refusal(e, t)),
       });
       onStarted?.();
       onClose();
@@ -57,7 +56,7 @@ export function ProductLabelsDialog({ open, ids, onClose, onStarted }: { open: b
       open={open}
       onOpenChange={(o) => !o && !busy && onClose()}
       title={t('products.labels.title')}
-      description={t('products.labels.context', { count: formatNumber(ids.length) })}
+      description={t('products.labels.context', { count: ids.length })}
       closeLabel={t('action.close')}
       size="sm"
       footer={<DialogFooter onClose={onClose} busy={busy} onSubmit={() => void submit()} label={t('products.labels.submit')} disabled={invalid || !ids.length} />}

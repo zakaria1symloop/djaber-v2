@@ -185,7 +185,7 @@ describe('PATCH /products/:id', () => {
     expect(audits).toHaveLength(2);
   });
 
-  it('AT-MOD-02 moderation hook: stock / minStock / variants edits create no item; name, category or price ±50 % do', async () => {
+  it('AT-MOD-02 moderation hook: stock / minStock / variants / price edits create no item (price: PV 08/11); name or category do', async () => {
     const owner = await asOwner(app);
     const p = await createProduct(owner, { price: 4000, stock: 5 });
     const items = () => db.moderationItem.count({ where: { productId: p.id } });
@@ -198,19 +198,22 @@ describe('PATCH /products/:id', () => {
 
     const cut = await owner.patch(`/products/${p.id}`, { price: 1800, version: 3 }).expect(200); // −48.6 % from 3 500: still under 50 %
     expect(await items()).toBe(1);
-    const half = await owner.patch(`/products/${p.id}`, { price: 900, version: cut.body.data.version }).expect(200); // −50 %
-    expect(await items()).toBe(2);
-    expect(half.body.data).toMatchObject({ contentVersion: 2, moderation: { status: 'approved' } });
+    // −50 %: the shop's Owner / Admin sets the price, no Djaber review (PV 08/11), live at once
+    const half = await owner.patch(`/products/${p.id}`, { price: 900, version: cut.body.data.version }).expect(200);
+    expect(await items()).toBe(1);
+    expect(half.body.data).toMatchObject({ price: 900, contentVersion: 1, moderation: { status: 'approved' } });
     await owner.patch(`/products/${p.id}`, { name: 'Autre titre', version: half.body.data.version }).expect(200);
-    expect(await items()).toBe(3);
+    expect(await items()).toBe(2);
     const last = await db.moderationItem.findFirstOrThrow({ where: { productId: p.id }, orderBy: { contentVersion: 'desc' } });
-    expect(last).toMatchObject({ contentVersion: 3, source: 'update', status: 'auto_approved' });
+    expect(last).toMatchObject({ contentVersion: 2, source: 'update', status: 'auto_approved' });
     expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).approvedSnapshot).toMatchObject({ title: 'Autre titre', price: 900 });
 
     const detail = await owner.get(`/products/${p.id}/moderation`).expect(200);
-    expect(detail.body.data).toMatchObject({ status: 'approved', contentVersion: 3, item: { decision: null }, appeal: { status: 'available' } });
-    expect(detail.body.data.history).toHaveLength(6);
-    expect((await owner.get('/moderation/summary').expect(200)).body.data).toEqual({ pending: 0, rejected: 0, appealed: 0, trustLevel: 'standard' });
+    expect(detail.body.data).toMatchObject({ status: 'approved', contentVersion: 2, item: { decision: null }, appeal: { status: 'available' } });
+    expect(detail.body.data.history).toHaveLength(4);
+    const summary = (await owner.get('/moderation/summary').expect(200)).body.data;
+    expect(summary).toMatchObject({ pending: 0, rejected: 0, appealed: 0, trustLevel: 'standard' });
+    expect(summary.sellable).toBe(0); // journey J02-8: the only product is approved but switched off — nothing sells
   });
 
   it('moderation, merchant side: resubmit only when rejected; appeal once, within 7 days', async () => {
@@ -274,6 +277,15 @@ describe('GET /products', () => {
     expect(row(C.id)).toMatchObject({ stockState: 'out', isActive: false, aiState: 'excluded' });
     expect(row(D.id)).toMatchObject({ stockState: 'untracked', stock: null, trackStock: false });
     expect(row(E.id)).toMatchObject({ stockState: 'low', stock: 7, hasVariants: true, variantSummary: 'S · M' }); // one variant under its own threshold
+
+    // PV 26/10 P4: a product with variants takes the margins of its variants, each on its own price and cost (or the product's)
+    const other = await asOwner(app);
+    const G = await createProduct(other, { name: 'Golf polo', sku: 'G-1', price: 9999, costPrice: 1000, variants: [{ name: 'M', price: 1500, stock: 1 }, { name: 'L', price: 2000, costPrice: 1200, stock: 1 }] });
+    const g = (await other.get(`/products?q=Golf`).expect(200)).body.data[0];
+    expect(g).toMatchObject({ marginPct: 33.3, marginRange: { min: 33.3, max: 40 }, priceRange: { min: 1500, max: 2000 } });
+    const gPage = (await other.get(`/products/${G.id}`).expect(200)).body.data;
+    expect(gPage.pricing).toMatchObject({ marginPct: 33.3, marginDzd: 500, variants: [{ name: 'M', price: 1500, weightedCost: 1000, marginDzd: 500, marginPct: 33.3 }, { name: 'L', price: 2000, weightedCost: 1200, marginDzd: 800, marginPct: 40 }] });
+    expect(row(A.id).marginRange).toBeNull();
 
     // category (multi; a parent selects its sub-categories)
     expect(await names(`categoryIds=${bags}&sort=name`)).toEqual(['Bravo']);
@@ -469,7 +481,8 @@ describe('archive, restore, hard delete, duplicate', () => {
     expect(copy.body.data.sku).not.toBe('DUP-1');
     const full = await owner.post(`/products/${p.id}/duplicate`, { name: 'Copie complète', copyVariants: true, copyCost: true }).expect(201);
     expect(full.body.data).toMatchObject({ costPrice: 1000, hasVariants: true, stock: 0 });
-    expect(full.body.data.variants).toEqual([expect.objectContaining({ name: 'Noir', sku: null, price: 3100, costPrice: 1100, stock: 0 })]);
+    // recette 09/11 UX-042: the copied variant gets an automatic SKU from the copy's own (never the original's)
+    expect(full.body.data.variants).toEqual([expect.objectContaining({ name: 'Noir', sku: `${full.body.data.sku}-NOIR`, price: 3100, costPrice: 1100, stock: 0 })]);
     expect((await db.moderationItem.findFirstOrThrow({ where: { productId: full.body.data.id } })).source).toBe('duplicate');
     expect((await owner.post(`/products/${p.id}/duplicate`, {}).expect(422)).body.error.fields.name).toBe('validation.required');
 
@@ -479,7 +492,8 @@ describe('archive, restore, hard delete, duplicate', () => {
     expect(pinned.body.error).toMatchObject({ code: 'PRODUCT_HAS_ORDERS', params: { count: 1 } });
     const detail = (await owner.get(`/products/${p.id}`).expect(200)).body.data;
     expect(detail.actions.find((a: any) => a.key === 'delete')).toEqual({ key: 'delete', enabled: false, reasonCode: 'PRODUCT_HAS_ORDERS' });
-    expect(detail).toMatchObject({ stockDetail: { total: 4, reserved: 2, availableForAi: 2 }, pricing: { sales30d: { units: 2, revenue: 6200 } }, mentions30d: { orders: 1 } });
+    // « RÉSERVÉ » = units held by unconfirmed (`new`) orders; this confirmed order holds nothing (owner decision 2026-10-21); a confirmed order is not a sale yet: « Ventes 30 j » counts delivered orders (J14-10)
+    expect(detail).toMatchObject({ stockDetail: { total: 4, reserved: 0, availableForAi: 4 }, pricing: { sales30d: { units: 0, revenue: 0 } }, mentions30d: { orders: 1 } });
     expect((await owner.get(`/products/${p.id}/relations`).expect(200)).body.data.orders).toMatchObject({ count: 1, last: [{ number: 'CMD-TEST-1', quantity: 2 }] });
     await owner.delete(`/products/${p.id}`).expect(204);
     expect(await db.orderItem.count({ where: { productId: p.id } })).toBe(1);
@@ -496,8 +510,9 @@ describe('archive, restore, hard delete, duplicate', () => {
     const p = await createProduct(owner, { name: 'Lampe', price: 12500, oldPrice: 15000, stock: 0 });
     expect((await owner.get('/workspace/onboarding').expect(200)).body.data.checklist.product).toBe(true);
     const card = await owner.get(`/products/${p.id}/card-preview`).expect(200);
-    expect(card.body.data).toMatchObject({ title: 'Lampe', price: 12500, oldPrice: 15000, imageUrl: null, visibleToCustomers: true, buttons: [{ title: 'Commander', disabled: true }] });
-    expect(card.body.data.subtitle).toBe(`${formatMoney(12500)} · (${formatMoney(15000)}) · Rupture de stock`);
+    // PV 09/11: the very card the customer receives (Messenger cannot grey a button out; the AI answers the stock)
+    expect(card.body.data).toMatchObject({ title: 'Lampe', price: 12500, oldPrice: 15000, imageUrl: null, visibleToCustomers: true, buttons: [{ title: 'Commander', payload: `ORDER:${p.id}` }] });
+    expect(card.body.data.subtitle).toBe(`${formatMoney(12500)} (${formatMoney(15000)})`);
     expect((await owner.get(`/products/${p.id}/card-preview`).set('Accept-Language', 'ar').expect(200)).body.data.buttons[0].title).toBe('اطلب الآن');
     expect((await owner.get('/workspace').expect(200)).body.data.plan.usage.products).toBe(1);
   });

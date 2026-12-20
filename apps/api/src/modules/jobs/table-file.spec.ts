@@ -1,6 +1,7 @@
 // CSV / XLSX readers and writers used by imports and exports.
-import { strToU8, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { detectFormat, parseCsv, readTable, TableFileError, writeTable } from './table-file';
+import { exportDateTime } from './export-cells';
 import { readXlsx, writeXlsx, XLSX_MIME } from './xlsx';
 
 const BOM = String.fromCharCode(0xfeff);
@@ -97,5 +98,59 @@ describe('XLSX', () => {
     ]);
     expect(mime).toBe(XLSX_MIME);
     expect(readTable(body, 'export.xlsx', mime)).toEqual({ format: 'xlsx', headers: ['SKU', 'Stock'], rows: [['A-1', '4'], ["'+33", '0']] });
+  });
+
+  it('UX-058: a date cell is a real Excel date (dd/mm/yyyy hh:mm, Algiers wall clock); CSV writes the same text', () => {
+    type R = { at: string; label: string };
+    const columns = [
+      { header: 'Date', value: (r: R) => exportDateTime(r.at) },
+      { header: 'Libellé', value: (r: R) => r.label },
+    ];
+    const rows = [{ at: '2026-11-11T14:38:00.000Z', label: 'Commande #CMD-1008 livrée (COD)' }];
+    const xlsx = writeTable('xlsx', 'Caisse', columns, rows).body;
+    const files = unzipSync(new Uint8Array(xlsx));
+    const sheet = strFromU8(files['xl/worksheets/sheet1.xml']!);
+    const styles = strFromU8(files['xl/styles.xml']!);
+    expect(sheet).toMatch(/<c r="A2" s="1"><v>46337\.65\d*<\/v><\/c>/);
+    expect(sheet).toContain('<cols><col min="1" max="1" width="17" customWidth="1"/></cols><sheetData>');
+    expect(styles).toContain('<numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/>');
+    expect(styles).toMatch(/<cellXfs count="6">.*numFmtId="164"[^>]*applyNumberFormat="1".*numFmtId="165"/);
+    expect(strFromU8(files['xl/_rels/workbook.xml.rels']!)).toContain('Target="styles.xml"');
+    expect(strFromU8(files['[Content_Types].xml']!)).toContain('PartName="/xl/styles.xml"');
+    // still readable by the import reader (the serial number as text)
+    expect(readXlsx(xlsx)[1]![0]).toMatch(/^46337\.65/);
+
+    const csv = writeTable('csv', 'Caisse', columns, rows).body.toString('utf8');
+    expect(csv).toBe(`${BOM}Date,Libellé\r\n11/11/2026 15:38,Commande #CMD-1008 livrée (COD)\r\n`);
+    // no date column ⇒ no <cols>
+    expect(strFromU8(unzipSync(new Uint8Array(writeXlsx('S', [['a']])))['xl/worksheets/sheet1.xml']!)).not.toContain('<cols>');
+  });
+});
+
+describe('journeys 18/11 J11r-2: totals rows', () => {
+  const columns = [
+    { header: 'Libellé', value: (r: { l: string; a: number }) => r.l },
+    { header: 'Montant', value: (r: { l: string; a: number }) => r.a },
+  ];
+  const rows = [
+    { l: 'Vente', a: 4500 },
+    { l: 'Achat', a: -3000 },
+  ];
+  it('the XLSX ends with the footer rows in bold (header bold too); the CSV keeps the data rows only', () => {
+    const xlsx = writeTable('xlsx', 'Caisse', columns, rows, [['Totaux', 1500]]);
+    expect(readXlsx(xlsx.body)).toEqual([
+      ['Libellé', 'Montant'],
+      ['Vente', '4500'],
+      ['Achat', '-3000'],
+      ['Totaux', '1500'],
+    ]);
+    const sheet = strFromU8(unzipSync(new Uint8Array(xlsx.body))['xl/worksheets/sheet1.xml']!);
+    expect(sheet).toContain('<c r="A1" s="3" t="inlineStr">');
+    expect(sheet).toContain('<c r="B4" s="3"><v>1500</v></c>');
+    expect(sheet).toContain('<c r="B2"><v>4500</v></c>');
+    const styles = strFromU8(unzipSync(new Uint8Array(xlsx.body))['xl/styles.xml']!);
+    expect(styles).toContain('<font><b/>');
+    const csv = writeTable('csv', 'Caisse', columns, rows, [['Totaux', 1500]]).body.toString('utf8');
+    expect(csv).not.toContain('Totaux');
   });
 });

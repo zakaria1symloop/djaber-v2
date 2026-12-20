@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 import { expectNoA11yViolations } from './support/a11y';
 import { apiReady, createAccount, expectUrl, loginHome, type Account } from './support/m1';
 import { archiveProduct, catalogReady, seedCategory, seedProduct, setStockMode, sku } from './support/m2';
+import { errText } from './support/error-text';
 
 test.describe.configure({ mode: 'serial' });
 let account: Account;
@@ -86,7 +87,7 @@ test('CAT-09 advanced mode: every block of a variant product, inline variant edi
   await dialog.getByRole('button', { name: 'Annuler' }).click();
 });
 
-test('CAT-09 simple mode: only gallery, price, stock, agents and validation', async ({ page, request }) => {
+test('CAT-09 simple mode: gallery, variants (no cost column — J07-8), price, stock, agents and validation', async ({ page, request }) => {
   await setStockMode(request, account, 'simple');
   try {
     await loginHome(page, account);
@@ -96,7 +97,11 @@ test('CAT-09 simple mode: only gallery, price, stock, agents and validation', as
     await expect(page.getByTestId('block-stock')).toBeVisible();
     await expect(page.getByTestId('block-gallery')).toBeVisible();
     await expect(page.getByTestId('block-moderation')).toBeVisible();
-    for (const hidden of ['block-variants', 'block-movements', 'pricing-cost', 'pricing-margin']) await expect(page.getByTestId(hidden)).toHaveCount(0);
+    // journeys 16/11 J07-8: a product with variants keeps its variants table in simple mode (the edit form and the stock
+    // dashboard show them too), without the cost column
+    await expect(page.getByTestId('block-variants')).toBeVisible();
+    await expect(page.getByTestId('block-variants').getByRole('columnheader', { name: 'COÛT' })).toHaveCount(0);
+    for (const hidden of ['block-movements', 'pricing-cost', 'pricing-margin']) await expect(page.getByTestId(hidden)).toHaveCount(0);
   } finally {
     await setStockMode(request, account, 'advanced');
   }
@@ -133,7 +138,7 @@ test('AT-CAT-13 restore an archived product whose SKU was reused: PRODUCT_SKU_AL
   const dialog = page.getByRole('dialog');
   await dialog.getByTestId('restore-submit').click();
   // the dialog asks for a new SKU
-  await expect(dialog).toContainText('PRODUCT_SKU_ALREADY_EXISTS');
+  await expect(dialog).toContainText(errText('PRODUCT_SKU_ALREADY_EXISTS'));
   await expect(dialog.locator('#restore-sku')).toBeVisible();
   await expect(page.getByTestId('archived-banner')).toBeVisible();
 

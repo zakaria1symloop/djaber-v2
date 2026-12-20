@@ -3,19 +3,17 @@
 // Cards VISIBLE / POPULAIRE / ARCHIVÉ · n ABONNÉS RESTANTS, inline editor `?edit=<id>` with version n → n+1 and the
 // server impact preview, Dupliquer (= create dialog prefilled), Migrer les abonnés, delete blocked by PLAN_IN_USE.
 import type { PlanAdminDto } from '@djaber/shared';
-import { ActionsMenu, AdminCard, Button, Card, EmptyState, MonoChip, PlanCardsSkeleton, toast } from '@djaber/ui';
-import { useMutation } from '@tanstack/react-query';
+import { ActionsMenu, AdminCard, Button, Card, EmptyState, MonoChip, PlanCardsSkeleton } from '@djaber/ui';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { AdminPage, AdminQueryError } from '@/features/admin/admin-page';
-import { adminWrite, useAdminGet, useAdminInvalidate } from '@/features/admin/api';
-import { CreatePlanDialog, DeletePlanDialog, MigratePlanDialog } from '@/features/admin/plans/dialogs';
+import { useAdminGet } from '@/features/admin/api';
+import { CreatePlanDialog, DeletePlanDialog, MigratePlanDialog, PlanStateDialog } from '@/features/admin/plans/dialogs';
 import { PlanEditor } from '@/features/admin/plans/editor';
 import { draftOf, type PlanDraft } from '@/features/admin/plans/form';
 import { usePlatform } from '@/features/admin/platform';
 import { useFormats, useLimit } from '@/features/admin/ui';
 import { toMenuActions } from '@/lib/actions';
-import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 
 const FEATURE_LINE = ['voice_notes', 'image_recognition', 'google_sheets', 'api_keys', 'couriers'] as const;
@@ -31,27 +29,16 @@ export default function AdminPlansPage() {
   const router = useRouter();
   const pathname = usePathname();
   const q = useAdminGet<PlanAdminDto[]>('/admin/plans');
-  const invalidate = useAdminInvalidate();
   const [create, setCreate] = useState<{ initial: PlanDraft | null } | null>(null);
   const [del, setDel] = useState<PlanAdminDto | null>(null);
   const [migrate, setMigrate] = useState<PlanAdminDto | null>(null);
+  const [state, setState] = useState<{ plan: PlanAdminDto; action: 'archive' | 'restore' } | null>(null);
   const editId = params.get('edit');
   const setEdit = (id: string | null) => {
     const p = new URLSearchParams(params.toString());
     if (id) p.set('edit', id);
     else p.delete('edit');
     router.replace(p.toString() ? `${pathname}?${p}` : pathname, { scroll: false });
-  };
-  const archive = useMutation({ mutationFn: (id: string) => adminWrite(`/admin/plans/${id}/archive`, 'POST', {}) });
-  const restore = useMutation({ mutationFn: (id: string) => adminWrite(`/admin/plans/${id}/restore`, 'POST', {}) });
-  const run = async (m: typeof archive, id: string, done: string) => {
-    try {
-      await m.mutateAsync(id);
-      void invalidate('/admin/plans');
-      toast(done);
-    } catch (e) {
-      toast({ tone: 'danger', message: errorMessage(e, t) });
-    }
   };
   const plans = q.data ?? [];
   const editing = plans.find((p) => p.id === editId) ?? null;
@@ -69,8 +56,8 @@ export default function AdminPlansPage() {
         edit: { label: t('admin.plans.action.edit'), onSelect: () => setEdit(p.id), hidden: !write },
         duplicate: { label: t('admin.plans.action.duplicate'), onSelect: () => setCreate({ initial: draftOf(p) }), hidden: !write },
         migrate: { label: t('admin.plans.action.migrate'), onSelect: () => setMigrate(p), hidden: !write },
-        archive: { label: t('admin.plans.action.archive'), onSelect: () => void run(archive, p.id, t('admin.plans.archived')), hidden: !write },
-        restore: { label: t('admin.plans.action.restore'), onSelect: () => void run(restore, p.id, t('admin.plans.restored')), hidden: !write },
+        archive: { label: t('admin.plans.action.archive'), onSelect: () => setState({ plan: p, action: 'archive' }), hidden: !write },
+        restore: { label: t('admin.plans.action.restore'), onSelect: () => setState({ plan: p, action: 'restore' }), hidden: !write },
         delete: { label: t('admin.plans.action.delete'), onSelect: () => setDel(p), destructive: true, hidden: !write, separated: true },
       },
       t,
@@ -118,7 +105,7 @@ export default function AdminPlansPage() {
                   { label: t('admin.plans.card.credits'), value: t('admin.plans.card.creditsValue', { value: limit(p.limits.monthlyCredits) }) },
                   { label: t('admin.plans.card.limits'), value: t('admin.plans.card.limitsValue', { pages: limit(p.limits.maxPages), agents: limit(p.limits.maxAgents), members: limit(p.limits.maxMembers), products: limit(p.limits.maxProducts) }) },
                   { label: t('admin.plans.card.features'), value: FEATURE_LINE.map((k) => `${t(`admin.plans.feature.${k}`)} ${(p.features ?? p.limits.features).includes(k) ? '✓' : '✗'}`).join(' · ') },
-                  { label: t('admin.plans.card.subscribers'), value: t('admin.plans.card.subscribersValue', { count: f.num(p.subscribers) }) },
+                  { label: t('admin.plans.card.subscribers'), value: t('admin.plans.card.subscribersValue', { count: p.subscribers }) },
                 ]}
                 actions={
                   write ? (
@@ -147,9 +134,10 @@ export default function AdminPlansPage() {
           })}
         </div>
       )}
-      {editing ? <PlanEditor key={`${editing.id}:${editing.version}`} plan={editing} canWrite={write} onClose={() => setEdit(null)} onArchive={() => void run(archive, editing.id, t('admin.plans.archived')).then(() => setEdit(null))} /> : null}
+      {editing ? <PlanEditor key={`${editing.id}:${editing.version}`} plan={editing} canWrite={write} onClose={() => setEdit(null)} onArchive={() => setState({ plan: editing, action: 'archive' })} /> : null}
       <CreatePlanDialog open={!!create} initial={create?.initial} onClose={() => setCreate(null)} />
       <DeletePlanDialog plan={del} plans={plans} open={!!del} onClose={() => setDel(null)} />
+      <PlanStateDialog plan={state?.plan ?? null} action={state?.action ?? null} onClose={() => setState(null)} onDone={() => state?.plan.id === editId && setEdit(null)} />
       <MigratePlanDialog plan={migrate} plans={plans} open={!!migrate} onClose={() => setMigrate(null)} />
     </AdminPage>
   );

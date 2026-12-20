@@ -1,6 +1,6 @@
 'use client';
 // ADM-04 dialogs — DLG "Créer un plan" (slug unique PLAN_SLUG_TAKEN, ≥ 1 limit > 0, card preview), "Supprimer le plan
-// « … »" (PLAN_IN_USE n ⇒ migrate then archive) and "Migrer les abonnés" (same target + when + reason).
+// « … »" (PLAN_IN_USE n ⇒ migrate then archive), "Migrer les abonnés" (same target + when + reason), archive / restore.
 import { formatNumber, type PlanAdminDto } from '@djaber/shared';
 import { Button, Checkbox, Field, FormAlert, Input, PlanCard, Select, toast } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
@@ -9,7 +9,7 @@ import { ApiError } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { adminWrite, useAdminInvalidate } from '../api';
 import { AdminDialog, NO_ERRORS, ReasonField, reasonOk, toServerErrors, useOnOpen, type ServerErrors } from '../dialog-kit';
-import { useFormats, useLimit } from '../ui';
+import { useLimit } from '../ui';
 import { EMPTY_PLAN, FeatureChips, hasOneLimit, MoneyField, SignedField, toPlanInput, yearlyDiscount, type PlanDraft } from './form';
 
 const LIMIT_FIELDS = ['maxPages', 'maxAgents', 'maxProducts', 'maxConversationsPerMonth', 'maxMembers', 'monthlyCredits'] as const;
@@ -151,11 +151,11 @@ export function DeletePlanDialog({ plan, plans, open, onClose }: { plan: PlanAdm
   const [reason, setReason] = useState('');
   const [blocked, setBlocked] = useState<number | null>(null);
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
-  const del = useMutation({ mutationFn: (id: string) => adminWrite(`/admin/plans/${id}`, 'DELETE') });
+  const del = useMutation({ mutationFn: ({ id, body }: { id: string; body: unknown }) => adminWrite(`/admin/plans/${id}`, 'DELETE', body) });
   const migrate = useMutation({
-    mutationFn: async ({ id, body }: { id: string; body: unknown }) => {
+    mutationFn: async ({ id, body }: { id: string; body: { toPlanId: string; when: string; reason: string } }) => {
       await adminWrite(`/admin/plans/${id}/migrate`, 'POST', body);
-      await adminWrite(`/admin/plans/${id}/archive`, 'POST', {});
+      await adminWrite(`/admin/plans/${id}/archive`, 'POST', { reason: body.reason });
     },
   });
   useOnOpen(open, () => {
@@ -169,13 +169,13 @@ export function DeletePlanDialog({ plan, plans, open, onClose }: { plan: PlanAdm
   const onDelete = async () => {
     setErrors(NO_ERRORS);
     try {
-      await del.mutateAsync(plan.id);
-      void invalidate('/admin/plans');
+      await del.mutateAsync({ id: plan.id, body: { reason: reason.trim() } });
+      void invalidate('/admin/plans', '/admin/audit-logs');
       toast(t('admin.plans.delete.done'));
       onClose();
     } catch (e) {
       if (e instanceof ApiError && e.code === 'PLAN_IN_USE') setBlocked(Number(e.body.params.count ?? plan.subscribers));
-      else setErrors(toServerErrors(e, t, []));
+      else setErrors(toServerErrors(e, t, ['reason'], { ADMIN_REASON_REQUIRED: 'reason' }));
     }
   };
   const onMigrate = async () => {
@@ -198,7 +198,7 @@ export function DeletePlanDialog({ plan, plans, open, onClose }: { plan: PlanAdm
       title={t('admin.plans.delete.title', { name: plan.name })}
       submitLabel={inUse ? t('admin.plans.delete.migrate') : t('admin.plans.delete.submit')}
       destructive={!inUse}
-      disabled={inUse ? !target || !reasonOk(reason) : false}
+      disabled={(inUse && !target) || !reasonOk(reason)}
       pending={del.isPending || migrate.isPending}
       error={errors.form}
       extra={inUse ? <Button variant="ghost" disabled title={t('error.PLAN_IN_USE', { count: blocked })}>{t('admin.plans.delete.submit')}</Button> : undefined}
@@ -217,18 +217,61 @@ export function DeletePlanDialog({ plan, plans, open, onClose }: { plan: PlanAdm
               ))}
             </Select>
           </Field>
-          <ReasonField value={reason} onChange={setReason} error={errors.fields.reason} />
         </>
       ) : (
         <p className="text-[14px] text-text-secondary">{t('admin.plans.delete.confirm')}</p>
       )}
+      <ReasonField value={reason} onChange={setReason} error={errors.fields.reason} />
+    </AdminDialog>
+  );
+}
+
+/** « Archiver » / « Restaurer » (QA 13/12): one click changed what every shop can buy — it now asks for a reason, kept in the audit log. */
+export function PlanStateDialog({ plan, action, onClose, onDone }: { plan: PlanAdminDto | null; action: 'archive' | 'restore' | null; onClose: () => void; onDone?: () => void }) {
+  const t = useT();
+  const invalidate = useAdminInvalidate();
+  const [reason, setReason] = useState('');
+  const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
+  const m = useMutation({ mutationFn: ({ id, kind, body }: { id: string; kind: string; body: unknown }) => adminWrite(`/admin/plans/${id}/${kind}`, 'POST', body) });
+  useOnOpen(!!action, () => {
+    setReason('');
+    setErrors(NO_ERRORS);
+  });
+  if (!plan || !action) return null;
+  const submit = async () => {
+    setErrors(NO_ERRORS);
+    try {
+      await m.mutateAsync({ id: plan.id, kind: action, body: { reason: reason.trim() } });
+      void invalidate('/admin/plans', '/admin/audit-logs');
+      toast(t(action === 'archive' ? 'admin.plans.archived' : 'admin.plans.restored'));
+      onClose();
+      onDone?.();
+    } catch (e) {
+      setErrors(toServerErrors(e, t, ['reason'], { ADMIN_REASON_REQUIRED: 'reason' }));
+    }
+  };
+  return (
+    <AdminDialog
+      open
+      onClose={onClose}
+      testId={`dlg-plan-${action}`}
+      size="sm"
+      title={t(`admin.plans.${action}.title`, { name: plan.name })}
+      submitLabel={t(`admin.plans.${action}.submit`)}
+      disabled={!reasonOk(reason)}
+      pending={m.isPending}
+      error={errors.form}
+      onSubmit={() => void submit()}
+    >
+      <p className="text-[14px] text-text-secondary">{t(`admin.plans.${action}.body`, { count: plan.subscribers })}</p>
+      <ReasonField value={reason} onChange={setReason} error={errors.fields.reason} />
     </AdminDialog>
   );
 }
 
 export function MigratePlanDialog({ plan, plans, open, onClose }: { plan: PlanAdminDto | null; plans: PlanAdminDto[]; open: boolean; onClose: () => void }) {
   const t = useT();
-  const f = useFormats();
+  const limit = useLimit();
   const invalidate = useAdminInvalidate();
   const [target, setTarget] = useState('');
   const [when, setWhen] = useState<'now' | 'next_period'>('next_period');
@@ -242,6 +285,8 @@ export function MigratePlanDialog({ plan, plans, open, onClose }: { plan: PlanAd
     setErrors(NO_ERRORS);
   });
   if (!plan) return null;
+  const to = plans.find((p) => p.id === target);
+  const toFree = !!to && !to.priceMonthly && !to.priceYearly;
   const submit = async () => {
     setErrors(NO_ERRORS);
     try {
@@ -260,7 +305,7 @@ export function MigratePlanDialog({ plan, plans, open, onClose }: { plan: PlanAd
       testId="dlg-plan-migrate"
       size="sm"
       title={t('admin.plans.migrate.title')}
-      context={t('admin.plans.migrate.context', { name: plan.name, count: f.num(plan.subscribers) })}
+      context={t('admin.plans.migrate.context', { name: plan.name, count: plan.subscribers })}
       submitLabel={t('admin.plans.migrate.submit')}
       disabled={!target || !reasonOk(reason)}
       pending={m.isPending}
@@ -287,6 +332,12 @@ export function MigratePlanDialog({ plan, plans, open, onClose }: { plan: PlanAd
           </label>
         ))}
       </div>
+      {/* QA 13/12 (D5): what the migration does to the subscribers, before it is sent */}
+      {to ? (
+        <FormAlert tone="info">
+          <span data-testid="plan-migrate-note">{t(`admin.plans.migrate.note.${toFree ? 'free' : when}`, { from: plan.name, to: to.name, credits: limit(to.limits.monthlyCredits) })}</span>
+        </FormAlert>
+      ) : null}
       <ReasonField value={reason} onChange={setReason} error={errors.fields.reason} />
     </AdminDialog>
   );

@@ -3,10 +3,15 @@
 import { HANDOFF_RULE_KINDS, ORDER_FIELD_KEYS, ORDER_FIELDS_LOCKED, type AgentCapabilities, type AgentHandoffRule, type AgentMetrics, type AgentOrderField, type AgentPolicies, type AgentWizardFields } from '@djaber/shared';
 import type { Agent, Prisma } from '@djaber/db';
 
-export const DEFAULT_CAPABILITIES: AgentCapabilities = { replyText: true, imageRecognition: true, voiceTranscription: true, takeOrders: true, quoteDelivery: true, crossSell: true };
+export const DEFAULT_CAPABILITIES: AgentCapabilities = { replyText: true, imageRecognition: true, voiceTranscription: true, takeOrders: true, quoteDelivery: true, crossSell: true, reviewRequest: true };
 export const DEFAULT_ORDER_FIELDS: AgentOrderField[] = ORDER_FIELD_KEYS.map((key) => ({ key, required: key !== 'phone2' && key !== 'note', locked: ORDER_FIELDS_LOCKED.includes(key) }));
 export const DEFAULT_HANDOFF_RULES: AgentHandoffRule[] = HANDOFF_RULE_KINDS.map((kind) => ({ kind, enabled: true }));
 export const EMPTY_METRICS: AgentMetrics = { conversations: 0, handledWithoutHuman: 0, orders: 0, confirmedPct: 0, delivered: 0, avgLatencyMs: 0, p95LatencyMs: 0, credits: 0, satisfaction: null };
+/**
+ * Owner decision 26/11: an FAQ entry learnt from a team member's reply that still waits for the shop's review. Like a pending
+ * `ai_suggested` row it is a suggestion: not in the prompt (inactive), not counted in the FAQ limits, not copied, not exported.
+ */
+export const LEARNING_PENDING = { source: 'human_reply', isActive: false } as const satisfies Prisma.AgentFaqWhereInput;
 
 const obj = <T>(v: unknown, fallback: T): T => (v && typeof v === 'object' && !Array.isArray(v) ? (v as T) : fallback);
 const arr = <T>(v: unknown, fallback: T[]): T[] => (Array.isArray(v) ? (v as T[]) : fallback);
@@ -57,6 +62,15 @@ const FORMALITY: Record<string, string> = { follow_customer: 'mirror the custome
 const EMOJI: Record<string, string> = { none: 'never use emojis', moderate: 'at most one emoji per message', many: 'emojis are welcome' };
 const LANG: Record<string, string> = { darija: 'Algerian darija (Arabic script)', arabizi: 'darija in Latin script (arabizi)', fr: 'French', ar: 'Arabic', kabyle: 'Kabyle', en: 'English' };
 
+/**
+ * Instructions of a preset version for a locale (tester report 2026-10-21 UX-008): a blank translation is a missing one —
+ * the French prompt (then any filled one) is used, not an empty text that left the agent with its tone line only.
+ */
+export const presetInstructions = (locales: Record<string, { systemPrompt?: string } | undefined>, locale: string): string => {
+  const filled = (l: string) => locales[l]?.systemPrompt?.trim() || '';
+  return filled(locale) || filled('fr') || filled('en') || filled('ar');
+};
+
 export const merchantInstructions = (stored: string): string => {
   const start = stored.indexOf(AUTO_START);
   const end = stored.indexOf(AUTO_END);
@@ -65,7 +79,7 @@ export const merchantInstructions = (stored: string): string => {
 };
 export const compileInstructions = (a: Pick<Agent, 'languages' | 'defaultLanguage' | 'tone' | 'formality' | 'emojiLevel'>, merchantText: string): string => {
   const lines: string[] = [];
-  if (a.languages.length) lines.push(`- Languages the shop answers in: ${a.languages.map((l) => LANG[l] ?? l).join(', ')}${a.defaultLanguage ? `; when the customer language is unclear use ${LANG[a.defaultLanguage] ?? a.defaultLanguage}` : ''}. The LANGUAGE rule below still decides the language of each reply.`);
+  if (a.languages.length) lines.push(`- Languages the shop answers in: ${a.languages.map((l) => LANG[l] ?? l).join(', ')}${a.defaultLanguage ? `; when the customer language is unclear use ${LANG[a.defaultLanguage] ?? a.defaultLanguage}` : ''}. The shop answers ONLY in these languages: a customer who writes another one is answered in the first allowed one the LANGUAGE rule gives (Algerian darija by default).`);
   if (a.tone) lines.push(`- Tone: ${TONE[a.tone] ?? a.tone}.`);
   if (a.formality) lines.push(`- Form of address: ${FORMALITY[a.formality] ?? a.formality}.`);
   if (a.emojiLevel) lines.push(`- Emojis: ${EMOJI[a.emojiLevel] ?? a.emojiLevel}.`);

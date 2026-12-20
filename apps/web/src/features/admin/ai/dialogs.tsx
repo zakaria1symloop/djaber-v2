@@ -3,18 +3,26 @@
 // INJOIGNABLE AI_PROVIDER_UNREACHABLE (save anyway) / AUCUNE CLÉ AI_PROVIDER_NO_KEY; the key is never shown again),
 // DLG "Modèle IA" (costs feed the calculator), route editor (primary / fallback, credits, timeout, threshold, bascule)
 // and "Enregistrer une version de grille" (CreditPricing, applied at each workspace's next period).
-import type { AiModelAdminDto, AiPricingSimulateInput, AiProviderAdminDto, AiProviderTestDto, AiRouteDto } from '@djaber/shared';
-import { Checkbox, Field, Input, KeyTestRow, Select, Switch, toast, type KeyTestState } from '@djaber/ui';
+import type { AiModelAdminDto, AiModelDeleteDto, AiPricingSimulateInput, AiProviderAdminDto, AiProviderTestDto, AiRouteDto } from '@djaber/shared';
+import { Checkbox, ConfirmDialog, Field, Input, KeyTestRow, Select, Switch, toast, type KeyTestState } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '@djaber/ui';
 import { ApiError } from '@/lib/api';
+import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { adminWrite, useAdminInvalidate } from '../api';
 import { AdminDialog, NO_ERRORS, ReasonField, reasonOk, toServerErrors, useOnOpen, type ServerErrors } from '../dialog-kit';
 
-type TestResult = { state: KeyTestState; latency?: number };
+/** `reason` / `status`: why it failed (`details` of AI_PROVIDER_UNREACHABLE); `missing`: models the provider does not list (UX-013). */
+type TestResult = { state: KeyTestState; latency?: number; reason?: string; status?: number; missing?: string[] };
 const testState = (e: unknown): KeyTestState => (e instanceof ApiError ? (e.code === 'AI_PROVIDER_KEY_REJECTED' ? 'rejected' : e.code === 'AI_PROVIDER_UNREACHABLE' ? 'unreachable' : e.code === 'AI_PROVIDER_NO_KEY' ? 'no_key' : 'rejected') : 'unreachable');
+
+/** The reason of a failed test, from the API error (`details.reason`, `details.status`). */
+export const testFailureOf = (e: unknown): Pick<TestResult, 'reason' | 'status'> => {
+  const d = e instanceof ApiError ? (e.body.details as { reason?: unknown; status?: unknown } | null | undefined) : null;
+  return { reason: typeof d?.reason === 'string' ? d.reason : e instanceof ApiError ? undefined : 'network', status: typeof d?.status === 'number' ? d.status : undefined };
+};
 
 export function KeyResult({ r }: { r: TestResult }) {
   const t = useT();
@@ -22,6 +30,8 @@ export function KeyResult({ r }: { r: TestResult }) {
   return (
     <KeyTestRow state={r.state} pill={pill}>
       {t(`admin.ai.key.state.${r.state}`)}
+      {r.reason && t.has(`admin.ai.key.reason.${r.reason}`) ? <span className="block" data-testid="key-test-reason">{t(`admin.ai.key.reason.${r.reason}`, { status: r.status ?? '' })}</span> : null}
+      {r.missing?.length ? <span className="block text-accent-starred" data-testid="key-test-missing">{t('admin.ai.key.missingModels', { models: r.missing.join(', ') })}</span> : null}
     </KeyTestRow>
   );
 }
@@ -47,15 +57,17 @@ export function ProviderKeyDialog({ providers, initial, open, onClose }: { provi
     setResult({ state: 'testing' });
     try {
       const r = await test.mutateAsync({ key, apiKey: apiKey.trim() });
-      setResult({ state: 'ok', latency: r.latencyMs });
+      setResult({ state: 'ok', latency: r.latencyMs, missing: r.missingModels });
     } catch (e) {
-      setResult({ state: testState(e) });
+      setResult({ state: testState(e), ...testFailureOf(e) });
     }
   };
   const submit = async () => {
     setErrors(NO_ERRORS);
     try {
       await save.mutateAsync({ key, apiKey: apiKey.trim() });
+      // recette 11/11: the saved key is tested at once (stored result ⇒ the card pill says whether it works)
+      await adminWrite(`/admin/ai-providers/${key}/test`, 'POST', {}).catch(() => null);
       void invalidate('/admin/ai-providers', '/admin/ai-routes', '/admin/ai-pricing');
       toast(t('admin.ai.key.saved', { name: provider?.displayName ?? key }));
       onClose();
@@ -69,7 +81,8 @@ export function ProviderKeyDialog({ providers, initial, open, onClose }: { provi
       onClose={onClose}
       testId="dlg-provider-key"
       title={t('admin.ai.key.title')}
-      context={t('admin.ai.key.context', { name: provider?.displayName ?? key })}
+      // full-test 15/11 ADMIN-19.6: « remplacer la clé » only when the provider has one
+      context={t(provider?.keyHint ? 'admin.ai.key.context' : 'admin.ai.key.contextNew', { name: provider?.displayName ?? key })}
       submitLabel={t('action.save')}
       disabled={apiKey.trim().length < 8 || result?.state === 'testing' || result?.state === 'rejected'}
       pending={save.isPending}
@@ -116,8 +129,11 @@ export function ModelDialog({ model, providers, open, onClose }: { model: AiMode
   const [threshold, setThreshold] = useState('2');
   const [active, setActive] = useState(true);
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const m = useMutation({ mutationFn: (fn: () => Promise<unknown>) => fn() });
+  const del = useMutation({ mutationFn: (id: string) => adminWrite<AiModelDeleteDto>(`/admin/ai-models/${id}`, 'DELETE') });
   useOnOpen(open, () => {
+    setConfirmDelete(false);
     setProviderKey(model?.providerKey ?? providers[0]?.key ?? 'openai');
     setModelId(model?.modelId ?? '');
     setDisplayName(model?.displayName ?? '');
@@ -145,18 +161,42 @@ export function ModelDialog({ model, providers, open, onClose }: { model: AiMode
     }
   };
   const decimal = (v: string) => v.replace(/[^\d.,]/g, '');
+  // UX-032: refused while a route uses the model (AI_MODEL_IN_ROUTE); a model that already served is switched off instead
+  const routed = model?.usedBy.length ?? 0;
+  const onDelete = async () => {
+    if (!model) return;
+    setErrors(NO_ERRORS);
+    try {
+      const r = await del.mutateAsync(model.id);
+      void invalidate('/admin/ai-models', '/admin/ai-providers', '/admin/ai-routes', '/admin/ai-pricing');
+      toast(t(r.outcome === 'deactivated' ? 'admin.ai.model.delete.deactivated' : 'admin.ai.model.delete.done'));
+      setConfirmDelete(false);
+      onClose();
+    } catch (e) {
+      setConfirmDelete(false);
+      setErrors({ form: errorMessage(e, t), fields: {} });
+    }
+  };
   return (
+    <>
     <AdminDialog
       open={open}
       onClose={onClose}
       testId="dlg-model"
       title={t('admin.ai.model.title')}
-      context={t('admin.ai.model.context')}
+      context={model ? `${model.provider} · ${model.displayName}` : t('admin.ai.model.newContext')}
       submitLabel={t('action.save')}
       disabled={!modelId.trim() || caps.length === 0}
       pending={m.isPending}
       error={errors.form}
       note={t('admin.ai.model.note')}
+      extra={
+        model ? (
+          <Button variant="ghost" className="text-accent-alert" disabled={routed > 0 || m.isPending} title={routed > 0 ? t('error.AI_MODEL_IN_ROUTE', { count: routed }) : undefined} onClick={() => setConfirmDelete(true)} data-testid="dlg-model-delete">
+            {t('admin.ai.model.delete.action')}
+          </Button>
+        ) : undefined
+      }
       onSubmit={() => void submit()}
     >
       <div className="grid gap-3 sm:grid-cols-3">
@@ -211,7 +251,21 @@ export function ModelDialog({ model, providers, open, onClose }: { model: AiMode
       <Field label={t('admin.ai.model.displayName')} htmlFor="m-name">
         <Input id="m-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
       </Field>
+      {routed > 0 ? <p className="text-[12px] text-text-muted" data-testid="dlg-model-routed">{t('error.AI_MODEL_IN_ROUTE', { count: routed })}</p> : null}
     </AdminDialog>
+    <ConfirmDialog
+      open={confirmDelete}
+      onOpenChange={(o) => !o && !del.isPending && setConfirmDelete(false)}
+      title={t('admin.ai.model.delete.title', { name: model?.displayName ?? '' })}
+      description={t('admin.ai.model.delete.confirm')}
+      confirmLabel={t('admin.ai.model.delete.action')}
+      cancelLabel={t('action.cancel')}
+      closeLabel={t('action.close')}
+      destructive
+      loading={del.isPending}
+      onConfirm={() => void onDelete()}
+    />
+    </>
   );
 }
 
@@ -224,9 +278,12 @@ export function RouteDialog({ route, models, open, onClose }: { route: AiRouteDt
   const [timeout, setTimeoutSec] = useState('20');
   const [threshold, setThreshold] = useState('2');
   const [failover, setFailover] = useState(false);
+  const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
   const m = useMutation({ mutationFn: (b: { cap: string; body: unknown }) => adminWrite(`/admin/ai-routes/${b.cap}`, 'PUT', b.body) });
-  const idOf = (modelId: string | undefined) => models.find((x) => x.modelId === modelId)?.id ?? '';
+  // journeys 16/11 J13-7: the route carries the model's row id (AiRouteDto.primary.modelId = AiModel.id) — it was compared with
+  // the provider's model name, so the current primary never showed and the form could not be saved without changing it
+  const idOf = (ref: string | undefined) => (ref ? (models.find((x) => x.id === ref) ?? models.find((x) => x.modelId === ref))?.id ?? '' : '');
   useOnOpen(open, () => {
     setPrimary(idOf(route?.primary.modelId));
     setFallback(idOf(route?.fallback?.modelId));
@@ -234,23 +291,26 @@ export function RouteDialog({ route, models, open, onClose }: { route: AiRouteDt
     setTimeoutSec(String(route?.timeoutSec ?? 20));
     setThreshold(String(route?.errorThresholdPct ?? 2));
     setFailover(route?.state === 'failover');
+    setReason('');
     setErrors(NO_ERRORS);
   });
   if (!route) return null;
-  const eligible = models.filter((x) => x.isActive && x.capabilities.includes(route.capability));
+  // the models of the route's capability, plus the ones in use (shown even when switched off, so the admin sees what runs)
+  const inUse = [idOf(route.primary.modelId), idOf(route.fallback?.modelId)];
+  const eligible = models.filter((x) => (x.isActive && modelFits(x, route.capability)) || inUse.includes(x.id));
   const submit = async () => {
     setErrors(NO_ERRORS);
     try {
-      await m.mutateAsync({ cap: route.capability, body: { primaryModelId: primary, fallbackModelId: fallback || null, creditCost: Number(credits), timeoutSec: Number(timeout), errorThresholdPct: Number(threshold), failoverActive: failover } });
+      await m.mutateAsync({ cap: route.capability, body: { primaryModelId: primary, fallbackModelId: fallback || null, ...(route.capability === 'embeddings' ? { creditCost: Number(credits) } : {}), timeoutSec: Number(timeout), errorThresholdPct: Number(threshold), failoverActive: failover, reason: reason.trim() } });
       void invalidate('/admin/ai-routes', '/admin/ai-providers', '/admin/ai-pricing');
       toast(t('admin.ai.route.saved'));
       onClose();
     } catch (e) {
-      setErrors(toServerErrors(e, t, ['primaryModelId', 'fallbackModelId', 'creditCost', 'timeoutSec', 'errorThresholdPct']));
+      setErrors(toServerErrors(e, t, ['primaryModelId', 'fallbackModelId', 'creditCost', 'timeoutSec', 'errorThresholdPct', 'reason'], { ADMIN_REASON_REQUIRED: 'reason' }));
     }
   };
   return (
-    <AdminDialog open={open} onClose={onClose} testId="dlg-route" title={t('admin.ai.route.title', { cap: t(`admin.ai.capLong.${route.capability}`) })} submitLabel={t('action.save')} disabled={!primary} pending={m.isPending} error={errors.form} onSubmit={() => void submit()}>
+    <AdminDialog open={open} onClose={onClose} testId="dlg-route" title={t('admin.ai.route.title', { cap: t(`admin.ai.capLong.${route.capability}`) })} submitLabel={t('action.save')} disabled={!primary || !reasonOk(reason)} pending={m.isPending} error={errors.form} onSubmit={() => void submit()}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('admin.ai.col.primary')} required htmlFor="r-primary" error={errors.fields.primaryModelId}>
           <Select id="r-primary" value={primary} onChange={(e) => setPrimary(e.target.value)}>
@@ -274,8 +334,9 @@ export function RouteDialog({ route, models, open, onClose }: { route: AiRouteDt
         </Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Field label={t('admin.ai.col.credits')} htmlFor="r-credits" error={errors.fields.creditCost}>
-          <Input id="r-credits" inputMode="numeric" dir="ltr" value={credits} onChange={(e) => setCredits(e.target.value.replace(/\D/g, ''))} />
+        {/* UX-160: what shops pay changes with a pricing version (calculator), never from here */}
+        <Field label={t('admin.ai.col.credits')} htmlFor="r-credits" error={errors.fields.creditCost} hint={route.capability === 'embeddings' ? undefined : t('admin.ai.route.creditsHint')}>
+          <Input id="r-credits" inputMode="numeric" dir="ltr" value={credits} disabled={route.capability !== 'embeddings'} onChange={(e) => setCredits(e.target.value.replace(/\D/g, ''))} />
         </Field>
         <Field label={t('admin.ai.model.timeout')} htmlFor="r-timeout" error={errors.fields.timeoutSec}>
           <Input id="r-timeout" inputMode="numeric" dir="ltr" value={timeout} onChange={(e) => setTimeoutSec(e.target.value.replace(/\D/g, ''))} />
@@ -288,6 +349,72 @@ export function RouteDialog({ route, models, open, onClose }: { route: AiRouteDt
         <Switch checked={failover} onCheckedChange={setFailover} label={t('admin.ai.route.failover')} />
         {t('admin.ai.route.failover')}
       </label>
+      <ReasonField value={reason} onChange={setReason} error={errors.fields.reason} />
+    </AdminDialog>
+  );
+}
+
+/**
+ * Journey J13r (J13-7): the models a route may use — the route's capability, and a speech-to-text model (Whisper) only on
+ * the voice route, whatever capabilities its row claims.
+ */
+export const modelFits = (m: Pick<AiModelAdminDto, 'modelId' | 'capabilities'>, capability: string) =>
+  m.capabilities.includes(capability) && (capability === 'transcription' || !/whisper/i.test(m.modelId));
+
+/** The route's model row id, whether the DTO carries the row id or the provider's model name (J13-7 / J13r-6). */
+export const routeModelId = (models: Pick<AiModelAdminDto, 'id' | 'modelId'>[], ref: string | undefined) => (ref ? (models.find((x) => x.id === ref) ?? models.find((x) => x.modelId === ref))?.id : undefined);
+
+/**
+ * Journey J13r-6: « Forcer la bascule » / « Revenir au principal » from the route menu — a platform-wide switch, confirmed
+ * with « Raison * » (≥ 10 chars, logged on `ai_route.update`); the route keeps its models, credits, timeout and threshold.
+ */
+export function FailoverDialog({ req, models, onClose }: { req: { route: AiRouteDto; on: boolean } | null; models: AiModelAdminDto[]; onClose: () => void }) {
+  const t = useT();
+  const invalidate = useAdminInvalidate();
+  const [reason, setReason] = useState('');
+  const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
+  const m = useMutation({ mutationFn: (b: { cap: string; body: unknown }) => adminWrite(`/admin/ai-routes/${b.cap}`, 'PUT', b.body) });
+  useOnOpen(!!req, () => {
+    setReason('');
+    setErrors(NO_ERRORS);
+  });
+  if (!req) return null;
+  const { route, on } = req;
+  const primaryModelId = routeModelId(models, route.primary.modelId);
+  const fallbackModelId = routeModelId(models, route.fallback?.modelId) ?? null;
+  const cap = t(`admin.ai.capLong.${route.capability}`);
+  const submit = async () => {
+    setErrors(NO_ERRORS);
+    if (!primaryModelId) return setErrors({ ...NO_ERRORS, form: t('admin.ai.route.noPrimary') });
+    try {
+      await m.mutateAsync({ cap: route.capability, body: { primaryModelId, fallbackModelId, timeoutSec: route.timeoutSec, errorThresholdPct: route.errorThresholdPct, failoverActive: on, reason: reason.trim() } });
+      void invalidate('/admin/ai-routes', '/admin/ai-providers', '/admin/ai-pricing');
+      toast(on ? t('admin.ai.route.failoverOn') : t('admin.ai.route.failoverOff'));
+      onClose();
+    } catch (e) {
+      setErrors(toServerErrors(e, t, ['reason'], { ADMIN_REASON_REQUIRED: 'reason' }));
+    }
+  };
+  return (
+    <AdminDialog
+      open
+      onClose={onClose}
+      testId="dlg-route-failover"
+      size="sm"
+      title={on ? t('admin.ai.route.forceTitle', { cap }) : t('admin.ai.route.clearTitle', { cap })}
+      context={
+        on
+          ? t('admin.ai.route.forceEffect', { primary: `${route.primary.provider} · ${route.primary.label}`, fallback: route.fallback ? `${route.fallback.provider} · ${route.fallback.label}` : '—' })
+          : t('admin.ai.route.clearEffect', { primary: `${route.primary.provider} · ${route.primary.label}` })
+      }
+      submitLabel={on ? t('admin.ai.route.force') : t('admin.ai.route.clear')}
+      destructive={on}
+      disabled={!reasonOk(reason)}
+      pending={m.isPending}
+      error={errors.form}
+      onSubmit={() => void submit()}
+    >
+      <ReasonField value={reason} onChange={setReason} error={errors.fields.reason} />
     </AdminDialog>
   );
 }

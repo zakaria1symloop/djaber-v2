@@ -33,7 +33,7 @@ describe('invitations', () => {
 
     // public preview of the invitation page
     const preview = await anonymous(app).get(`/invitations/${inv.token}`).expect(200);
-    expect(preview.body.data).toEqual({ workspaceName: 'Boutique Oran', workspaceLogoUrl: null, inviterName: 'Amine Benali', email: inv.email, role: 'operator', expiresAt: inv.dto.expiresAt });
+    expect(preview.body.data).toEqual({ workspaceName: 'Boutique Oran', workspaceLogoUrl: null, inviterName: 'Amine Benali', email: inv.email, role: 'operator', expiresAt: inv.dto.expiresAt, accountExists: false });
 
     // sign-up with the invited e-mail: no workspace is created (D30), e-mail already verified, lands in the inviter's workspace
     const before = await db.workspace.count();
@@ -92,6 +92,8 @@ describe('invitations', () => {
     expect((await invitee.post('/invitations/unknown-token-unknown-token/accept').expect(404)).body.error.code).toBe('NOT_FOUND');
     await anonymous(app).get('/invitations/unknown-token-unknown-token').expect(404);
 
+    // tester report 25/10: the page knows the invited e-mail has an account (it asks to sign in, no sign-up form)
+    expect((await anonymous(app).get(`/invitations/${inv.token}`).expect(200)).body.data.accountExists).toBe(true);
     await invitee.get(`/invitations/${inv.token}`).expect(200);
     const ok = await invitee.post(`/invitations/${inv.token}/accept`).expect(200);
     expect(ok.body.data).toMatchObject({ workspaceId: owner.workspaceId, role: 'admin', readOnly: false });
@@ -100,6 +102,8 @@ describe('invitations', () => {
     expect(user.lastWorkspaceId).toBe(owner.workspaceId);
     expect((await invitee.get('/workspace').expect(200)).body.data.id).toBe(owner.workspaceId);
     expect((await invitee.post(`/invitations/${inv.token}/accept`).expect(410)).body.error.code).toBe('INVITATION_EXPIRED');
+    // Houssem live 24/11 (B2): the page says « déjà acceptée », not « expirée ou révoquée » — the reason travels in `details`
+    expect((await anonymous(app).get(`/invitations/${inv.token}`).expect(410)).body.error).toMatchObject({ code: 'INVITATION_EXPIRED', details: { reason: 'accepted' } });
     expect(await eventually(() => db.auditLog.findFirst({ where: { workspaceId: owner.workspaceId, action: 'invitation.accept' } }))).toBeTruthy();
 
     // sign-up with an invitation for another address is refused
@@ -161,7 +165,7 @@ describe('invitations', () => {
     // AT-AUTH-11: ids of another workspace
     await other.post(`/workspace/invitations/${inv.id}/resend`).expect(404);
     await other.delete(`/workspace/invitations/${inv.id}`).expect(404);
-    await owner.post('/workspace/invitations/not-a-uuid/resend').expect(400);
+    await owner.post('/workspace/invitations/not-a-uuid/resend').expect(404);
 
     await db.invitation.update({ where: { id: inv.id }, data: { lastSentAt: new Date(Date.now() - 61_000) } });
     const resent = await owner.post(`/workspace/invitations/${inv.id}/resend`).expect(200);
@@ -175,7 +179,11 @@ describe('invitations', () => {
 
     await owner.delete(`/workspace/invitations/${inv.id}`).expect(204);
     await owner.delete(`/workspace/invitations/${inv.id}`).expect(404);
-    await anonymous(app).get(`/invitations/${fresh}`).expect(404);
+    // UX-103: the revoked link says « revoked » (410), not « unknown link » (404); it is out of the list and can be invited again
+    expect((await anonymous(app).get(`/invitations/${fresh}`).expect(410)).body.error).toMatchObject({ code: 'INVITATION_EXPIRED', details: { reason: 'revoked' } });
+    expect((await owner.get('/workspace/invitations').expect(200)).body.data.some((i: any) => i.id === inv.id)).toBe(false);
+    await owner.post(`/workspace/invitations/${inv.id}/resend`).expect(404);
+    await owner.post('/workspace/invitations', { email: inv.email, role: 'operator' }).expect(201);
     for (const action of ['invitation.resend', 'invitation.revoke']) {
       expect(await eventually(() => db.auditLog.findFirst({ where: { workspaceId: owner.workspaceId, action, entityId: inv.id } }))).toBeTruthy();
     }
@@ -245,7 +253,7 @@ describe('members', () => {
     // AT-AUTH-11
     await other.patch(`/workspace/members/${idOf(operator.userId)}`, { role: 'admin' }).expect(404);
     await other.delete(`/workspace/members/${idOf(operator.userId)}`).expect(404);
-    await owner.patch('/workspace/members/not-a-uuid', { role: 'admin' }).expect(400);
+    await owner.patch('/workspace/members/not-a-uuid', { role: 'admin' }).expect(404);
 
     // promote the operator: effective immediately (tenant cache invalidated)
     await operator.patch('/workspace', { name: 'Avant' }).expect(403);
@@ -254,6 +262,36 @@ describe('members', () => {
     await operator.patch('/workspace', { name: 'Après' }).expect(200);
     const audit = await eventually(() => db.auditLog.findFirst({ where: { workspaceId: owner.workspaceId, action: 'member.role_change' } }));
     expect(audit).toMatchObject({ actorId: owner.userId, before: { role: 'operator' }, after: { role: 'admin', userId: operator.userId } });
+  });
+
+  it('owner decision 2026-10-21 (tester report): the Owner hides sections from a member — every key of them refused at once, menu data in /me, audited; the Owner is immutable', async () => {
+    const owner = await asOwner(app);
+    const admin = await asAdmin(app, owner.workspaceId);
+    const operator = await asOperator(app, owner.workspaceId);
+    const rows = await db.membership.findMany({ where: { workspaceId: owner.workspaceId } });
+    const idOf = (userId: string) => rows.find((r) => r.userId === userId)!.id;
+    await operator.get('/orders').expect(200);
+    await operator.get('/clients').expect(200);
+    const hidden = await owner.patch(`/workspace/members/${idOf(operator.userId)}`, { hiddenSections: ['orders', 'orders', 'clients'] }).expect(200);
+    expect(hidden.body.data).toMatchObject({ role: 'operator', hiddenSections: ['clients', 'orders'] });
+    // refused at once (tenant cache dropped), read and write alike; other sections and the account keep working
+    expect((await operator.get('/orders').expect(403)).body.error.code).toBe('FORBIDDEN');
+    await operator.get('/clients').expect(403);
+    await operator.get('/products').expect(200);
+    await operator.get('/workspace/members').expect(200);
+    const me = (await operator.get('/me').expect(200)).body.data;
+    expect(me.memberships.find((m: any) => m.workspaceId === owner.workspaceId)).toMatchObject({ hiddenSections: ['clients', 'orders'] });
+    const audit = await eventually(() => db.auditLog.findFirst({ where: { workspaceId: owner.workspaceId, action: 'member.sections_change' } }));
+    expect(audit).toMatchObject({ actorId: owner.userId, before: { hiddenSections: [] }, after: { hiddenSections: ['clients', 'orders'], userId: operator.userId } });
+    // shown again
+    await owner.patch(`/workspace/members/${idOf(operator.userId)}`, { hiddenSections: ['clients'] }).expect(200);
+    await operator.get('/orders').expect(200);
+    // rules: unknown section 422, empty body 422, the Owner immutable, only the Owner writes
+    expect((await owner.patch(`/workspace/members/${idOf(operator.userId)}`, { hiddenSections: ['members'] }).expect(422)).body.error.fields).toMatchObject({ 'hiddenSections.0': 'validation.invalid' });
+    await owner.patch(`/workspace/members/${idOf(operator.userId)}`, {}).expect(422);
+    expect((await owner.patch(`/workspace/members/${idOf(owner.userId)}`, { hiddenSections: ['orders'] }).expect(422)).body.error.code).toBe('OWNER_IMMUTABLE');
+    await admin.patch(`/workspace/members/${idOf(operator.userId)}`, { hiddenSections: [] }).expect(403);
+    expect((await owner.get('/workspace/members').expect(200)).body.data.find((m: any) => m.id === idOf(operator.userId)).hiddenSections).toEqual(['clients']);
   });
 
   it('remove a member: membership gone, sessions revoked, access lost, audited', async () => {

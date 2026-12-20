@@ -2,14 +2,15 @@
 // Product search of the GDS forms ("Scanner / chercher un produit, SKU, code-barres…"): new purchase, receive dialog
 // (added line), new sale, recommendation rule. Same search as the order form (`GET /products?q`); a product with
 // variants is read in full so that the caller gets its variants (variant required on purchases and sales).
-import { formatMoney, formatNumber } from '@djaber/shared';
-import { Ltr, PickerSearch } from '@djaber/ui';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { formatNumber } from '@djaber/shared';
+import { Ltr, PickerSearch, useComboboxList } from '@djaber/ui';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { catalogKeys } from '@/features/catalog/api';
+import { catalogApi, catalogKeys } from '@/features/catalog/api';
 import type { Product, ProductListItem } from '@/features/catalog/contracts';
 import { orderFormApi, useProductSearch } from '@/features/orders/form/api';
 import { useT } from '@/lib/i18n';
+import { priceText } from '@/lib/money';
 import { useWorkspaceId } from '@/lib/session';
 
 export type PickedVariant = { id: string; name: string; sku: string | null; price: number; costPrice: number | null; stock: number };
@@ -66,6 +67,8 @@ export function ProductPicker({
   id = 'gds-product-search',
   /** a product never purchasable / sellable here is listed greyed with its reason */
   refuse,
+  /** QA 09/12 tests 35 / 36: a report filter also finds the hidden and archived products (their sales stay in the report) */
+  anyStatus = false,
 }: {
   onPick: (p: PickedProduct) => void;
   placeholder?: string;
@@ -73,20 +76,44 @@ export function ProductPicker({
   invalid?: boolean;
   id?: string;
   refuse?: (p: ProductListItem) => string | null;
+  anyStatus?: boolean;
 }) {
   const t = useT();
   const ws = useWorkspaceId();
   const qc = useQueryClient();
   const [q, setQ] = useState('');
   const [focused, setFocused] = useState(false);
+  // journey J14-2: closed after a pick / Esc while the focus stays in the field (typing, ↓ or a click open it again)
+  const [dismissed, setDismissed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const open = (focused || q.trim().length > 0) && !disabled;
-  const results = useProductSearch(q, open);
-  const rows = (results.data?.rows ?? []).filter((p) => !p.archived);
+  const open = (focused || q.trim().length > 0) && !dismissed && !disabled;
+  const activeOnly = useProductSearch(q, open && !anyStatus);
+  const term = q.trim();
+  const everyStatus = useQuery({
+    queryKey: [ws, 'products', 'list', { q: term, form: true, anyStatus: true }],
+    queryFn: () => catalogApi.products({ q: term, pageSize: 25, status: ['active', 'inactive', 'archived'] }),
+    enabled: !!ws && open && anyStatus,
+    staleTime: 10_000,
+  });
+  const results = anyStatus ? everyStatus : activeOnly;
+  const rows = (results.data?.rows ?? []).filter((p) => anyStatus || !p.archived);
+  // QA 09/12 test 35: the list stops at 25 — say so, and that typing finds the others
+  const more = (results.data?.total ?? 0) > rows.length ? (results.data?.total ?? 0) : 0;
+  const list = useComboboxList({
+    count: rows.length,
+    open,
+    onSelect: (i) => void pick(rows[i]!),
+    onOpen: () => setDismissed(false),
+    onClose: () => (setQ(''), setDismissed(true)),
+    // journey re-run J14r-2: Tab from the open list (empty search) goes on to the lines / discount / client
+    onTabAway: () => setDismissed(true),
+    isDisabled: (i) => busy || !!refuse?.(rows[i]!),
+  });
 
-  const pick = async (p: ProductListItem) => {
+  async function pick(p: ProductListItem) {
     setQ('');
-    setFocused(false);
+    // the focus stays in the search (the next product), the list closes (journeys J14-2 / J14-3)
+    setDismissed(true);
     if (!p.hasVariants) return onPick(toPicked(p));
     setBusy(true);
     try {
@@ -97,35 +124,54 @@ export function ProductPicker({
     } finally {
       setBusy(false);
     }
-  };
+  }
 
   return (
-    <div className="flex flex-col gap-2" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setFocused(false)}>
+    <div className="flex flex-col gap-2" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && (setFocused(false), setDismissed(false))}>
       <div onFocus={() => setFocused(true)}>
-        <PickerSearch id={id} value={q} onChange={setQ} placeholder={placeholder ?? t('gds.picker.placeholder')} label={placeholder ?? t('gds.picker.placeholder')} active={open} disabled={disabled} invalid={invalid} onKeyDown={(e) => e.key === 'Escape' && (setQ(''), setFocused(false))} />
+        <PickerSearch
+          id={id}
+          value={q}
+          onChange={(v) => (setQ(v), setDismissed(false))}
+          onClick={() => setDismissed(false)}
+          placeholder={placeholder ?? t('gds.picker.placeholder')}
+          label={placeholder ?? t('gds.picker.placeholder')}
+          active={open}
+          disabled={disabled}
+          invalid={invalid}
+          combobox={list.comboboxProps}
+          onKeyDown={list.onKeyDown}
+        />
       </div>
       {open ? (
-        <ul aria-label={t('orderForm.items.results')} className="max-h-72 divide-y divide-line-hairline overflow-y-auto rounded-card border border-line-edge bg-ink-surface" data-testid="gds-product-results">
-          {results.isPending ? <li className="px-3 py-2.5 text-[13px] text-text-muted">{t('common.loading')}</li> : null}
-          {!results.isPending && rows.length === 0 ? <li className="px-3 py-2.5 text-[13px] text-text-muted">{t('orderForm.items.noResults')}</li> : null}
-          {rows.map((p) => {
+        <ul id={list.listId} role="listbox" tabIndex={-1} aria-label={t('orderForm.items.results')} className="max-h-72 divide-y divide-line-hairline overflow-y-auto rounded-card border border-line-edge bg-ink-surface" data-testid="gds-product-results">
+          {results.isPending ? <li role="option" aria-disabled="true" aria-selected={false} className="px-3 py-2.5 text-[13px] text-text-muted">{t('common.loading')}</li> : null}
+          {!results.isPending && rows.length === 0 ? <li role="option" aria-disabled="true" aria-selected={false} className="px-3 py-2.5 text-[13px] text-text-muted">{t(anyStatus ? 'gds.picker.noResultsAny' : 'orderForm.items.noResults')}</li> : null}
+          {rows.map((p, i) => {
             const reason = refuse?.(p) ?? null;
             return (
-              <li key={p.id}>
-                <button type="button" onClick={() => void pick(p)} disabled={busy || !!reason} title={reason ?? undefined} className="flex w-full items-center gap-3 px-3 py-2 text-start hover:bg-ink-raised disabled:opacity-50" data-product={p.id}>
+              <li key={p.id} role="none">
+                <button type="button" {...list.optionProps(i)} onClick={() => void pick(p)} disabled={busy || !!reason} aria-disabled={busy || !!reason || undefined} title={reason ?? undefined} className="flex w-full items-center gap-3 px-3 py-2 text-start hover:bg-ink-raised aria-selected:bg-ink-raised disabled:opacity-50" data-product={p.id}>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] font-medium">{p.name}</span>
+                    <span className="block truncate text-[13px] font-medium [text-align:match-parent]" dir="auto">{p.name}</span>
                     <span className="block truncate ts-label-micro text-text-muted">
                       <Ltr>{p.sku}</Ltr>
                       {p.hasVariants ? ` · ${p.variantSummary ?? t('orderForm.items.withVariants')}` : p.trackStock && p.stock !== null ? ` · ${t('orderForm.items.stock', { count: formatNumber(p.stock) })}` : ` · ${t('orderForm.items.service')}`}
                       {reason ? ` · ${reason}` : ''}
+                      {anyStatus && p.archived ? ` · ${t('gds.picker.archived')}` : anyStatus && !p.isActive ? ` · ${t('gds.picker.hidden')}` : ''}
                     </span>
                   </span>
-                  <Ltr className="shrink-0 text-[13px] tabular-nums">{formatMoney(p.price)}</Ltr>
+                  {/* journey J02-3: the variants' range, never the unsold base price */}
+                  <Ltr className="shrink-0 text-[13px] tabular-nums">{priceText(p)}</Ltr>
                 </button>
               </li>
             );
           })}
+          {more ? (
+            <li role="none" className="px-3 py-2 ts-label-micro !normal-case text-text-muted" data-testid="gds-product-more">
+              {t('gds.picker.more', { shown: formatNumber(rows.length), total: formatNumber(more) })}
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </div>

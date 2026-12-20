@@ -11,7 +11,6 @@
   "settings.integrations.planGate.google_sheets": "Google Sheets غير مشمول في خطتك.",
   "settings.integrations.planGate.api_keys": "مفاتيح API غير مشمولة في خطتك.",
   "settings.integrations.planGate.webhooks": "الـ webhooks الصادرة غير مشمولة في خطتك.",
-
   "settings.integrations.sheets.title": "Google Sheets",
   "settings.integrations.sheets.description": "تُضاف كل طلبية إلى ورقة « Commandes » وتُحدَّث عند كل تغيير (الحالة، التتبع، الاتصال). في اتجاه واحد: Djaber ← Sheets.",
   "settings.integrations.sheets.pill.synced": "متصل · مزامنة {ago}",
@@ -34,9 +33,9 @@
   "settings.integrations.sheets.row.columns": "الأعمدة",
   "settings.integrations.sheets.row.rows": "الأسطر",
   "settings.integrations.sheets.row.lastError": "آخر خطأ",
-  "settings.integrations.sheets.tabNote": "(تبويب « {tab} »، عمود مخفي djaber_id)",
+  "settings.integrations.sheets.tabNote": "(تبويب « {tab} » في ورقتك، عمود مخفي يتيح لـ Djaber التعرّف على كل طلب)",
   "settings.integrations.sheets.noSheet": "لم تُختر أي ورقة",
-  "settings.integrations.sheets.rows": "{count} طلبية متزامنة",
+  "settings.integrations.sheets.rows": "{count, plural, one {طلبية واحدة متزامنة} two {طلبيتان متزامنتان} few {{value} طلبيات متزامنة} many {{value} طلبيةً متزامنة} other {{value} طلبية متزامنة}}",
   "settings.integrations.sheets.pending": "{count} قيد الانتظار",
   "settings.integrations.sheets.noError": "لا شيء",
   "settings.integrations.sheets.filters.allPages": "كل الصفحات",
@@ -94,9 +93,8 @@
   "settings.integrations.sheets.dialog.rangeHint": "اختياري: اتركه فارغًا لإرسال الطلبات الجديدة فقط.",
   "settings.integrations.sheets.dialog.rangeInvalid": "فترة غير صالحة: يجب أن يسبق تاريخ البداية تاريخ النهاية.",
   "settings.integrations.sheets.dialog.connect": "ربط",
-
   "settings.integrations.apiKeys.title": "مفاتيح API",
-  "settings.integrations.apiKeys.description": "وصول من خادم إلى خادم، محدود بالصلاحيات. يُعرض المفتاح مرة واحدة فقط. {rate} طلب / دقيقة لكل مفتاح.",
+  "settings.integrations.apiKeys.description": "وصول من خادم إلى خادم، محدود بالصلاحيات. يُعرض المفتاح مرة واحدة فقط. حد الطلبات لكل مفتاح: {rate} / دقيقة.",
   "settings.integrations.apiKeys.allowance": "{used} / {limit} مفاتيح نشطة",
   "settings.integrations.apiKeys.allowanceUnlimited": "{used} نشطة · غير محدود",
   "settings.integrations.apiKeys.create": "+ إنشاء مفتاح",
@@ -122,12 +120,11 @@
   "settings.integrations.apiKeys.onceNote": "انسخه الآن: لن يُعرض مرة أخرى أبدًا.",
   "settings.integrations.apiKeys.headerHint": "أرسله في الترويسة X-API-Key. المفتاح الضائع يُلغى ويُنشأ من جديد.",
   "settings.integrations.apiKeys.revokeTitle": "إلغاء « {name} »؟",
-  "settings.integrations.apiKeys.revokeText": "تُرفض الطلبات بهذا المفتاح فورًا (API_KEY_REVOKED). لا رجعة فيه.",
+  "settings.integrations.apiKeys.revokeText": "تُرفض الطلبات بهذا المفتاح فورًا. لا رجعة فيه.",
   "settings.integrations.apiKeys.revokedToast": "تم إلغاء المفتاح « {name} »",
-
   "settings.integrations.webhooks.title": "Webhooks صادرة",
   "settings.integrations.webhooks.description": "توقيع HMAC (X-Djaber-Signature)، 7 محاولات (1 دقيقة ← 24 سا)، تعطيل بعد 50 فشلًا متتاليًا مع إشعار.",
-  "settings.integrations.webhooks.allowance": "{used} / {limit} نقاط استقبال",
+  "settings.integrations.webhooks.allowance": "{used} / {limit} من نقاط الاستقبال",
   "settings.integrations.webhooks.add": "+ إضافة نقطة استقبال",
   "settings.integrations.webhooks.empty": "لا توجد نقطة استقبال",
   "settings.integrations.webhooks.emptyHint": "أضف رابطًا لاستقبال أحداث متجرك (الطلبات، المخزون، العملاء).",
@@ -153,7 +150,7 @@
   "settings.integrations.webhooks.payloadTitle": "عملية الإرسال {event}",
   "settings.integrations.webhooks.dialog.context": "التكاملات › Webhooks",
   "settings.integrations.webhooks.dialog.url": "الرابط",
-  "settings.integrations.webhooks.dialog.urlHint": "HTTPS إلزامي · WEBHOOK_URL_INVALID",
+  "settings.integrations.webhooks.dialog.urlHint": "HTTPS إلزامي",
   "settings.integrations.webhooks.dialog.events": "الأحداث",
   "settings.integrations.webhooks.dialog.eventsRequired": "اختر حدثًا واحدًا على الأقل.",
   "settings.integrations.webhooks.dialog.secret": "السر (HMAC)",
@@ -181,5 +178,6 @@
   "settings.integrations.webhooks.journal.noResponse": "بلا رد",
   "settings.integrations.webhooks.journal.replayed": "أُعيد إرسالها",
   "settings.integrations.webhooks.journal.sentAt": "أُرسلت",
-  "settings.integrations.webhooks.journal.error": "الخطأ"
+  "settings.integrations.webhooks.journal.error": "الخطأ",
+  "settings.integrations.sheets.dialog.picked": "الورقة المختارة: {name} — اضغط على «ربط»"
 }

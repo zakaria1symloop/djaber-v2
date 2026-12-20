@@ -5,6 +5,8 @@ import {
   planIntentOf,
   supportMailto,
   bestYearlyDiscount,
+  yearlyDiscountVaries,
+  canStartExport,
   cardPrice,
   cheapestPack,
   deletionView,
@@ -78,6 +80,12 @@ describe('pricing', () => {
     expect(bestYearlyDiscount([plan({ priceMonthly: 0, priceYearly: 0, yearlyDiscountPct: 0 }), plan(), plan({ yearlyDiscountPct: undefined, priceMonthly: 4900, priceYearly: 49000 })])).toBe(17);
     expect(bestYearlyDiscount([plan({ priceMonthly: 0, priceYearly: 0, yearlyDiscountPct: 0 })])).toBe(0);
   });
+  it('« jusqu’à » only when the paid plans do not all save the same (QA 13/12)', () => {
+    const free = plan({ priceMonthly: 0, priceYearly: 0, yearlyDiscountPct: 0 });
+    expect(yearlyDiscountVaries([free, plan(), plan()])).toBe(false);
+    expect(yearlyDiscountVaries([free, plan(), plan({ yearlyDiscountPct: 31 })])).toBe(true);
+    expect(yearlyDiscountVaries([])).toBe(false);
+  });
   it('card price: monthly, or the monthly equivalent of the yearly price; free stays 0', () => {
     expect(cardPrice(plan(), 'monthly')).toBe(1900);
     expect(cardPrice(plan(), 'yearly')).toBe(1583);
@@ -130,6 +138,12 @@ describe('account deletion & keys', () => {
     expect(isDeletionToken('a'.repeat(43))).toBe(true);
     expect(exportPollMs('running')).toBe(3000);
     expect(exportPollMs('done')).toBe(false);
+    // UX-047: the export can be (re)started while none is running or ready
+    expect(canStartExport(null)).toBe(true);
+    expect(canStartExport({ status: 'failed', url: null })).toBe(true);
+    expect(canStartExport({ status: 'done', url: null })).toBe(true);
+    expect(canStartExport({ status: 'running', url: null })).toBe(false);
+    expect(canStartExport({ status: 'done', url: 'https://x/e.zip' })).toBe(false);
   });
   it('accepts CMS slugs only', () => {
     expect(isCmsKey('terms')).toBe(true);
@@ -149,6 +163,9 @@ describe('seo', () => {
     expect(m.title).toBe('Djaber.ai');
     expect(m.alternates?.canonical).toBe('/ar');
     expect(pageMetadata({ locale: 'fr', path: '/x', title: 'Tarifs', description: '', noindex: true }).robots).toEqual({ index: false, follow: false });
+    // journey J12-10.3: the brand once
+    expect(pageMetadata({ locale: 'fr', path: '/pricing', title: 'Tarifs', description: '' }).title).toBe('Tarifs · Djaber.ai');
+    expect(pageMetadata({ locale: 'fr', path: '', title: 'Djaber.ai — votre vendeur IA sur Messenger & Instagram', description: '' }).title).toBe('Djaber.ai — votre vendeur IA sur Messenger & Instagram');
   });
   it('meta description strips Markdown and cuts at a word', () => {
     expect(metaDescription('## Titre\n\nUn **texte** simple.')).toBe('Un texte simple.');

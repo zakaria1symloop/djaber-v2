@@ -5,24 +5,28 @@
 // field (ÉCHEC, "Corriger et renvoyer") / ignored `DELIVERY_ORDER_ALREADY_SENT` / queued `COURIER_UNAVAILABLE`, with
 // "Imprimer n bordereaux" and "Réessayer les échecs (n)".
 import { formatNumber } from '@djaber/shared';
-import { ActionsMenu, Button, Dialog, FormAlert, Pill, ProgressBar, RadioCards, Skeleton } from '@djaber/ui';
+import { ActionsMenu, Button, buttonClass, Dialog, FormAlert, Pill, ProgressBar, RadioCards, Skeleton } from '@djaber/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { refusal, useOnOpen } from '@/features/orders/dialogs/common';
 import { useOrderActions } from '@/features/orders/use-order-actions';
-import { useRouter } from '@/i18n/navigation';
+import { Link, useRouter } from '@/i18n/navigation';
 import { isJobRunning, useJob } from '@/lib/jobs';
+import { rowErrorText } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
+import { useSession } from '@/lib/session';
 import { uuid } from '@/lib/uuid';
 import { deliveryApi, useCouriers, useDeliveryRefresh } from './api';
 import type { BulkSendResult } from './contracts';
 import { PrintLabelsDialog } from './labels';
-import { bulkRowState, courierErrorField } from './logic';
+import { bulkRowState, courierErrorField, courierHint, courierName } from './logic';
+import { docRef } from '@/lib/format-message';
 
 /** One order of the selection: `blocked` = the reason the server descriptor gives for `send_courier` (greyed). */
 export type SendTarget = { id: string; number: string; label: string; blocked?: string | null };
 
 export function BulkSendDialog({ open, orders, onClose, onFinished }: { open: boolean; orders: SendTarget[]; onClose: () => void; onFinished?: () => void }) {
   const t = useT();
+  const { can } = useSession();
   const couriers = useCouriers(open);
   const active = useMemo(() => (couriers.data ?? []).filter((c) => c.isActive), [couriers.data]);
   const [courierId, setCourierId] = useState('');
@@ -72,7 +76,7 @@ export function BulkSendDialog({ open, orders, onClose, onFinished }: { open: bo
               {t('action.cancel')}
             </Button>
             <Button variant="primary" onClick={() => void send(valid.map((o) => o.id))} loading={busy} disabled={!valid.length || !courierId} data-testid="bulk-send-submit">
-              {t('send.bulk.submit', { count: valid.length, courier: courier?.displayName ?? '' })}
+              {courier ? t('send.bulk.submit', { count: valid.length, courier: courierName(t, courier) }) : t('send.bulk.submitPlain', { count: valid.length })}
             </Button>
           </>
         }
@@ -81,9 +85,20 @@ export function BulkSendDialog({ open, orders, onClose, onFinished }: { open: bo
           {couriers.isPending ? (
             <Skeleton className="h-14 w-full" />
           ) : active.length ? (
-            <RadioCards label={t('common.courier')} columns={2} value={courierId} onChange={setCourierId} options={active.map((c) => ({ value: c.id, label: c.isDefault ? `${c.displayName} · ${t('couriers.default').toUpperCase()}` : c.displayName, description: t(`couriers.provider.${c.provider}`) }))} />
+            <div className="flex flex-col gap-2">
+            {active.length > 1 ? <p className="text-[12.5px] text-text-muted">{courierHint(t, active)}</p> : null}
+            <RadioCards label={t('common.courier')} columns={2} value={courierId} onChange={setCourierId} options={active.map((c) => ({ value: c.id, label: c.isDefault ? `${courierName(t, c)} · ${t('couriers.default').toUpperCase()}` : courierName(t, c), description: t(`couriers.provider.${c.provider}`) }))} />
+            </div>
           ) : (
-            <FormAlert tone="info">{`${t('error.DELIVERY_NO_COURIER')} (DELIVERY_NO_COURIER)`}</FormAlert>
+            // full-test DELIVERY-04: the way out is offered (configure / activate a courier, or self-delivery)
+            <div className="flex flex-col gap-2" data-testid="bulk-send-no-courier">
+              <FormAlert tone="info">{t('error.DELIVERY_NO_COURIER')}</FormAlert>
+              {can('delivery.manage') ? (
+                <Link href="/delivery/couriers" className={buttonClass({ variant: 'secondary', className: 'self-start' })}>
+                  {t('delivery.noCourier.manage')}
+                </Link>
+              ) : null}
+            </div>
           )}
           <p className="text-[13px] text-text-secondary">{t('send.bulk.valid', { count: valid.length })}</p>
           {invalid.length ? (
@@ -93,7 +108,8 @@ export function BulkSendDialog({ open, orders, onClose, onFinished }: { open: bo
                 {invalid.map((o) => (
                   <li key={o.id} className="px-3 py-2 text-[13px]">
                     <span className="block truncate">{o.label}</span>
-                    <span className="block ts-label-micro !normal-case text-accent-starred">{o.blocked}</span>
+                    {/* journey J08-12 #2: the « no courier » reason is said once above the list, not under every order */}
+                    {!active.length && o.blocked === t('error.DELIVERY_NO_COURIER') ? null : <span className="block ts-label-micro !normal-case text-accent-starred">{o.blocked}</span>}
                   </li>
                 ))}
               </ul>
@@ -105,7 +121,7 @@ export function BulkSendDialog({ open, orders, onClose, onFinished }: { open: bo
       <BulkSendResults
         jobId={jobId}
         open={open && !!jobId}
-        title={t('send.bulk.resultTitle', { courier: courier?.displayName ?? '', count: valid.length })}
+        title={t('send.bulk.resultTitle', { courier: courierName(t, courier), count: valid.length })}
         names={Object.fromEntries(orders.map((o) => [o.id, o.label]))}
         courierName={courier?.displayName ?? null}
         onRetry={(ids) => (setJobId(null), void send(ids))}
@@ -188,13 +204,13 @@ export function BulkSendResults({ jobId, open, title, names, courierName, onRetr
                 return (
                   <li key={r.id} className="flex items-start gap-3 px-3 py-2.5" data-result={st}>
                     <div className="min-w-0 flex-1">
-                      <span className="block truncate text-[14px]">{names[r.id] ?? (r.orderNumber ? `#${r.orderNumber}` : r.id)}</span>
+                      <span className="block truncate text-[14px]">{names[r.id] ?? (r.orderNumber ? `${docRef(t, r.orderNumber)}` : r.id)}</span>
                       <span className={`block ts-label-micro !normal-case ${st === 'ok' ? 'text-accent-money' : st === 'failed' ? 'text-accent-alert' : 'text-accent-starred'}`}>
                         {st === 'ok'
                           ? [t('send.bulk.created'), r.data?.trackingNumber].filter(Boolean).join(' · ')
                           : st === 'queued'
-                            ? `${t('send.bulk.queued')} (COURIER_UNAVAILABLE)`
-                            : `${r.error?.code ?? ''} · ${r.error?.message ?? ''}${field ? ` · ${t(`send.field.${field}`)}` : ''}${st === 'ignored' ? ` (${t('send.bulk.ignored')})` : ''}`}
+                            ? t('send.bulk.queued')
+                            : `${[rowErrorText(t, r.error), field ? t(`send.field.${field}`) : null].filter(Boolean).join(' · ')}${st === 'ignored' ? ` (${t('send.bulk.ignored')})` : ''}`}
                       </span>
                     </div>
                     {st === 'failed' || st === 'ignored' ? (
@@ -212,7 +228,7 @@ export function BulkSendResults({ jobId, open, title, names, courierName, onRetr
               })}
             </ul>
           )}
-          {job?.status === 'failed' ? <FormAlert>{job.error ? `${job.error.message} (${job.error.code})` : t('state.list.error.title')}</FormAlert> : null}
+          {job?.status === 'failed' ? <FormAlert>{job.error ? job.error.message : t('state.list.error.title')}</FormAlert> : null}
           {q.isError ? <FormAlert>{refusal(q.error, t)}</FormAlert> : null}
           {result && result.queued > 0 ? <p className="ts-label-micro !normal-case text-text-muted">{t('send.bulk.queuedNote', { count: formatNumber(result.queued) })}</p> : null}
         </div>
