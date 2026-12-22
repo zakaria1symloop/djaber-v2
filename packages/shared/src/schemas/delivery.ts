@@ -176,9 +176,18 @@ export const ZR_APP_BASE_URL = 'https://api.zrexpress.app';
 export type YalidinePlatform = 'yalidine' | 'guepex';
 export const YALIDINE_PLATFORMS = ['yalidine', 'guepex'] as const satisfies readonly YalidinePlatform[];
 export const GUEPEX_BASE_URL = 'https://api.guepex.app';
-/** Platform of a courier account: ZR Express (`app` / `procolis`) or Yalidine (`yalidine` / `guepex`). */
-export type CourierPlatform = ZrPlatform | YalidinePlatform;
-export type CourierCredentialField = 'token' | 'key' | 'baseUrl' | 'apiId' | 'apiToken' | 'apiKey' | 'tenantId';
+/**
+ * EcoTrack's platforms (22/12, owner: « NOEST est sous EcoTrack »): `ecotrack` = an instance speaking EcoTrack's API
+ * (`https://<courier>.ecotrack.dz`, DHD, Conexlog…; account `baseUrl` = the instance) and `noest` = NOEST Express, built
+ * on EcoTrack's platform but with its own API (app.noest-dz.com `/api/public`: API token + partner GUID; account `baseUrl`
+ * = `NOEST_BASE_URL`). 05-integrations §2.3b.
+ */
+export type EcotrackPlatform = 'ecotrack' | 'noest';
+export const ECOTRACK_PLATFORMS = ['ecotrack', 'noest'] as const satisfies readonly EcotrackPlatform[];
+export const NOEST_BASE_URL = 'https://app.noest-dz.com';
+/** Platform of a courier account: ZR Express (`app` / `procolis`), Yalidine (`yalidine` / `guepex`) or EcoTrack (`ecotrack` / `noest`). */
+export type CourierPlatform = ZrPlatform | YalidinePlatform | EcotrackPlatform;
+export type CourierCredentialField = 'token' | 'key' | 'baseUrl' | 'apiId' | 'apiToken' | 'apiKey' | 'tenantId' | 'userGuid';
 /** What a provider can do (adapter `capabilities`, api-contract `CourierAccountDto.capabilities`). */
 export type CourierCapabilities = { parcel: boolean; tracking: boolean; label: boolean; rates: boolean; stopdesk: boolean; cancel: boolean; retry: boolean; webhook: boolean; batchTrack: boolean };
 /**
@@ -224,6 +233,15 @@ export const EcotrackCredentialsSchema = z
   .object({ baseUrl: z.string({ required_error: 'validation.required' }).trim().min(1, 'validation.required').max(200, 'validation.length').regex(ECOTRACK_URL_RE, 'validation.url_https').transform((u) => u.replace(/\/$/, '').replace(/\/api\/v1$/i, '').toLowerCase()), token: secret() })
   .strict();
 export const YalidineCredentialsSchema = z.object({ apiId: secret(100), apiToken: secret() }).strict();
+/** EcoTrack › NOEST (05-integrations §2.3b): the API token and the partner GUID of the NOEST dashboard (no instance URL). */
+export const NoestCredentialsSchema = z.object({ token: secret(), userGuid: secret(100) }).strict();
+/** EcoTrack: NOEST when `userGuid` is sent, else an EcoTrack instance (field errors of the platform meant). */
+const EcotrackAnyCredentialsSchema = z.record(z.unknown(), { errorMap: () => ({ message: 'validation.required' }) }).transform((v, ctx) => {
+  const r = ('userGuid' in v ? NoestCredentialsSchema : EcotrackCredentialsSchema).safeParse(v);
+  if (r.success) return r.data;
+  for (const issue of r.error.issues) ctx.addIssue(issue);
+  return z.NEVER;
+});
 const sender = z
   .object({
     name: emptyToNull(text(80)),
@@ -250,7 +268,8 @@ export const CreateCourierAccountSchema = z.discriminatedUnion(
   [
     // new platform (apiKey + tenantId) or Procolis (token + key); the platform is stored as the account `baseUrl`
     z.object({ provider: z.literal('zrexpress'), credentials: ZrAnyCredentialsSchema, ...accountCommon }).strict(),
-    z.object({ provider: z.literal('ecotrack'), credentials: EcotrackCredentialsSchema, ...accountCommon }).strict(),
+    // an EcoTrack instance (instance URL + token) or NOEST (token + GUID); NOEST is stored with `baseUrl` = `NOEST_BASE_URL`
+    z.object({ provider: z.literal('ecotrack'), credentials: EcotrackAnyCredentialsSchema, ...accountCommon }).strict(),
     // `platform`: the host of the keys (Yalidine by default, Guepex = api.guepex.app), stored as the account `baseUrl`
     z.object({ provider: z.literal('yalidine'), platform: z.enum(YALIDINE_PLATFORMS).optional(), credentials: YalidineCredentialsSchema, ...accountCommon }).strict(),
   ],
@@ -264,7 +283,7 @@ export type CreateCourierAccountInput = z.infer<typeof CreateCourierAccountSchem
 export const UpdateCourierAccountSchema = z
   .object({
     ...accountCommon,
-    credentials: z.union([ZrCredentialsSchema, ZrAppCredentialsSchema, EcotrackCredentialsSchema, YalidineCredentialsSchema]).optional(),
+    credentials: z.union([ZrCredentialsSchema, ZrAppCredentialsSchema, EcotrackCredentialsSchema, YalidineCredentialsSchema, NoestCredentialsSchema]).optional(),
     /** Yalidine accounts only: move the keys to the other host (keys of Guepex saved as Yalidine); refused while parcels are in flight */
     platform: z.enum(YALIDINE_PLATFORMS).optional(),
   })

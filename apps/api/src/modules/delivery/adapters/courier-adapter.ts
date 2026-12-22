@@ -3,12 +3,13 @@
 // Every provider error leaves the adapter as a `CourierError` (05 §2.1 last paragraph).
 // ZR Express runs two platforms under the one provider: Procolis (token + key) and the new api.zrexpress.app (API key +
 // tenant id); the account's `baseUrl` tells them apart (`ZR_APP_BASE_URL` = new platform) — see `capabilitiesOf`.
-import { getMessages, GUEPEX_BASE_URL, ZR_APP_BASE_URL, type AppLocale, type CourierPlatform, type YalidinePlatform, type CourierCapabilities, type FailureReasonCode, type ShipmentStatusName, type ZrPlatform } from '@djaber/shared';
+import { getMessages, GUEPEX_BASE_URL, NOEST_BASE_URL, ZR_APP_BASE_URL, type AppLocale, type CourierPlatform, type EcotrackPlatform, type YalidinePlatform, type CourierCapabilities, type FailureReasonCode, type ShipmentStatusName, type ZrPlatform } from '@djaber/shared';
 
 export type CourierProvider = 'zrexpress' | 'ecotrack' | 'yalidine' | 'manual';
 export type CourierCredentials = {
   zrexpress: { token: string; key: string } | { apiKey: string; tenantId: string };
-  ecotrack: { baseUrl: string; token: string };
+  /** an EcoTrack instance (URL + token), or NOEST (token + partner GUID; the account `baseUrl` is `NOEST_BASE_URL`) */
+  ecotrack: { baseUrl: string; token: string } | { token: string; userGuid: string };
   yalidine: { apiId: string; apiToken: string };
   manual: Record<string, never>;
 };
@@ -118,16 +119,20 @@ export const PROVIDER_CAPABILITIES: Record<CourierProvider, AdapterCapabilities>
 };
 /** ZR Express new platform (05-integrations §2.2b): label PDF, cancel (delete before pickup), hubs = stop-desks, rates. */
 export const ZR_APP_CAPABILITIES: AdapterCapabilities = { cancel: true, label: true, batchTrack: false, webhook: false, rates: true, stopdesks: true, retry: false };
+/** EcoTrack › NOEST (05-integrations §2.3b): label, fees, desks (station codes « 16A »), batch tracking, delete before validation. */
+export const NOEST_CAPABILITIES: AdapterCapabilities = { cancel: true, label: true, batchTrack: true, webhook: false, rates: true, stopdesks: true, retry: false };
 
 /** ZR Express platform of an account (null for the other providers). */
 export const zrPlatformOf = (provider: string, baseUrl: string | null | undefined): ZrPlatform | null => (provider !== 'zrexpress' ? null : baseUrl === ZR_APP_BASE_URL ? 'app' : 'procolis');
 /** Yalidine host of an account: Guepex (`baseUrl` = `GUEPEX_BASE_URL`, same API and capabilities) or Yalidine; null for the other providers. */
 export const yalidinePlatformOf = (provider: string, baseUrl: string | null | undefined): YalidinePlatform | null => (provider !== 'yalidine' ? null : baseUrl === GUEPEX_BASE_URL ? 'guepex' : 'yalidine');
-/** Platform of an account (ZR Express or Yalidine), null for EcoTrack / manual. */
-export const platformOf = (provider: string, baseUrl: string | null | undefined): CourierPlatform | null => zrPlatformOf(provider, baseUrl) ?? yalidinePlatformOf(provider, baseUrl);
-/** Capabilities of an account: per provider, and per platform for ZR Express. */
+/** EcoTrack platform of an account: NOEST (`baseUrl` = `NOEST_BASE_URL`, its own API) or an EcoTrack instance; null for the other providers. */
+export const ecotrackPlatformOf = (provider: string, baseUrl: string | null | undefined): EcotrackPlatform | null => (provider !== 'ecotrack' ? null : baseUrl === NOEST_BASE_URL ? 'noest' : 'ecotrack');
+/** Platform of an account (ZR Express, Yalidine or EcoTrack), null for manual. */
+export const platformOf = (provider: string, baseUrl: string | null | undefined): CourierPlatform | null => zrPlatformOf(provider, baseUrl) ?? yalidinePlatformOf(provider, baseUrl) ?? ecotrackPlatformOf(provider, baseUrl);
+/** Capabilities of an account: per provider, and per platform for ZR Express and EcoTrack (NOEST). */
 export const capabilitiesOf = (provider: string, baseUrl?: string | null): AdapterCapabilities =>
-  zrPlatformOf(provider, baseUrl) === 'app' ? ZR_APP_CAPABILITIES : PROVIDER_CAPABILITIES[provider as CourierProvider];
+  zrPlatformOf(provider, baseUrl) === 'app' ? ZR_APP_CAPABILITIES : ecotrackPlatformOf(provider, baseUrl) === 'noest' ? NOEST_CAPABILITIES : PROVIDER_CAPABILITIES[provider as CourierProvider];
 
 export const PROVIDER_NAMES: Record<CourierProvider, string> = { zrexpress: 'ZR Express', ecotrack: 'EcoTrack', yalidine: 'Yalidine', manual: 'Livraison propre' };
 /**

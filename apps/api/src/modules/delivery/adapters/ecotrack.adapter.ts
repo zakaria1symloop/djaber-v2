@@ -19,6 +19,7 @@ import { normalizePhoneDz } from '@djaber/shared';
 import { courierDate, checkStatus, num, str, type CourierTransport, type HttpResponse } from './http';
 import { CourierError, PROVIDER_CAPABILITIES, type AnyCredentials, type CourierAdapter, type CourierField, type CreateShipmentInput, type Stopdesk, type TestResult, type TrackResult } from './courier-adapter';
 import { mapCourierStatus, normalizeRaw } from './status-maps';
+import { isNoestStation } from './noest.adapter';
 
 const FIELD: Record<string, CourierField> = { telephone: 'phone', telephone_2: 'phone', commune: 'commune', code_postal: 'stopdesk', adresse: 'address', code_wilaya: 'wilaya', montant: 'cod', weight: 'weight', nom_client: 'other' };
 /** `{ success:false, error }` business codes (dz-delivery BUSINESS_ERRORS). */
@@ -131,8 +132,10 @@ export class EcotrackAdapter implements CourierAdapter {
     // the commune in the tenant's spelling (the list is a hint: when it cannot be read, our own name is sent)
     const wanted = new Set([input.communeCode ?? '', input.communeName].map((n) => normalizeRaw(n).replace(/ /g, '')).filter(Boolean));
     const list = await this.communesOf(c, input.wilayaId).catch(() => [] as { name: string; code: string; desk: boolean }[]);
-    const commune = list.find((x) => wanted.has(normalizeRaw(x.name).replace(/ /g, '')) || (!!x.code && x.code === input.stopdeskId));
-    if (input.isStopdesk && !input.stopdeskId && !commune?.desk) throw new CourierError('validation', 'Pas de bureau pour cette commune', 'stopdesk');
+    // a NOEST station code (« 16A », another platform's desk) is no desk of this instance: the commune's desk is used
+    const deskId = input.stopdeskId && !isNoestStation(input.stopdeskId) ? input.stopdeskId : null;
+    const commune = list.find((x) => wanted.has(normalizeRaw(x.name).replace(/ /g, '')) || (!!x.code && x.code === deskId));
+    if (input.isStopdesk && !deskId && !commune?.desk) throw new CourierError('validation', 'Pas de bureau pour cette commune', 'stopdesk');
     const params = {
       reference: input.orderNumber,
       nom_client: input.recipient.name,
@@ -146,7 +149,7 @@ export class EcotrackAdapter implements CourierAdapter {
       produit: input.productSummary.slice(0, 255),
       type: ORDER_TYPE_DELIVERY,
       stop_desk: input.isStopdesk ? 1 : 0,
-      ...(input.isStopdesk ? { code_postal: input.stopdeskId || commune?.code || '' } : {}),
+      ...(input.isStopdesk ? { code_postal: deskId || commune?.code || '' } : {}),
       ...(input.weightGrams ? { weight: Math.max(1, Math.ceil(input.weightGrams / 1000)) } : {}),
     };
     const res = checkStatus(await this.call(c, 'POST', 'create/order', params));

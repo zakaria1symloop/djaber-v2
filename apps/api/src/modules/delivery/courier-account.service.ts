@@ -3,7 +3,7 @@
 // (`CourierAccount.isDefault` + `Workspace.defaultCourierAccountId` kept in sync), active toggle, delete blocked while
 // parcels are in flight (`409 COURIER_HAS_ACTIVE_SHIPMENTS {count}`). Every change is audited (01-nest-module-map §3.4).
 import { Injectable } from '@nestjs/common';
-import { GUEPEX_BASE_URL, ZR_APP_BASE_URL, type CourierAccountView, type CourierPlatform, type CourierProviderView, type CourierTestResultView, type CreateCourierAccountInput, type UpdateCourierAccountInput, type YalidinePlatform } from '@djaber/shared';
+import { GUEPEX_BASE_URL, NOEST_BASE_URL, ZR_APP_BASE_URL, type CourierAccountView, type CourierPlatform, type CourierProviderView, type CourierTestResultView, type CreateCourierAccountInput, type UpdateCourierAccountInput, type YalidinePlatform } from '@djaber/shared';
 import { Prisma, prisma, TenantContext, type CourierAccount, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
@@ -13,7 +13,7 @@ import { OutboxService } from '../../core/outbox/outbox.service';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { can } from '../../core/rbac/permission-matrix';
 import { CourierAdapters } from './adapters/courier-registry';
-import { capabilitiesOf, platformOf, PROVIDER_CAPABILITIES, PROVIDER_NAMES, wireCapabilities, ZR_APP_CAPABILITIES, zrPlatformOf, type AnyCredentials, type CourierProvider } from './adapters/courier-adapter';
+import { capabilitiesOf, NOEST_CAPABILITIES, platformOf, PROVIDER_CAPABILITIES, PROVIDER_NAMES, wireCapabilities, ZR_APP_CAPABILITIES, type AnyCredentials, type CourierProvider } from './adapters/courier-adapter';
 
 const DAY = 86_400_000;
 /** Parcels still with the courier (delete guard, stats). */
@@ -44,8 +44,13 @@ const YALIDINE_HOSTS: Record<YalidinePlatform, { baseUrl: string; name: string; 
   yalidine: { baseUrl: '', name: PROVIDER_NAMES.yalidine, portalUrl: 'https://yalidine.app' },
   guepex: { baseUrl: GUEPEX_BASE_URL, name: 'Guepex', portalUrl: 'https://guepex.app' },
 };
-/** Credential fields of an account (ZR Express: per platform). */
-const fieldsOf = (provider: 'zrexpress' | 'ecotrack' | 'yalidine', platform: CourierPlatform | null) => (platform === 'app' ? ZR_APP_FIELDS : FIELD_DEFS[provider]);
+/** EcoTrack › NOEST (05-integrations §2.3b): the API token and the partner GUID of the NOEST dashboard; no instance URL. */
+const NOEST_FIELDS: CourierProviderView['fields'] = [
+  { key: 'token', type: 'secret', required: true, labelKey: 'couriers.field.apiToken', placeholder: null },
+  { key: 'userGuid', type: 'secret', required: true, labelKey: 'couriers.field.userGuid', placeholder: null },
+];
+/** Credential fields of an account (ZR Express and EcoTrack: per platform). */
+const fieldsOf = (provider: 'zrexpress' | 'ecotrack' | 'yalidine', platform: CourierPlatform | null) => (platform === 'app' ? ZR_APP_FIELDS : platform === 'noest' ? NOEST_FIELDS : FIELD_DEFS[provider]);
 
 const bytes = (s: string) => new Uint8Array(Buffer.from(s, 'utf8'));
 
@@ -90,6 +95,16 @@ export class CourierAccountService {
     list[y] = {
       ...yal,
       platforms: (['yalidine', 'guepex'] as const).map((key) => ({ key, name: YALIDINE_HOSTS[key].name, fields: yal.fields, capabilities: yal.capabilities, portalUrl: YALIDINE_HOSTS[key].portalUrl, labelSource: yal.labelSource })),
+    };
+    // EcoTrack: an EcoTrack instance first (default of the dialog), then NOEST — built on EcoTrack, its own API (token + GUID)
+    const e = list.findIndex((p) => p.provider === 'ecotrack');
+    const eco = list[e]!;
+    list[e] = {
+      ...eco,
+      platforms: [
+        { key: 'ecotrack', name: PROVIDER_NAMES.ecotrack, fields: eco.fields, capabilities: eco.capabilities, portalUrl: eco.portalUrl, labelSource: eco.labelSource },
+        { key: 'noest', name: 'NOEST', fields: NOEST_FIELDS, capabilities: wireCapabilities(NOEST_CAPABILITIES), portalUrl: NOEST_BASE_URL, labelSource: 'courier' },
+      ],
     };
     list.push({ provider: 'manual', name: PROVIDER_NAMES.manual, account: false, fields: [], capabilities: { ...wireCapabilities(PROVIDER_CAPABILITIES.manual), tracking: false }, portalUrl: null, labelSource: 'djaber' });
     return list;
@@ -238,11 +253,11 @@ export class CourierAccountService {
 
   async create(input: CreateCourierAccountInput): Promise<CourierAccountView> {
     const workspaceId = TenantContext.workspaceId();
-    // EcoTrack: the merchant instance; ZR Express: the platform (API key + tenant id = api.zrexpress.app, else Procolis);
+    // EcoTrack: the merchant instance (NOEST: `NOEST_BASE_URL`); ZR Express: the platform (API key + tenant id = api.zrexpress.app, else Procolis);
     // Yalidine: the host of the keys (Guepex = api.guepex.app, else api.yalidine.app)
     const baseUrl =
-      input.provider === 'ecotrack' ? input.credentials.baseUrl : input.provider === 'zrexpress' && 'apiKey' in input.credentials ? ZR_APP_BASE_URL : input.provider === 'yalidine' ? YALIDINE_HOSTS[input.platform ?? 'yalidine'].baseUrl : '';
-    const displayName = input.displayName ?? (input.provider === 'yalidine' ? YALIDINE_HOSTS[input.platform ?? 'yalidine'].name : PROVIDER_NAMES[input.provider]);
+      input.provider === 'ecotrack' ? ('userGuid' in input.credentials ? NOEST_BASE_URL : input.credentials.baseUrl) : input.provider === 'zrexpress' && 'apiKey' in input.credentials ? ZR_APP_BASE_URL : input.provider === 'yalidine' ? YALIDINE_HOSTS[input.platform ?? 'yalidine'].baseUrl : '';
+    const displayName = input.displayName ?? (input.provider === 'yalidine' ? YALIDINE_HOSTS[input.platform ?? 'yalidine'].name : baseUrl === NOEST_BASE_URL ? 'NOEST' : PROVIDER_NAMES[input.provider]);
     const caps = capabilitiesOf(input.provider, baseUrl);
     const secret = input.webhookSecret ?? (caps.webhook ? this.crypto.randomToken(24) : null);
     let id = '';
@@ -283,8 +298,8 @@ export class CourierAccountService {
     const before = await this.load(id);
     if (input.credentials) {
       const keys = Object.keys(input.credentials).sort().join(',');
-      // same platform only (a ZR account keeps its platform: its parcels are tracked there)
-      const want = fieldsOf(before.provider as 'zrexpress', zrPlatformOf(before.provider, before.baseUrl)).map((f) => f.key).sort().join(',');
+      // same platform only (a ZR / EcoTrack account keeps its platform: its parcels are tracked there)
+      const want = fieldsOf(before.provider as 'zrexpress', platformOf(before.provider, before.baseUrl)).map((f) => f.key).sort().join(',');
       if (keys !== want) throw new AppException('VALIDATION_ERROR', {}, { credentials: 'validation.required' });
     }
     let baseUrl = before.provider === 'ecotrack' && input.credentials && 'baseUrl' in input.credentials ? (input.credentials as { baseUrl: string }).baseUrl : before.baseUrl;

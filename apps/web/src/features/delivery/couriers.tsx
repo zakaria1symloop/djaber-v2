@@ -79,14 +79,15 @@ export function lastTestView(c: Pick<CourierAccount, 'lastTest' | 'provider' | '
 }
 
 const yes = (v: boolean) => (v ? '✓' : '✗');
-/** Platform the dialog starts on: ZR Express' new platform, Yalidine's own host. */
-const defaultPlatform = (provider: ProviderKey): CourierPlatform => (provider === 'yalidine' ? 'yalidine' : 'app');
+/** Platform the dialog starts on: ZR Express' new platform, Yalidine's own host, an EcoTrack instance (NOEST second). */
+const defaultPlatform = (provider: ProviderKey): CourierPlatform => (provider === 'yalidine' ? 'yalidine' : provider === 'ecotrack' ? 'ecotrack' : 'app');
 const withHostHint = (v: { state: CourierTestState; label: string; detail: string }, c: Pick<CourierAccount, 'provider' | 'platform'>, r: Pick<TestResult, 'ok' | 'error'>, t: TFunction) => {
   const hint = !r.ok && r.error === 'COURIER_CREDENTIALS_INVALID' ? otherHostHint(c, t) : null;
   return hint ? { ...v, detail: `${v.detail} · ${hint}` } : v;
 };
-/** Card meta "TOKEN + KEY" — per platform for ZR Express. */
-const credentialsLabel = (provider: string, platform: CourierPlatform | null | undefined, t: TFunction) => t(provider === 'zrexpress' && platform !== 'procolis' ? 'couriers.credentials.zrexpress_app' : `couriers.credentials.${provider}`);
+/** Card meta "TOKEN + KEY" — per platform for ZR Express and EcoTrack (NOEST). */
+const credentialsLabel = (provider: string, platform: CourierPlatform | null | undefined, t: TFunction) =>
+  t(provider === 'zrexpress' && platform !== 'procolis' ? 'couriers.credentials.zrexpress_app' : provider === 'ecotrack' && platform === 'noest' ? 'couriers.credentials.noest' : `couriers.credentials.${provider}`);
 
 export function CouriersPage() {
   const t = useT();
@@ -478,7 +479,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
                 <p className="ts-label-micro !normal-case text-text-muted">{t('couriers.platform.current', { name: t(`couriers.platform.${platform}`) })}</p>
               ) : (
                 <SegmentedControl<CourierPlatform>
-                  label={t(provider === 'yalidine' ? 'couriers.platform.yalidineLabel' : 'couriers.platform')}
+                  label={t(provider === 'yalidine' ? 'couriers.platform.yalidineLabel' : provider === 'ecotrack' ? 'couriers.platform.ecotrackLabel' : 'couriers.platform')}
                   value={platform}
                   onChange={(p) => {
                     setPlatform(p);

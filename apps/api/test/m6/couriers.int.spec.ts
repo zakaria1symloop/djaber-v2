@@ -123,6 +123,38 @@ describe('courier accounts (DLV-03)', () => {
     expect((await owner.patch(`/delivery/couriers/${zr.id}`, { platform: 'guepex' }).expect(422)).body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { platform: 'validation.invalid' } });
   });
 
+  // 22/12 owner: « NOEST est sous EcoTrack » — NOEST Express runs on EcoTrack's platform with its own API (token + GUID)
+  it('EcoTrack › NOEST: token + GUID ⇒ platform `noest` on app.noest-dz.com, named « NOEST », its capabilities, next to an EcoTrack instance; keys stay on their platform; NOEST stations only for a shop using NOEST', async () => {
+    const owner = await asOwner(app);
+    const catalogue = (await owner.get('/delivery/couriers/providers').expect(200)).body.data.find((p: any) => p.provider === 'ecotrack');
+    expect(catalogue.platforms.map((p: any) => [p.key, p.fields.map((f: any) => f.key)])).toEqual([['ecotrack', ['baseUrl', 'token']], ['noest', ['token', 'userGuid']]]);
+    expect(catalogue.platforms[1]).toMatchObject({ name: 'NOEST', portalUrl: 'https://app.noest-dz.com', labelSource: 'courier' });
+    const missing = await owner.post('/delivery/couriers', { provider: 'ecotrack', credentials: { token: 'noest-token-123456', userGuid: '' } }).expect(422);
+    expect(missing.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { 'credentials.userGuid': 'validation.required' } });
+
+    const noest = (await owner.post('/delivery/couriers', { provider: 'ecotrack', credentials: { token: 'noest-token-123456', userGuid: 'GUID-7788-AABB' } }).expect(201)).body.data;
+    expect(noest).toMatchObject({ provider: 'ecotrack', platform: 'noest', baseUrl: 'https://app.noest-dz.com', displayName: 'NOEST', credentialHints: { token: '••••3456', userGuid: '••••AABB' }, capabilities: { label: true, cancel: true, stopdesk: true, rates: true, retry: false } });
+    expect(JSON.stringify(noest)).not.toContain('GUID-7788-AABB');
+    expect((await owner.post(`/delivery/couriers/${noest.id}/test`).expect(200)).body.data).toMatchObject({ ok: true, account: { lastTest: { ok: true } } });
+    const eco = await addCourier(owner, 'ecotrack');
+    expect(eco).toMatchObject({ provider: 'ecotrack', platform: 'ecotrack', displayName: 'EcoTrack', capabilities: { retry: true } });
+    // new keys: NOEST's two fields only (an instance URL + token is another platform)
+    expect((await owner.patch(`/delivery/couriers/${noest.id}`, { credentials: CREDS.ecotrack }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    expect((await owner.patch(`/delivery/couriers/${noest.id}`, { credentials: { token: 'noest-token-999999', userGuid: 'GUID-NEW-0001' } }).expect(200)).body.data).toMatchObject({ platform: 'noest', baseUrl: 'https://app.noest-dz.com', credentialHints: { token: '••••9999', userGuid: '••••0001' } });
+
+    // stop-desks: NOEST's stations (« 16A ») and an instance's desks (postal codes) are not mixed
+    const commune = await db.commune.findFirst({ where: { wilayaId: 16 }, orderBy: { id: 'asc' } });
+    await db.courierStopdesk.upsert({ where: { provider_externalId: { provider: 'ecotrack', externalId: '16Z' } }, create: { provider: 'ecotrack', externalId: '16Z', name: 'NOEST Test', communeId: commune!.id }, update: {} });
+    await db.courierStopdesk.upsert({ where: { provider_externalId: { provider: 'ecotrack', externalId: '16999' } }, create: { provider: 'ecotrack', externalId: '16999', name: 'Bureau Test', communeId: commune!.id }, update: {} });
+    const ids = async () => ((await owner.get('/delivery/stopdesks?provider=ecotrack&wilayaId=16').expect(200)).body.data as any[]).map((d) => d.externalId).filter((x) => x === '16Z' || x === '16999').sort();
+    expect(await ids()).toEqual(['16999', '16Z']);
+    await owner.patch(`/delivery/couriers/${eco.id}`, { isActive: false }).expect(200);
+    expect(await ids()).toEqual(['16Z']);
+    await owner.patch(`/delivery/couriers/${eco.id}`, { isActive: true }).expect(200);
+    await owner.patch(`/delivery/couriers/${noest.id}`, { isActive: false }).expect(200);
+    expect(await ids()).toEqual(['16999']);
+  });
+
   // 03/12 CMD-1044 « Courier: "HTTP 401" »: the account had stayed on Yalidine while its keys came from guepex.app
   it('the test finds the host of the keys: Guepex keys saved as Yalidine are moved to Guepex (name follows); never onto a host the shop already uses, never under parcels in flight', async () => {
     const owner = await asOwner(app);

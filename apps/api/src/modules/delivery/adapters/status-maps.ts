@@ -1,5 +1,5 @@
 // 05-integrations §2.2–§2.4 — raw courier status → `ShipmentStatus` (+ `FailureReason`), one table per provider
-// (`zrexpress.statuses`, `ecotrack.statuses`, `yalidine.statuses`). Raw strings are compared case- and
+// (`zrexpress.statuses`, `ecotrack.statuses` + NOEST's keys, `yalidine.statuses`). Raw strings are compared case- and
 // accent-insensitively: an exact match wins, else the LONGEST table entry contained in the raw text (so that
 // "Pas encore expédié" is `sent`, not "Expédié" = `in_transit`; "Retour livré" is `returned`, not "Livré").
 // Unknown raw ⇒ `null`: the event is stored and the status is left unchanged (DLV-04, AT-DLV-04).
@@ -194,6 +194,81 @@ export const YALIDINE_STATUSES: readonly StatusRow[] = [
 ];
 
 /**
+ * NOEST Express = EcoTrack's NOEST platform (22/12, 05-integrations §2.3b; read with the `ecotrack` table): `activity[].event_key` of get/trackings/info (dz-delivery, built from « NOEST
+ * Public API v2.3 », + relaidz keys) and the English labels of `event` when no key is sent. Remark events
+ * (edited_informations, edit_price, edit_wilaya, extra_fee) are skipped by the adapter. `mise_a_jour` / « Delivery
+ * attempt » stay unmapped until checked against the PDF (an update may or may not be a failed attempt: stored, status
+ * unchanged). Finance events after a delivery (`verssement_…`) read as delivered.
+ */
+export const NOEST_STATUSES: readonly StatusRow[] = [
+  ['upload', 'sent'],
+  ['Uploaded to system', 'sent'],
+  ['customer_validation', 'sent'],
+  ['validation_collect_colis', 'picked_up'],
+  ['picked_up', 'picked_up'],
+  ['Package Picked Up', 'picked_up'],
+  ['validation_reception_admin', 'in_transit'],
+  ['validation_reception', 'in_transit'],
+  ['Reception validated', 'in_transit'],
+  ['pickedup', 'in_transit'],
+  ['Picked up by driver', 'in_transit'],
+  ['en_transit', 'in_transit'],
+  ['vers_hub', 'in_transit'],
+  ['en_hub', 'in_transit'],
+  ['sent_to_redispatch', 'in_transit'],
+  ['Sent for redispatch', 'in_transit'],
+  ['nouvel_tentative_asked_by_customer', 'in_transit'],
+  ['New attempt requested by seller', 'in_transit'],
+  ['return_redispatched_to_livraison', 'in_transit'],
+  ['Return put back for delivery', 'in_transit'],
+  ['valid_return_pickup', 'in_transit'],
+  ['colis_suspendu', 'in_transit'],
+  ['Suspended', 'in_transit'],
+  ['fdr_activated', 'out_for_delivery'],
+  ['en_livraison', 'out_for_delivery'],
+  ['Out for delivery', 'out_for_delivery'],
+  ['tentative_echouee', 'failed', 'unreachable'],
+  ['livre', 'delivered'],
+  ['livred', 'delivered'],
+  ['Delivered', 'delivered'],
+  ['verssement_admin_cust', 'delivered'],
+  ['verssement_admin_cust_canceled', 'delivered'],
+  ['verssement_hub_cust_canceled', 'delivered'],
+  ['validation_reception_cash_by_partener', 'delivered'],
+  ['Amount transmitted to partner', 'delivered'],
+  ['Amount received by partner', 'delivered'],
+  ['echange_valide', 'delivered'],
+  ['echange_valid_by_hub', 'delivered'],
+  ['Exchange validated', 'delivered'],
+  ['Exchange validated by hub', 'delivered'],
+  ['pickup_picked_recu', 'delivered'],
+  ['colis_pickup_transmit_to_partner', 'delivered'],
+  ['return_asked_by_customer', 'returned'],
+  ['return_asked_by_hub', 'returned'],
+  ['Return requested by partner', 'returned'],
+  ['retour_en_cours', 'returned'],
+  ['Return in transit', 'returned'],
+  ['retour_dispatched_to_partenaires', 'returned'],
+  ['return_dispatched_to_partenaire', 'returned'],
+  ['Return dispatched to partner', 'returned'],
+  ['colis_retour_transmit_to_partner', 'returned'],
+  ['Return package transmitted to partner', 'returned'],
+  ['annulation_dispatch_retour', 'returned'],
+  ['cancel_return_dispatched_to_partenaire', 'returned'],
+  ['livraison_echoue_recu', 'returned'],
+  ['Return received by partner', 'returned'],
+  ['return_validated_by_partener', 'returned'],
+  ['Return validated by partner', 'returned'],
+  ['return_dispatched_to_warehouse', 'returned'],
+  ['Return dispatched to warehouse', 'returned'],
+  ['retourne', 'returned'],
+  ['ask_to_delete_by_admin', 'cancelled'],
+  ['ask_to_delete_by_hub', 'cancelled'],
+  ['Deletion requested', 'cancelled'],
+  ['annule', 'cancelled'],
+];
+
+/**
  * Yalidine / Guepex `histories[].reason` of a failed attempt (API docs « Histories », 29/11) → failure reason. The parcel
  * itself only says « Tentative échouée » / « Echèc livraison »; the reason is read from its history.
  */
@@ -223,7 +298,8 @@ export const yalidineReason = (reason: string | null | undefined): FailureReason
 
 export const STATUS_TABLES: Record<Exclude<CourierProvider, 'manual'>, readonly StatusRow[]> = {
   zrexpress: ZREXPRESS_STATUSES,
-  ecotrack: ECOTRACK_STATUSES,
+  // EcoTrack accounts on NOEST's platform (app.noest-dz.com) speak NOEST's event keys
+  ecotrack: [...ECOTRACK_STATUSES, ...NOEST_STATUSES],
   yalidine: YALIDINE_STATUSES,
 };
 

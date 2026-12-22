@@ -371,7 +371,7 @@ describe('Yalidine (05-integrations §2.4)', () => {
     expect((registry.get('yalidine', '') as unknown as { base: string }).base).toBe(YALIDINE_BASE);
     expect(capabilitiesOf('yalidine', GUEPEX_BASE_URL)).toEqual(capabilitiesOf('yalidine', ''));
     expect([yalidinePlatformOf('yalidine', GUEPEX_BASE_URL), yalidinePlatformOf('yalidine', ''), yalidinePlatformOf('zrexpress', GUEPEX_BASE_URL)]).toEqual(['guepex', 'yalidine', null]);
-    expect([platformOf('zrexpress', ''), platformOf('yalidine', GUEPEX_BASE_URL), platformOf('ecotrack', 'https://x.ecotrack.dz')]).toEqual(['procolis', 'guepex', null]);
+    expect([platformOf('zrexpress', ''), platformOf('yalidine', GUEPEX_BASE_URL), platformOf('ecotrack', 'https://x.ecotrack.dz')]).toEqual(['procolis', 'guepex', 'ecotrack']);
   });
   // official API docs (Guepex = same API, 29/11): the reason of a failed attempt is only in the parcel's history
   it('track: a failed attempt reads its reason (« Commune erronée » ⇒ address); a refused history call (429) keeps the status; docs statuses mapped', async () => {
