@@ -62,17 +62,20 @@ test('PUB-01 — landing: header links, hero, 6 feature blocks, plans, footer, h
   await ctx.close();
 });
 
-test('AT-PUB-06 — vitrine hero: the order of the chat reaches the dashboard, Messenger / Instagram, pause, reduced motion, 5 widths fr / ar, phone menu', async ({ browser }) => {
+test('AT-PUB-06 — vitrine hero: the order of the chat fills the order sheet of the merchant, Messenger / Instagram, pause, reduced motion, 5 widths fr / ar, phone menu', async ({ browser }) => {
   const ctx = await visitor(browser);
   const page = await ctx.newPage();
   await page.goto('/fr');
   await settled(page);
   const stage = page.getByTestId('hero-stage');
   await expect(stage).toHaveAttribute('data-scene', 'fashion');
-  // plays by itself, up to the order in the dashboard
+  // plays by itself, up to the complete order on the merchant's sheet; no order number before the customer's yes
+  await expect(stage).toContainText('Commande en cours');
   await expect(stage).toHaveAttribute('data-step', '8', { timeout: 25_000 });
-  await expect(stage).toContainText('Commande prise par l’IA');
+  await expect(stage).toContainText('Nouvelle commande');
   await expect(stage).toContainText('CMD-1042');
+  await expect(stage).toContainText(/4\s850 DA/);
+  await expect(page.getByTestId('hero-facts').getByRole('listitem')).toHaveCount(4);
   // pause: the step no longer moves; the other network can still be opened and shows its finished order
   await page.getByTestId('hero-play').click();
   await expect(stage).toHaveAttribute('data-playing', 'false');

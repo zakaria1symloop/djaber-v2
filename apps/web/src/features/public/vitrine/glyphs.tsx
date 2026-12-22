@@ -39,28 +39,30 @@ export function DjaberNodes(p: P) {
   );
 }
 
-const shade = (token: string, ink: number) => `color-mix(in oklab, var(${token}), var(--ink-base) ${ink}%)`;
+/** Greys between the two brand colours: 0 = white, 100 = black. */
+const ink = (n: number) => `color-mix(in oklab, var(--text-primary), var(--ink-base) ${n}%)`;
 
 function Dress(p: P) {
   return (
     <svg viewBox="0 0 96 96" aria-hidden {...p}>
-      <rect width="96" height="96" fill={shade('--accent-money', 82)} />
-      <path d="M33 8v3M63 8v3" stroke={shade('--accent-money', 30)} strokeWidth="2.4" strokeLinecap="round" />
-      <path d="M33 10c2 9 7 13 15 13s13-4 15-13l5 2c2 10-1 18-6 25 1 3 2 6 3 8 8 14 14 26 17 38-9 5-20 7-34 7s-25-2-34-7c3-12 9-24 17-38 1-2 2-5 3-8-5-7-8-15-6-25l5-2Z" fill={shade('--accent-money', 18)} />
-      <path d="M34 37h28l3 8H31l3-8Z" fill={shade('--accent-money', 48)} />
-      <path d="M41 46c-3 13-7 27-13 41M48 46v43M55 46c3 13 7 27 13 41" stroke={shade('--accent-money', 42)} strokeWidth="1.6" fill="none" strokeLinecap="round" />
+      <rect width="96" height="96" fill={ink(14)} />
+      <path d="M36 9v4M60 9v4" stroke={ink(88)} strokeWidth="2.6" strokeLinecap="round" />
+      <path d="M36 12c2 8 6 11 12 11s10-3 12-11l5 2c1 9-1 16-5 22 0 3 1 6 3 9 7 12 12 24 14 37-8 5-17 7-29 7s-21-2-29-7c2-13 7-25 14-37 2-3 3-6 3-9-4-6-6-13-5-22l5-2Z" fill={ink(88)} />
+      <path d="M36 36h24l2 7H34l2-7Z" fill={ink(66)} />
+      <path d="M42 45c-3 13-7 27-12 40M48 45v43M54 45c3 13 7 27 12 40" stroke={ink(68)} strokeWidth="1.5" fill="none" strokeLinecap="round" />
     </svg>
   );
 }
 function Serum(p: P) {
   return (
     <svg viewBox="0 0 96 96" aria-hidden {...p}>
-      <rect width="96" height="96" fill={shade('--accent-orders', 82)} />
-      <rect x="42" y="8" width="12" height="15" rx="5" fill={shade('--accent-orders', 55)} />
-      <rect x="38" y="21" width="20" height="13" rx="2" fill={shade('--accent-orders', 40)} />
-      <path d="M35 34h26c5 0 8 4 8 9v37c0 5-3 8-8 8H35c-5 0-8-3-8-8V43c0-5 3-9 8-9Z" fill={shade('--accent-orders', 12)} />
-      <path d="M27 56c7-4 14 3 21 0s14-3 21 0v24c0 5-3 8-8 8H35c-5 0-8-3-8-8V56Z" fill={shade('--accent-orders', 34)} />
-      <path d="M34 42v34" stroke="var(--text-primary)" strokeOpacity=".5" strokeWidth="2.4" strokeLinecap="round" />
+      <rect width="96" height="96" fill={ink(14)} />
+      <rect x="42" y="8" width="12" height="15" rx="5" fill={ink(88)} />
+      <rect x="38" y="21" width="20" height="13" rx="2" fill={ink(74)} />
+      <path d="M36 34h24c5 0 8 4 8 9v37c0 5-3 8-8 8H36c-5 0-8-3-8-8V43c0-5 3-9 8-9Z" fill={ink(40)} />
+      <path d="M28 54c7-4 13 3 20 0s13-3 20 0v26c0 5-3 8-8 8H36c-5 0-8-3-8-8V54Z" fill={ink(62)} />
+      <rect x="35" y="58" width="26" height="18" rx="2" fill={ink(6)} />
+      <path d="M40 64h16M40 70h10" stroke={ink(74)} strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
 }

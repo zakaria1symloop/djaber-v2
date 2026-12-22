@@ -1,22 +1,20 @@
 'use client';
-// Vitrine hero scene (15-vitrine §2): a customer's chat, the Djaber mark, the merchant's dashboard. The order taken in
-// the chat travels through the mark and appears in the dashboard. Two examples (Messenger, Instagram) that loop; the
-// visitor can pick one or pause (WCAG 2.2.2). It plays only while it is on screen, and shows the finished order when the
-// visitor asks for reduced motion. The drawing is hidden from screen readers, which get one sentence instead.
+// Vitrine hero scene (15-vitrine §2), one frame in three parts: the customer's chat, what Djaber does with it, and the
+// order sheet the merchant gets, which fills in while the customer writes. Two examples (Messenger, Instagram) that loop;
+// the visitor can pick one or pause (WCAG 2.2.2). It plays only while it is on screen, and shows the finished order when
+// the visitor asks for reduced motion. The drawing is hidden from screen readers, which get one sentence instead.
 import { formatNumber } from '@djaber/shared';
-import { Ltr, StatusPill, cn } from '@djaber/ui';
-import { ChartColumn, House, MessageCircle, Package, Pause, Play, ShoppingBag, Sparkles, Truck } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Ltr, cn } from '@djaber/ui';
+import { ArrowDown, Check, Pause, Play } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useT } from '@/lib/i18n';
 import { DjaberNodes, PlatformGlyph, ProductPicture } from './glyphs';
 import s from './hero.module.css';
-import { LAST_STEP, LINES, SCENES, STEPS, dashboardAt, nextPosition, type ChatLine, type Position, type Scene, type Step } from './scenes';
+import { ACTIONS, LAST_STEP, LINES, SCENES, STEPS, nextPosition, sheetAt, type ChatLine, type Position, type Scene, type Step } from './scenes';
 
 const ARABIC = '[font-family:var(--font-arabic)]';
-const CUSTOMER = {
-  messenger: 'bg-accent-inbound',
-  instagram: 'bg-[linear-gradient(120deg,var(--accent-orders),var(--accent-alert)_55%,var(--accent-clients))]',
-} as const;
+const HEAD = 'flex h-[68px] shrink-0 items-center gap-3 px-4 md:px-5';
+const Dzd = ({ value }: { value: number }) => <Ltr className="whitespace-nowrap tabular-nums">{`${formatNumber(value)} DA`}</Ltr>;
 
 function Recap({ scene }: { scene: Scene }) {
   const t = useT();
@@ -29,9 +27,9 @@ function Recap({ scene }: { scene: Scene }) {
           <span className="shrink-0 whitespace-nowrap">{k(`${r}Price`)}</span>
         </div>
       ))}
-      <div className="flex items-baseline justify-between gap-3 border-t border-line-lit pt-2 font-medium">
+      <div className="flex items-baseline justify-between gap-3 border-t border-line-lit pt-2 font-semibold">
         <span>{k('total')}</span>
-        <span className="shrink-0 whitespace-nowrap text-accent-money">{k('totalPrice')}</span>
+        <span className="shrink-0 whitespace-nowrap">{k('totalPrice')}</span>
       </div>
       <p>{k('ask')}</p>
     </div>
@@ -51,7 +49,7 @@ function Line({ line, scene }: { line: ChatLine; scene: Scene }) {
           className={cn(
             'max-w-[86%] rounded-[18px] px-3.5 py-2 text-[14.5px] leading-snug',
             scene.lang === 'ar' ? ARABIC : '[font-family:var(--f-geist),system-ui,sans-serif]',
-            mine ? cn('rounded-ee-[5px] text-black', CUSTOMER[scene.platform]) : 'rounded-es-[5px] bg-ink-raised-high text-text-primary',
+            mine ? 'rounded-ee-[5px] bg-text-primary text-ink-base' : 'rounded-es-[5px] bg-ink-raised-high text-text-primary',
           )}
         >
           {line.id === 'recap' ? <Recap scene={scene} /> : t(`public.hero.scene.${scene.id}.${line.id}`)}
@@ -61,23 +59,18 @@ function Line({ line, scene }: { line: ChatLine; scene: Scene }) {
   );
 }
 
-function Chat({ scene, step }: { scene: Scene; step: Step }) {
+function Chat({ scene, step, controls }: { scene: Scene; step: Step; controls: ReactNode }) {
   const t = useT();
   return (
-    <div className="relative flex h-[430px] min-w-0 flex-col overflow-hidden rounded-[20px] border border-line-edge bg-ink-surface lg:h-full">
-      <div className="flex items-center gap-3 border-b border-line-hairline px-4 py-3">
-        <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-full text-black', CUSTOMER[scene.platform])}>
-          <PlatformGlyph platform={scene.platform} className="size-5" />
-        </span>
-        <div className="min-w-0">
-          <p className="truncate text-[14.5px] font-medium">{t(`public.hero.shop.${scene.id}`)}</p>
-          <p className="flex items-center gap-1.5 text-[12.5px] text-text-secondary">
-            <span className="size-1.5 rounded-full bg-signal-live" />
-            {t('public.hero.ai.answers')}
-          </p>
+    <div className="flex h-[440px] min-w-0 flex-col bg-ink-surface lg:h-full">
+      <div className={cn(HEAD, 'justify-between border-b border-line-hairline lg:max-xl:gap-1 lg:max-xl:pe-2.5')}>
+        <div aria-hidden className="min-w-0">
+          <p className="truncate text-[15px] font-medium">{t(`public.hero.shop.${scene.id}`)}</p>
+          <p className="truncate text-[13px] text-text-secondary">{t(`public.hero.platform.${scene.platform}`)}</p>
         </div>
+        {controls}
       </div>
-      <div className={cn('flex min-h-0 flex-1 flex-col justify-end overflow-hidden px-3.5 pb-4 [&>*]:shrink-0', step.visible > 3 && s.faded)}>
+      <div aria-hidden className={cn('flex min-h-0 flex-1 flex-col justify-end overflow-hidden px-3.5 pb-4 [&>*]:shrink-0', step.visible > 3 && s.faded)}>
         {LINES.slice(0, step.visible).map((l) => (
           <Line key={`${scene.id}-${l.id}`} line={l} scene={scene} />
         ))}
@@ -97,116 +90,172 @@ function Chat({ scene, step }: { scene: Scene; step: Step }) {
   );
 }
 
-const Wire = ({ dot, back, id }: { dot: string | null; back?: boolean; id: string }) => (
-  <span className="relative block h-8 w-px shrink-0 bg-line-lit lg:h-px lg:w-auto lg:flex-1">
-    {dot ? <span key={id} className={cn('size-2 rounded-full', s.travel, back && s.back, dot)} /> : null}
+/** The passage from one part to the next, on their common edge: it lights up when something goes through. */
+const Passage = ({ on, toSheet }: { on: boolean; toSheet?: boolean }) => (
+  <span
+    className={cn(
+      'absolute start-1/2 top-0 z-10 flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border transition-colors duration-300 rtl:translate-x-1/2',
+      toSheet ? 'lg:start-0 lg:top-[68px]' : 'md:start-0 md:top-[68px]',
+      on ? 'bg-text-primary text-ink-base' : 'bg-ink-base text-text-secondary',
+      !on ? 'border-line-lit' : toSheet ? 'border-ink-base' : 'border-text-primary',
+    )}
+  >
+    <ArrowDown className={cn('size-4', toSheet ? 'lg:-rotate-90 lg:rtl:rotate-90' : 'md:-rotate-90 md:rtl:rotate-90')} />
   </span>
 );
 
-/** The Djaber mark on the line: the customer's message comes in, the answer goes back, the order goes on to the dashboard. */
-function Hub({ scene, step, at }: { scene: Scene; step: Step; at: string }) {
+function Work({ scene, step, index }: { scene: Scene; step: Step; index: number }) {
   const t = useT();
-  const incoming = step.ai === 'reads';
-  const outgoing = step.ai === 'answers' || step.ai === 'done';
-  const lit = step.typing || step.ordered;
   return (
-    <div className="relative flex flex-col items-center lg:flex-row lg:self-stretch">
-      <Wire id={`a-${at}`} dot={incoming ? CUSTOMER[scene.platform] : outgoing ? 'bg-signal-live' : null} back={outgoing} />
-      <span className={cn('relative flex size-16 shrink-0 items-center justify-center rounded-full border bg-ink-base transition-colors duration-300', lit ? 'border-signal-live text-signal-live' : 'border-line-lit text-text-primary')}>
-        {step.typing ? <span className={cn('absolute inset-0 rounded-full border border-signal-live', s.halo)} /> : null}
-        <DjaberNodes className="size-8" />
-      </span>
-      <Wire id={`b-${at}`} dot={step.ordered ? 'bg-signal-live' : null} />
-      <p
-        className={cn(
-          'absolute start-[calc(50%+3rem)] top-1/2 -translate-y-1/2 whitespace-nowrap text-[13px] transition-colors lg:start-1/2 lg:top-[calc(50%+3rem)] lg:w-32 lg:-translate-x-1/2 lg:translate-y-0 lg:whitespace-normal lg:text-center rtl:lg:translate-x-1/2',
-          lit ? 'text-signal-live' : 'text-text-secondary',
-        )}
-      >
-        {t(`public.hero.ai.${step.ai}`)}
-      </p>
+    <div aria-hidden className="relative flex min-w-0 flex-col border-t border-line-edge bg-ink-base md:border-s md:border-t-0">
+      <Passage on={step.ai === 'reads'} />
+      <div className={cn(HEAD, 'border-b border-line-hairline md:ps-7')}>
+        <span className="relative flex size-10 shrink-0 items-center justify-center rounded-full border border-line-lit">
+          {step.typing ? <span className={cn('absolute inset-0 rounded-full border border-text-primary', s.halo)} /> : null}
+          <DjaberNodes className="size-5" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-[15px] font-medium">Djaber</p>
+          <p className="truncate text-[13px] text-text-secondary">{t(`public.hero.ai.${step.ai}`)}</p>
+        </div>
+      </div>
+      <ol className="flex flex-1 flex-col px-4 pb-3 pt-5 md:pe-5 md:ps-7">
+        {ACTIONS.map(({ id, at }, i) => {
+          const done = index >= at;
+          return (
+            <li key={id} className="relative flex min-h-[60px] flex-1 gap-3.5">
+              {i < ACTIONS.length - 1 ? (
+                <span className="absolute bottom-0 start-[10px] top-[22px] w-px bg-line-lit">
+                  <span className={cn('absolute inset-0 bg-text-primary', s.thread, !done && 'scale-y-0')} />
+                </span>
+              ) : null}
+              <span className={cn('relative flex size-[21px] shrink-0 items-center justify-center rounded-full border transition-colors duration-300', done ? 'border-text-primary bg-text-primary text-ink-base' : 'border-line-lit bg-ink-base')}>
+                {done ? <Check className="size-3" strokeWidth={3} /> : null}
+              </span>
+              <div className="min-w-0 text-[14.5px] leading-[21px]">
+                <p className={cn('transition-colors duration-300', done ? 'font-medium text-text-primary' : 'text-text-muted')}>{t(`public.hero.act.${id}`)}</p>
+                {done ? (
+                  <p key={scene.id} className={cn('text-[13.5px] text-text-secondary', s.write)}>
+                    {t(`public.hero.act.${id}.${scene.id}`)}
+                  </p>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
 
-const NAV = [
-  { key: 'public.hero.nav.home', icon: House },
-  { key: 'public.hero.nav.inbox', icon: MessageCircle },
-  { key: 'public.hero.nav.orders', icon: ShoppingBag },
-  { key: 'public.hero.nav.products', icon: Package },
-  { key: 'public.hero.nav.delivery', icon: Truck },
-  { key: 'public.hero.nav.analytics', icon: ChartColumn },
-] as const;
+const Blank = ({ className }: { className?: string }) => <span className={cn('block h-2.5 rounded-full bg-ink-base/10', className)} />;
 
-function Dashboard({ scene, step }: { scene: Scene; step: Step }) {
+function Field({ label, on, value, note, id }: { label: string; on: boolean; value: ReactNode; note: ReactNode; id: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-[13px] text-ink-base/65">{label}</span>
+      {on ? (
+        <span key={id} className={cn('flex flex-col', s.write)}>
+          <span className="text-[15px] font-semibold leading-snug">{value}</span>
+          <span className="text-[13.5px] leading-snug text-ink-base/65">{note}</span>
+        </span>
+      ) : (
+        <span className="flex h-[39px] flex-col justify-center gap-2">
+          <Blank className="w-20 max-w-full" />
+          <Blank className="w-14" />
+        </span>
+      )}
+    </div>
+  );
+}
+
+const JOURNEY = ['new', 'confirmed', 'shipped', 'delivered'] as const;
+
+/** The merchant's side: the order as a white sheet. Labels are there from the start, values are written as they are known. */
+function Sheet({ scene, index }: { scene: Scene; index: number }) {
   const t = useT();
-  const d = dashboardAt(scene, step);
-  const tiles = [
+  const d = sheetAt(scene, index);
+  const figures = [
     { key: 'today', value: d.today },
     { key: 'toConfirm', value: d.toConfirm },
     { key: 'stock', value: d.stock },
   ] as const;
   return (
-    <div className="relative flex min-w-0 overflow-hidden rounded-[20px] border border-line-edge bg-ink-surface lg:h-full">
-      <div className="hidden w-[188px] shrink-0 flex-col gap-1 border-e border-line-hairline p-3 xl:flex">
-        <p className="truncate px-2.5 pb-3 pt-1.5 text-[13.5px] font-medium">{t(`public.hero.shop.${scene.id}`)}</p>
-        {NAV.map(({ key, icon: Icon }) => (
-          <span key={key} className={cn('flex items-center gap-2.5 rounded-card px-2.5 py-2 text-[13px]', key === 'public.hero.nav.orders' ? 'bg-ink-raised-high text-text-primary' : 'text-text-secondary')}>
-            <Icon className="size-4 shrink-0" />
-            <span className="truncate">{t(key)}</span>
-          </span>
-        ))}
+    <div aria-hidden className="relative flex min-w-0 flex-col bg-text-primary text-ink-base md:max-lg:col-span-2">
+      <Passage on={d.ordered} toSheet />
+      <div className={cn(HEAD, 'justify-between border-b border-ink-base/10 lg:ps-7 xl:pe-7')}>
+        <div className="min-w-0">
+          <p className="truncate text-[15px] font-medium">{t('public.hero.sheet.title')}</p>
+          <p className="truncate text-[13px] text-ink-base/65">{d.ordered ? <Ltr>{scene.number}</Ltr> : t('public.hero.sheet.draft')}</p>
+        </div>
+        {d.ordered ? <span className={cn('shrink-0 rounded-full bg-ink-base px-3.5 py-1.5 text-[13px] font-medium text-text-primary', s.count)}>{t('public.hero.sheet.new')}</span> : null}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-4 p-4 md:p-5">
-        <div className="flex h-9 items-center justify-between gap-3">
-          <p className="ts-display-s text-[18px]">{t('public.hero.nav.orders')}</p>
-          {step.ordered ? (
-            <p key={scene.id} className={cn('flex min-w-0 items-center gap-2 rounded-full border border-signal-live/40 bg-signal-live/10 px-3 py-1.5 text-[12.5px] text-signal-live', s.notice)}>
-              <Sparkles className="size-3.5 shrink-0" />
-              <span className="truncate">{t('public.hero.dash.notice')}</span>
-            </p>
-          ) : null}
-        </div>
-        <div className="grid grid-cols-3 gap-2 md:gap-3">
-          {tiles.map(({ key, value }) => (
-            <div key={key} className="flex min-w-0 flex-col justify-between gap-1 rounded-card border border-line-edge bg-ink-raised px-3 py-2.5 md:px-4 md:py-3">
-              <span className="text-[12px] leading-tight text-text-secondary md:text-[13px]">{t(`public.hero.dash.${key}`)}</span>
-              <span className="text-[24px] font-semibold leading-none tabular-nums md:text-[30px]">
-                <span key={`${scene.id}-${value}`} dir="ltr" className={cn(s.count, step.ordered && 'text-signal-live')}>
-                  {value}
-                </span>
-              </span>
-            </div>
-          ))}
-        </div>
-        <div className="h-[196px] overflow-hidden rounded-card border border-line-edge lg:h-auto lg:min-h-0 lg:flex-1">
-          {d.orders.map((o) => {
-            const fresh = o.number === scene.order.number;
-            return (
-              <div key={o.number} className={fresh ? s.arrive : undefined}>
-                <div className={cn('flex h-[49px] items-center gap-3 border-b border-line-hairline px-3 md:h-[56px] md:px-4', fresh && s.fresh)}>
-                  <span className="hidden w-[84px] shrink-0 text-[13px] text-text-secondary sm:block lg:hidden xl:block">
-                    <Ltr>{o.number}</Ltr>
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-[13.5px]">{t(`public.hero.dash.client.${o.client}`)}</span>
-                  <Ltr className="shrink-0 whitespace-nowrap text-[13.5px] font-medium tabular-nums">{formatNumber(o.total)} DA</Ltr>
-                  <span className="flex w-[104px] shrink-0 justify-end">
-                    <StatusPill enumKey="Order.status" value={o.status} className="!rounded-[4px] whitespace-nowrap">
-                      {t(`enum.Order.status.${o.status}`)}
-                    </StatusPill>
-                  </span>
-                </div>
+
+      <div className="flex flex-1 flex-col justify-between gap-4 px-4 pb-5 pt-4 md:px-5 lg:ps-7 xl:pe-7">
+        <div className="flex h-16 items-center gap-4">
+          {d.product ? <ProductPicture key={scene.id} scene={scene.id} className={cn('size-16 shrink-0 rounded-[12px]', s.count)} /> : <span className="size-16 shrink-0 rounded-[12px] bg-ink-base/5" />}
+          {d.product ? (
+            <div key={`${scene.id}-p`} className={cn('flex min-w-0 flex-1 items-center justify-between gap-3', s.write)}>
+              <div className="min-w-0">
+                <p className="text-[18px] font-semibold leading-snug">{t(`public.hero.sheet.product.${scene.id}`)}</p>
+                <p className="text-[14px] text-ink-base/65">{t(`public.hero.sheet.variant.${scene.id}`)}</p>
               </div>
+              <p className="shrink-0 text-[16px] font-medium">
+                <Dzd value={scene.item} />
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col gap-2.5">
+              <Blank className="w-32" />
+              <Blank className="w-20" />
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-ink-base/10 pt-3.5 sm:grid-cols-3 lg:max-xl:grid-cols-2">
+          <Field id={`${scene.id}-c`} label={t('public.hero.sheet.customer')} on={d.customer} value={t(`public.hero.sheet.customer.${scene.id}`)} note={<Ltr className="whitespace-nowrap">{scene.phone}</Ltr>} />
+          <Field id={`${scene.id}-d`} label={t('public.hero.sheet.delivery')} on={d.delivery} value={t(`public.hero.sheet.place.${scene.id}`)} note={<Dzd value={scene.delivery} />} />
+          <Field id={`${scene.id}-m`} label={t('public.hero.sheet.payment')} on={d.delivery} value={t('public.hero.sheet.cod')} note={t('public.hero.sheet.cash')} />
+        </div>
+
+        <div className="flex h-[58px] items-end justify-between gap-4 border-t border-ink-base/10">
+          <span className="pb-1.5 text-[14px] text-ink-base/65">{t('public.hero.sheet.total')}</span>
+          {d.total === null ? (
+            <Blank className="mb-2.5 h-6 w-36" />
+          ) : (
+            <span key={scene.id} className={cn('text-[clamp(30px,3vw,42px)] font-semibold leading-none tracking-[-0.03em]', s.write)}>
+              <Dzd value={d.total} />
+            </span>
+          )}
+        </div>
+
+        {/* the life of the order: it starts as « Nouvelle »; the merchant confirms, then a courier takes it */}
+        <div className="grid grid-cols-[1fr_1fr_1fr_auto]">
+          {JOURNEY.map((x, i) => {
+            const on = i === 0 && d.ordered;
+            return (
+              <span key={x} className="relative flex flex-col gap-1.5 pe-1">
+                <span className="flex items-center">
+                  <span className={cn('size-3 shrink-0 rounded-full border-2 transition-colors duration-300', on ? 'border-ink-base bg-ink-base' : 'border-ink-base/30')} />
+                  {i < JOURNEY.length - 1 ? <span className="ms-1 h-px flex-1 bg-ink-base/20" /> : null}
+                </span>
+                <span className={cn('text-[13px]', on ? 'font-semibold' : 'text-ink-base/65')}>{t(`public.hero.sheet.state.${x}`)}</span>
+              </span>
             );
           })}
         </div>
-        <div className="flex items-center gap-3 text-[13px] text-text-secondary">
-          <ProductPicture scene={scene.id} className="size-9 shrink-0 rounded-card" />
-          <span className="min-w-0 flex-1 truncate">{t(`public.hero.dash.product.${scene.id}`)}</span>
-          <span className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-ink-raised-high md:w-40">
-            <span className="block h-full rounded-full bg-accent-money transition-[width] duration-700" style={{ width: `${(d.stock / (scene.stock + 2)) * 100}%` }} />
-          </span>
-          <Ltr className="w-6 shrink-0 text-end font-medium tabular-nums text-text-primary">{d.stock}</Ltr>
+
+        <div className="grid grid-cols-3 gap-3 xl:grid-cols-[auto_auto_auto] xl:justify-between xl:gap-5 border-t border-ink-base/10 pt-3.5">
+          {figures.map(({ key, value }) => (
+            <div key={key} className="flex min-w-0 flex-col gap-1 xl:flex-row xl:items-center xl:gap-2.5">
+              <span className="text-[26px] font-semibold leading-none tabular-nums">
+                <span key={`${scene.id}-${value}`} dir="ltr" className={s.count}>
+                  {value}
+                </span>
+              </span>
+              <span className="text-[13px] leading-tight text-ink-base/65">{t(`public.hero.sheet.${key}`)}</span>
+            </div>
+          ))}
         </div>
       </div>
     </div>
@@ -227,7 +276,8 @@ export function HeroStage() {
     }
     const el = root.current;
     if (!el) return;
-    const io = new IntersectionObserver(([e]) => setOnScreen(!!e?.isIntersecting), { threshold: 0.15 });
+    // in pixels, not in share of the height: on a phone the three parts are stacked and much taller than the screen
+    const io = new IntersectionObserver(([e]) => setOnScreen(!!e?.isIntersecting), { rootMargin: '-60px 0px' });
     io.observe(el);
     return () => io.disconnect();
   }, []);
@@ -240,53 +290,47 @@ export function HeroStage() {
 
   const scene = SCENES[pos.scene]!;
   const step = STEPS[pos.step]!;
-  const at = `${pos.scene}-${pos.step}`;
+  const round = 'flex size-10 lg:max-xl:size-9 items-center justify-center rounded-full transition-colors';
+  const controls = (
+    <div className="flex shrink-0 items-center gap-1">
+      <div role="group" aria-label={t('public.hero.stage.platforms')} className="flex gap-1">
+        {SCENES.map((x, i) => (
+          <button
+            key={x.id}
+            type="button"
+            aria-pressed={i === pos.scene}
+            aria-label={t(`public.hero.platform.${x.platform}`)}
+            title={t(`public.hero.platform.${x.platform}`)}
+            onClick={() => setPos({ scene: i, step: playing ? 0 : LAST_STEP })}
+            className={cn(round, i === pos.scene ? 'bg-text-primary text-ink-base' : 'text-text-secondary hover:bg-ink-raised-high hover:text-text-primary')}
+            data-testid={`hero-platform-${x.platform}`}
+          >
+            <PlatformGlyph platform={x.platform} className="size-5" />
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        onClick={() => setPlaying((p) => !p)}
+        aria-label={t(playing ? 'public.hero.stage.pause' : 'public.hero.stage.play')}
+        title={t(playing ? 'public.hero.stage.pause' : 'public.hero.stage.play')}
+        className={cn(round, 'text-text-secondary hover:bg-ink-raised-high hover:text-text-primary')}
+        data-testid="hero-play"
+      >
+        {playing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4 rtl:-scale-x-100" aria-hidden />}
+      </button>
+    </div>
+  );
   return (
     <figure ref={root} className="relative m-0 w-full" data-testid="hero-stage" data-scene={scene.id} data-step={pos.step} data-playing={playing}>
       <figcaption className="sr-only">{t('public.hero.stage.description')}</figcaption>
-      {/* the light behind the scene takes the colour of the network, and of the live signal on the dashboard side */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-        <span
-          className={cn(
-            'absolute -inset-y-24 start-[-10%] w-[60%] opacity-[0.16] blur-[90px] transition-colors duration-1000',
-            scene.platform === 'messenger' ? 'bg-accent-inbound' : 'bg-accent-orders',
-          )}
-        />
-        <span className={cn('absolute -bottom-16 end-0 top-1/3 w-1/2 bg-signal-live blur-[110px] transition-opacity duration-1000', step.ordered ? 'opacity-[0.17]' : 'opacity-[0.05]')} />
+      <div className="grid grid-cols-1 overflow-hidden rounded-[20px] border border-line-edge md:grid-cols-2 lg:h-[540px] lg:grid-cols-[286px_246px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] xl:h-[clamp(476px,calc(100dvh-430px),560px)] xl:grid-cols-[350px_300px_minmax(0,1fr)]">
+        <Chat scene={scene} step={step} controls={controls} />
+        <Work scene={scene} step={step} index={pos.step} />
+        <Sheet scene={scene} index={pos.step} />
       </div>
-      <div aria-hidden className="grid grid-cols-1 lg:h-[clamp(430px,calc(100dvh-442px),540px)] lg:grid-cols-[minmax(320px,370px)_128px_minmax(0,1fr)]">
-        <Chat scene={scene} step={step} />
-        <Hub scene={scene} step={step} at={at} />
-        <Dashboard scene={scene} step={step} />
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3">
-        <div role="group" aria-label={t('public.hero.stage.platforms')} className="flex gap-1 rounded-full border border-line-edge bg-ink-surface p-1">
-          {SCENES.map((x, i) => (
-            <button
-              key={x.id}
-              type="button"
-              aria-pressed={i === pos.scene}
-              onClick={() => setPos({ scene: i, step: playing ? 0 : LAST_STEP })}
-              className={cn('flex h-9 items-center gap-2 rounded-full px-4 text-[13.5px] transition-colors', i === pos.scene ? 'bg-ink-raised-high text-text-primary' : 'text-text-secondary hover:text-text-primary')}
-              data-testid={`hero-platform-${x.platform}`}
-            >
-              <PlatformGlyph platform={x.platform} className={cn('size-4', i === pos.scene && (x.platform === 'messenger' ? 'text-accent-inbound' : 'text-accent-orders'))} />
-              {t(`public.hero.platform.${x.platform}`)}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={() => setPlaying((p) => !p)}
-          aria-label={t(playing ? 'public.hero.stage.pause' : 'public.hero.stage.play')}
-          title={t(playing ? 'public.hero.stage.pause' : 'public.hero.stage.play')}
-          className="flex size-11 items-center justify-center rounded-full border border-line-edge bg-ink-surface text-text-secondary transition-colors hover:border-line-lit hover:text-text-primary"
-          data-testid="hero-play"
-        >
-          {playing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4 rtl:-scale-x-100" aria-hidden />}
-        </button>
-        <p className="text-[13px] text-text-muted sm:ms-auto">{t('public.hero.stage.example')}</p>
-      </div>
+      {/* from 1024 px this line is under the facts (hero.tsx), which then fit on the first screen */}
+      <p className="mt-3 text-[13px] text-text-muted lg:hidden">{t('public.hero.stage.example')}</p>
     </figure>
   );
 }

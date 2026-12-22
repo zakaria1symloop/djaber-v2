@@ -1,6 +1,6 @@
 import { MESSAGES } from '@djaber/shared';
 import { describe, expect, it } from 'vitest';
-import { LAST_STEP, LINES, PAST_ORDERS, SCENES, STEPS, dashboardAt, nextPosition } from './scenes';
+import { ACTIONS, LAST_STEP, LINES, SCENES, STEPS, nextPosition, sheetAt } from './scenes';
 
 describe('vitrine hero scenes (15-vitrine §2)', () => {
   it('plays every step, then the next scene, and loops', () => {
@@ -20,30 +20,44 @@ describe('vitrine hero scenes (15-vitrine §2)', () => {
     expect(STEPS[LAST_STEP]!.visible).toBe(LINES.length);
   });
 
-  it('the order reaches the dashboard only with the last line: +1 order, +1 to confirm, −1 in stock', () => {
+  it('the order exists only after the customer said yes: +1 order, +1 to confirm, −1 in stock', () => {
     for (const scene of SCENES) {
-      for (const s of STEPS.slice(0, -1)) expect(dashboardAt(scene, s)).toMatchObject({ today: scene.today, stock: scene.stock, orders: PAST_ORDERS });
-      expect(dashboardAt(scene, STEPS[LAST_STEP]!)).toEqual({ today: scene.today + 1, toConfirm: scene.toConfirm + 1, stock: scene.stock - 1, orders: [scene.order, ...PAST_ORDERS] });
-      expect(scene.order.status).toBe('new');
+      for (let i = 0; i < LAST_STEP; i++) expect(sheetAt(scene, i)).toMatchObject({ ordered: false, today: scene.today, toConfirm: scene.toConfirm, stock: scene.stock });
+      expect(sheetAt(scene, LAST_STEP)).toEqual({ product: true, customer: true, delivery: true, total: scene.item + scene.delivery, ordered: true, today: scene.today + 1, toConfirm: scene.toConfirm + 1, stock: scene.stock - 1 });
     }
   });
 
-  it('the recap adds up and matches the order of the dashboard, in every language', () => {
-    const amount = (s: string) => Number(s.replace(/\D/g, ''));
+  it('the sheet never shows a value before the chat gave it', () => {
+    const line = (id: string) => LINES.findIndex((l) => l.id === id) + 1;
+    STEPS.forEach((st, i) => {
+      const d = sheetAt(SCENES[0]!, i);
+      if (d.product) expect(st.visible).toBeGreaterThanOrEqual(line('m1'));
+      if (d.customer) expect(st.visible).toBeGreaterThanOrEqual(line('m3'));
+      if (d.delivery || d.total !== null) expect(st.visible).toBeGreaterThanOrEqual(line('recap'));
+    });
+    expect(ACTIONS.map((x) => x.at)).toEqual([...ACTIONS.map((x) => x.at)].sort((x, y) => x - y));
+  });
+
+  it('chat, actions and sheet tell the same prices, phone and order number, in every language', () => {
+    const digits = (s: string) => s.replace(/\D/g, '');
     for (const locale of ['fr', 'ar', 'en'] as const) {
       const m = MESSAGES[locale] as Record<string, string>;
-      for (const { id, order } of SCENES) {
-        const price = (k: string) => amount(m[`public.hero.scene.${id}.recap.${k}`]!);
-        expect(price('itemPrice') + price('deliveryPrice')).toBe(price('totalPrice'));
-        expect(price('totalPrice')).toBe(order.total);
-        expect(m[`public.hero.scene.${id}.m6`]).toContain(order.number);
+      for (const { id, item, delivery, number, phone, stock } of SCENES) {
+        const chat = (k: string) => m[`public.hero.scene.${id}.${k}`]!;
+        expect(digits(chat('recap.itemPrice'))).toBe(String(item));
+        expect(digits(chat('recap.deliveryPrice'))).toBe(String(delivery));
+        expect(digits(chat('recap.totalPrice'))).toBe(String(item + delivery));
+        expect(chat('m3')).toContain(phone.slice(0, 4));
+        expect(chat('m6')).toContain(number);
+        expect(digits(m[`public.hero.act.stock.${id}`]!)).toBe(`${item}${stock}`);
+        expect(digits(m[`public.hero.act.recap.${id}`]!)).toBe(`${delivery}${item + delivery}`);
       }
     }
   });
 
   it('Arabic lines keep « 4 500 » and the phone in reading order (numbers with spaces are isolated left to right)', () => {
     for (const locale of ['fr', 'ar', 'en'] as const) {
-      const lines = Object.entries(MESSAGES[locale] as Record<string, string>).filter(([k]) => k.startsWith('public.hero.scene.fashion.'));
+      const lines = Object.entries(MESSAGES[locale] as Record<string, string>).filter(([k]) => k.startsWith('public.hero.scene.fashion.') || (locale === 'ar' && k.startsWith('public.hero.act.')));
       expect(lines.length).toBeGreaterThan(10);
       for (const [k, v] of lines) expect(v.replace(/\u2066[^\u2069]*\u2069/g, ''), k).not.toMatch(/\d[\s\u00a0]+[\d•]/);
     }

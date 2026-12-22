@@ -33,7 +33,7 @@ export function LandingSkeleton() {
     <Busy>
       {/* vitrine hero: same blocks as features/public/vitrine/hero.tsx */}
       <div className="w-full border-b border-line-hairline">
-        <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-10 px-4 pb-14 pt-10 md:px-12 md:pb-20 md:pt-14 xl:gap-12">
+        <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-8 px-4 pb-14 pt-9 md:px-12 md:pb-16 md:pt-10">
           <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-end xl:gap-12">
             <div className="flex flex-col gap-4 md:gap-5">
               <Skeleton className="h-6 w-[min(340px,90%)]" />
@@ -47,7 +47,7 @@ export function LandingSkeleton() {
               </div>
             </div>
           </div>
-          <Skeleton className="h-[430px] w-full !rounded-[20px] lg:h-[clamp(430px,calc(100dvh-442px),540px)]" />
+          <Skeleton className="h-[1290px] w-full !rounded-[20px] md:h-[880px] lg:h-[540px] xl:h-[clamp(476px,calc(100dvh-430px),560px)]" />
         </div>
       </div>
       <Band>
