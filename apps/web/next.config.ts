@@ -25,7 +25,6 @@ const config: NextConfig = {
       );
     return cfg;
   },
-  eslint: { ignoreDuringBuilds: true }, // lint runs as its own CI step
   // full-test 15/11 PUBLIC-03 (07-non-functional §security): no other site may frame the app (clickjacking on login /
   // sign-up / account deletion); the app's own print frames (labels) stay allowed (same origin)
   async headers() {

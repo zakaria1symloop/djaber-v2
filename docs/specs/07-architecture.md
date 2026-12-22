@@ -5,7 +5,7 @@
 | Layer | Choice | Source |
 |---|---|---|
 | API + worker | **NestJS 11**, Node 22 LTS, TypeScript | owner decision |
-| Web | **Next.js** (App Router) + Tailwind + shadcn/ui primitives restyled to the Djaber system | owner decision |
+| Web | **Next.js 16** (App Router; `src/proxy.ts`, webpack build) + Tailwind + shadcn/ui primitives restyled to the Djaber system | owner decision |
 | Mobile | **Flutter** (Android + iOS), FCM | PH2 #02 |
 | DB | PostgreSQL 16 + Prisma (`pg_trgm` for search) | D2 |
 | Cache / queues | Redis 7 + BullMQ | CDC §10.1 |
