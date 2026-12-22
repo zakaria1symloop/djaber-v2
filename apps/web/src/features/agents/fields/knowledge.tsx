@@ -109,6 +109,10 @@ export function KnowledgeFields({ draft: d, set, errors, readOnly, badge, inTunn
             ) : null}
           </div>
         ) : null}
+        {/* ROL-027 (client rows 60 / 61 / 69, PV-01 R7): the catalogue of the agent is what it sells on its pages (one page = one agent) */}
+        <p className="text-[13px] text-text-secondary" data-testid="catalog-pages-hint">
+          {t('agents.catalog.pages')}
+        </p>
         <ToggleRow name="outOfStock" checked={d.outOfStockBehavior === 'suggest_alternative'} disabled={readOnly} onChange={(on) => set({ outOfStockBehavior: on ? 'suggest_alternative' : 'say_unavailable' })} title={t('agents.catalog.outOfStock')} description={t('agents.catalog.outOfStock.hint')} />
         <ToggleRow name="missingVariants" checked={d.showMissingVariants} disabled={readOnly} onChange={(on) => set({ showMissingVariants: on })} title={t('agents.catalog.missingVariants')} description={t('agents.catalog.missingVariants.hint')} />
       </FormSection>

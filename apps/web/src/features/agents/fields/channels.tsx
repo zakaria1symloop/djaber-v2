@@ -41,6 +41,10 @@ export function ChannelsFields({ agentId, agentName, readOnly, lead }: { agentId
   return (
     <section className="flex flex-col gap-3" data-section="channels" data-selected={selected}>
       {lead ? <p className="text-[13px] text-text-secondary">{t('agents.channels.description')}</p> : null}
+      {/* ROL-027 (client rows 60 / 61 / 69, PV-01 R7): what the agent sells on its pages — its catalogue, so its categories */}
+      <p className="text-[13px] text-text-secondary" data-testid="channels-categories-hint">
+        {t('agents.channels.categories')}
+      </p>
       {q.isPending ? (
         <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-3">
           {[0, 1, 2].map((i) => (

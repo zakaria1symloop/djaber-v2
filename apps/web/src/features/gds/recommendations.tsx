@@ -6,7 +6,7 @@
 // ⋯ menu Ouvrir le produit · Voir les ventes · Régler le seuil · Désactiver cette règle), history (applied / dismissed /
 // expired) and cross-sell rules (stats, table, manual rule dialog, generate job). Regenerate = 1 / 10 min
 // (`RECO_RATE_LIMITED`).
-import { formatDateTime, formatMoney, formatNumber, type AppLocale } from '@djaber/shared';
+import { formatDateTime, formatMoney, formatNumber, RECO_REGENERATE_COOLDOWN_S, type AppLocale } from '@djaber/shared';
 import {
   ActionsMenu,
   Button,
@@ -50,7 +50,8 @@ import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
 import { toMenuActions, forbiddenReason, reasonText } from '@/lib/actions';
 import { decimal } from '@/features/analytics/format';
-import { useLocaleCode, useT } from '@/lib/i18n';
+import { retryAfterSeconds } from '@/lib/countdown';
+import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
 import { isJobRunning, useJob } from '@/lib/jobs';
 import { filterList, filterText, type ListSpec } from '@/lib/list-state';
 import { useSession } from '@/lib/session';
@@ -58,10 +59,19 @@ import { useListState } from '@/lib/use-list-state';
 import { gdsApi, useCrossSell, useCrossSellStats, useGdsRefresh, useStockRecoHistory, useStockRecos, useStockRecoStats } from './api';
 import { RECO_PRIORITIES, STOCK_RECO_TYPES, type CrossSellRule, type RecoJobResult, type StockReco } from './contracts';
 import { ProductPicker, type PickedProduct } from './product-picker';
+import { crossJobDoneText, recoRateLimitedText, stockJobDoneText } from './reco-texts';
 import { useDayLabel } from './ui';
 
 export const RECOS_SPEC: ListSpec = { filters: { type: 'text', priority: 'list', categoryId: 'text', status: 'text', view: 'text', job: 'text' }, sorts: ['score', 'impressions', 'conversions', 'revenue', 'createdAt'], defaultSort: '-score' };
 const STATUSES = ['active', 'snoozed', 'applied', 'dismissed'] as const;
+
+/**
+ * A refused « Régénérer maintenant » / « Générer ». PGR-014: the 10-minute cooldown says its wait with a unit (« dans 10 min »),
+ * as the hint of the greyed button does — the server sentence carries the bare seconds (« dans 599 »). Anything else is the
+ * usual refusal.
+ */
+const generateRefusal = (e: unknown, t: TFunction): string =>
+  e instanceof ApiError && e.code === 'RECO_RATE_LIMITED' ? recoRateLimitedText(t, retryAfterSeconds(e, RECO_REGENERATE_COOLDOWN_S)) : refusal(e, t);
 
 export function RecommendationsPage() {
   const t = useT();
@@ -110,7 +120,7 @@ function RegenerateButton({ list, reason }: { list: ReturnType<typeof useListSta
       const { jobId } = await gdsApi.generateStockRecos();
       list.setFilter('job', jobId);
     } catch (e) {
-      toast({ tone: e instanceof ApiError && e.status === 429 ? 'warning' : 'danger', message: refusal(e, t) });
+      toast({ tone: e instanceof ApiError && e.status === 429 ? 'warning' : 'danger', message: generateRefusal(e, t) });
       void stats.refetch();
     } finally {
       setBusy(false);
@@ -121,7 +131,7 @@ function RegenerateButton({ list, reason }: { list: ReturnType<typeof useListSta
       variant="primary"
       onClick={() => void run()}
       loading={busy}
-      disabledReason={reason ?? (wait > 0 ? `${t('error.RECO_RATE_LIMITED', { retryAfter: `${Math.ceil(wait / 60)} min` })}` : undefined)}
+      disabledReason={reason ?? (wait > 0 ? recoRateLimitedText(t, wait) : undefined)}
       data-testid="reco-generate"
     >
       {t('recos.generate')}
@@ -149,7 +159,8 @@ function GenerationBanner({ jobId, lastRunAt, onDone }: { jobId: string | null; 
   if (j.status === 'done' || j.status === 'partial')
     return (
       <JobBanner state="done" pill={t('recos.job.done')}>
-        <span data-testid="reco-job">{t('recos.job.doneText', { created: j.result?.created ?? 0, removed: j.result?.removed ?? 0 })}</span>
+        {/* client point 8 (21/12): the stock advice has its own sentence — created · updated · expired (moved to the history) */}
+        <span data-testid="reco-job">{stockJobDoneText(t, j.result)}</span>
       </JobBanner>
     );
   return (
@@ -435,7 +446,7 @@ function CrossSellActions({ reason }: { reason?: string }) {
       const { jobId } = await gdsApi.generateCrossSell();
       setParam('job', jobId);
     } catch (e) {
-      toast({ tone: e instanceof ApiError && e.status === 429 ? 'warning' : 'danger', message: refusal(e, t) });
+      toast({ tone: e instanceof ApiError && e.status === 429 ? 'warning' : 'danger', message: generateRefusal(e, t) });
     } finally {
       setBusy(false);
     }
@@ -613,7 +624,7 @@ function CrossJobBanner({ jobId, onDone }: { jobId: string | null; onDone: () =>
     );
   return (
     <JobBanner state={j.status === 'failed' ? 'failed' : 'done'} pill={j.status === 'failed' ? t('recos.job.failed') : t('recos.job.done')}>
-      <span data-testid="cross-job">{j.status === 'failed' ? (j.error ? j.error.message : t('recos.job.failedText')) : t('recos.job.doneText', { created: j.result?.created ?? 0, removed: j.result?.removed ?? 0 })}</span>
+      <span data-testid="cross-job">{j.status === 'failed' ? (j.error ? j.error.message : t('recos.job.failedText')) : crossJobDoneText(t, j.result)}</span>
       {/* client 29/11: an analysis that finds nothing says why and what to do */}
       {j.status !== 'failed' && !(j.result?.created ?? 0) && !(j.result?.updated ?? 0) ? <span className="mt-1 block text-[12px] text-text-secondary" data-testid="cross-job-none">{t('recos.cross.job.none')}</span> : null}
     </JobBanner>

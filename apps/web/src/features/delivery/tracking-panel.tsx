@@ -15,7 +15,7 @@ import { actionState } from '@/lib/actions';
 import { SHIPMENT_ACTION } from './action-keys';
 import { useShipment } from './api';
 import type { Shipment } from './contracts';
-import { algiersClock, shipmentStatusKey, shipmentTone, timelineOrder, waitLabel } from './logic';
+import { algiersClock, returnedParcelKey, shipmentStatusKey, shipmentTone, timelineOrder, waitLabel } from './logic';
 import { parcelOfShipment, type useParcelActions } from './use-parcel-actions';
 import { docRef } from '@/lib/format-message';
 
@@ -147,7 +147,7 @@ export function TrackingPanel({ shipmentId, onClose, nav, parcels }: { shipmentI
               </div>
             ) : s.status === 'returned' ? (
               <div className="rounded-card border border-accent-alert/40 px-3 py-2.5 text-[13px] text-accent-alert" data-testid="panel-returned">
-                {s.returnPending ? t('tracking.panel.returnPending') : t('tracking.panel.returned')}
+                {t(returnedParcelKey(s))}
               </div>
             ) : s.status === 'stale' ? (
               <Banner tone="warning">{t('tracking.panel.stale')}</Banner>

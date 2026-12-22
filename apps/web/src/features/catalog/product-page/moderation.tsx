@@ -17,7 +17,7 @@ import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
 import { catalogApi, useCatalogRefresh } from '../api';
 import type { Product } from '../contracts';
 import { ModerationPill } from '../ui';
-import { appealExpired, moderationRuleLabels, rejectedField, timelineTone, type ModerationView } from './logic';
+import { appealExpired, appealUsed, moderationRuleLabels, rejectedField, timelineTone, type ModerationView } from './logic';
 import { Block, Note, Row, Rows } from './parts';
 
 type Locale = 'fr' | 'ar' | 'en';
@@ -37,15 +37,29 @@ const fieldLabel = (t: TFunction, raw: string) => {
 /** Banner on top of a rejected product: reason, message of the moderator, rules, the two ways out. */
 export function RejectedBanner({ product, view, canWrite, onAppeal }: { product: Pick<Product, 'id'>; view: ModerationView; canWrite: boolean; onAppeal: () => void }) {
   const t = useT();
+  const locale = useLocaleCode() as Locale;
   return (
     <div role="alert" data-testid="rejected-banner" className="flex flex-wrap items-start gap-3 rounded-[6px] border-s-2 border-s-accent-alert bg-ink-raised px-3.5 py-3">
       <div className="min-w-0 flex-1">
         <div className="text-[14px] font-medium">{t('products.moderation.banner.title', { reason: decisionLabel(t, view.decision) })}</div>
+        {/* MOD-023: the refusal was contested and maintained — said here, with the date, so « REFUSÉ » is not read as a new decision */}
+        {view.upheld ? (
+          <p className="mt-1 text-[13px] text-accent-alert" data-testid="rejected-upheld">
+            {t('products.moderation.upheld.banner', { date: formatDate(view.upheld.at, locale) })}
+          </p>
+        ) : null}
         {/* journey J13r-7: the moderator's free text stays as written, under a label in the reader's language */}
         {view.message ? (
           <p className="mt-1.5 text-[13px] text-text-secondary">
             <span className="text-text-muted">{t('products.moderation.moderatorMessage')} </span>
             {view.message}
+          </p>
+        ) : null}
+        {/* the second moderator's answer to the appeal, as written */}
+        {view.upheld?.note ? (
+          <p className="mt-1.5 text-[13px] text-text-secondary">
+            <span className="text-text-muted">{t('products.moderation.upheld.answer')} </span>
+            <span data-testid="rejected-upheld-note">{view.upheld.note}</span>
           </p>
         ) : null}
         {view.rejectedFields.length ? (
@@ -111,8 +125,11 @@ function Timeline({ view }: { view: ModerationView }) {
     const source = `products.moderation.source.${e.note}`;
     return e.status === 'pending' && t.has(source) ? t(source) : e.note;
   };
-  const windowLine =
-    view.kind === 'rejected' && view.appeal?.deadlineAt
+  // MOD-023: once the one appeal is used, the date kept with it is the deadline of its answer — never announced as an open
+  // window (« Contestation disponible jusqu'au … »); the line says the appeal was used instead
+  const windowLine = appealUsed(view)
+    ? { tone: 'neutral' as const, title: t('error.MODERATION_APPEAL_ALREADY_USED'), sub: null }
+    : view.kind === 'rejected' && view.appeal?.deadlineAt
       ? appealExpired(view)
         ? { tone: 'neutral' as const, title: t('error.MODERATION_APPEAL_WINDOW_EXPIRED'), sub: null }
         : { tone: 'warning' as const, title: t('products.moderation.appeal.until', { date: formatDate(view.appeal.deadlineAt, locale) }), sub: t('products.moderation.appeal.rules') }
@@ -214,11 +231,18 @@ export function ValidationBlock({
           <>
             <Row label={t('common.status')} testId="moderation-status">
               <span className={view.kind === 'rejected' ? 'text-accent-alert' : 'text-accent-clients'}>
-                {view.kind === 'rejected' ? (view.decidedAt ? t('products.moderation.rejectedOn', { date: date(view.decidedAt) }) : t('products.moderation.rejected')) : t('products.moderation.appealed')}
+                {view.kind !== 'rejected'
+                  ? t('products.moderation.appealed')
+                  : view.upheld
+                    ? t('products.moderation.upheldOn', { date: date(view.upheld.at) })
+                    : view.decidedAt
+                      ? t('products.moderation.rejectedOn', { date: date(view.decidedAt) })
+                      : t('products.moderation.rejected')}
               </span>
             </Row>
             <Row label={t('common.reason')}>{decisionLabel(t, view.decision)}</Row>
             {view.message ? <Row label={t('products.moderation.moderatorMessageRow')}>{view.message}</Row> : null}
+            {view.upheld?.note ? <Row label={t('products.moderation.upheld.answerRow')}>{view.upheld.note}</Row> : null}
             {moderationRuleLabels(view.rules, t).length ? <Row label={t('products.moderation.rules')}>{moderationRuleLabels(view.rules, t).join(' · ')}</Row> : null}
             {view.rejectedFields.length ? (
               <Row label={t('products.moderation.fields')}>

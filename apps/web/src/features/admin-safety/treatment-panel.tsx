@@ -13,7 +13,7 @@ import { reasonText } from '@/lib/actions';
 import { errorMessage, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
 import { safetyApi, useReport, useSafetyRefresh } from './api';
-import { decisionOffered, excerptTime, isOpenReport, PANEL_DECISIONS, type PanelDecision } from './logic';
+import { decisionOffered, decisionOffKey, excerptTime, isOpenReport, PANEL_DECISIONS, type PanelDecision } from './logic';
 
 export const reporterName = (t: TFunction, r: Pick<ReportAdminDto, 'reporter' | 'reporterKind'>) =>
   r.reporter ? `${r.reporter.firstName} ${r.reporter.lastName}`.trim() : t(`adminSafety.reporter.${r.reporterKind}`);
@@ -90,10 +90,29 @@ function Body({ report: r, canWrite, refetch }: { report: ReportAdminDto; canWri
                   const o = decisionOffered(r, d);
                   if (!o.offered) return null;
                   const off = !canWrite || !o.enabled;
+                  // 21/12: a greyed decision says why under its label, in words (it was a hover text reading « Vérifiez les
+                  // champs. »). The role refusal is said once under the group (« Lecture seule… »).
+                  const offKey = decisionOffKey(o);
+                  const why = o.enabled || o.reasonCode === 'FORBIDDEN' ? null : offKey && t.has(offKey) ? t(offKey) : o.reasonCode ? reasonText(t, o.reasonCode) : t('actions.reason.unavailable');
+                  const whyId = `report-${r.id}-${d}-why`;
                   return (
-                    <label key={d} className="flex cursor-pointer items-start gap-2 text-[14px]" title={o.enabled ? undefined : reasonText(t, o.reasonCode)}>
-                      <input type="radio" name={`report-${r.id}`} value={d} checked={decision === d} disabled={off} onChange={() => setDecision(d)} className="mt-1 size-3.5 shrink-0 accent-white" data-decision={d} />
-                      <span className={off ? 'text-text-muted' : undefined}>{t(`adminSafety.decision.${d}`, { reporter: who })}</span>
+                    <label key={d} className={`flex items-start gap-2 text-[14px] ${off ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+                      <input type="radio" name={`report-${r.id}`} value={d} checked={decision === d} disabled={off} onChange={() => setDecision(d)} className="mt-1 size-3.5 shrink-0 accent-white" data-decision={d} aria-describedby={why ? whyId : undefined} />
+                      <span className="min-w-0">
+                        <span className={off ? 'text-text-muted' : undefined}>{t(`adminSafety.decision.${d}`, { reporter: who })}</span>
+                        {why ? (
+                          <span id={whyId} className="mt-0.5 block ts-label-meta text-text-muted" data-testid={`report-decision-off-${d}`}>
+                            {why}
+                          </span>
+                        ) : null}
+                        {/* 21/12: « Signaler à Meta » only records the decision (no call to Meta, and no address of Meta's tool is
+                            configured: no link) — the panel says so before the report is closed */}
+                        {d === 'reported_to_meta' && decision === d ? (
+                          <span className="mt-0.5 block ts-label-meta text-text-muted" data-testid="report-decision-meta-hint">
+                            {t('adminSafety.decisionHint.reported_to_meta')}
+                          </span>
+                        ) : null}
+                      </span>
                     </label>
                   );
                 })}

@@ -1,7 +1,7 @@
 'use client';
 // /orders/unfinished — ORD-13 « Commandes non finalisées » / « طلبات معلقة » (PV-DJABER-02 R5, CDC §2.3 / §6.3.1, client rows 55 / 88): the
-// customers who wanted something on Messenger / Instagram and have no order, with what they left. One row per conversation; an order
-// closes it by itself. Tabs « À traiter » / « Clôturées », reason filter, search, one `Actions ⌄` per row; all of it in the URL.
+// customers who wanted something on Messenger / Instagram and have no order, with what they left. One row per request of the customer
+// (shop option `unfinishedOrderRows`, 21/12 — « per_conversation »: one row per conversation); an order closes it by itself. Tabs « À traiter » / « Clôturées », reason filter, search, one `Actions ⌄` per row; all of it in the URL.
 import { formatDate, formatNumber, formatPhoneDz, UnfinishedOrderReasonValues, type AppLocale, type UnfinishedOrderView } from '@djaber/shared';
 import { ActionsMenu, Card, cn, DataTable, FilterChips, Ltr, SearchInput, StatusPill, toast, type Column, type MenuAction } from '@djaber/ui';
 import { Inbox } from 'lucide-react';

@@ -18,7 +18,7 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { relativeTime } from '@/lib/time';
 import { SHIPMENT_ACTION } from './action-keys';
-import { algiersClock, courierRefusalText, deliveryBlockState, shipmentStatusKey, shipmentTone, timelineOrder, waitLabel, withCourierSetup } from './logic';
+import { algiersClock, courierRefusalText, deliveryBlockState, returnedParcelKey, sendNeedsCourier, shipmentStatusKey, shipmentTone, timelineOrder, waitLabel } from './logic';
 import { timelineMeta } from './tracking-panel';
 import { parcelOfShipment, type useParcelActions } from './use-parcel-actions';
 import { docRef } from '@/lib/format-message';
@@ -32,7 +32,9 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
   const { can } = useSession();
-  const send = actionState(withCourierSetup(order.actions, can('delivery.manage')), ORDER_ACTION.sendToCourier, t);
+  // DLV-032: without an active courier the button is greyed with its reason for every member; the link under it leads to the couriers
+  const send = actionState(order.actions, ORDER_ACTION.sendToCourier, t);
+  const needsCourier = sendNeedsCourier(order.actions);
   const ship = actionState(order.actions, ORDER_ACTION.shipManual, t);
   const s = currentShipment(order);
   const margin = order.courierCost !== null ? order.total - order.courierCost : null;
@@ -142,7 +144,7 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
           {active.deliveryAttempts >= MAX_ATTEMPTS ? <p className="ts-label-micro !normal-case text-accent-starred">{t('tracking.panel.proposeReturn', { max: MAX_ATTEMPTS })}</p> : null}
         </div>
       ) : null}
-      {active?.status === 'returned' ? <FormAlert tone="warning">{active.returnPending ? t('tracking.panel.returnPending') : t('tracking.panel.returned')}</FormAlert> : null}
+      {active?.status === 'returned' ? <FormAlert tone="warning">{t(returnedParcelKey(active))}</FormAlert> : null}
       {active?.status === 'delivered' ? <p className="text-[13px] text-accent-money">{t('tracking.panel.delivered', { amount: formatMoney(active.codAmount) })}</p> : null}
 
       {/* NON ENVOYÉE (or failed creation): send / self-delivery, greyed with the reason of the descriptor */}
@@ -162,6 +164,11 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
             <p className="ts-label-micro !normal-case text-text-muted" data-testid="send-reason">
               {send.reason ?? t('orders.page.sendHint')}
             </p>
+          ) : null}
+          {send.present && needsCourier && can('delivery.manage') ? (
+            <Link href="/delivery/couriers" className="text-[13px] text-accent-inbound hover:underline" data-testid="send-connect-courier">
+              {t('delivery.noCourier.manage')}
+            </Link>
           ) : null}
         </div>
       ) : null}

@@ -3,6 +3,8 @@
 // `/orders/import`): upload (CSV / XLSX ≤ 5 MB, ≤ 1 000 rows) → analysis job → column mapping when required columns are
 // missing (DLG GDS "Correspondance des colonnes") → preview with per-row errors (phone, wilaya, unknown SKU, stock) →
 // commit job (Idempotency-Key) → report (created / skipped / failed). The job id is URL state (`?job=`, `&step=import`).
+// Client row 80 / PV-03 D3 (21/12): office (stop-desk) rows — the preview says « Bureau » and the office found, a row whose
+// office was not found is imported with a warning, the upload step explains how to write an office row and offers an example file.
 import { formatDateTime, formatNumber, ORDER_IMPORT_DELIVERY_FIELDS, ORDER_IMPORT_FIELDS, ORDER_IMPORT_MAX_ROWS, ORDER_IMPORT_REQUIRED_FIELDS, type AppLocale, type OrderImportField, type OrderImportPreviewResult, type OrderImportPreviewRow } from '@djaber/shared';
 import { Button, buttonClass, Card, cn, FormAlert, KpiTile, Ltr, ProgressBar, SegmentedControl, Select, Steps, type StepItem } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
@@ -49,15 +51,64 @@ export const describeOrderRowError = (t: TFunction, e: OrderImportPreviewRow['er
   if (e.code === 'NOT_FOUND' && e.field === 'items') return t('orderImport.error.skuUnknown', { sku: String(e.params?.sku ?? '') });
   // L80 (22/11): the order-date column says why — unreadable form or a date still to come
   if (e.code === 'VALIDATION_ERROR' && e.field === 'orderedAt' && (e.params?.reason === 'future' || e.params?.reason === 'format')) return t(e.params.reason === 'future' ? 'orderImport.error.dateFuture' : 'orderImport.error.dateFormat', { value: String(e.params.value ?? '') });
+  // row 80: an office row says what is wrong — a delivery type that is neither « Bureau » nor « Domicile », no office price in the grid
+  if (e.code === 'VALIDATION_ERROR' && e.field === 'deliveryType') return t('orderImport.error.deliveryType', { value: String(e.params?.value ?? '') });
+  if (e.code === 'WILAYA_NOT_SERVED' && e.params?.reason === 'stopdesk') return t('orderImport.error.officeNotServed', { wilaya: String(e.params.wilaya ?? '') });
   if (e.code === 'VALIDATION_ERROR') return field ? t('orderImport.error.invalid', { field }) : t('error.VALIDATION_ERROR');
   const key = `error.${e.code}`;
   const text = t.has(key) ? t(key, { product: '', available: '', ...e.params }) : e.code;
   return field ? `${field} : ${text}` : text;
 };
 
-/** « Robe : 406 unités au-delà du stock » — the row is imported all the same (product sold out of stock, row 80). */
+/** The office named in the file was not found (row 80, PV-03 D3): the row is imported as an office order without an office. */
+export const isOfficeWarning = (w: NonNullable<OrderImportPreviewRow['warnings']>[number]): boolean => w.code === 'NOT_FOUND' && w.field === 'stopdesk';
+/**
+ * « Robe : 406 unités au-delà du stock » — the row is imported all the same (product sold out of stock, row 80);
+ * « Bureau « Yalidine Centre » introuvable … à Alger » — imported as an office order, the office is to be chosen on the order.
+ */
 export const describeOrderRowWarning = (t: TFunction, w: NonNullable<OrderImportPreviewRow['warnings']>[number]): string =>
-  t('orderImport.warning.beyondStock', { product: String(w.params?.product ?? ''), count: Number(w.params?.beyond ?? 0) });
+  isOfficeWarning(w)
+    ? t(Number(w.params?.offices ?? 0) > 0 ? 'orderImport.warning.officeNotFound' : 'orderImport.warning.officeNoList', { office: String(w.params?.office ?? ''), wilaya: String(w.params?.wilaya ?? '') })
+    : t('orderImport.warning.beyondStock', { product: String(w.params?.product ?? ''), count: Number(w.params?.beyond ?? 0) });
+
+/** WILAYA column of the preview: « Alger », « Alger · Bureau Yalidine Centre » for an office row, « Service — sans livraison ». */
+export const previewDeliveryText = (t: TFunction, r: Pick<OrderImportPreviewRow, 'noDelivery' | 'values'>): string => {
+  if (r.noDelivery) return t('orders.page.noDelivery');
+  const wilaya = r.values.wilaya ?? '—';
+  return r.values.isStopdesk ? `${wilaya} · ${t('common.stopdesk')}${r.values.stopdeskName ? ` ${r.values.stopdeskName}` : ''}` : wilaya;
+};
+
+/* ---------- example file (row 80: « the import template says how to write an office row ») ---------- */
+type TemplateLocale = 'fr' | 'ar' | 'en';
+/** Headers of the example file — each one is a header the import recognises (`autoMapOrders`, checked by the API unit test). */
+export const ORDER_TEMPLATE_HEADERS: Record<TemplateLocale, string[]> = {
+  fr: ['Nom client', 'Téléphone', 'Wilaya', 'Commune', 'Adresse', 'Type de livraison', 'Bureau', 'Articles', 'Note', 'Date de commande'],
+  en: ['Customer name', 'Phone', 'Wilaya', 'Commune', 'Address', 'Delivery type', 'Office', 'Items', 'Note', 'Order date'],
+  ar: ['الاسم الكامل', 'الهاتف', 'الولاية', 'البلدية', 'العنوان', 'نوع التوصيل', 'المكتب', 'المنتجات', 'ملاحظة', 'تاريخ الطلب'],
+};
+/** A home order, an office order (no address; « Bureau » = the office's name or code, may stay empty), a second way to say « office ». */
+const ORDER_TEMPLATE_ROWS: Record<TemplateLocale, string[][]> = {
+  fr: [
+    ['Amina Benali', '0550123456', 'Alger', 'Bab Ezzouar', 'Cité 5 Juillet, bât. 12, n° 4', 'Domicile', '', 'ROBE-001×2;ARGAN-100×1', 'Appeler avant de livrer', '18/12/2026 10:30'],
+    ['Karim Mansouri', '0661234567', 'Oran', 'Oran', '', 'Bureau', '', 'ROBE-001×1', '', ''],
+    ['Nadia Haddad', '0770123456', 'Blida', 'Blida', 'Bureau', '', '', 'ARGAN-100×3', '', ''],
+  ],
+  en: [
+    ['Amina Benali', '0550123456', 'Alger', 'Bab Ezzouar', 'Cité 5 Juillet, bât. 12, n° 4', 'Home', '', 'DRESS-001×2;ARGAN-100×1', 'Call before delivery', '18/12/2026 10:30'],
+    ['Karim Mansouri', '0661234567', 'Oran', 'Oran', '', 'Office', '', 'DRESS-001×1', '', ''],
+    ['Nadia Haddad', '0770123456', 'Blida', 'Blida', 'Office', '', '', 'ARGAN-100×3', '', ''],
+  ],
+  ar: [
+    ['أمينة بن علي', '0550123456', 'Alger', 'Bab Ezzouar', 'حي 5 جويلية، عمارة 12، رقم 4', 'منزل', '', 'ROBE-001×2;ARGAN-100×1', 'الاتصال قبل التوصيل', '18/12/2026 10:30'],
+    ['كريم منصوري', '0661234567', 'Oran', 'Oran', '', 'مكتب', '', 'ROBE-001×1', '', ''],
+    ['نادية حداد', '0770123456', 'Blida', 'Blida', 'مكتب', '', '', 'ARGAN-100×3', '', ''],
+  ],
+};
+/** Example CSV of the order import: `;`-separated with a UTF-8 BOM (Excel keeps the accents and the Arabic), as the catalogue one. */
+export function orderImportTemplateCsv(locale: string): string {
+  const l: TemplateLocale = locale === 'ar' || locale === 'en' ? locale : 'fr';
+  return `${BOM}${[ORDER_TEMPLATE_HEADERS[l], ...ORDER_TEMPLATE_ROWS[l]].map((r) => r.map(csvCell).join(';')).join('\r\n')}\r\n`;
+}
 
 /** The imported orders of this import only (row 103), not every import ever made. */
 export const importedOrdersHref = (jobId: string): string => `/orders?importJobId=${jobId}`;
@@ -159,7 +210,9 @@ export function OrderImportWizard() {
     setError(null);
     setUrl({ job: null, step: null, from: null, tab: null });
   };
-  const beyondStock = result ? result.rows.filter((r) => r.ok && r.warnings?.length).length : 0;
+  const beyondStock = result ? result.rows.filter((r) => r.ok && r.warnings?.some((w) => !isOfficeWarning(w))).length : 0;
+  // row 80: office rows whose office was not found are imported — said above the table, whatever the tab
+  const officeUnknown = result ? result.rows.filter((r) => r.ok && r.warnings?.some(isOfficeWarning)).length : 0;
   const errorCount = result ? result.rows.filter((r) => !r.ok).length + (result.report?.failed.length ?? 0) : 0;
   const downloadErrors = () => {
     if (!result) return;
@@ -226,6 +279,11 @@ export function OrderImportWizard() {
           {beyondStock ? (
             <p className="ts-label-meta text-accent-starred" data-testid="order-import-beyond">
               {t('orderImport.warning.summary', { count: beyondStock })}
+            </p>
+          ) : null}
+          {officeUnknown ? (
+            <p className="ts-label-meta text-accent-starred" data-testid="order-import-office-unknown">
+              {t('orderImport.warning.officeSummary', { count: officeUnknown })}
             </p>
           ) : null}
           <PreviewTable rows={result.rows.filter((r) => (tab === 'valid' ? r.ok : !r.ok))} />
@@ -308,6 +366,7 @@ export function OrderImportWizard() {
 
 function UploadStep({ failure, onUploaded }: { failure: { code: string; message: string } | null; onUploaded: (jobId: string) => void }) {
   const t = useT();
+  const locale = useLocaleCode();
   const input = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
   const [upload, setUpload] = useState<{ name: string; pct: number } | null>(null);
@@ -352,6 +411,9 @@ function UploadStep({ failure, onUploaded }: { failure: { code: string; message:
           <>
             <div className="ts-title">{t('orderImport.upload.title')}</div>
             <p className="ts-label-meta max-w-md uppercase text-text-muted">{t('orderImport.upload.columns')}</p>
+            <p className="ts-label-meta max-w-md text-text-secondary" data-testid="order-import-office-help">
+              {t('orderImport.upload.office')}
+            </p>
             <Button variant="primary" onClick={() => input.current?.click()}>
               {t('import.upload.choose')}
             </Button>
@@ -364,6 +426,19 @@ function UploadStep({ failure, onUploaded }: { failure: { code: string; message:
           <FormAlert>{shown.message}</FormAlert>
         </div>
       ) : null}
+      <div>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            const url = URL.createObjectURL(new Blob([orderImportTemplateCsv(locale)], { type: 'text/csv;charset=utf-8' }));
+            void downloadUrl(url, t('orderImport.template.fileName')).finally(() => window.setTimeout(() => URL.revokeObjectURL(url), 10_000));
+          }}
+          data-testid="order-import-template"
+        >
+          {t('import.template.download')}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -462,7 +537,9 @@ function PreviewTable({ rows }: { rows: OrderImportPreviewRow[] }) {
               <td className="px-3 py-2">
                 <Ltr>{r.values.phone ?? '—'}</Ltr>
               </td>
-              <td className="px-3 py-2">{r.noDelivery ? t('orders.page.noDelivery') : (r.values.wilaya ?? '—')}</td>
+              <td className="px-3 py-2" data-delivery={r.noDelivery ? 'none' : r.values.isStopdesk ? 'office' : 'home'}>
+                {previewDeliveryText(t, r)}
+              </td>
               <td className="px-3 py-2">
                 <Ltr>{r.values.items.map((i) => `${i.sku}×${i.quantity}`).join('; ') || '—'}</Ltr>
               </td>

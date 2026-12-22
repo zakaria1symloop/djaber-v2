@@ -71,6 +71,13 @@ export const shipmentStatusKey = (s: { status: ShipmentStatus; provider?: string
  * opens « Envoyer au transporteur » even without an active courier — the dialog offers « Configurer un transporteur » there.
  * Every other refusal (and every other member) keeps the greyed item with its reason.
  */
+/**
+ * DLV-032 (workflow test 20/12) — the send is refused because the shop has no active courier. On the order page the button
+ * « Envoyer au transporteur » is then greyed with this reason for every member (it was active for the members who manage the
+ * couriers, and the send could only be refused); the way out is the link to the couriers under it.
+ */
+export const sendNeedsCourier = (actions: readonly ActionDescriptor[]): boolean => actions.some((a) => a.key === 'send_courier' && !a.enabled && a.reasonCode === 'DELIVERY_NO_COURIER');
+
 export function withCourierSetup(actions: readonly ActionDescriptor[], canManage: boolean): ActionDescriptor[] {
   if (!canManage) return [...actions];
   return actions.map((a) => {
@@ -79,6 +86,21 @@ export function withCourierSetup(actions: readonly ActionDescriptor[], canManage
     return { ...rest, enabled: true };
   });
 }
+
+/**
+ * DLV-031 (workflow test 20/12) — the sentence of the public tracking page. A parcel the shop delivers itself is with no
+ * courier: it never reads « enregistré chez le transporteur » / « pas de nouvelle du transporteur ».
+ */
+export const publicSummaryKey = (status: ShipmentStatus, selfDelivery: boolean): string =>
+  selfDelivery && (status === 'sent' || status === 'picked_up') ? 'tracking.public.summary.self.sent' : selfDelivery && status === 'stale' ? 'tracking.public.summary.self.stale' : `tracking.public.summary.${status}`;
+
+/**
+ * Workflow test 20/12 (delivery findings) — the courier account being saved already exists (same courier, same instance):
+ * the API answers `409 CONFLICT` with `details.provider`. Nobody changed anything meanwhile: the dialog says the account
+ * exists instead of « Modifié entre-temps, rechargez. ».
+ */
+export const isDuplicateCourier = (e: { code?: string | null; details?: unknown } | null | undefined): boolean =>
+  !!e && e.code === 'CONFLICT' && typeof e.details === 'object' && e.details !== null && 'provider' in e.details;
 
 /* ---------- public page steps: Créée → Ramassée → En transit → En livraison → Livrée ---------- */
 const FLOW = ['sent', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered'] as const;
@@ -94,6 +116,15 @@ export function parcelSteps(status: ShipmentStatus, o: { selfDelivery?: boolean 
   return flow.map((key, i) => ({ key, state: i < at || (status === 'delivered' && i === at) ? 'done' : i === at ? 'current' : 'upcoming' }));
 }
 /** Dot / tone of a mapped status (timeline). */
+/**
+ * DLV-048 — the line under a returned parcel says what happened to the goods: « stock réintégré » only when the units came
+ * back (`returnStock = restored`), « marchandise non remise en stock » for a return made without restock, « Retournée » alone
+ * when the order held no tracked unit (or the server did not say). A return the courier reports and the shop has not
+ * confirmed yet keeps its own sentence.
+ */
+export const returnedParcelKey = (s: { returnPending?: boolean; returnStock?: 'restored' | 'not_restored' | null }): string =>
+  s.returnPending ? 'tracking.panel.returnPending' : s.returnStock === 'restored' ? 'tracking.panel.returned' : s.returnStock === 'not_restored' ? 'tracking.panel.returnedNotRestocked' : 'tracking.panel.returnedPlain';
+
 export function shipmentTone(status: ShipmentStatus | null | undefined): Tone | undefined {
   switch (status) {
     case 'delivered':

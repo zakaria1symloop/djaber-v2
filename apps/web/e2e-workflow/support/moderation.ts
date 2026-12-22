@@ -174,7 +174,7 @@ export const requestChanges = (request: APIRequestContext, admin: Mod, itemId: s
   asMod<Item>(request, admin, 'POST', `/admin/moderation/items/${itemId}/request-changes`, { decision: 'missing_info', merchantMessage, rejectedFields });
 export const setTrust = (request: APIRequestContext, admin: Mod, workspaceId: string, trustLevel: 'new' | 'standard' | 'trusted' | 'watch') =>
   must(asMod(request, admin, 'POST', `/admin/workspaces/${workspaceId}/trust-level`, { trustLevel, reason: `Campagne de test du 20/12 : niveau ${trustLevel}` }), `trust level ${trustLevel}`);
-export type Stats = { pending: number; urgent: number; appealsPending: number; autoApproved7d: number; rejected7d: number };
+export type Stats = { pending: number; urgent: number; appealsPending: number; autoApproved7d: number; rejected7d: number; /** every refused item: the number of the « Rejetés » tab since 21/12 (the 7-day figure stays the KPI tile) */ rejectedTotal: number };
 export const statsOf = (request: APIRequestContext, admin: Mod) => must(asMod<Stats>(request, admin, 'GET', '/admin/moderation/stats?period=7d'), 'moderation stats');
 
 /* ---------- what the merchant reads ---------- */

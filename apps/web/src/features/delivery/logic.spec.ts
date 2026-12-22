@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseListState } from '@/lib/list-state';
-import { foldGeo, geoFilter, timelineOrder } from './logic';
+import { foldGeo, geoFilter, isDuplicateCourier, publicSummaryKey, returnedParcelKey, sendNeedsCourier, timelineOrder } from './logic';
 import { bulkRowState, courierErrorField, courierHint, courierName, otherHostHint, courierRefusalText, credentialErrors, daysLabel, daysSince, deliveryBlockState,isHttpsUrl, parcelSteps, parseWeight, shipmentStatusKey, shipmentTone, syncUntil, syncWait, waitLabel, withCourierSetup, withSyncWait } from './logic';
 import { currentTab, DELIVERY_LIST, deliveryChips, panelFilterCount, shipmentsQuery, TAB_PRESETS } from './overview-spec';
 
@@ -234,6 +234,12 @@ describe('full-test 15/11 — parcel pill of a self-delivery, send without couri
     expect(withCourierSetup(acts, false)[0]).toMatchObject({ enabled: false, reasonCode: 'DELIVERY_NO_COURIER' });
     expect(withCourierSetup([{ key: 'send_courier', enabled: false, reasonCode: 'DELIVERY_ORDER_NOT_CONFIRMED' }], true)[0]).toMatchObject({ enabled: false });
   });
+  it('DLV-032: the order page greys its button when the only obstacle is the missing courier, and knows it to show the link', () => {
+    expect(sendNeedsCourier([{ key: 'send_courier', enabled: false, reasonCode: 'DELIVERY_NO_COURIER' }, { key: 'ship_manual', enabled: true }])).toBe(true);
+    expect(sendNeedsCourier([{ key: 'send_courier', enabled: false, reasonCode: 'DELIVERY_ORDER_NOT_CONFIRMED' }])).toBe(false);
+    expect(sendNeedsCourier([{ key: 'send_courier', enabled: true }])).toBe(false);
+    expect(sendNeedsCourier([{ key: 'ship_manual', enabled: true }])).toBe(false);
+  });
 });
 
 describe('journey 16/11 J05-3 / J05-17 — geo search and parcel timeline', () => {
@@ -286,5 +292,44 @@ describe('courierRefusalText', () => {
     // the courier's own sentence says why (Guepex, account disabled)
     const said = 'Your account is disabled and cannot create new parcels';
     expect(courierRefusalText(t, { code: 'COURIER_CREDENTIALS_INVALID', message: said, field: null })).toEqual({ short: said, long: `send.keysRefused send.courierSaid(${said})`, block: `send.keysRefusedShort send.courierSaid(${said})` });
+  });
+});
+
+describe('courier account saved twice (workflow test 20/12)', () => {
+  it('409 CONFLICT with the provider in its details = the account already exists, not « Modifié entre-temps »', () => {
+    expect(isDuplicateCourier({ code: 'CONFLICT', details: { provider: 'ecotrack', baseUrl: 'https://noest.ecotrack.dz' } })).toBe(true);
+    // a real edit conflict (someone changed the record) keeps the standard sentence
+    expect(isDuplicateCourier({ code: 'CONFLICT', details: { changedBy: 'Sara', changedAt: '2026-12-20T10:00:00.000Z' } })).toBe(false);
+    expect(isDuplicateCourier({ code: 'CONFLICT' })).toBe(false);
+    expect(isDuplicateCourier({ code: 'COURIER_CREDENTIALS_INVALID', details: { provider: 'ecotrack' } })).toBe(false);
+    expect(isDuplicateCourier(null)).toBe(false);
+  });
+});
+
+describe('DLV-031 — public tracking page of a parcel the shop delivers itself', () => {
+  it('never names a courier: « le vendeur vous la livre lui-même », « pas de nouvelle de la livraison »', () => {
+    expect(publicSummaryKey('sent', true)).toBe('tracking.public.summary.self.sent');
+    expect(publicSummaryKey('picked_up', true)).toBe('tracking.public.summary.self.sent');
+    expect(publicSummaryKey('stale', true)).toBe('tracking.public.summary.self.stale');
+    // the other sentences name no courier and stay
+    for (const s of ['pending', 'in_transit', 'out_for_delivery', 'delivered', 'failed', 'returned', 'cancelled'] as const) expect(publicSummaryKey(s, true)).toBe(`tracking.public.summary.${s}`);
+  });
+  it('a courier parcel keeps its sentences', () => {
+    expect(publicSummaryKey('sent', false)).toBe('tracking.public.summary.sent');
+    expect(publicSummaryKey('stale', false)).toBe('tracking.public.summary.stale');
+  });
+});
+
+describe('DLV-048 — the line under a returned parcel says what happened to the goods', () => {
+  it('« stock réintégré » only when the units came back; a return without restock says so; nothing tracked ⇒ « Retournée » alone', () => {
+    expect(returnedParcelKey({ returnPending: false, returnStock: 'restored' })).toBe('tracking.panel.returned');
+    expect(returnedParcelKey({ returnPending: false, returnStock: 'not_restored' })).toBe('tracking.panel.returnedNotRestocked');
+    expect(returnedParcelKey({ returnPending: false, returnStock: null })).toBe('tracking.panel.returnedPlain');
+    // a view built before the field existed never claims the stock came back
+    expect(returnedParcelKey({ returnPending: false })).toBe('tracking.panel.returnedPlain');
+  });
+  it('a return the courier reports and the shop has not confirmed keeps its own sentence', () => {
+    expect(returnedParcelKey({ returnPending: true, returnStock: null })).toBe('tracking.panel.returnPending');
+    expect(returnedParcelKey({ returnPending: true, returnStock: 'not_restored' })).toBe('tracking.panel.returnPending');
   });
 });

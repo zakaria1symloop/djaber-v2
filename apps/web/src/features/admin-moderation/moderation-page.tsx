@@ -1,8 +1,8 @@
 'use client';
 // /admin/moderation — Figma "ADM-10 — Platform admin — moderation queue (products) + review panel" (03 MOD-06…09,
 // 12 §26 Moderation): 5 KPI tiles, tabs À vérifier / Urgents / Appels du marchand / Auto-approuvés (échantillon) /
-// Rejetés / Agents IA (noms & prompts), filters in the URL (search, Type, Motif IA, Score, Confiance marchand, Catégorie, Attente;
-// sort urgency then age), queue rows with ✓ / ✕ / ⋯, bulk Approuver / Rejeter (motif commun) / Assigner, the review panel
+// Rejetés / Agents IA (noms & prompts), filters in the URL (search, Type, Motif détecté, Score, Confiance marchand, Catégorie, Attente;
+// sort « Tri »: urgency then age / newest first / oldest first), queue rows with ✓ / ✕ / ⋯, bulk Approuver / Rejeter (motif commun) / Assigner, the review panel
 // of the item in `?sheet=` (first row by default), the legend blocks. Writes need `admin.moderation.write`.
 import { formatNumber, MODERATION_AI_FLAGS, TrustLevelValues, type ModerationItemDto, type ModerationStatsDto } from '@djaber/shared';
 import {
@@ -21,6 +21,7 @@ import {
   OpsKpiTile,
   PillTabs,
   SearchInput,
+  Select,
   Skeleton,
   toast,
   type MenuAction,
@@ -42,7 +43,7 @@ import { useListState } from '@/lib/use-list-state';
 import { modApi, useAppeals, useModerationCategories, useModerationEvents, useModerationItems, useModerationRefresh, useModerationSample, useModerationStats } from './api';
 import { AppealPanel, AppealRow } from './appeal-panel';
 import { AssignDialog, BulkRejectDialog } from './dialogs';
-import { decisionState, formatDelay, MOD_SPEC, queueQuery, SCORE_BUCKETS, scoreBucketOf, tabCount, tabOf, tabQuery, typeOptions, WAITING_PRESETS, type ModTab } from './logic';
+import { decisionState, formatDelay, MOD_SPEC, queueQuery, SCORE_BUCKETS, scoreBucketOf, SORT_LABEL, sortOf, sortOptions, tabCount, tabOf, tabQuery, typeOptions, WAITING_PRESETS, type ModTab } from './logic';
 import { ReviewPanel } from './review-panel';
 import { RulesSheet } from './rules-sheet';
 import { ItemRow, itemTitle, trustLabel, waitUnits } from './ui';
@@ -252,7 +253,15 @@ function Queue({ canWrite }: { canWrite: boolean }) {
                 onChange={(v) => list.setFilter('waitingOver', v[0] ? Number(v[0]) : null)}
               />
             </FilterDropdown>
-            <span className="ms-auto ts-label-micro text-text-muted">{t('adminMod.sortNote')}</span>
+            {/* point 21/12: the sort is chosen here and kept in the URL like the filters (`?sort=`) — urgency then age (default),
+                newest first, oldest first; « Rejetés » offers the two dates only (nothing is urgent among decided items) */}
+            <Select aria-label={t('adminMod.sort.label')} className="ms-auto !h-10 !w-auto" value={sortOf(tab, s.sort)} onChange={(e) => list.set({ sort: e.target.value })} data-testid="mod-sort">
+              {sortOptions(tab).map((k) => (
+                <option key={k} value={k}>
+                  {t(`adminMod.sort.${SORT_LABEL[k]}`)}
+                </option>
+              ))}
+            </Select>
           </div>
           <ActiveFilters items={chips} label={t('list.activeFilters')} clearLabel={t('action.clearAll')} onClear={chips.length > 1 ? list.clear : undefined} removeLabel={(label) => t('list.removeFilter', { label })} />
         </>

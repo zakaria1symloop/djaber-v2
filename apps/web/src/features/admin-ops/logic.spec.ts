@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { QueueHealthDto } from '@djaber/shared';
-import { backlogQueue, cannedQuery, compareVersions, durationParams, durationParts, flagOn, flagTarget, insertCanned, isForceUpdate, minAboveUnpublished, p95, queueState, ticketSla, ticketTabQuery } from './logic';
+import { backlogQueue, cannedQuery, compareVersions, durationParams, durationParts, flagOn, flagTarget, insertCanned, isForceUpdate, minAboveUnpublished, p95, queueState, replayDone, replayIsCapped, settingRefusal, ticketSla, ticketTabQuery } from './logic';
 
 const queue = (o: Partial<QueueHealthDto>): QueueHealthDto => ({ name: 'q', waiting: 0, active: 0, failed: 0, delayed: 0, completedLastHour: 10, p95Ms: 400, state: 'ok', note: null, pausable: true, ...o });
 
@@ -56,6 +56,41 @@ describe('queues (OPS-01)', () => {
     expect(backlogQueue(q)?.name).toBe('sheets-sync');
     expect(backlogQueue([queue({ name: 'a', waiting: 2 }), queue({ name: 'b', waiting: 5 })])?.name).toBe('b');
     expect(backlogQueue([])).toBeNull();
+  });
+});
+
+describe('« Rejouer les N » (ADM-14, 21/12)', () => {
+  it('the toast says how many jobs were really put back', () => {
+    expect(replayDone({ queue: 'payments', replayed: 37, remaining: 0, max: 1000, jobIds: [] })).toEqual({ key: 'adminHealth.queue.done.replay-failed.count', params: { count: 37, remaining: 0, max: 1000 } });
+    expect(replayDone({ replayed: 0, remaining: 0, max: 1000 })?.key).toBe('adminHealth.queue.done.replay-failed.count');
+  });
+  it('2 500 failed jobs: 1 000 replayed, the toast says 1 500 remain', () => {
+    expect(replayDone({ replayed: 1000, remaining: 1500, max: 1000 })).toEqual({ key: 'adminHealth.queue.done.replay-failed.capped', params: { count: 1000, remaining: 1500, max: 1000 } });
+    expect(replayIsCapped(2500)).toBe(true);
+    expect(replayIsCapped(1000)).toBe(false);
+  });
+  it('failed jobs left under the maximum (failed again meanwhile) are not blamed on the maximum', () => {
+    expect(replayDone({ replayed: 12, remaining: 3, max: 1000 })?.key).toBe('adminHealth.queue.done.replay-failed.count');
+  });
+  it('an answer without the count keeps the plain sentence', () => {
+    expect(replayDone({ queue: 'payments' })).toBeNull();
+    expect(replayDone(null)).toBeNull();
+    // the maximum of the shared constant when the answer does not give it
+    expect(replayDone({ replayed: 1000, remaining: 4 })?.key).toBe('adminHealth.queue.done.replay-failed.capped');
+  });
+});
+
+describe('« Enregistrer » of the platform settings: where a refusal is written (ADM-13, 21/12)', () => {
+  it('a motive too short or too long goes under the « Motif » field', () => {
+    expect(settingRefusal('ADMIN_REASON_REQUIRED', { reason: 'validation.length' })).toEqual({ reason: 'short', fields: {} });
+    expect(settingRefusal('VALIDATION_ERROR', { reason: 'validation.length' })).toEqual({ reason: 'long', fields: {} });
+  });
+  it('a refused legal contact is named by its own field', () => {
+    expect(settingRefusal('VALIDATION_ERROR', { 'value.accountDeletionUrl': 'validation.url', 'value.dpoEmail': 'validation.email' })).toEqual({ fields: { accountDeletionUrl: 'validation.url', dpoEmail: 'validation.email' } });
+  });
+  it('any other refusal names nothing (the sentence stays under the panel)', () => {
+    expect(settingRefusal('FORBIDDEN', undefined)).toEqual({ fields: {} });
+    expect(settingRefusal(null, {})).toEqual({ fields: {} });
   });
 });
 

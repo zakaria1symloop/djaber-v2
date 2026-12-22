@@ -17,6 +17,11 @@ export type ModerationView = {
   appeal: ModerationDetail['appeal'] | null;
   /** the one-shot appeal can still be sent */
   canAppeal: boolean;
+  /**
+   * MOD-023: the refusal shown was contested and the second moderator maintained it (final decision) — the date of that
+   * decision and the answer written to the merchant. Null for every other refusal (never contested, or refused again later).
+   */
+  upheld: { at: string; note: string | null } | null;
 };
 
 const KINDS: Record<string, ModerationKind> = { approved: 'approved', pending: 'pending', rejected: 'rejected', appealed: 'appealed' };
@@ -30,9 +35,15 @@ export function moderationView(p: Pick<Product, 'moderation' | 'moderationDetail
   let kind = KINDS[d?.status ?? p.moderation?.status ?? ''] ?? 'none';
   // journey J13r-2: still pending, but the moderator asked for changes — the merchant has to act, not wait
   if (kind === 'pending' && (d?.changesRequested || p.moderation?.changesRequested)) kind = 'changes_requested';
-  if (kind === 'rejected' && (o.appealSent || d?.appeal?.status === 'used')) kind = 'appealed';
+  // MOD-023: « contestation en cours » only while the appeal waits for its answer. Once the second moderator has decided
+  // (`appeal.decision`), a refused product is a refusal again — it showed « CONTESTATION EN COURS » for ever, with no banner,
+  // no message and no « Modifier et resoumettre », because a used appeal was read as a waiting one.
+  if (kind === 'rejected' && !d?.appeal?.decision && (o.appealSent || d?.appeal?.status === 'used')) kind = 'appealed';
   const deadline = d?.appeal?.deadlineAt ? Date.parse(d.appeal.deadlineAt) : null;
   const open = d?.appeal ? d.appeal.status === 'available' && (deadline === null || Number.isNaN(deadline) || deadline > (o.now ?? Date.now())) : true;
+  // the refusal in force is the maintained one when the newest event of the history is the appeal's answer
+  const newest = d?.history?.length ? d.history.reduce((a, b) => (Date.parse(b.at) >= Date.parse(a.at) ? b : a)) : null;
+  const upheld = kind === 'rejected' && d?.appeal?.decision === 'upheld' && newest?.status === 'appeal_rejected' ? { at: newest.at, note: newest.note?.trim() || null } : null;
   return {
     kind,
     submittedAt: d?.submittedAt ?? null,
@@ -44,8 +55,12 @@ export function moderationView(p: Pick<Product, 'moderation' | 'moderationDetail
     history: d?.history ?? [],
     appeal: d?.appeal ?? null,
     canAppeal: kind === 'rejected' && open,
+    upheld,
   };
 }
+
+/** The one appeal of the product was sent earlier: no window to announce under a refusal (« Contestation déjà utilisée »). */
+export const appealUsed = (v: ModerationView): boolean => v.kind === 'rejected' && v.appeal?.status === 'used';
 
 /** True when the appeal window of a rejected product is over (410 MODERATION_APPEAL_WINDOW_EXPIRED shown as a state). */
 export const appealExpired = (v: ModerationView, now = Date.now()): boolean =>
@@ -86,7 +101,7 @@ export function moderationRuleLabels(rules: readonly string[], t: { (key: string
 
 /** Dot colour of a validation timeline entry. */
 export const timelineTone = (status: string): Tone =>
-  status === 'approved' || status === 'auto_approved' ? 'success' : status === 'rejected' ? 'danger' : status === 'appealed' ? 'violet' : status === 'changes_requested' ? 'warning' : 'neutral';
+  status === 'approved' || status === 'auto_approved' ? 'success' : status === 'rejected' || status === 'appeal_rejected' ? 'danger' : status === 'appealed' ? 'violet' : status === 'changes_requested' ? 'warning' : 'neutral';
 
 export type StockSummary = { tracked: boolean; total: number; variants: number; alerts: number };
 /** "16 u (3 variantes) · 4 en alerte": total units, active variants, variants (or the product itself) at or under their threshold. */

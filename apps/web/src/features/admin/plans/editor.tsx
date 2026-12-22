@@ -19,7 +19,8 @@ const GRID = ['monthlyCredits', 'maxPages', 'maxAgents', 'maxMembers', 'maxProdu
 // full-test 15/11 ADMIN-11: the editor changes what the create form sets (names AR / EN, description, order, every limit,
 // « Populaire » / « Visible ») — a typo in the Arabic name or moving « Populaire » never needs a new plan
 const MORE = ['maxConversationsPerMonth', 'maxWebhooks', 'syncHistoryDays'] as const;
-const FLAGS = ['isFeatured', 'isVisible'] as const;
+// 21/12: « Actif (souscriptible) » too — the create dialog now sends it, so a plan created inactive is opened here
+const FLAGS = ['isActive', 'isFeatured', 'isVisible'] as const;
 
 export function PlanEditor({ plan, onClose, onArchive, canWrite }: { plan: PlanAdminDto; onClose: () => void; onArchive: () => void; canWrite: boolean }) {
   const t = useT();
@@ -114,7 +115,7 @@ export function PlanEditor({ plan, onClose, onArchive, canWrite }: { plan: PlanA
         <div className="ts-label-micro uppercase text-text-muted">{t('admin.plans.form.features')}</div>
         <FeatureChips value={d.features} onChange={(v) => set('features', v)} disabled={!canWrite} />
         <div className="ts-label-micro uppercase text-text-muted">{t('admin.plans.form.visibility')}</div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
           {FLAGS.map((k) => (
             <label key={k} className="flex cursor-pointer items-start gap-2.5 text-[14px]">
               <Checkbox checked={d[k]} onChange={(e) => set(k, e.target.checked)} className="mt-0.5" />

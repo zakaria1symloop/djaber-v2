@@ -14,7 +14,7 @@ import { useDocumentTitle } from '@/lib/document-title';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { deliveryApi } from '../api';
 import type { TrackingPublic } from '../contracts';
-import { algiersClock, parcelSteps, shipmentTone } from '../logic';
+import { algiersClock, parcelSteps, publicSummaryKey, shipmentTone } from '../logic';
 import { ReportMerchantDialog } from './report-dialog';
 
 export function PublicTrackingPage({ code, notFound = false }: { code: string; notFound?: boolean }) {
@@ -101,7 +101,7 @@ export function PublicTrackingPage({ code, notFound = false }: { code: string; n
               </header>
               <ParcelSteps steps={steps} label={t('tracking.public.steps')} />
               <p className="text-[14px] text-text-secondary" data-testid="tracking-public-summary">
-                {t(`tracking.public.summary.${d.status}`)}
+                {t(publicSummaryKey(d.status, d.selfDelivery))}
               </p>
               <section aria-label={t('tracking.public.history')} className="flex flex-col gap-3 border-t border-line-hairline pt-4">
                 <h2 className="ts-label-section text-text-muted">{t('tracking.public.history')}</h2>

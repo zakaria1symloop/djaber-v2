@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Product } from '../contracts';
-import { appealExpired, moderationView, qtyText, rejectedField, stockSummary, timelineTone, variantPatch, moderationRuleLabels } from './logic';
+import { appealExpired, appealUsed, moderationView, qtyText, rejectedField, stockSummary, timelineTone, variantPatch, moderationRuleLabels } from './logic';
 
 const detail = (o: Partial<NonNullable<Product['moderationDetail']>> = {}): NonNullable<Product['moderationDetail']> => ({
   status: 'rejected',
@@ -33,6 +33,45 @@ describe('moderationView', () => {
     expect(moderationView({ moderation: { status: 'rejected' }, moderationDetail: detail() }, { now: NOW, appealSent: true })).toMatchObject({ kind: 'appealed', canAppeal: false });
     expect(moderationView({ moderation: { status: 'appealed' }, moderationDetail: detail({ status: 'appealed' }) }, { now: NOW }).canAppeal).toBe(false);
   });
+  // MOD-023: what the API sends once the second moderator has maintained the refusal (the appeal keeps the deadline of its answer)
+  const HISTORY = [
+    { at: '2026-10-05T09:12:00.000Z', status: 'pending', actor: 'merchant' as const, note: 'create' },
+    { at: '2026-10-05T10:30:00.000Z', status: 'rejected', actor: 'moderator' as const, note: 'Marque protégée.' },
+    { at: '2026-10-05T11:00:00.000Z', status: 'appealed', actor: 'merchant' as const, note: 'Je suis revendeur agréé.' },
+    { at: '2026-10-05T15:00:00.000Z', status: 'appeal_rejected', actor: 'moderator' as const, note: ' Le refus est maintenu : retirez la marque. ' },
+  ];
+  const upheldDetail = (o: Partial<NonNullable<Product['moderationDetail']>> = {}) => detail({ history: HISTORY, appeal: { status: 'used', deadlineAt: '2026-10-06T11:00:00.000Z', decision: 'upheld' }, ...o });
+  it('MOD-023: an appeal maintained by the second moderator is a refusal again — banner, message and « Modifier et resoumettre », never « contestation en cours »', () => {
+    const v = moderationView({ moderation: { status: 'rejected' }, moderationDetail: upheldDetail() }, { now: NOW });
+    expect(v.kind).toBe('rejected');
+    expect(v.canAppeal).toBe(false); // one appeal per product
+    expect(v.message).toBe('Marque protégée.'); // the first moderator's message stays
+    expect(v.upheld).toEqual({ at: '2026-10-05T15:00:00.000Z', note: 'Le refus est maintenu : retirez la marque.' });
+    expect(appealUsed(v)).toBe(true);
+    expect(appealExpired(v, NOW)).toBe(false);
+    // the page that sent the appeal stays open until the answer: the answer wins over the local « sent » flag
+    expect(moderationView({ moderation: { status: 'rejected' }, moderationDetail: upheldDetail() }, { now: NOW, appealSent: true }).kind).toBe('rejected');
+    // history order does not matter (the newest event is read by date); a decision without a note keeps the date
+    const shuffled = moderationView({ moderation: { status: 'rejected' }, moderationDetail: upheldDetail({ history: [HISTORY[3]!, HISTORY[0]!, HISTORY[2]!, HISTORY[1]!] }) }, { now: NOW });
+    expect(shuffled.upheld?.at).toBe('2026-10-05T15:00:00.000Z');
+    const silent = moderationView({ moderation: { status: 'rejected' }, moderationDetail: upheldDetail({ history: [...HISTORY.slice(0, 3), { ...HISTORY[3]!, note: null }] }) }, { now: NOW });
+    expect(silent.upheld).toEqual({ at: '2026-10-05T15:00:00.000Z', note: null });
+  });
+  it('MOD-023: « contestation en cours » only while the appeal waits', () => {
+    const waiting = moderationView({ moderation: { status: 'appealed' }, moderationDetail: detail({ status: 'appealed', history: HISTORY.slice(0, 3), appeal: { status: 'used', deadlineAt: '2026-10-06T11:00:00.000Z', decision: null } }) }, { now: NOW });
+    expect(waiting).toMatchObject({ kind: 'appealed', canAppeal: false, upheld: null });
+    expect(appealUsed(waiting)).toBe(false);
+  });
+  it('MOD-023: refused again after the maintained appeal — a plain refusal (no « maintained » line), still no second appeal', () => {
+    const again = [...HISTORY, { at: '2026-10-07T09:00:00.000Z', status: 'pending', actor: 'merchant' as const, note: 'update' }, { at: '2026-10-07T10:00:00.000Z', status: 'rejected', actor: 'moderator' as const, note: 'Toujours la marque.' }];
+    const v = moderationView({ moderation: { status: 'rejected' }, moderationDetail: upheldDetail({ history: again, merchantMessage: 'Toujours la marque.', decidedAt: '2026-10-07T10:00:00.000Z' }) }, { now: Date.parse('2026-10-08T00:00:00.000Z') });
+    expect(v).toMatchObject({ kind: 'rejected', canAppeal: false, upheld: null, message: 'Toujours la marque.' });
+    expect(appealUsed(v)).toBe(true);
+    // resubmitted after the maintained appeal: it waits, and a never-contested refusal has no « maintained » line either
+    expect(moderationView({ moderation: { status: 'pending' }, moderationDetail: upheldDetail({ status: 'pending', history: again.slice(0, 5) }) }).kind).toBe('pending');
+    expect(moderationView({ moderation: { status: 'rejected' }, moderationDetail: detail() }, { now: NOW }).upheld).toBeNull();
+    expect(appealUsed(moderationView({ moderation: { status: 'rejected' }, moderationDetail: detail() }, { now: NOW }))).toBe(false);
+  });
   it('expired window: no appeal, expired state', () => {
     const late = Date.parse('2026-10-13T00:00:00.000Z');
     const v = moderationView({ moderation: { status: 'rejected' }, moderationDetail: detail() }, { now: late });
@@ -61,6 +100,7 @@ describe('rejectedField', () => {
 describe('timelineTone', () => {
   it('colours by status', () => {
     expect(timelineTone('rejected')).toBe('danger');
+    expect(timelineTone('appeal_rejected')).toBe('danger'); // MOD-023: the maintained refusal reads as a refusal
     expect(timelineTone('auto_approved')).toBe('success');
     expect(timelineTone('appealed')).toBe('violet');
     expect(timelineTone('pending')).toBe('neutral');

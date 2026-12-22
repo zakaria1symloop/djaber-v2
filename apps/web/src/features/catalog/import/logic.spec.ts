@@ -5,6 +5,7 @@ import {
   autoMapping,
   buildErrorsCsv,
   checkImportFile,
+  csvCell,
   duplicateHeaders,
   fileExtension,
   formatFileSize,
@@ -171,6 +172,10 @@ describe('buildErrorsCsv', () => {
   });
   it('neutralises formula cells', () => {
     expect(lines[3]).toBe("98;'=SUM(A1);'-12;1900;text x;X");
+  });
+  it('PGR-006 (21/12): « @ » is neutralised before a formula, not on a plain account name', () => {
+    expect(['@boutique.demo.7609', '@lalla_shop', '@متجر'].map(csvCell)).toEqual(['@boutique.demo.7609', '@lalla_shop', '@متجر']);
+    expect(['@SUM(1+1)', '@cmd|x!A0', '@ boutique', '=1+1', '+213555123456', '-5'].map(csvCell)).toEqual(["'@SUM(1+1)", "'@cmd|x!A0", "'@ boutique", "'=1+1", "'+213555123456", "'-5"]);
   });
 });
 

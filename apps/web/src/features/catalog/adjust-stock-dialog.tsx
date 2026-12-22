@@ -3,14 +3,17 @@
 // variant required on a variant product (PRODUCT_HAS_VARIANTS), Entrée / Sortie / Définir, reason required, note,
 // result preview, STOCK_INSUFFICIENT inline with "Forcer (stock négatif)", zero quantity disabled (STOCK_QUANTITY_ZERO).
 // `POST /stock/adjustments` with an Idempotency-Key created when the dialog opens and reused on retry.
-import { formatNumber, stockAdjustmentReasons, type StockAdjustmentInput } from '@djaber/shared';
+// Client row 95 (shop option `reservedStockRemoval`, owner decision 21/12/2026): a « Sortie » / « Définir » that would take
+// units held by open orders says how many are reserved and how many are free before saving — `warn` (default): saved only
+// with « Forcer »; `refuse`: never saved, no « Forcer »; `allow`: nothing said, as before 21/12. Same rule as the API.
+import { completeShopOptions, formatNumber, reservedRemovalRefusal, stockAdjustmentReasons, type StockAdjustmentInput } from '@djaber/shared';
 import { Button, Checkbox, Combobox, Dialog, Field, FormAlert, Input, NumberInput, RadioCards, Select, Skeleton, toast, type ComboOption } from '@djaber/ui';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
-import { useCan, useWorkspaceId } from '@/lib/session';
+import { useCan, useSession, useWorkspaceId } from '@/lib/session';
 import { catalogApi, useCatalogRefresh, useProduct } from './api';
 import type { ProductListItem, Variant } from './contracts';
 import { uuid } from '@/lib/uuid';
@@ -20,6 +23,17 @@ type Kind = StockAdjustmentInput['type'];
 
 /** Quantity after the adjustment (`set` = exact value). */
 export const adjustedStock = (current: number, type: Kind, quantity: number): number => (type === 'in' ? current + quantity : type === 'out' ? current - quantity : quantity);
+
+/**
+ * What the dialog does with « Forcer » (client row 95 + L76): `needed` — the adjustment is not saved without the box (it goes
+ * below zero, or takes reserved units under `warn`); `refused` — the box cannot pass it (reserved units under `refuse`), so
+ * it is not offered; `label` — the wording of the box for what it forces.
+ */
+export const forceBox = (o: { insufficient: boolean; reserved: { forceable: boolean } | null }): { needed: boolean; refused: boolean; label: 'stock.adjust.force' | 'stock.adjust.forceReserved' | 'stock.adjust.forceBoth' } => ({
+  needed: o.insufficient || !!o.reserved,
+  refused: !!o.reserved && !o.reserved.forceable,
+  label: o.reserved ? (o.insufficient ? 'stock.adjust.forceBoth' : 'stock.adjust.forceReserved') : 'stock.adjust.force',
+});
 
 export function AdjustStockDialog({
   open,
@@ -39,6 +53,7 @@ export function AdjustStockDialog({
   const t = useT();
   const ws = useWorkspaceId();
   const canForce = useCan('stock.adjust');
+  const { workspace } = useSession();
   const refresh = useCatalogRefresh();
   const [picked, setPicked] = useState<AdjustTarget | null>(null);
   const [search, setSearch] = useState('');
@@ -90,12 +105,20 @@ export function AdjustStockDialog({
   const backorder = (detail.data?.sellOutOfStock ?? false) && (detail.data?.trackStock ?? true);
   const insufficient = type === 'out' && after !== null && after < 0 && !backorder;
   const missingVariant = hasVariants && !selected;
-  const invalid = !target || missingVariant || qty === null || zero || !reason || (insufficient && !force);
+  // client row 95: the units the open orders hold on what is adjusted (`GET /products/:id`; a product sold beyond its stock
+  // holds none) and, when this adjustment would take some of them, the figures the dialog says before saving
+  const reserved = hasVariants ? (selected?.reserved ?? 0) : (detail.data?.stockDetail.reserved ?? 0);
+  const takesReserved = current !== null && after !== null ? reservedRemovalRefusal({ choice: completeShopOptions(workspace?.options).reservedStockRemoval, before: current, after, reserved }) : null;
+  const box = forceBox({ insufficient, reserved: takesReserved });
+  // « Forcer » counts only while its box is shown (never sent for an adjustment that needs no force, or that the shop refuses)
+  const forced = force && canForce && box.needed && !box.refused;
+  const blocked = box.needed && !forced;
+  const invalid = !target || missingVariant || qty === null || zero || !reason || blocked;
 
   const save = useMutation({
     mutationFn: () =>
       catalogApi.adjust(
-        { productId: target!.id, variantId: hasVariants ? variant : null, type, quantity: qty!, reason: reason as StockAdjustmentInput['reason'], note: note.trim() || null, ...(force ? { force: true } : {}) },
+        { productId: target!.id, variantId: hasVariants ? variant : null, type, quantity: qty!, reason: reason as StockAdjustmentInput['reason'], note: note.trim() || null, ...(forced ? { force: true } : {}) },
         key,
       ),
   });
@@ -223,13 +246,18 @@ export function AdjustStockDialog({
           <Input id="adj-note" value={note} maxLength={255} disabled={busy || service} onChange={(e) => setNote(e.target.value)} />
         </Field>
 
-        {insufficient && current !== null ? (
+        {box.needed && current !== null ? (
           <FormAlert>
-            {t('stock.adjust.insufficient', { name: selected?.name ?? target?.name ?? '', count: current })}
-            {canForce ? (
+            {insufficient ? t('stock.adjust.insufficient', { name: selected?.name ?? target?.name ?? '', count: current }) : null}
+            {takesReserved ? (
+              <span className={insufficient ? 'mt-2 block' : 'block'} data-testid="adjust-reserved">
+                {t('stock.adjust.reserved', { name: targetName, reserved: takesReserved.reserved, free: takesReserved.free, stock: formatNumber(current) })} {t(box.refused ? 'stock.adjust.reservedRefused' : 'stock.adjust.reservedForce')}
+              </span>
+            ) : null}
+            {canForce && !box.refused ? (
               <label className="mt-2 flex cursor-pointer items-center gap-2 normal-case text-text-primary">
                 <Checkbox checked={force} disabled={busy} onChange={(e) => setForce(e.target.checked)} />
-                {t('stock.adjust.force')}
+                {t(box.label)}
               </label>
             ) : null}
           </FormAlert>
@@ -238,7 +266,7 @@ export function AdjustStockDialog({
 
         {target && current !== null && after !== null && !zero ? (
           <p className="ts-label-meta text-text-muted" data-testid="adjust-preview">
-            {t(insufficient && !force ? 'stock.adjust.previewBlocked' : backorder && after < 0 && after < current ? 'stock.adjust.previewBackorder' : 'stock.adjust.preview', {
+            {t(blocked ? 'stock.adjust.previewBlocked' : backorder && after < 0 && after < current ? 'stock.adjust.previewBackorder' : 'stock.adjust.preview', {
               // J07-11: a variant is named with its product (« Pull laine · S passe de 9 à 8 »)
               name: selected ? `${target.name} · ${selected.name}` : target.name,
               from: formatNumber(current),

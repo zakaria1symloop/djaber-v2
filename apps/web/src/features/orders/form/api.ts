@@ -19,6 +19,12 @@ export const orderFormApi = {
         query: { q: searchTerm(q), pageSize: 25, sort: '-lastOrderAt' },
       })
     ).data,
+  /** client row 85 (NUM-026 family): the same search with the number of clients that match — a picker says when its 25 rows are cut */
+  searchClientsPage: async (q: string) => {
+    const r = await apiRaw<ClientListItem[]>('/clients', { query: { q: searchTerm(q), pageSize: 25, sort: '-lastOrderAt' } });
+    const rows = r.data ?? [];
+    return { rows, total: r.meta?.total ?? rows.length };
+  },
   /** journey J09-10: the archived card holding this exact phone (the order restores it), else null */
   archivedOwner: async (phone: string) =>
     (
@@ -47,6 +53,17 @@ export const useClientSearch = (q: string) => {
   return useQuery({
     queryKey: orderFormKeys.clientSearch(ws, searchTerm(term)),
     queryFn: () => orderFormApi.searchClients(term),
+    enabled: !!ws && term.length >= 2,
+    staleTime: 10_000,
+  });
+};
+/** `useClientSearch` + `total` (clients matching the search), for the pickers that show « n affichés sur m ». */
+export const useClientSearchPage = (q: string) => {
+  const ws = useWorkspaceId();
+  const term = q.trim();
+  return useQuery({
+    queryKey: [...orderFormKeys.clientSearch(ws, searchTerm(term)), 'page'] as const,
+    queryFn: () => orderFormApi.searchClientsPage(term),
     enabled: !!ws && term.length >= 2,
     staleTime: 10_000,
   });

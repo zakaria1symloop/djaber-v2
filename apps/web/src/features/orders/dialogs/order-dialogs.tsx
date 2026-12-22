@@ -260,7 +260,8 @@ export function ChangeStatusDialog({ order, open, onClose, onDone, targets, onRe
             options={all.map((v) =>
               v === 'delivery_failed'
                 ? { value: v, label: t('parcel.failed.title'), description: t('parcel.failed.note') }
-                : { value: v, label: order.status === 'shipped' && v === 'confirmed' ? t('orders.status.backToConfirmed') : t(`orders.status.label.${v}`), description: describe(v) },
+                : // DLV-048: « Stock réintégré (mouvement RETOUR) » is not said once « Réintégrer le stock » is unticked
+                  { value: v, label: order.status === 'shipped' && v === 'confirmed' ? t('orders.status.backToConfirmed') : t(`orders.status.label.${v}`), description: v === 'returned' && !restock ? t('orders.status.targetNoRestock.returned') : describe(v) },
             )}
           />
         ) : (

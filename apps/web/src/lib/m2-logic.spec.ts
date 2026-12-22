@@ -1,10 +1,14 @@
 // M2 pure logic: list state ↔ URL codec, server actions → menu items, DZD parsing, variant matrix, products list spec.
 import { describe, expect, it } from 'vitest';
-import { adjustedStock } from '@/features/catalog/adjust-stock-dialog';
+import { getMessages, reservedRemovalRefusal } from '@djaber/shared';
+import { adjustedStock, forceBox } from '@/features/catalog/adjust-stock-dialog';
+import { reservedRefusal } from '@/features/catalog/stock/movement-dialogs';
 import { productMenuActions } from '@/features/catalog/product-actions';
 import { activeChips, algiersDay, matchPreset, presetRange, productsQuery, PRODUCTS_LIST, tabQuery, type ChipLabels } from '@/features/catalog/products-list/spec';
 import { comboCount, exceedsVariantLimit, formatAttributeLine, normalizeAttributes, parseAttributeLine, splitExisting, totalVariantStock, variantMatrix } from '@/features/catalog/variants';
 import { actionState, offlineMenu, reasonText, toMenuActions } from './actions';
+import { ApiError } from './api';
+import { makeT } from './format-message';
 import type { TFunction } from './i18n';
 import {
   clearListFilters,
@@ -280,6 +284,59 @@ describe('stock adjustment preview', () => {
     expect(adjustedStock(1, 'in', 3)).toBe(4);
     expect(adjustedStock(1, 'out', 3)).toBe(-2);
     expect(adjustedStock(14, 'set', 9)).toBe(9);
+  });
+
+  // client row 95 (shop option `reservedStockRemoval`, owner decision 21/12/2026): what the dialog « Ajuster le stock » does
+  // with « Forcer » for each choice of the shop — STK-026 (stock 1 / reserved 1 / out 1), STK-027 (variant 5 / 3 / out 3)
+  describe('exit on units reserved by open orders', () => {
+    const takes = (choice: 'warn' | 'refuse' | 'allow', before: number, out: number, reserved: number) => reservedRemovalRefusal({ choice, before, after: adjustedStock(before, 'out', out), reserved });
+
+    it('warn (default): the box « Forcer » is needed and offered, worded for what it forces', () => {
+      expect(forceBox({ insufficient: false, reserved: takes('warn', 1, 1, 1) })).toEqual({ needed: true, refused: false, label: 'stock.adjust.forceReserved' });
+      expect(forceBox({ insufficient: false, reserved: takes('warn', 5, 3, 3) })).toEqual({ needed: true, refused: false, label: 'stock.adjust.forceReserved' });
+      // below zero and reserved at once: one box for both
+      expect(forceBox({ insufficient: true, reserved: takes('warn', 5, 7, 3) })).toEqual({ needed: true, refused: false, label: 'stock.adjust.forceBoth' });
+    });
+
+    it('refuse: needed but never offered — the adjustment cannot be saved', () => {
+      expect(forceBox({ insufficient: false, reserved: takes('refuse', 5, 3, 3) })).toEqual({ needed: true, refused: true, label: 'stock.adjust.forceReserved' });
+      expect(forceBox({ insufficient: true, reserved: takes('refuse', 5, 7, 3) })).toMatchObject({ needed: true, refused: true });
+    });
+
+    it('allow, an exit of free units, nothing reserved: as before — no box, or « Forcer (stock négatif) » below zero only', () => {
+      expect(takes('allow', 1, 1, 1)).toBeNull();
+      expect(forceBox({ insufficient: false, reserved: takes('allow', 5, 3, 3) })).toEqual({ needed: false, refused: false, label: 'stock.adjust.force' });
+      expect(forceBox({ insufficient: false, reserved: takes('warn', 5, 2, 3) })).toEqual({ needed: false, refused: false, label: 'stock.adjust.force' }); // STK-025
+      expect(forceBox({ insufficient: true, reserved: takes('warn', 5, 7, 0) })).toEqual({ needed: true, refused: false, label: 'stock.adjust.force' });
+    });
+
+    it('« Contre-passer »: only the refusal raised for reserved units gives its figures (the stock below zero keeps the catalogue message)', () => {
+      const refusal = (details: unknown, code = 'STOCK_INSUFFICIENT') => new ApiError(422, { code, message: 'Stock insuffisant (disponible : 1).', params: { available: 1 }, fields: {}, details, ref: 'r' });
+      expect(reservedRefusal(refusal({ productId: 'p', variantId: null, available: 1, physical: 3, reserved: 2, free: 1, forceable: false }))).toEqual({ reserved: 2, free: 1, physical: 3 });
+      expect(reservedRefusal(refusal(null))).toBeNull();
+      expect(reservedRefusal(refusal({ physical: 3, reserved: 0, free: 3 }))).toBeNull();
+      expect(reservedRefusal(refusal({ physical: 3, reserved: 2, free: 1 }, 'GDS_MOVEMENT_IMMUTABLE'))).toBeNull();
+      expect(reservedRefusal(new Error('offline'))).toBeNull();
+    });
+
+    it('the texts: reserved and free units before saving, every box starts with « Forcer » (the word of the settings screen), fr / ar / en', () => {
+      const fr = makeT('fr', getMessages('fr'));
+      expect(fr('stock.adjust.reserved', { name: 'Pull laine · Noir · M', reserved: 3, free: 2, stock: '5' })).toBe('Pull laine · Noir · M : 3 unités réservées par des commandes en cours, 2 libres sur 5 en stock.');
+      expect(fr('stock.adjust.reserved', { name: 'Bonnet laine', reserved: 1, free: 0, stock: '1' })).toBe('Bonnet laine : 1 unité réservée par des commandes en cours, aucune libre sur 1 en stock.');
+      expect(fr('stock.adjust.reservedForce')).toContain('que si vous cochez « Forcer »');
+      expect(fr('stock.adjust.reservedRefused')).toContain('Options de la boutique');
+      expect(fr('stock.adjust.reservedRefused')).not.toContain('Forcer');
+      expect(fr('movements.reverse.reserved', { name: 'Service à thé', reserved: 2, free: 1, stock: '3' })).toBe('Contre-passation refusée : elle prendrait des unités réservées. Service à thé : 2 unités réservées par des commandes en cours, 1 libre sur 3 en stock.');
+      const word = { fr: 'Forcer', en: 'Force', ar: 'فرض التعديل' } as const;
+      for (const locale of ['fr', 'en', 'ar'] as const) {
+        const t = makeT(locale, getMessages(locale));
+        for (const key of ['stock.adjust.force', 'stock.adjust.forceReserved', 'stock.adjust.forceBoth']) expect(t(key).startsWith(word[locale])).toBe(true);
+        // the sentence of the settings screen (« … que si vous cochez « Forcer » ») names the same word
+        expect(t('settings.options.reservedStockRemoval.warn.description')).toContain(word[locale]);
+        expect(t('stock.adjust.reservedForce')).toContain(word[locale]);
+        for (const n of [0, 1, 2, 5, 11, 100]) expect(t('stock.adjust.reserved', { name: 'X', reserved: n || 1, free: n, stock: '100' })).not.toMatch(/[{}#]/);
+      }
+    });
   });
 });
 

@@ -48,9 +48,13 @@ export const PANEL_DECISIONS = ['block_confirmed', 'platform_blacklist', 'report
 export type PanelDecision = (typeof PANEL_DECISIONS)[number] | 'more_info';
 
 /** A decision is offered when the server descriptor says so (or, without descriptors, when the target fits). */
-export function decisionOffered(r: Pick<ReportAdminDto, 'type' | 'actions'>, d: PanelDecision): { offered: boolean; enabled: boolean; reasonCode?: string } {
+export function decisionOffered(r: Pick<ReportAdminDto, 'type' | 'actions'>, d: PanelDecision): { offered: boolean; enabled: boolean; reasonCode?: string; cause?: string } {
   const desc = r.actions?.find((a) => a.key === d || a.key === `decide.${d}`);
-  if (desc) return { offered: true, enabled: desc.enabled, reasonCode: desc.enabled ? undefined : desc.reasonCode };
+  if (desc) {
+    // why the server greys it (`reasonParams.cause`: report_about_merchant, report_without_phone) — shown under the label
+    const cause = desc.enabled ? undefined : desc.reasonParams?.cause;
+    return { offered: true, enabled: desc.enabled, reasonCode: desc.enabled ? undefined : desc.reasonCode, ...(typeof cause === 'string' ? { cause } : {}) };
+  }
   if (d === 'block_confirmed' || d === 'platform_blacklist') return { offered: r.type === 'customer' || r.type === 'conversation', enabled: true };
   if (d === 'reported_to_meta') return { offered: r.type === 'customer' || r.type === 'conversation' || r.type === 'merchant', enabled: true };
   return { offered: true, enabled: true };
@@ -62,6 +66,13 @@ export function reportsApiQuery(base: ApiQuery, tab: ReportTab, now = new Date()
   const range = typeof period === 'string' ? periodRange(period, now) : null;
   return { ...rest, ...(range ?? {}), ...reportTabQuery(tab) };
 }
+
+/**
+ * i18n key of the sentence shown under a greyed decision (21/12: the reason was a hover text reading « Vérifiez les
+ * champs. »). `null` ⇒ no sentence of its own: the role refusal is said once under the group (« Lecture seule… »), any
+ * other code goes through the shared reason text.
+ */
+export const decisionOffKey = (o: { enabled: boolean; cause?: string }): string | null => (!o.enabled && o.cause ? `adminSafety.decisionOff.${o.cause}` : null);
 
 export const isOpenReport = (r: Pick<ReportAdminDto, 'status'>) => OPEN.includes(r.status);
 

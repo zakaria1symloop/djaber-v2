@@ -8,6 +8,7 @@ import { api, apiRaw, type Meta, type RequestOptions } from '@/lib/api';
 import type { ApiQuery } from '@/lib/list-state';
 import { useT } from '@/lib/i18n';
 import { errorMessage } from '@/lib/forms';
+import { jobFailureMessage } from './job-failure';
 import { ADMIN_KEY } from './platform';
 
 export type AdminList<T, M = Record<string, unknown>> = { rows: T[]; total: number; meta: Meta & M };
@@ -61,7 +62,11 @@ export function useAdminJobToast() {
         if (job.status === 'done' || job.status === 'partial') {
           const url = job.resultUrl;
           updateToast(id, { tone: 'success', message: labels.done, progress: undefined, durationMs: 15_000, action: url ? { label: t('action.download'), onClick: () => window.open(url, '_blank', 'noopener') } : undefined });
-        } else updateToast(id, { tone: 'danger', message: t(`error.${job.error?.code ?? 'INTERNAL'}`), progress: undefined, durationMs: 8000 });
+        } else {
+          // QA 21/12 (point 32a): a job that says why it failed (AI translation refused) shows that sentence, read at leisure
+          const failure = jobFailureMessage(t, job.error);
+          updateToast(id, { tone: 'danger', message: failure.message, progress: undefined, durationMs: failure.detailed ? 20_000 : 8000 });
+        }
         return job;
       }
     } catch (e) {

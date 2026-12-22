@@ -4,7 +4,7 @@
 // payload + trace + Rejouer), incidents (OUVERT / RÉSOLU, updates, post-mortem), Meta webhooks 24 h. Reads
 // `admin.health.read` (every platform role); pause / resume / drain / replay-all / run-now / incidents
 // `admin.health.write` (super_admin); replay one failed job `admin.health.replay` (super_admin + support).
-import { formatDateTime, formatNumber, type FailedJobDto, type HealthDto, type IncidentDto, type QueueHealthDto } from '@djaber/shared';
+import { formatDateTime, formatNumber, QUEUE_REPLAY_ALL_MAX, type FailedJobDto, type HealthDto, type IncidentDto, type QueueHealthDto } from '@djaber/shared';
 import {
   ActionsMenu,
   Button,
@@ -34,7 +34,7 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { useWsEvent } from '@/lib/ws';
 import { opsApi, opsKeys, useFailedJobs, useHealth, useIncidents } from './api';
 import { useLocalized } from './common';
-import { backlogQueue, p95, queueState } from './logic';
+import { backlogQueue, p95, queueState, replayDone, replayIsCapped } from './logic';
 import { DeclareIncidentDialog, IncidentDialog } from './incident-dialogs';
 
 const MONITORING_URL = process.env.NEXT_PUBLIC_MONITORING_URL ?? '';
@@ -64,8 +64,10 @@ export function HealthPage() {
   const runQueue = async (queue: QueueHealthDto, action: QueueAction, cron?: string) => {
     setBusy(true);
     try {
-      await opsApi.queueAction(queue.name, action, cron);
-      toast({ tone: 'success', message: t(`adminHealth.queue.done.${action}`, { queue: queue.name }) });
+      const result = await opsApi.queueAction(queue.name, action, cron);
+      // « Rejouer les N »: the toast tells how many were really put back, and what is left when the action hit its maximum
+      const replayed = action === 'replay-failed' ? replayDone(result) : null;
+      toast({ tone: 'success', message: replayed ? t(replayed.key, { queue: queue.name, ...replayed.params }) : t(`adminHealth.queue.done.${action}`, { queue: queue.name }) });
       setConfirm(null);
       await Promise.all([qc.invalidateQueries({ queryKey: opsKeys.health }), qc.invalidateQueries({ queryKey: opsKeys.failed() })]);
     } catch (e) {
@@ -135,7 +137,13 @@ export function HealthPage() {
         open={!!confirm}
         onOpenChange={(o) => !o && setConfirm(null)}
         title={confirm ? t(`adminHealth.queue.confirm.${confirm.action}.title`, { queue: confirm.queue.name }) : ''}
-        description={confirm ? t(`adminHealth.queue.confirm.${confirm.action}.description`, { count: confirm.queue.failed }) : undefined}
+        description={
+          confirm
+            ? confirm.action === 'replay-failed' && replayIsCapped(confirm.queue.failed)
+              ? t('adminHealth.queue.confirm.replay-failed.descriptionCapped', { count: confirm.queue.failed, max: QUEUE_REPLAY_ALL_MAX })
+              : t(`adminHealth.queue.confirm.${confirm.action}.description`, { count: confirm.queue.failed })
+            : undefined
+        }
         confirmLabel={confirm ? t(`adminHealth.queue.action.${confirm.action}`, { count: confirm.queue.failed }) : ''}
         cancelLabel={t('action.cancel')}
         closeLabel={t('action.close')}

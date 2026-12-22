@@ -1,7 +1,7 @@
 'use client';
 // /admin/ai — Figma "ADM-06 — Platform admin — AI providers, routing & pricing calculator" + DLG "Clé fournisseur IA",
 // "Modèle IA". Provider cards (ACTIF · PRINCIPAL / SECOURS / DÉSACTIVÉ, key tested, health with threshold ⚠, bascule),
-// routing per capability (OK / BASCULE ACTIVE), credit pricing calculator (simulate) + new pricing version.
+// routing per capability (OK / BASCULE FORCÉE / BASCULE AUTOMATIQUE / DÉGRADÉ), credit pricing calculator (simulate) + new pricing version.
 import type { AiModelAdminDto, AiPricingDto, AiPricingSimulateInput, AiPricingSimulationDto, AiProviderAdminDto, AiProviderTestDto, AiRouteDto } from '@djaber/shared';
 import { ActionsMenu, AdminCard, Button, Card, DataTable, Field, FrameNote, Input, ListSkeleton, MonoChip, OpsKpiTile, OpsPanel, Skeleton, toast, type Column } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
@@ -10,6 +10,8 @@ import { useConfirmAction } from '@/components/confirm-action';
 import { AdminPage, AdminQueryError } from '@/features/admin/admin-page';
 import { FailoverDialog, ModelDialog, PricingVersionDialog, ProviderKeyDialog, RouteDialog, testFailureOf } from '@/features/admin/ai/dialogs';
 import { calcErrors, calcNumber, type CalcForm } from '@/features/admin/ai/calculator';
+import { failoverMenu } from '@/features/admin/ai/failover';
+import { keyTestPlan } from '@/features/admin/ai/key-test';
 import { adminWrite, useAdminGet, useAdminInvalidate } from '@/features/admin/api';
 import { usePlatform } from '@/features/admin/platform';
 import { useFormats } from '@/features/admin/ui';
@@ -50,8 +52,8 @@ export default function AdminAiPage() {
     }
   };
   const testAll = async () => {
-    const list = (providers.data ?? []).filter((p) => p.keyHint);
-    for (const p of list) {
+    const { tested, skipped } = keyTestPlan(providers.data ?? []);
+    for (const p of tested) {
       try {
         const r = await testOne.mutateAsync(p.key);
         toast(r.missingModels?.length ? { tone: 'warning', message: `${t('admin.ai.provider.testOk', { name: p.displayName, ms: r.latencyMs })} ${t('admin.ai.key.missingModels', { models: r.missingModels.join(', ') })}` } : t('admin.ai.provider.testOk', { name: p.displayName, ms: r.latencyMs }));
@@ -61,6 +63,12 @@ export default function AdminAiPage() {
         const why = f.reason && t.has(`admin.ai.key.reason.${f.reason}`) ? t(`admin.ai.key.reason.${f.reason}`, { status: f.status ?? '' }) : null;
         toast({ tone: 'danger', message: `${p.displayName} · ${errorMessage(e, t)}${why ? ` — ${why}` : ''}` });
       }
+    }
+    // QA 21/12 (point 9): a provider without a key cannot be tested — it is named with the reason, last so that the
+    // message is never pushed out by the other toasts (it was left out without a word)
+    if (skipped.length) {
+      const list = skipped.map((s) => t(`admin.ai.provider.notTested.${s.reason}`, { name: s.name })).join(' · ');
+      toast({ tone: skipped.some((s) => s.reason === 'no_key') ? 'danger' : 'warning', message: t('admin.ai.provider.notTested', { count: skipped.length, list }), durationMs: 10_000 });
     }
     void invalidate('/admin/ai-providers');
   };
@@ -89,8 +97,29 @@ export default function AdminAiPage() {
     <span className="flex flex-col items-start gap-1">
       <MonoChip tone={r.issue === 'no_model' ? 'danger' : 'warning'}>{t('admin.ai.route.degraded')}</MonoChip>
       {r.issue ? <span className="text-[12px] text-text-muted">{t(`admin.ai.route.issue.${r.issue}`)}</span> : null}
+      {/* the forced flag is stored but the fallback cannot answer: nothing is switched, « Lever la bascule » stays offered */}
+      {r.failoverForced ? <span className="text-[12px] text-text-muted">{t('admin.ai.route.forcedIdle')}</span> : null}
     </span>
   );
+  // QA 21/12 (point 11): forced (by an admin, with its date) or automatic (the primary cannot answer — the reason is
+  // written under the chip); it read « BASCULE ACTIVE () » with empty brackets for an automatic one
+  const failoverChip = (r: AiRouteDto) => (
+    <span className="flex flex-col items-start gap-1" data-failover={r.failoverForced ? 'forced' : 'auto'}>
+      <MonoChip tone="warning">{r.failoverForced ? (r.failoverSince ? t('admin.ai.route.failoverForcedSince', { since: f.ago(r.failoverSince) }) : t('admin.ai.route.failoverForced')) : t('admin.ai.route.failoverAuto')}</MonoChip>
+      {r.primaryIssue ? <span className="text-[12px] text-text-muted">{t(`admin.ai.route.cause.${r.primaryIssue}`)}</span> : null}
+    </span>
+  );
+  // QA 21/12 (Groq « 413 … on_demand »): in the last 24 h a provider refused a request as too large for a model of this
+  // route — not an outage (the state stays what it is): the admin reads which model, and what to change
+  const tooLarge = (r: AiRouteDto) =>
+    (r.tooLarge ?? []).map((x) => {
+      const m = x.role === 'primary' ? r.primary : r.fallback;
+      return m ? (
+        <span key={x.role} className="text-[12px] text-text-muted" data-too-large={x.role}>
+          {t(`admin.ai.route.tooLarge.${x.role}`, { model: m.label, ago: f.ago(x.at) })}
+        </span>
+      ) : null;
+    });
   const routeColumns: Column<AiRouteDto>[] = [
     { key: 'cap', header: t('admin.ai.col.capability'), hideable: false, cell: (r) => t(`admin.ai.capLong.${r.capability}`) },
     { key: 'primary', header: t('admin.ai.col.primary'), cell: (r) => `${r.primary.provider} · ${r.primary.label}` },
@@ -98,8 +127,21 @@ export default function AdminAiPage() {
     { key: 'cost', header: t('admin.ai.col.cost'), hideBelow: 'lg', cell: (r) => (r.priced ? <span dir="ltr">{fmtDec(r.realCostUsdPer1k, f.locale, 5)} $</span> : t('admin.ai.noPrice')) },
     { key: 'credits', header: t('admin.ai.col.credits'), cell: (r) => (r.credits ? t(`admin.ai.creditsUnit.${r.capability}`, { count: r.credits }) : t('admin.ai.included')) },
     { key: 'margin', header: t('admin.ai.col.margin'), hideBelow: 'lg', cell: (r) => (r.marginPct === null ? '—' : `${r.marginPct} %`) },
-    { key: 'state', header: t('admin.ai.col.state'), cell: (r) => (r.state === 'failover' ? <MonoChip tone="warning">{t('admin.ai.route.failoverState', { since: r.failoverSince ? f.ago(r.failoverSince) : '' })}</MonoChip> : r.state === 'degraded' ? degraded(r) : <MonoChip tone="success">OK</MonoChip>) },
+    {
+      key: 'state',
+      header: t('admin.ai.col.state'),
+      cell: (r) => (
+        <span className="flex flex-col items-start gap-1">
+          {r.state === 'failover' ? failoverChip(r) : r.state === 'degraded' ? degraded(r) : <MonoChip tone="success">OK</MonoChip>}
+          {tooLarge(r)}
+        </span>
+      ),
+    },
   ];
+  const bascule = (r: AiRouteDto) => {
+    const m = failoverMenu(r);
+    return { key: m.action, label: t(m.action === 'clear' ? 'admin.ai.route.clear' : 'admin.ai.route.force'), onSelect: () => failover(r, m.action === 'force'), disabledReason: m.disabledKey ? t(m.disabledKey) : undefined };
+  };
   const routeMenu = (r: AiRouteDto) =>
     write ? (
       <ActionsMenu
@@ -107,7 +149,9 @@ export default function AdminAiPage() {
         heading={t(`admin.ai.capLong.${r.capability}`)}
         actions={[
           { key: 'edit', label: t('admin.ai.route.edit'), onSelect: () => setRouteDlg(r) },
-          r.state === 'failover' ? { key: 'clear', label: t('admin.ai.route.clear'), onSelect: () => failover(r, false) } : { key: 'force', label: t('admin.ai.route.force'), onSelect: () => failover(r, true), disabledReason: r.fallback ? undefined : t('admin.ai.noFallback') },
+          // QA 21/12 (point 11): « Lever la bascule » clears the forced flag and nothing else — on an automatic bascule it
+          // is greyed with what to do instead (it was offered, and answered « Bascule levée. » while nothing changed)
+          bascule(r),
         ]}
       />
     ) : null;
@@ -120,7 +164,7 @@ export default function AdminAiPage() {
       actions={
         write ? (
           <>
-            <Button onClick={() => void testAll()} loading={testOne.isPending} data-testid="test-keys">
+            <Button onClick={() => void testAll()} loading={testOne.isPending} disabled={!providers.data} data-testid="test-keys">
               {t('admin.ai.testKeys')}
             </Button>
             <Button variant="primary" onClick={() => setKeyDlg({ provider: null })}>

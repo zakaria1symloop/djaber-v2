@@ -1,7 +1,7 @@
 import { formatNumber, REPORT_DEFINITIONS, SIMPLE_MODE_REPORTS } from '@djaber/shared';
 import { describe, expect, it } from 'vitest';
 import type { JobDto } from '@/lib/jobs';
-import { cellText, chartForm, columnHeader, daysLeft, jobView, rowHref, visibleColumns } from './logic';
+import { cellText, chartForm, columnHeader, cutListOptions, daysLeft, filterEntityName, jobView, rowHref, visibleColumns } from './logic';
 
 const t = Object.assign((key: string, p?: Record<string, string | number>) => (p ? `${key}(${Object.entries(p).map(([k, v]) => `${k}=${v}`).join(',')})` : key), { has: (k: string) => k.startsWith('enum.') || k.startsWith('report.') });
 const NOW = Date.parse('2026-10-05T10:00:00Z');
@@ -68,5 +68,33 @@ describe('report template cells', () => {
     expect(chartForm(REPORT_DEFINITIONS.sales_by_product)).toBe('ranking');
     expect(chartForm(REPORT_DEFINITIONS.cash_register)).toBeNull();
     expect(SIMPLE_MODE_REPORTS).toHaveLength(10);
+  });
+});
+
+describe('client rows 85 / 87 — report filters (workflow test 20/12: NUM-024, NUM-026)', () => {
+  it('row 87: the filter names the client / product / supplier of the URL — just picked, or read back after a reload', () => {
+    // right after the choice: the picked entity, before any reading
+    expect(filterEntityName('c1', { id: 'c1', name: 'Rania Filtre' }, undefined)).toBe('Rania Filtre');
+    // after a reload nothing is picked: the name read back by id
+    expect(filterEntityName('c1', null, 'Rania Filtre')).toBe('Rania Filtre');
+    // the URL changed to another entity (back / shared link): the old pick is not shown for it
+    expect(filterEntityName('c2', { id: 'c1', name: 'Rania Filtre' }, 'Meriem Filtre')).toBe('Meriem Filtre');
+    // still being read, or deleted since: no name (the filter says « 1 sélectionné »)
+    expect(filterEntityName('c1', null, undefined)).toBeNull();
+    expect(filterEntityName('c1', null, null)).toBeNull();
+    // no filter
+    expect(filterEntityName('', { id: 'c1', name: 'Rania Filtre' }, 'x')).toBeNull();
+  });
+  it('row 85: a list cut by the server says how many exist; the chosen entity stays an option outside the page shown', () => {
+    const rows = [{ id: 's1', name: 'Fournisseur 001' }, { id: 's2', name: 'Fournisseur 002' }];
+    // the whole list is shown: no hint
+    expect(cutListOptions(rows, 2, null)).toEqual({ options: rows, more: 0 });
+    // 2 shown of 105: the hint gets the total
+    expect(cutListOptions(rows, 105, null).more).toBe(105);
+    // the chosen supplier is past the page (or left out by the search): first option, once
+    expect(cutListOptions(rows, 105, { id: 's104', name: 'Fournisseur 104' }).options.map((o) => o.id)).toEqual(['s104', 's1', 's2']);
+    expect(cutListOptions(rows, 105, { id: 's2', name: 'Fournisseur 002' }).options.map((o) => o.id)).toEqual(['s1', 's2']);
+    // a search with no result keeps the chosen one
+    expect(cutListOptions([], 0, { id: 's104', name: 'Fournisseur 104' })).toEqual({ options: [{ id: 's104', name: 'Fournisseur 104' }], more: 0 });
   });
 });

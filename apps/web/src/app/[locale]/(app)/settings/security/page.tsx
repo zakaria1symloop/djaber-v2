@@ -1,7 +1,8 @@
 'use client';
 // /settings/security — Figma "SET — Settings — Profile · Workspace · Security" (Sécurité) + DLG "Activer la double
 // authentification" (3 steps), "Désactiver la 2FA / Régénérer les codes", "Changer le mot de passe", "Changer l'e-mail".
-// + "SAFE — Trust & safety (merchant)": blocked customers and automatic rules (features/safety).
+// + "SAFE — Trust & safety (merchant)": blocked customers and automatic rules (features/safety), then the reports the
+// shop sent to Djaber with the platform's decision (features/safety/reports-block, `#reports`).
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ChangePasswordSchema, passwordStrength, type ChangePasswordInput } from '@djaber/shared';
 import { Banner, Button, Card, Checkbox, ConfirmDialog, Dialog, Field, FormAlert, OtpInput, PasswordInput, Pill, SectionLabel, Skeleton, Spinner, StrengthBar, toast } from '@djaber/ui';
@@ -11,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { ListLoading, QueryError } from '@/components/global-states';
 import { authApi } from '@/features/auth/api';
+import { SafetyReports } from '@/features/safety/reports-block';
 import { SafetySections } from '@/features/safety/safety-sections';
 import { ChangeEmailDialog } from '@/features/settings/account-dialogs';
 import { Section, SettingsPage } from '@/features/settings/common';
@@ -62,6 +64,8 @@ export default function SecurityPage() {
       <TwoFactorSection />
       <SessionsSection />
       <SafetySections />
+      {/* 21/12: the reports sent to Djaber and its decision — where the notification « Signalement traité » lands (#reports) */}
+      <SafetyReports />
       <ChangeEmailDialog open={emailOpen} onClose={() => setEmailOpen(false)} />
     </SettingsPage>
   );

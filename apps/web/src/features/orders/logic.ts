@@ -64,23 +64,22 @@ export function confirmationPillParams(row: Pick<OrderListItem, 'confirmationSta
 }
 
 /**
- * LIVRAISON column: the parcel status when a shipment exists (`ShipmentStatus`, provider suffix "EN TRANSIT · ZR"),
- * else the order delivery status (NON ENVOYÉE / À ENVOYER …). `stale` parcels read "SANS MOUVEMENT".
+ * LIVRAISON column: the parcel status when a shipment exists (`ShipmentStatus`), else the order delivery status
+ * (NON ENVOYÉE / À ENVOYER …). `stale` parcels read "SANS MOUVEMENT". Workflow test 20/12 (DLV-005): the pill is the
+ * status alone at every step — it added the provider's technical name (« EN TRANSIT · ECOTRACK », never the account's
+ * name « Noest Express ») in transit and out for delivery only; the courier is named on the order page and in
+ * « Livraison & suivi ».
  */
-export function deliveryPill(row: Pick<OrderListItem, 'deliveryStatus' | 'shipment' | 'status'>): { enumKey: 'Shipment.status' | 'Order.deliveryStatus'; value: string; labelKey: string; provider: string | null } {
+export function deliveryPill(row: Pick<OrderListItem, 'deliveryStatus' | 'shipment' | 'status'>): { enumKey: 'Shipment.status' | 'Order.deliveryStatus'; value: string; labelKey: string } {
   if (row.shipment) {
     const value: ShipmentStatus = row.shipment.stale ? 'stale' : row.shipment.status;
-    const provider = row.shipment.provider && row.shipment.provider !== 'manual' && (value === 'in_transit' || value === 'out_for_delivery') ? row.shipment.provider : null;
     // journey J08v-1: the shared parcel label (a sent self-delivery reads « ENVOYÉE », as on the delivery screens)
-    return { enumKey: 'Shipment.status', value, labelKey: parcelStatusKey(value, row.shipment.provider), provider };
+    return { enumKey: 'Shipment.status', value, labelKey: parcelStatusKey(value, row.shipment.provider) };
   }
   const value: DeliveryStatus = row.deliveryStatus;
   const labelKey = value === 'not_sent' || value === 'pending' ? `enum.Order.deliveryStatus.${value}` : `enum.Shipment.status.${value === 'sent' ? 'sent' : value}`;
-  return { enumKey: 'Order.deliveryStatus', value, labelKey, provider: null };
+  return { enumKey: 'Order.deliveryStatus', value, labelKey };
 }
-
-/** Short courier name of the pill suffix: `zrexpress` → `ZR`. */
-export const courierShort = (provider: string): string => ({ zrexpress: 'ZR', ecotrack: 'ECOTRACK', yalidine: 'YALIDINE', manual: '' })[provider] ?? provider.toUpperCase();
 
 /** Second line of the SOURCE cell: agent · canal (IA), member (manual / mobile), key name (API), file (import). */
 export function sourceDetail(s: SourceBadge, o: { member: (u: { firstName: string; lastName: string }) => string; platform: (p: string) => string; date: (iso: string) => string }): string {

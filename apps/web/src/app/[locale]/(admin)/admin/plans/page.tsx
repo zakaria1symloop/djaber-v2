@@ -10,7 +10,7 @@ import { AdminPage, AdminQueryError } from '@/features/admin/admin-page';
 import { useAdminGet } from '@/features/admin/api';
 import { CreatePlanDialog, DeletePlanDialog, MigratePlanDialog, PlanStateDialog } from '@/features/admin/plans/dialogs';
 import { PlanEditor } from '@/features/admin/plans/editor';
-import { draftOf, type PlanDraft } from '@/features/admin/plans/form';
+import { duplicateDraft, type PlanDraft } from '@/features/admin/plans/form';
 import { usePlatform } from '@/features/admin/platform';
 import { useFormats, useLimit } from '@/features/admin/ui';
 import { toMenuActions } from '@/lib/actions';
@@ -47,14 +47,15 @@ export default function AdminPlansPage() {
     p.archivedAt ? (
       <MonoChip tone="warning">{t('admin.plans.pill.archived', { count: p.subscribers })}</MonoChip>
     ) : (
-      <MonoChip tone={p.isFeatured ? 'success' : p.isVisible ? 'info' : 'neutral'}>{[p.isVisible ? t('admin.plans.pill.visible') : t('admin.plans.pill.hidden'), p.isFeatured ? t('admin.plans.pill.popular') : null].filter(Boolean).join(' · ')}</MonoChip>
+      // 21/12: a plan nobody can subscribe to (« Actif » unticked) says so on its card
+      <MonoChip tone={!p.isActive ? 'warning' : p.isFeatured ? 'success' : p.isVisible ? 'info' : 'neutral'}>{[p.isVisible ? t('admin.plans.pill.visible') : t('admin.plans.pill.hidden'), p.isFeatured ? t('admin.plans.pill.popular') : null, p.isActive ? null : t('admin.plans.pill.inactive')].filter(Boolean).join(' · ')}</MonoChip>
     );
   const menu = (p: PlanAdminDto) =>
     toMenuActions(
       p.actions,
       {
         edit: { label: t('admin.plans.action.edit'), onSelect: () => setEdit(p.id), hidden: !write },
-        duplicate: { label: t('admin.plans.action.duplicate'), onSelect: () => setCreate({ initial: draftOf(p) }), hidden: !write },
+        duplicate: { label: t('admin.plans.action.duplicate'), onSelect: () => setCreate({ initial: duplicateDraft(p) }), hidden: !write },
         migrate: { label: t('admin.plans.action.migrate'), onSelect: () => setMigrate(p), hidden: !write },
         archive: { label: t('admin.plans.action.archive'), onSelect: () => setState({ plan: p, action: 'archive' }), hidden: !write },
         restore: { label: t('admin.plans.action.restore'), onSelect: () => setState({ plan: p, action: 'restore' }), hidden: !write },
@@ -118,7 +119,7 @@ export default function AdminPlansPage() {
                           {t('admin.plans.action.migrate')}
                         </Button>
                       ) : (
-                        <Button size="sm" variant="ghost" onClick={() => setCreate({ initial: draftOf(p) })}>
+                        <Button size="sm" variant="ghost" onClick={() => setCreate({ initial: duplicateDraft(p) })}>
                           {t('admin.plans.action.duplicate')}
                         </Button>
                       )}
