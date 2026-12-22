@@ -848,7 +848,7 @@
  "agents.bulk.partial": "{ok} نجح · {failed} رُفض — «{name}»: {reason}",
  "agents.bulk.summary": "{count, plural, zero {لا وكيل محدد} one {وكيل واحد محدد} two {وكيلان محددان} few {# وكلاء محددون} many {# وكيلًا محددًا} other {# وكيل محدد}}",
  "agents.capabilities.crossSell": "اقتراح منتجات مكمّلة",
- "agents.capabilities.crossSell.hint": "اقتراح واحد كحد أقصى لكل محادثة ({cost, plural, one {رصيد واحد} two {رصيدان} few {# أرصدة} many {# رصيدًا} other {# رصيد}})",
+ "agents.capabilities.crossSell.hint": "3 اقتراحات كحد أقصى لكل طلب أو يوم أو محادثة، حسب الإعدادات › الخيارات ({cost, plural, one {رصيد واحد} two {رصيدان} few {# أرصدة} many {# رصيدًا} other {# رصيد}})",
  "agents.capabilities.imageRecognition": "فهم الصور التي يرسلها العميل",
  "agents.capabilities.imageRecognition.hint": "يجد المنتج في الصورة ({cost, plural, one {رصيد واحد} two {رصيدان} few {# أرصدة} many {# رصيدًا} other {# رصيد}} / صورة) · وإلا: «أرسل لي اسم المنتج»",
  "agents.capabilities.quoteDelivery": "إعطاء سعر التوصيل",

@@ -42,7 +42,8 @@ export type CatalogueProduct = {
   /** storage keys of every approved picture, the primary first (client list L56: a customer photo is compared with all of them) */
   imageKeys?: string[];
   category: string | null;
-  also: { id: string; name: string; price: number; reason: string | null; type?: 'cross_sell' | 'up_sell' }[];
+  /** `service`: the recommended product is a service (no stock, no delivery) — the prompt says so, so that the model suggests it as one (client row 55, PV-DJABER-03 D2). */
+  also: { id: string; name: string; price: number; reason: string | null; type?: 'cross_sell' | 'up_sell'; service?: boolean }[];
   /** R8 (CDC §6.6.1): the packs of this product — the other product, its price, and the amount off when both are in the order */
   packs?: { id: string; name: string; price: number; discount: number }[];
 };
@@ -164,7 +165,7 @@ export class CatalogueService {
         // PV-DJABER-01 R8 / CDC §6.6.2 « max 3 suggestions »: up to 3 pairs per product, each with its type (cross-sell / up-sell)
         const rec = r.recommended;
         const price = sellingPrice({ price: shown.price, hasVariants: rec.hasVariants, sellOutOfStock: rec.trackStock && rec.sellOutOfStock, stock: rec.trackStock ? 0 : null, variants: approvedVariants(rec, rec.variants) });
-        if (list.length < 3) list.push({ id: rec.id, name: shown.name, price, reason: r.reason, type: r.type });
+        if (list.length < 3) list.push({ id: rec.id, name: shown.name, price, reason: r.reason, type: r.type, ...(rec.trackStock ? {} : { service: true }) });
         also.set(r.productId, list);
       }
     }

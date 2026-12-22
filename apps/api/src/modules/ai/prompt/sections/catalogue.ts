@@ -46,7 +46,7 @@ export const productBlock = (p: CatalogueProduct, n: number, descriptionMax: num
   // PV 09/11 « il valide la commande seulement quand le produit est à 0 stock »: the line only came at STOCK 0, so with
   // STOCK 2 and 5 asked the model refused on its own although the shop takes such orders
   if (p.sellOutOfStock && p.stock !== null) lines.push(o.delayNotice ? BEYOND_STOCK_LINE.on : BEYOND_STOCK_LINE.off);
-  for (const a of p.also) lines.push(`ALSO: ${a.name} [ID:${a.id}] ${a.price} DA — ${a.reason?.trim() || 'often bought together'}`);
+  for (const a of p.also) lines.push(`ALSO: ${a.name}${a.service ? ' (service)' : ''} [ID:${a.id}] ${a.price} DA — ${a.reason?.trim() || 'often bought together'}`);
   return lines.join('\n');
 };
 
@@ -78,7 +78,7 @@ export const catalogueSection = (c: PromptContext): string => {
   // journey retest R17-3 (18/11): N7 « Nous avons une Montre connectée, … » (stock 0, sold beyond stock) for « lunettes de soleil ? »
   // Houssem live 23/11 UX-080 (client list L55 / L93): « quels produits vous avez » ⇒ 7 products named, 3 left out (a service, a product sold
   // beyond its stock, a product named « … à refuser »)
-  rules.push('ALTERNATIVES_IN_STOCK: every product you offer or suggest on your own (an alternative, « je peux vous proposer … ») has STOCK in stock or service — never one that is out of stock, nor one at « orderable » (stock 0: it is sold only when the customer asks for it). An out-of-stock product is named only when the customer asks about it, and then as out of stock. Offered instead of an out-of-stock product, it has the same CATEGORY or is one of its ALSO products — never a product of another kind (a service for a T-shirt).');
+  rules.push('ALTERNATIVES_IN_STOCK: every product you offer or suggest on your own (an alternative, « je peux vous proposer … ») has STOCK in stock or service — never one that is out of stock, nor one at « orderable » (stock 0: it is sold only when the customer asks for it). This rule is about what you offer on your own: a pair of the CROSS-SELL section, when there is one, is suggested as that section says (in stock, orderable or service). An out-of-stock product is named only when the customer asks about it, and then as out of stock. Offered instead of an out-of-stock product, it has the same CATEGORY or is one of its ALSO products — never a product of another kind (a service for a T-shirt).');
   if (catalogue.full) rules.push('PRODUCT_LIST: when the customer asks what the shop sells (« quels produits vous avez ? », « wach 3andkom ? », « واش عندكم؟ », « what do you sell? »), name EVERY product of this list whose STOCK is in stock, service or orderable — each with its price, none left out whatever its name or its kind (a service and an orderable product belong to the list; say « on a » / « nous proposons », not « en stock », for those). Only the out-of-stock ones stay out' + (c.workspace.options?.outOfStockInList === 'mentioned' ? ' of your list: the platform adds them itself at its end, marked out of stock — never list them yourself.' : '.'));
   // client row 93 (02/12): « et les vest? » ⇒ « Ila t7ebb tcommandi, galli w nkemlou. » (no product)
   rules.push('PRODUCT_FAMILY: a question about a kind of product (« et les vestes ? », « w les sacs ? », « kayen des t-shirts ? », « وعندكم فيستات؟ »), however it is spelled, is answered with EVERY matching product (by name or CATEGORY) that is in stock, service or orderable, each with its price — never with only « tell me if you want to order ».');

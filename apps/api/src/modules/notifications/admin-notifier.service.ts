@@ -58,6 +58,8 @@ export const adminNotificationView = (r: Pick<Notification, 'id' | 'data' | 'rea
   return { id: r.id, kind: kind as AdminNotificationKind, ...renderAdminNotification(kind, data, locale), link: typeof data.link === 'string' ? data.link : '/admin', readAt: r.readAt?.toISOString() ?? null, createdAt: r.createdAt.toISOString() };
 };
 
+type KeyLookup = { $queryRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<{ one: number }[]> };
+
 /** The rows of the platform notifications (never a merchant's). */
 export const ADMIN_SCOPE = { type: 'platform_admin' as const, workspaceId: null };
 
@@ -74,7 +76,9 @@ export class AdminNotifier {
     const params = n.params ?? {};
     return TenantContext.runSystem(async () => {
       const tx = db as Tx;
-      if (await tx.notification.findFirst({ where: { ...ADMIN_SCOPE, data: { path: ['key'], equals: n.key } }, select: { id: true } })) return 0;
+      // ADM-PERF-01 (22/12): the lookup of the index "Notification_platform_key_idx" — same expression, same predicate
+      const known = await (tx as unknown as KeyLookup).$queryRaw`SELECT 1 AS "one" FROM "Notification" WHERE "type" = 'platform_admin' AND "workspaceId" IS NULL AND "data"->>'key' = ${n.key} LIMIT 1`;
+      if (known.length) return 0;
       const roles = PLATFORM_PERMISSIONS[n.area ?? def.area] as readonly string[];
       const admins = await tx.user.findMany({ where: { platformRole: { in: roles as never[] }, status: 'active', deletedAt: null }, select: { id: true, locale: true } });
       if (!admins.length) return 0;
@@ -85,11 +89,13 @@ export class AdminNotifier {
       });
       const unread = await tx.notification.groupBy({ by: ['userId'], where: { ...ADMIN_SCOPE, userId: { in: admins.map((a) => a.id) }, readAt: null }, _count: { _all: true } });
       const count = new Map(unread.map((u) => [u.userId, u._count._all]));
-      for (const r of rows) {
-        const admin = admins.find((a) => a.id === r.userId);
-        const locale: AppLocale = isAppLocale(admin?.locale) ? admin!.locale : 'fr';
-        await this.outbox.ws(tx, `user:${r.userId}`, 'admin.notification', { notification: adminNotificationView(r, locale), unreadCount: count.get(r.userId) ?? 1 }, `admin.notification:${n.key}:${r.userId}`);
-      }
+      const localeOf = new Map(admins.map((a) => [a.id, a.locale]));
+      // one statement for the whole team, whatever its size
+      await this.outbox.wsMany(tx, rows.map((r) => {
+        const l = localeOf.get(r.userId ?? '');
+        const locale: AppLocale = isAppLocale(l) ? l : 'fr';
+        return { room: `user:${r.userId}`, event: 'admin.notification', payload: { notification: adminNotificationView(r, locale), unreadCount: count.get(r.userId) ?? 1 }, key: `admin.notification:${n.key}:${r.userId}` };
+      }));
       return rows.length;
     });
   }

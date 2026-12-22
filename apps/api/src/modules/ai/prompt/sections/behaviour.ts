@@ -32,7 +32,7 @@ const RECOMMENDATION_PAIRS_MAX = 30;
  */
 export const crossSellSection = (c: PromptContext): string => {
   if (c.agent.capabilities.crossSell === false) return '';
-  const pairs = c.catalogue.products.flatMap((p) => p.also.map((a) => `- ${a.type === 'up_sell' ? 'UP-SELL' : 'CROSS-SELL'} [ID:${p.id}] ${p.name} → [ID:${a.id}] ${a.name} ${a.price} DA — ${a.reason?.trim() || (a.type === 'up_sell' ? 'the higher version' : 'often bought together')}`)).slice(0, RECOMMENDATION_PAIRS_MAX);
+  const pairs = c.catalogue.products.flatMap((p) => p.also.map((a) => `- ${a.type === 'up_sell' ? 'UP-SELL' : 'CROSS-SELL'} [ID:${p.id}] ${p.name} → [ID:${a.id}] ${a.name}${a.service ? ' (service)' : ''} ${a.price} DA — ${a.reason?.trim() || (a.type === 'up_sell' ? 'the higher version' : 'often bought together')}`)).slice(0, RECOMMENDATION_PAIRS_MAX);
   // R8 (PV-DJABER-02, CDC §6.6.1): the packs — offered, priced and added by the platform at the recap; the model only answers questions on them
   const seen = new Set<string>();
   const packs = c.catalogue.products.flatMap((p) => (p.packs ?? []).flatMap((k) => {
@@ -44,10 +44,12 @@ export const crossSellSection = (c: PromptContext): string => {
   return [
     'CROSS-SELL (RECOMMENDATIONS)',
     // PV-DJABER-01 R8 (29/11, CDC §6.6.1): cross-sell after the choice and at any later moment, up-sell before the confirmation, max 3 per conversation
-    `Suggest only from these pairs, and only once the customer chose a product (or is asking about one): CROSS-SELL pairs (a complementary product) right after the choice and at any later moment of the conversation (also after the order is placed); UP-SELL pairs (the higher version of the chosen product) before the customer confirms the recap — never after. ${SUGGESTION_PERIOD[completeShopOptions(c.workspace.options).suggestionCount]}, never pushed again after the customer declined it.`,
+    // Houssem retest 22/12 (client row 55, PV-DJABER-03 D2): « Suggest only from these pairs » allowed a suggestion without asking for one — the
+    // real model suggested products (4 of 4) and never a service (0 of 2). The suggestion after the choice is now asked for, whatever the pair.
+    `Suggest only from these pairs, and only once the customer chose a product (or is asking about one). When the product the customer just chose has a CROSS-SELL pair you have not suggested yet, suggest it ONCE in that same reply, in one short sentence with its name and its price (« Elle va très bien avec … à … DA, si ça vous tente ») — whatever the recommended product is: a product in stock, one whose STOCK is orderable, or a service. A service is suggested the same way (its name and its price), with no word about delivery or stock. CROSS-SELL pairs (a complementary product) may also be suggested at any later moment of the conversation (also after the order is placed); UP-SELL pairs (the higher version of the chosen product) before the customer confirms the recap — never after. ${SUGGESTION_PERIOD[completeShopOptions(c.workspace.options).suggestionCount]}, never pushed again after the customer declined it.`,
     pairs.length ? `RECOMMENDATION PAIRS (source → recommended):\n${pairs.join('\n')}` : 'RECOMMENDATION PAIRS: only the ALSO lines returned by search_products / get_product.',
     ...(packs.length ? [`PACKS (two products at a reduced price when ordered together):\n${packs.join('\n')}\nThe platform offers the pack itself with the recap and takes the amount off the total: never propose a pack, never compute its total. Answer a question about a pack with these figures only; when the customer wants it, put both products in create_order.`] : []),
-    `Never more than ${RECOMMENDATIONS_PER_TURN_MAX} suggestions in one reply. Never suggest a product that is out of stock or that the customer already chose.`,
+    `Never more than ${RECOMMENDATIONS_PER_TURN_MAX} suggestions in one reply. Never suggest a product whose STOCK is out of stock, nor one the customer already chose (a product at « orderable » and a service may be suggested).`,
     'List every product you suggest in "recommendations" as { "sourceId", "recommendedId" } taken from these pairs; an empty list when you suggest nothing.',
   ].join('\n');
 };

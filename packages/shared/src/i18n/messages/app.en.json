@@ -848,7 +848,7 @@
  "agents.bulk.partial": "{ok} done · {failed} refused — \"{name}\": {reason}",
  "agents.bulk.summary": "{count, plural, one {# agent selected} other {# agents selected}}",
  "agents.capabilities.crossSell": "Suggest complementary products",
- "agents.capabilities.crossSell.hint": "max 1 suggestion per conversation ({cost} credit)",
+ "agents.capabilities.crossSell.hint": "at most 3 suggestions per order, per day or per conversation, as set in Settings › Options ({cost} credit)",
  "agents.capabilities.imageRecognition": "Understand photos sent by the customer",
  "agents.capabilities.imageRecognition.hint": "finds the product on the photo ({cost} credits / photo) · otherwise: \"send me the product name\"",
  "agents.capabilities.quoteDelivery": "Give the delivery price",

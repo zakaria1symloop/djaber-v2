@@ -67,6 +67,18 @@ describe('the prompt follows the choices', () => {
     expect(identitySection(ctx({ suggestionCount: choice }))).not.toContain('{SUGGEST_ONCE}');
   });
   it('no options in the context ⇒ the default', () => expect(crossSellSection(ctx())).toBe(crossSellSection(ctx({ suggestionCount: 'per_order' }))));
+  // Houssem retest 22/12 (client row 55, PV-DJABER-03 D2): a service tied by a rule was never suggested by the real model (0 of 2)
+  it('the related product is asked for after the choice, and a service is named as one', () => {
+    const c = ctx() as { catalogue: { products: unknown[] } };
+    c.catalogue.products = [{ id: 'p1', name: 'Chemise', also: [{ id: 's1', name: 'Website Development', price: 2000, reason: null, type: 'cross_sell', service: true }, { id: 'p2', name: 'Ceinture', price: 1200, reason: null, type: 'cross_sell' }] }];
+    const text = crossSellSection(c as never);
+    expect(text).toContain('suggest it ONCE in that same reply');
+    expect(text).toContain('a product in stock, one whose STOCK is orderable, or a service');
+    expect(text).toContain('- CROSS-SELL [ID:p1] Chemise → [ID:s1] Website Development (service) 2000 DA — often bought together');
+    expect(text).toContain('- CROSS-SELL [ID:p1] Chemise → [ID:p2] Ceinture 1200 DA — often bought together');
+    expect(text).toContain('a product at « orderable » and a service may be suggested');
+  });
+  it('the rule on products offered on its own leaves the pairs to their section', () => expect(catalogueSection(ctx())).toContain('a pair of the CROSS-SELL section, when there is one, is suggested as that section says (in stock, orderable or service)'));
   it('outOfStockInList: the model never lists them itself; « hidden » keeps the sentence of before', () => {
     expect(catalogueSection(ctx())).toContain('Only the out-of-stock ones stay out.');
     expect(catalogueSection(ctx({ outOfStockInList: 'hidden' }))).toBe(catalogueSection(ctx()));
