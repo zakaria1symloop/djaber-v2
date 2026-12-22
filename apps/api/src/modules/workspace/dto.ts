@@ -1,7 +1,7 @@
 // Request DTOs of the workspace module (zod → nestjs-zod). Shapes follow api-contract §3.2 and 06-api "Workspace & team".
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { email, localeSchema, phoneDz, QuickReplyBody, WILAYA_COUNT, MEMBER_SECTIONS } from '@djaber/shared';
+import { email, localeSchema, phoneDz, QuickReplyBody, ShopOptionsPatchSchema, WILAYA_COUNT, MEMBER_SECTIONS } from '@djaber/shared';
 
 const name = z.string().trim().min(1, 'validation.required').max(120, 'validation.length');
 const currentPassword = z.string().min(1, 'validation.required').max(128, 'validation.length');
@@ -36,6 +36,8 @@ export const UpdateWorkspaceSchema = z
     autoSendToCourier: z.boolean().optional(),
     /** PAY-02 / 03 §20 (M9): online payment of orders through Chargily (payment links, AI tool `create_payment_link`) */
     onlinePaymentEnabled: z.boolean().optional(),
+    /** 03 §20 SET « Options de la boutique » (owner decision 21/12/2026): any subset of the shop options; the keys given are saved, the others stay */
+    options: ShopOptionsPatchSchema.optional(),
     /** id returned by `POST /uploads { kind: 'logo' }`; null removes the logo */
     logoUploadId: z.string().uuid('validation.id').nullable().optional(),
     /** optimistic concurrency (api-contract §1.8): stale ⇒ 409 CONFLICT { current } */

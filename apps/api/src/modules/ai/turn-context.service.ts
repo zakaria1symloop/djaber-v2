@@ -1,7 +1,7 @@
 // What a turn needs besides the conversation: the agent's knowledge (FAQ, catalogue slice), the workspace texts and the
 // model the platform routes this agent to (R-H). Shared by the reply job and the playground so both build the same prompt.
 import { Injectable } from '@nestjs/common';
-import { isPhoneDz, normalizePhoneDz, type AppLocale } from '@djaber/shared';
+import { completeShopOptions, isPhoneDz, normalizePhoneDz, type AppLocale } from '@djaber/shared';
 import { DEFAULT_SYSTEM_MESSAGES, prisma, TenantContext, type Agent } from '@djaber/db';
 import { CatalogueService } from './catalogue.service';
 import { formalArabic, systemLocale, type AiLanguage } from './language';
@@ -79,7 +79,7 @@ export class TurnContextService {
   async load(agent: Agent, o: { text: string; lastProductIds?: string[]; lang: AiLanguage; forcedLanguage?: boolean; unclearStreak?: number; now?: Date; clientId?: string | null; customer?: PromptContext['customer']; chosen?: PromptContext['chosen'] }): Promise<TurnContext> {
     const now = o.now ?? new Date();
     const [ws, faqs, catalogue, model, client, foreign] = await Promise.all([
-      prisma.workspace.findUniqueOrThrow({ where: { id: TenantContext.workspaceId() }, select: { name: true, locale: true, freeDeliveryThreshold: true, systemMessages: true, senderWilaya: { select: { nameFr: true } } } }),
+      prisma.workspace.findUniqueOrThrow({ where: { id: TenantContext.workspaceId() }, select: { name: true, locale: true, freeDeliveryThreshold: true, systemMessages: true, options: true, senderWilaya: { select: { nameFr: true } } } }),
       prisma.agentFaq.findMany({ where: { agentId: agent.id, isActive: true }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }], select: { question: true, answer: true } }),
       // the chosen products stay in the slice (CURRENT ORDER names them)
       this.catalogue.slice(agent, { text: o.text, lastProductIds: [...new Set([...(o.chosen ?? []).map((c) => c.productId), ...(o.lastProductIds ?? [])])] }),
@@ -94,7 +94,8 @@ export class TurnContextService {
     return {
       prompt: {
         agent: a,
-        workspace: { name: ws.name, freeDeliveryThreshold: ws.freeDeliveryThreshold, senderWilaya: ws.senderWilaya?.nameFr ?? null, systemMessages },
+        // shop options (owner decision 21/12/2026): the shop's choices, complete, for the prompt, the tools and the server texts of this turn
+        workspace: { name: ws.name, freeDeliveryThreshold: ws.freeDeliveryThreshold, senderWilaya: ws.senderWilaya?.nameFr ?? null, systemMessages, options: completeShopOptions(ws.options) },
         faqs: faqs.filter((f) => f.answer.trim()),
         catalogue,
         lang: o.lang,

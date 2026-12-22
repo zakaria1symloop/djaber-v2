@@ -1,7 +1,7 @@
 // 03-events-and-jobs §5.1 / 03 §15 — per `NotificationType`: its family (filter chips of NTF-01) and its web deep link
 // (the mobile link is `djaber://` + the same path). Titles and bodies are i18n keys rendered in the reader's locale.
 import { Logger } from '@nestjs/common';
-import { ERROR_MESSAGES, expandPlurals as expandPluralsIn, getMessages, handoffReasonOf, type AppLocale, type MemberSection, type NotificationGroup } from '@djaber/shared';
+import { ERROR_MESSAGES, expandPlurals as expandPluralsIn, formatMoney, formatNumber, getMessages, handoffReasonOf, type AppLocale, type MemberSection, type NotificationGroup } from '@djaber/shared';
 import type { NotificationType } from '@djaber/db';
 
 /** `stock_low` → `stock.low`, `conversation_needs_human_message` → `conversation.needs_human_message` (00-build-order §0). */
@@ -125,7 +125,8 @@ const PATHS: Partial<Record<NotificationType, (d: Data) => string>> = {
   agent_name_approved: (d) => `/agents/${s(d.agentId)}`,
   agent_name_rejected: (d) => `/agents/${s(d.agentId)}`,
   moderation_appeal_result: (d) => `/products/${s(d.productId)}`,
-  report_resolved: () => '/settings/security',
+  // 21/12: the page of the spec, opened at the block that lists the shop's reports and Djaber's decision
+  report_resolved: () => '/settings/security#reports',
   customer_auto_blocked: () => '/settings/security',
   support_reply: (d) => `/help/tickets/${s(d.ticketId)}`,
   workspace_suspended: () => '/home',
@@ -266,6 +267,9 @@ export const NOTIFICATION_VARIANTS: Partial<Record<NotificationType, { suffix: s
   ],
   // journey J10-2: the order itself was marked returned (the return is done) — not a parcel on its way back
   shipment_returned: [{ suffix: 'done', params: ['number'], when: (d) => d.returned === true, example: { returned: true, number: 'CMD-1027' } }],
+  // workflow test 20/12 (BIL-038, 04 §6): an online payment the order no longer owed (paid on a replaced link after the new
+  // one, or on a closed order) — the shop reads what to give back (`surplus` = the amount as written everywhere, « 1 900 DA »)
+  payment_received: [{ suffix: 'surplus', params: ['number', 'surplus'], when: (d) => d.kind === 'surplus', example: { kind: 'surplus', number: 'CMD-1027', surplus: '1 900 DA' } }],
 };
 
 /** Keys older rows used for the same value (rows written before the parameter names were aligned with the templates). */
@@ -342,6 +346,17 @@ const display = (type: string, key: string, value: string | number, messages: Re
 export const expandPlurals = (template: string, data: Data, locale: AppLocale): string => expandPluralsIn(template, (k) => valueOf(data, k), locale);
 
 /**
+ * BIL-039 (workflow test 20/12) — an amount in a title or a body is written like every amount of the application:
+ * « Facture F-2026-00012 impayée — 1 900 DA », never « 1900 DA ». One rule for every type and every channel (in-app,
+ * e-mail subject, push, SMS) and for the rows already stored: a NUMBER placed before the unit (« {amount} DA », « دج ») is
+ * grouped by thousands; a number of a parameter that is an amount, in a sentence that does not write the unit, gets it
+ * (« 1 900 DA »). A text is left as its producer wrote it (already formatted); null = not an amount.
+ */
+const MONEY_PARAMS = new Set(['amount', 'total', 'surplus']);
+export const moneyParam = (key: string, value: string | number, after: string): string | null =>
+  typeof value !== 'number' ? null : /^\s*(?:DA(?![A-Za-z])|دج)/.test(after) ? formatNumber(value) : MONEY_PARAMS.has(key) ? formatMoney(value) : null;
+
+/**
  * Title / body in the reader's locale. A type without a body key renders an empty body. A placeholder never reaches the
  * reader as `{name}`: a parameter missing at runtime renders as an empty string and is logged with the type.
  */
@@ -353,13 +368,13 @@ export const renderNotification = (type: string, data: Data, locale: AppLocale, 
     const template = (variant ? messages[`${base}.${variant.suffix}.${suffix}`] : undefined) ?? messages[`${base}.${suffix}`];
     if (!template) return suffix === 'title' ? notificationSlug(type) : '';
     return expandPlurals(template, data, locale)
-      .replace(/\{(\w+)[^{}]*\}/g, (_m, key: string) => {
+      .replace(/\{(\w+)[^{}]*\}/g, (m: string, key: string, at: number, whole: string) => {
         const v = valueOf(data, key);
         if (v === undefined) {
           onMissing(type, key);
           return '';
         }
-        return display(type, key, v, messages, locale, data);
+        return moneyParam(key, v, whole.slice(at + m.length)) ?? display(type, key, v, messages, locale, data);
       })
       .replace(/\s{2,}/g, ' ')
       .trim();

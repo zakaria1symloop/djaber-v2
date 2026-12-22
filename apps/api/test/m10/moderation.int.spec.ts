@@ -109,6 +109,51 @@ describe('pre-screen and auto-approval', () => {
     await mod.delete(`/admin/moderation/rules/${rule.body.data.id}`).expect(200);
   });
 
+  it('MOD-031 (workflow test 20/12) a forbidden CATEGORY is refused with its own sentence and rule — it names the category and says what to do — never « mot interdit »; both sides read it', async () => {
+    const rule = await mod.post('/admin/moderation/rules', { key: 'category.mod031', kind: 'prohibited_category', value: 'zqxcategorie' }).expect(201);
+    const owner = await merchant('trusted');
+    // (a) the category chosen for the product is a forbidden one
+    const cat = (await owner.post('/categories', { name: 'Univers Zqxcategorie' }).expect(201)).body.data;
+    const p = await createProduct(owner, { name: 'Briquet tempête', description: 'Rechargeable.', categoryId: cat.id });
+    expect(p.moderation.status).toBe('rejected');
+    const item = await itemOf(p.id);
+    expect(item).toMatchObject({ status: 'rejected', decision: 'prohibited', reviewerId: null, reasonTemplateKey: 'auto_banned_category', rejectedFields: ['categoryId'] });
+    expect(item.merchantMessage).toContain('« Univers Zqxcategorie »');
+    expect(item.merchantMessage).toMatch(/catégorie/i);
+    expect(item.merchantMessage).toMatch(/autre catégorie/i);
+    expect(item.merchantMessage).not.toMatch(/mot interdit/i);
+    expect(item.aiFlags).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'prohibited_category', field: 'categoryId' })]));
+    // the merchant's product page: the sentence, the rule « catégorie interdite » (no « mot interdit dans la fiche »), the field
+    const view = (await owner.get(`/products/${p.id}`).expect(200)).body.data;
+    expect(view.moderationDetail).toMatchObject({ status: 'rejected', decision: 'prohibited', merchantMessage: item.merchantMessage, rules: ['auto_banned_category'], rejectedFields: ['categoryId'] });
+    expect((await owner.get(`/products/${p.id}/moderation`).expect(200)).body.data.item).toMatchObject({ status: 'rejected', merchantMessage: item.merchantMessage });
+    // the platform's « Rejetés » row and side panel read the same sentence
+    const listed = (await mod.get(`/admin/moderation/items?status=rejected,appeal_rejected&workspaceId=${owner.workspaceId}`).expect(200)).body.data;
+    expect(listed.find((r: { id: string }) => r.id === item.id)).toMatchObject({ status: 'rejected', decision: 'prohibited', merchantMessage: item.merchantMessage });
+    expect((await mod.get(`/admin/moderation/items/${item.id}`).expect(200)).body.data.merchantMessage).toBe(item.merchantMessage);
+    // what the sentence asks for works: another category (here none) and a save ⇒ the product is reviewed again, no longer refused
+    await owner.patch(`/products/${p.id}`, { categoryId: null, version: view.version }).expect(200);
+    expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).not.toBe('rejected');
+    // (b) a term of the forbidden category in a text of the product: the sentence of the term, with the place
+    const t = await createProduct(owner, { name: 'Bol Zqxcategorie', description: 'Grès émaillé.' });
+    expect(t.moderation.status).toBe('rejected');
+    const ti = await itemOf(t.id);
+    expect(ti).toMatchObject({ status: 'rejected', decision: 'prohibited', reasonTemplateKey: 'auto_banned_category', rejectedFields: ['name'] });
+    expect(ti.merchantMessage).toContain('zqxcategorie');
+    expect(ti.merchantMessage).toMatch(/catégorie/i);
+    expect(ti.merchantMessage).toContain('(titre)');
+    expect(ti.merchantMessage).not.toMatch(/mot interdit/i);
+    expect(ti.merchantMessage).not.toBe(item.merchantMessage);
+    await mod.delete(`/admin/moderation/rules/${rule.body.data.id}`).expect(200);
+    // a blocked WORD keeps its own sentence and rule
+    const word = await mod.post('/admin/moderation/rules', { key: 'word.mod031', kind: 'blocked_word', value: 'zqxmot' }).expect(201);
+    const w = await createProduct(owner, { name: 'Bol Zqxmot', description: 'Grès émaillé.' });
+    const wi = await itemOf(w.id);
+    expect(wi).toMatchObject({ status: 'rejected', reasonTemplateKey: 'auto_banned_word', rejectedFields: ['name'] });
+    expect(wi.merchantMessage).toMatch(/mot interdit/i);
+    await mod.delete(`/admin/moderation/rules/${word.body.data.id}`).expect(200);
+  });
+
   it('AT-MOD-12 (UX-034, then client row 71) a variant added to an approved product is on sale at once, whatever the trust level, and is named in the item', async () => {
     const owner = await merchant('standard');
     const p = await createProduct(owner, { name: 'Gourde inox', description: 'Inox.', stock: undefined, variants: [{ name: 'Rouge', price: 2000 }] });
@@ -441,6 +486,30 @@ describe('decisions', () => {
     expect((await owner.post(`/products/${late.id}/appeal`, { message: 'Je conteste' }).expect(410)).body.error.code).toBe('MODERATION_APPEAL_WINDOW_EXPIRED');
   });
 
+  it('MOD-023 (workflow test 20/12) an appeal maintained by the second moderator: the product is refused again and its detail says so — appeal used and answered, the answer last in the history — so the page shows the refusal, not « contestation en cours »', async () => {
+    const p = await createProduct(owner, { name: 'Bougie parfumée MOD023' });
+    const item = await itemOf(p.id);
+    await mod.post(`/admin/moderation/items/${item.id}/reject`, { decision: 'other', merchantMessage: 'Le titre contient un texte publicitaire.' }).expect(200);
+    const appeal = (await owner.post(`/products/${p.id}/appeal`, { message: 'Le titre décrit seulement le produit.' }).expect(201)).body.data;
+    // while the appeal waits: the product itself is « appealed », the appeal has no answer
+    expect((await owner.get(`/products/${p.id}`).expect(200)).body.data).toMatchObject({ moderation: { status: 'appealed' }, moderationDetail: { status: 'appealed', appeal: { status: 'used', decision: null } } });
+    await mod2.post(`/admin/moderation/appeals/${appeal.id}/decide`, { decision: 'upheld', note: 'Le refus est maintenu : retirez le texte publicitaire.' }).expect(200);
+    const view = (await owner.get(`/products/${p.id}`).expect(200)).body.data;
+    expect(view).toMatchObject({
+      moderation: { status: 'rejected' },
+      moderationDetail: { status: 'rejected', decision: 'other', merchantMessage: 'Le titre contient un texte publicitaire.', appeal: { status: 'used', decision: 'upheld' } },
+    });
+    const history = view.moderationDetail.history as { at: string; status: string; actor: string; note: string | null }[];
+    const newest = [...history].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+    expect(newest).toMatchObject({ status: 'appeal_rejected', actor: 'moderator', note: 'Le refus est maintenu : retirez le texte publicitaire.' });
+    // the platform lists it in « Rejetés » as maintained; no second appeal; « Modifier et resoumettre » stays the way out
+    const listed = (await mod.get(`/admin/moderation/items?status=rejected,appeal_rejected&workspaceId=${owner.workspaceId}&q=MOD023`).expect(200)).body.data;
+    expect(listed).toEqual([expect.objectContaining({ id: item.id, status: 'appeal_rejected' })]);
+    expect((await owner.post(`/products/${p.id}/appeal`, { message: 'Je conteste encore.' }).expect(409)).body.error.code).toBe('MODERATION_APPEAL_ALREADY_USED');
+    await owner.post(`/products/${p.id}/resubmit`, {}).expect(202);
+    expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('pending');
+  });
+
   it('bulk approve / reject / assign with per-item results and 422 on missing fields', async () => {
     const a = await createProduct(owner, { name: 'Panier osier' });
     const b = await createProduct(owner, { name: 'Plateau bois' });
@@ -561,6 +630,45 @@ describe('rules, stats, sample, SLA', () => {
     expect(sample.meta.total).toBe(stats.autoApproved7d);
   });
 
+  it('MOD-030 (workflow test 20/12) stats.rejectedTotal is the number of rows the « Rejetés » tab lists, whatever their date; the 7-day figure stays the KPI; the list follows the chosen sort', async () => {
+    const owner = await merchant('new');
+    const refuse = async (name: string) => {
+      const p = await createProduct(owner, { name });
+      const item = await itemOf(p.id);
+      await mod.post(`/admin/moderation/items/${item.id}/reject`, { decision: 'other', merchantMessage: 'Photo floue, merci de la refaire.' }).expect(200);
+      return { productId: p.id, itemId: item.id };
+    };
+    const stats = async () => (await mod.get('/admin/moderation/stats').expect(200)).body.data as { rejected7d: number; rejectedTotal: number };
+    // the request of the tab (web `tabQuery('rejected')`)
+    const tabRows = async () => (await mod.get('/admin/moderation/items?status=rejected,appeal_rejected&sort=-submittedAt').expect(200)).body.meta.total as number;
+    const first = await refuse('Nappe brodée MOD030 A');
+    const second = await refuse('Nappe brodée MOD030 B');
+    const before = await stats();
+    expect(before.rejectedTotal).toBe(await tabRows());
+    expect(before.rejectedTotal).toBeGreaterThanOrEqual(2);
+    // a refusal older than 7 days leaves the KPI « rejetés · 7 j », never the tab
+    await db.moderationItem.update({ where: { id: first.itemId }, data: { decidedAt: new Date(Date.now() - 10 * 86_400_000) } });
+    const aged = await stats();
+    expect(aged.rejected7d).toBe(before.rejected7d - 1);
+    expect(aged.rejectedTotal).toBe(before.rejectedTotal);
+    expect(aged.rejectedTotal).toBe(await tabRows());
+    // a contested refusal waits in « Appels du marchand » (not listed, not counted); maintained ⇒ listed and counted again
+    const appeal = (await owner.post(`/products/${second.productId}/appeal`, { message: 'La photo est nette.' }).expect(201)).body.data;
+    const contested = await stats();
+    expect(contested.rejectedTotal).toBe(before.rejectedTotal - 1);
+    expect(contested.rejectedTotal).toBe(await tabRows());
+    await mod2.post(`/admin/moderation/appeals/${appeal.id}/decide`, { decision: 'upheld', note: 'La photo reste floue.' }).expect(200);
+    const kept = await stats();
+    expect(kept.rejectedTotal).toBe(before.rejectedTotal);
+    expect(kept.rejectedTotal).toBe(await tabRows());
+    // point 21/12 (sort control of the queue): newest first / oldest first / urgency are the three values the list accepts
+    const ids = async (sort: string) => ((await mod.get(`/admin/moderation/items?status=rejected,appeal_rejected&workspaceId=${owner.workspaceId}&sort=${sort}`).expect(200)).body.data as { id: string }[]).map((r) => r.id);
+    expect(await ids('-submittedAt')).toEqual([second.itemId, first.itemId]);
+    expect(await ids('submittedAt')).toEqual([first.itemId, second.itemId]);
+    expect((await ids('urgency')).sort()).toEqual([first.itemId, second.itemId].sort());
+    await mod.get('/admin/moderation/items?sort=name').expect(422);
+  });
+
   it('AT-MOD-08 (job) sched-moderation-sla: pending past slaDueAt ⇒ urgent + platform.alert sla_breach', async () => {
     const owner = await merchant('new');
     const p = await createProduct(owner, { name: 'Théière marocaine' });
@@ -620,5 +728,29 @@ describe('trust levels (R-L)', () => {
     for (const role of ['support', 'finance', 'read']) await (await platformUser(app, role)).post(`/admin/workspaces/${owner.workspaceId}/trust-level`, { trustLevel: 'standard', reason: 'Raison suffisante ici' }).expect(403);
     await sa.post('/admin/workspaces/00000000-0000-7000-8000-000000000000/trust-level', { trustLevel: 'standard', reason: 'Raison suffisante ici' }).expect(404);
     await owner.post(`/admin/workspaces/${owner.workspaceId}/trust-level`, { trustLevel: 'trusted', reason: 'Raison suffisante ici' }).expect(403);
+  });
+
+  it('MOD-035 (workflow test 20/12) a level set by hand holds: a refusal of another reason and the nightly job no longer put the shop back on watch; a new counterfeit refusal does', async () => {
+    const owner = await merchant('new');
+    const refuse = async (name: string, decision: string) => {
+      const p = await createProduct(owner, { name });
+      await mod.post(`/admin/moderation/items/${(await itemOf(p.id)).id}/reject`, { decision, merchantMessage: 'Refus motivé pour ce produit.' }).expect(200);
+    };
+    const level = async () => (await db.workspace.findUniqueOrThrow({ where: { id: owner.workspaceId } })).trustLevel;
+    for (let i = 0; i < 3; i++) await refuse(`Sac Lui Viton bis ${i}`, 'counterfeit');
+    expect(await level()).toBe('watch');
+    await mod.post(`/admin/workspaces/${owner.workspaceId}/trust-level`, { trustLevel: 'standard', reason: 'Marchand contrôlé : retour au niveau standard' }).expect(200);
+    expect(await level()).toBe('standard');
+    // the three counterfeit refusals are still under 90 days old: a refusal of another reason changes nothing
+    await refuse('Vase sans description', 'missing_info');
+    expect(await level()).toBe('standard');
+    // nor does the job of 03:45
+    expect(await app.app.get(TrustLevelService).sweep()).toEqual(expect.objectContaining({ watched: expect.any(Number) }));
+    expect(await level()).toBe('standard');
+    // a new counterfeit refusal: the 90-day count (4 ≥ 3) applies again, by the system
+    await refuse('Sac Lui Viton ter', 'counterfeit');
+    expect(await level()).toBe('watch');
+    const audit = await db.auditLog.findFirstOrThrow({ where: { action: 'workspace.trust_level', entityId: owner.workspaceId }, orderBy: { at: 'desc' } });
+    expect(audit).toMatchObject({ actorType: 'system', after: { trustLevel: 'watch' } });
   });
 });

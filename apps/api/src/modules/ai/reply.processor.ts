@@ -7,7 +7,7 @@
 // leaves through the outbox → `meta-send` path like every other message.
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Job } from 'bullmq';
-import { normalizePhoneDz, type CreditCosts } from '@djaber/shared';
+import { normalizePhoneDz, type CreditCosts, type ShopOptions } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Agent, type AiRun, type Channel, type Conversation, type Message, type Tx } from '@djaber/db';
 import { AppException } from '../../core/errors/app.exception';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
@@ -21,7 +21,7 @@ import { CreditService } from '../credits/credit.service';
 import { BatchingService, type AiReplyJob } from '../messaging/batching.service';
 import { ConversationService } from '../messaging/conversation.service';
 import { attachmentsOf, contextOf, type ConversationContext } from '../messaging/messaging.presenter';
-import { OutboundSendService } from '../messaging/outbound-send.service';
+import { OutboundSendService, waitForOf } from '../messaging/outbound-send.service';
 import { OrderReviewService } from '../messaging/order-review.service';
 import { UnfinishedOrderService } from '../messaging/unfinished-order.service';
 import { missingItems } from '../messaging/unfinished-order.rules';
@@ -39,7 +39,7 @@ import { InsightService } from './insight.service';
 import { allowedReplyLanguage, systemLang, turnLanguage, type AiLanguage } from './language';
 import { dropWrongPlacePairs, type PlaceRow, type WilayaRow } from './place-pairs';
 import { PromptBuilder, type HistoryMessage } from './prompt/prompt-builder';
-import { FIELD_QUESTIONS, guardFactsOf, SAFE_SENTENCES, type GuardFacts } from './reply-guard';
+import { FIELD_QUESTIONS, guardFactsOf, orderableNow, SAFE_SENTENCES, type GuardFacts } from './reply-guard';
 import { handoffSystemLineShown } from './reply-fixes';
 import { AiProviderError } from './provider/ai.gateway';
 import { canonicalTool } from './tools/tool-registry';
@@ -429,7 +429,10 @@ export class ReplyProcessor implements OnModuleInit {
     // §4.3 reply guard: the facts of this turn — the prompt's catalogue and shop texts, the fees / totals the tools gave in the
     // earlier turns of the conversation, whether the AI already answered this visit (the NEW_VISIT / RESUMED notes of the history)
     const earlier = await prisma.aiToolCall.findMany({ where: { executedAt: { not: null }, aiRun: { conversationId: conv.id, id: { not: run.id } } }, orderBy: { executedAt: 'desc' }, take: GUARD_EARLIER_TOOL_CALLS, select: { result: true, name: true, args: true, executedAt: true } });
-    const guard = guardFactsOf(turnCtx.prompt, { customerText: batch.plain, answeredBefore: history.messages.some((m) => m.author === 'ai' || m.author === 'human'), freshStart: history.newVisit || history.resumed, earlierToolResults: earlier.map((c) => c.result), earlierToolCalls: earlier.map((c) => ({ name: c.name, args: c.args, result: c.result, at: c.executedAt })), galleries: photosTapped(batch) });
+    // client row 94 (17/12): « Plus de photos » tapped on the card of a product that cannot be ordered any more sends no gallery
+    const tapped = photosTapped(batch);
+    const tappedGalleries = tapped.length ? (await this.catalogue.byIds(agent, tapped)).filter(orderableNow).map((p) => p.id) : [];
+    const guard = guardFactsOf(turnCtx.prompt, { customerText: batch.plain, answeredBefore: history.messages.some((m) => m.author === 'ai' || m.author === 'human'), freshStart: history.newVisit || history.resumed, earlierToolResults: earlier.map((c) => c.result), earlierToolCalls: earlier.map((c) => ({ name: c.name, args: c.args, result: c.result, at: c.executedAt })), galleries: tappedGalleries });
 
     // full-test 15/11 AI-CHAT-01: create_order needs a recap of an earlier turn and a phone the customer typed
     const [orderHistory, customerRows] = await Promise.all([
@@ -446,7 +449,7 @@ export class ReplyProcessor implements OnModuleInit {
       runId: run.id,
       prompt,
       // retest 12/11: a handoff is checked against the customer's words of this batch (handoff-judge)
-      toolCtx: { workspaceId: conv.workspaceId, agent, conversationId: conv.id, clientId: conv.clientId, channelId: conv.channelId, runId: run.id, dryRun: false, customerText: batch.plain, unclearStreak: ctx.unclearStreak ?? 0, orderHistory, customerHistory, ordering: !!ctx.chosen?.length || !!latestRecap(orderHistory), takenIds: [...(ctx.chosen ?? []).map((c) => c.productId), ...matchedIds, ...(ctx.lastProductIds ?? [])] },
+      toolCtx: { workspaceId: conv.workspaceId, agent, conversationId: conv.id, clientId: conv.clientId, channelId: conv.channelId, runId: run.id, dryRun: false, shopOptions: turnCtx.prompt.workspace.options, customerText: batch.plain, unclearStreak: ctx.unclearStreak ?? 0, orderHistory, customerHistory, ordering: !!ctx.chosen?.length || !!latestRecap(orderHistory), takenIds: [...(ctx.chosen ?? []).map((c) => c.productId), ...matchedIds, ...(ctx.lastProductIds ?? [])] },
       temperature: turnCtx.temperature,
       maxTokens: turnCtx.maxTokens,
       deadline,
@@ -477,7 +480,7 @@ export class ReplyProcessor implements OnModuleInit {
     }
     mark('window');
     await settleMedia();
-    return this.finalize(conv, agent, run, ref, batch, turn, { lang, outOfHours: turnCtx.prompt.outOfHours, matchedIds, timing, guard });
+    return this.finalize(conv, agent, run, ref, batch, turn, { lang, outOfHours: turnCtx.prompt.outOfHours, matchedIds, timing, guard, options: turnCtx.prompt.workspace.options });
   }
 
   /** F-6 with retries left ⇒ the job is retried (the run and its reservation stay); last attempt ⇒ final failure. */
@@ -523,16 +526,18 @@ export class ReplyProcessor implements OnModuleInit {
     ref: ChargedRun,
     batch: Batch,
     turn: Extract<TurnResult, { ok: true }>,
-    o: { lang: AiLanguage; outOfHours: boolean; matchedIds: string[]; timing?: Record<string, number>; guard?: GuardFacts },
+    o: { lang: AiLanguage; outOfHours: boolean; matchedIds: string[]; timing?: Record<string, number>; guard?: GuardFacts; /** the shop's options of this turn (21/12) */ options?: ShopOptions },
   ): Promise<ReplyOutcome> {
     const out = turn.output;
     const blocked = await this.blockedWord(conv.workspaceId, out.reply);
     // AI-14: cards only for products the agent may sell right now
-    const cardsAsked = blocked ? [] : (await this.catalogue.byIds(agent, out.productCards)).map((p) => p.id);
+    // client row 94 (17/12 — workflow AIC-010 / 035 / 036 / 038): and that can be ordered now — « Sac cuir » at stock 0 (not sold beyond its
+    // stock), a product whose whole stock is held by unconfirmed orders, went out with their card, their price and their photos
+    const cardsAsked = blocked ? [] : (await this.catalogue.byIds(agent, out.productCards)).filter(orderableNow).map((p) => p.id);
     // PV 09/11 « l'agent répond avec seulement l'image principale »: every picture of a product (a gallery) when the customer
     // tapped « Plus de photos » on a card or asked for more photos (`productPhotos`) — products the agent may sell only
     const askedPhotos = photosTapped(batch);
-    const galleries = blocked ? [] : (await this.catalogue.byIds(agent, [...new Set([...askedPhotos, ...(out.productPhotos ?? [])])])).map((p) => p.id).slice(0, 2);
+    const galleries = blocked ? [] : (await this.catalogue.byIds(agent, [...new Set([...askedPhotos, ...(out.productPhotos ?? [])])])).filter(orderableNow).map((p) => p.id).slice(0, 2);
     // Houssem L28 (23/11): a product sent as its gallery is not sent again as a single card (its first photo went out twice)
     const cards = cardsAsked.filter((id) => !galleries.includes(id));
     const toolProducts = turn.tools.flatMap((t) => ((t.result as { products?: { id: string }[] } | null)?.products ?? []).map((p) => p.id).slice(0, 3));
@@ -562,7 +567,7 @@ export class ReplyProcessor implements OnModuleInit {
     const silent = !silentRecap && !blocked && !out.reply.trim() && !cards.length && out.status !== 'HANDOFF' && !turn.forcedHandoff;
     if (silent) this.log.warn({ runId: run.id }, 'empty reply: the next question is sent instead');
     // UX-104 reopened (tester 15:16): « لوهران (Bab Ezzouar) » in the model's own sentence — a wrong commune / wilaya pair is removed
-    const replyText = blocked ? '' : silentRecap ? orderRecapText(silentRecap, o.lang) : silent ? silentTurnText(turn.tools.map((t) => ({ name: canonicalTool(t.name), result: t.result })), mergeCustomer(contextOf(conv).customer, out.customer), o.lang) : await this.withRightPlaces(out.reply.trim());
+    const replyText = blocked ? '' : silentRecap ? orderRecapText(silentRecap, o.lang, { delayNotice: o.options?.delayNotice === 'on' }) : silent ? silentTurnText(turn.tools.map((t) => ({ name: canonicalTool(t.name), result: t.result })), mergeCustomer(contextOf(conv).customer, out.customer), o.lang) : await this.withRightPlaces(out.reply.trim());
 
     return prisma.$transaction(async (db): Promise<ReplyOutcome> => {
       const tx = db as Tx;
@@ -594,15 +599,23 @@ export class ReplyProcessor implements OnModuleInit {
       // §5 welcome: before the first AI reply of a conversation nobody answered yet (empty workspace text ⇒ skipped)
       const answeredBefore = await tx.message.count({ where: { conversationId: conv.id, author: { in: ['ai', 'human'] } } });
       // journey 16/11 J04-2: in the language of the turn (a first « Bonsoir » got the workspace text, the reply another language)
-      if (!answeredBefore && !blocked) await this.outbound.sendSystemText(conv.id, 'welcome', {}, { tx, oncePer24h: true, lang: sysLang });
+      // workflow AIC-012 / AIC-013 (17/12): every message stored here is its own send job, and they ran side by side — the card reached the
+      // customer before its text in 4 answers of 32, the welcome after the first reply in 1 of 12. Each message now waits for the ones
+      // stored before it (`payload.waitFor`): welcome / out-of-hours text → reply text → cards → galleries, every time
+      const sentBefore: string[] = [];
+      const after = (m: { id: string } | null | undefined) => {
+        if (m) sentBefore.push(m.id);
+      };
+      if (!answeredBefore && !blocked) after(await this.outbound.sendSystemText(conv.id, 'welcome', {}, { tx, oncePer24h: true, lang: sysLang }));
       // §3.2 out of hours: standalone workspace text before the reply, once per conversation per 24 h
-      if (o.outOfHours && !blocked) await this.outbound.sendSystemText(conv.id, 'out_of_hours', {}, { tx, oncePer24h: true, lang: sysLang });
+      if (o.outOfHours && !blocked) after(await this.outbound.sendSystemText(conv.id, 'out_of_hours', {}, { tx, oncePer24h: true, lang: sysLang }));
 
       let replyId: string | null = null;
-      if (replyText) replyId = (await this.outbound.store(tx, conv.id, { author: 'ai', kind: 'ai', text: replyText, aiRunId: run.id })).message.id;
+      if (replyText) replyId = (await this.outbound.store(tx, conv.id, { author: 'ai', kind: 'ai', text: replyText, aiRunId: run.id, ...(sentBefore.length ? { payload: waitForOf(sentBefore) } : {}) })).message.id;
+      if (replyId) sentBefore.push(replyId);
       // §16: the text first, then ≤ 5 cards as their own message
-      if (replyText && cards.length) await this.outbound.sendCards(conv.id, cards, { tx, aiRunId: run.id, author: 'ai', kind: 'ai' });
-      for (const id of galleries) await this.outbound.sendCards(conv.id, [id], { tx, aiRunId: run.id, author: 'ai', kind: 'ai', gallery: true });
+      if (replyText && cards.length) after(await this.outbound.sendCards(conv.id, cards, { tx, aiRunId: run.id, author: 'ai', kind: 'ai', waitFor: [...sentBefore] }));
+      for (const id of galleries) after(await this.outbound.sendCards(conv.id, [id], { tx, aiRunId: run.id, author: 'ai', kind: 'ai', gallery: true, waitFor: [...sentBefore] }));
       // PV-DJABER-02 D5: a review question kept while the 24 h window was closed goes out after this reply (the customer just wrote)
       if (!blocked && status !== 'handoff') await this.reviews.askPending(tx, conv.id);
       // REC-03: the cross-sell suggestions of a sent reply count as impressions (≤ 3, active rules only)

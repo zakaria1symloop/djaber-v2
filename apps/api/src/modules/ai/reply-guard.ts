@@ -37,13 +37,13 @@
 //   order_claim      journey retest R12-2: « ممتاز، سجلتلك الطلب », « votre commande est bien enregistrée », « tsajlet » on a turn that
 //                    created no order (the server writes the confirmation of a placed order itself): one corrective turn, then dropped
 // Pure: no I/O. Conservative by design — a false positive costs one corrective model turn and, at worst, a dropped sentence.
-import { formatMoney } from '@djaber/shared';
+import { formatMoney, type ShopOptions } from '@djaber/shared';
 import { GUARD_MARK } from './ai.constants';
 import { detectLanguage, fixGluedWords, gluedWordIn, fixMoroccan, frenchSentenceIn, languageSwitched, moroccanIn, replyLanguage, SCRIPT_GLUE, serverTextLanguage, withoutArabicValues, withoutFieldWords, withoutLatinValues, wrongDarijaIn, type AiLanguage } from './language';
 import type { CatalogueProduct } from './catalogue.service';
 import type { PromptContext } from './prompt/prompt.types';
 import { sellableVariants } from './prompt/sections/catalogue';
-import { productNamedIn, productWanted } from './product-named';
+import { offCatalogueWords, productNamedIn, productWanted, productWords } from './product-named';
 import { TOOL_ALIASES, TOOL_DEFS } from './tools/tool-registry';
 import { confirmation, phonesIn } from './tools/order-confirmation';
 import { confirmRequest, money, notedClaim, orderClaim, recapClaim } from './tools/order-confirmation-text';
@@ -126,6 +126,8 @@ export type GuardFacts = {
    * with its folded names and its price (`from` = the lowest of several variant prices).
    */
   listable?: { keys: string[]; name: string; price: number; from: boolean }[];
+  /** Shop option `outOfStockInList: mentioned` (owner decision 21/12/2026): the out-of-stock products the server adds, marked, to that list; absent with `hidden` */
+  soldOut?: { id?: string; keys: string[]; name: string; price: number; from: boolean }[];
   /** client rows 93 / 94 (02/12): the products of the prompt with their family words, category and ALSO pairs */
   shelf?: ShelfProduct[];
   /** client row 93: ids of the products this answer shows as cards */
@@ -174,6 +176,8 @@ export type GuardFacts = {
   catalogueStock?: CatalogueStock[];
   /** journey retest R16-3: the shop's own free-delivery threshold (a wilaya rule without its own uses it) */
   shopFreeThreshold?: number | null;
+  /** Shop options (owner decision 21/12/2026) of the turn; absent ⇒ every option at its default */
+  shopOptions?: ShopOptions;
 };
 /** client rows 93 / 94: a catalogue product as a customer may name its kind — `category` undefined: not known (older callers). */
 export type ShelfProduct = { id: string; name: string; keys: string[]; family: string[]; category: string | null | undefined; also: string[]; /** out of stock and not sold beyond it */ out: boolean; price: number; from: boolean };
@@ -835,10 +839,57 @@ export const withoutUnrelatedCards = (cards: string[], reply: string, facts: Gua
   const bad = new Set(unrelatedTo(gone, facts).map((q) => q.id));
   return cards.filter((id) => !bad.has(id));
 };
+/**
+ * client row 94 (17/12 — workflow AIC-010 / 035 / 036 / 038): the products that cannot be ordered now — out of stock in the prompt's
+ * catalogue (`shelf.out`: no free unit left and not sold beyond the stock) or given « out of stock » by a search_products / get_product
+ * of this turn (the turn's own result wins over the prompt's) — less the ones the customer's own open order holds (`mine`, remark R2).
+ * Neither their card nor their photos are sent.
+ */
+export const unorderableIds = (shelf: readonly Pick<ShelfProduct, 'id' | 'out'>[] | undefined, productResults: readonly unknown[], mine: ReadonlySet<string> = new Set()): Set<string> => {
+  const out = new Set((shelf ?? []).filter((p) => p.out).map((p) => p.id));
+  for (const result of productResults) {
+    const r = result as { products?: unknown } | null;
+    const rows: unknown[] = Array.isArray(r?.products) ? r.products : r && typeof r === 'object' ? [r] : [];
+    for (const row of rows) {
+      const p = row as { id?: unknown; stock?: unknown } | null;
+      if (typeof p?.id !== 'string' || typeof p.stock !== 'string') continue;
+      if (p.stock === 'out of stock') out.add(p.id);
+      else out.delete(p.id);
+    }
+  }
+  for (const id of mine) out.delete(id);
+  return out;
+};
+/**
+ * client row 94 (17/12): a catalogue product a customer can order now — stock not tracked (`stock` null), a free unit left, or sold
+ * beyond its stock; never a product with variants and none to choose. The same rule as `shelf.out` and the tools' « out of stock »;
+ * `stock` is the FREE stock (what the unconfirmed orders hold is taken out, `CatalogueService.present`).
+ */
+export const orderableNow = (p: { stock: number | null; sellOutOfStock: boolean; hasVariants: boolean; variants: readonly unknown[] }): boolean =>
+  !(p.hasVariants && !p.variants.length) && (p.stock === null || p.stock > 0 || p.sellOutOfStock);
 const WE_HAVE: Record<'fr' | 'en' | 'ar' | 'arabizi', string> = { fr: 'On a', en: 'We have', ar: 'عندنا', arabizi: '3andna' };
 /** client row 94: what is asked when no alternative of the same kind is in stock. */
 export const SEE_OTHERS: Record<'fr' | 'en' | 'ar' | 'arabizi', string> = { fr: 'Voulez-vous voir d’autres produits ?', en: 'Would you like to see other products?', ar: 'تحب تشوف منتوجات أخرى؟', arabizi: 'T7ebb tchouf des produits okhrin ?' };
 const NOT_THERE: Record<'fr' | 'en' | 'ar' | 'arabizi', (n: string) => string> = { fr: (n) => `${n} n’est pas disponible pour le moment.`, en: (n) => `${n} is not available right now.`, ar: (n) => `${n} ماهوش متوفر درك.`, arabizi: (n) => `${n} makach dork.` };
+/** « not there » in words `OUT_OF_STOCK_WORDS` does not hold (standard Arabic « ليس متوفرا », « غير موجود », « لا يوجد »), folded. */
+const NOT_THERE_MORE = /(?:ليس|ليست)\s+(?:\S+\s+)?(?:متوفر|موجود)|غير\s+موجود|لا\s+يوجد/u;
+/**
+ * client row 94 (17/12): the reply of a turn whose card / photos were kept back because the product cannot be ordered now. When it says
+ * nowhere that a product is not there, the server's sentence comes first (after an opening greeting) — « Sac cuir n’est pas disponible
+ * pour le moment. », « … ماهوش متوفر درك. », « … makach dork. » — one per product, in the language of the reply. `askOthers` (the agent
+ * is set to suggest an alternative): when the model wrote nothing, the customer is asked whether they want to see other products.
+ */
+export const withUnavailableSaid = (reply: string, names: readonly string[], facts: Pick<GuardFacts, 'lang' | 'shopLocale' | 'agentName'>, askOthers = false): string => {
+  const text = reply.trim();
+  const folded = foldGuard(text);
+  if (!names.length || OUT_OF_STOCK_WORDS.test(folded) || NOT_THERE_MORE.test(folded)) return reply;
+  const loc = safeLocale(facts.lang, facts.shopLocale);
+  const said = [...new Set(names)].map((n) => NOT_THERE[loc](n)).join(' ');
+  if (!text) return askOthers ? `${said} ${SEE_OTHERS[loc]}` : said;
+  const parts = splitSentences(text);
+  const greets = !stripGreeting(parts[0] ?? '', facts.agentName).trim();
+  return [greets ? parts[0]!.trim() : '', said, (greets ? parts.slice(1).join('') : text).trim()].filter(Boolean).join(' ');
+};
 /**
  * UX-080: the ways a list may name a product — its name, its name without the part in brackets, that part alone (live 23/11: « Website
  * Development : service de création de sites web, 30 000 DA » for « Website Development (تصميم وتطوير مواقع إلكترونية) » was read as
@@ -853,6 +904,106 @@ export const listKeys = (name: string): string[] => {
 export const shelfNamed = (text: string, shelf: readonly ShelfProduct[] | undefined): ShelfProduct[] => {
   const t = ` ${plainWords(text)} `;
   return (shelf ?? []).filter((p) => p.keys.some((k) => t.includes(` ${k} `)));
+};
+// --- client rows 55 / 93 (17/12): « Recette Satin : ال » — a line of the product list naming a product the shop does not sell ----------
+/** A list mark at the start of a line: « - », « • », « * » …, or a number (« 1. », « 2) »). */
+const ITEM_MARK = /^\s*(?:([-•*·▪●◦‣–—])|(\d{1,2})[.)])\s+/u;
+/** What ends the name of a list item: « Nom : … », « Nom — … », « Nom - … ». */
+const ITEM_SEP = /\s*[:：]\s*|\s+[—–-]\s+/u;
+/** Two names in one item (« Robe + Sac », « Robe et Sac »): not judged. */
+const ITEM_JOIN = /[+&/,،]|(?<![\p{L}])(?:et|and|ou|or|w|wela|و|أو|او)(?![\p{L}])/u;
+/** Heads of the lines of an answer that are no product (the shop's own lines), beside the delivery / address words of `offCatalogueWords`. */
+const ITEM_LABELS = new Set(
+  ['total', 'sous-total', 'soustotal', 'prix', 'price', 'tarif', 'remise', 'reduction', 'promo', 'promotion', 'offre', 'paiement', 'payment', 'taille', 'tailles', 'size', 'sizes', 'couleur', 'couleurs', 'color', 'colors', 'stock', 'description', 'delai', 'garantie', 'note', 'remarque', 'horaires', 'contact', 'quantite', 'quantity', 'article', 'articles', 'produit', 'produits', 'product', 'products', 'commande', 'order', 'client', 'mode', 'frais', 'gratuit', 'gratuite', 'free', 'retour', 'echange', 'question', 'reponse', 'info', 'infos', 'details', 'soum', 'taman', 'thaman', 'المجموع', 'السعر', 'الثمن', 'سعر', 'ثمن', 'الدفع', 'المقاس', 'المقاسات', 'اللون', 'الألوان', 'الكمية', 'الوصف', 'المنتج', 'المنتجات', 'الطلب', 'الطلبية', 'ملاحظة', 'تخفيض', 'عرض', 'مجاني', 'الضمان'].flatMap((w) => productWords(w)),
+);
+const ARABIC_LETTER = /[\u0600-\u06ff]/u;
+const LATIN_LETTER = /[a-z]/u;
+type ListItem = { at: number; mark: 'mark' | 'number' | 'none'; sep: 'colon' | 'dash'; state: 'real' | 'invented' | 'other' };
+/**
+ * Client rows 55 / 93 (17/12): « Recette Satin : ال » in the list of the shop's products — a product that does not exist. A line of a
+ * product list whose name is no product of the shop is taken out; it is never turned into another product. Conservative on purpose:
+ *   - a list = lines that follow each other with the same mark (« - », « • », a number, or none) and « name : … » / « name — … »;
+ *     at least two of them name real products, and the lines taken out are at most half as many;
+ *   - a real name: the product's name as the list guards read it (`listKeys`: case, accents, Arabic marks, the part in brackets, without
+ *     its size), with words around it or its variant; a shortened name (every word of it is a word of one product, or two words of one
+ *     product and at least half of the line's name);
+ *   - an invented name: built with a word of the shop's product names (« Recette … ») but matching none of them. A line that shares no
+ *     word with the catalogue is the shop's own line and stays (« Livraison : 600 DA », « Total : … », « Offre spéciale : … »), as do a
+ *     question, a line naming two products, a line with a link, a name in a script the catalogue does not use (a transliteration cannot
+ *     be checked) and a name the conversation already showed.
+ * `realNames`: every name the shop sells under — products, variants, the names this turn's tools gave. `earlier`: what the agent already
+ * wrote in the conversation.
+ */
+export const withoutInventedItems = (reply: string, realNames: readonly string[], earlier = ''): string => {
+  if (!reply.includes('\n') || realNames.length < 2) return reply;
+  const keys = [...new Set(realNames.flatMap((n) => listKeys(n)))];
+  const sets = realNames.map((n) => new Set(productWords(n))).filter((w) => w.size > 0);
+  const vocabulary = new Set(sets.flatMap((w) => [...w]));
+  const folded = realNames.map((n) => foldGuard(n)).join(' ');
+  const scripts = { arabic: ARABIC_LETTER.test(folded), latin: LATIN_LETTER.test(folded) };
+  const before = ` ${plainWords(earlier)} `;
+  const lines = reply.split('\n');
+  const itemOf = (line: string, at: number): ListItem | null => {
+    const m = ITEM_MARK.exec(line);
+    const body = line.slice(m ? m[0].length : 0);
+    const sep = ITEM_SEP.exec(body);
+    if (!sep || sep.index < 2 || sep.index > 60) return null;
+    const head = body.slice(0, sep.index);
+    const rest = body.slice(sep.index + sep[0].length).trim();
+    const item = { at, mark: m ? (m[2] ? ('number' as const) : ('mark' as const)) : ('none' as const), sep: /[:：]/u.test(sep[0]) ? ('colon' as const) : ('dash' as const) };
+    const plain = plainWords(head);
+    const words = productWords(head);
+    if (keys.some((k) => ` ${plain} `.includes(` ${k} `))) return { ...item, state: 'real' };
+    const shared = (w: Set<string>) => words.filter((x) => w.has(x)).length;
+    if (words.length && sets.some((w) => shared(w) === words.length || (shared(w) >= 2 && shared(w) * 2 >= words.length))) return { ...item, state: 'real' };
+    const judged =
+      !!rest &&
+      !/[?؟]/u.test(line) &&
+      !/https?:\/\//iu.test(line) &&
+      !ITEM_JOIN.test(foldGuard(head)) &&
+      plain.split(' ').length <= 6 &&
+      // the shop's own lines: delivery, total, price … — and a line that shares no word with the names of the catalogue
+      offCatalogueWords(head).some((w) => !ITEM_LABELS.has(w)) &&
+      !words.some((w) => ITEM_LABELS.has(w)) &&
+      words.some((w) => vocabulary.has(w)) &&
+      // a word in a script the catalogue does not use may be a product's name written in the other alphabet
+      words.every((w) => (ARABIC_LETTER.test(w) ? scripts.arabic : scripts.latin)) &&
+      !(plain.length >= 4 && before.includes(` ${plain} `));
+    return { ...item, state: judged ? 'invented' : 'other' };
+  };
+  const items = lines.map(itemOf);
+  const out = new Set<number>();
+  const renumber: { from: number; kept: number[] }[] = [];
+  for (let i = 0; i < lines.length; ) {
+    const first = items[i];
+    if (!first) {
+      i++;
+      continue;
+    }
+    // the lines of one list: the same mark, one after the other (a marked list may leave an empty line between its items)
+    const block: ListItem[] = [first];
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const next = items[j];
+      if (next && next.mark === first.mark) block.push(next);
+      else if (!(first.mark !== 'none' && !lines[j]!.trim() && items[j + 1]?.mark === first.mark)) break;
+    }
+    const real = block.filter((b) => b.state === 'real');
+    const invented = block.filter((b) => b.state === 'invented' && real.some((r) => r.sep === b.sep));
+    if (real.length >= 2 && invented.length && invented.length * 2 <= real.length) {
+      for (const b of invented) out.add(b.at);
+      if (first.mark === 'number') renumber.push({ from: Number(/\d+/u.exec(lines[first.at]!)![0]), kept: block.filter((b) => !out.has(b.at)).map((b) => b.at) });
+    }
+    i = j;
+  }
+  if (!out.size) return reply;
+  // a numbered list keeps counting 1, 2, 3 …
+  for (const { from, kept } of renumber) kept.forEach((at, k) => (lines[at] = lines[at]!.replace(/\d{1,2}(?=[.)])/u, String(from + k))));
+  return lines
+    .filter((_l, at) => !out.has(at))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 };
 /**
  * UX-080: the reply is the product list — asked for in words, or itself a list (three or more of the shop's products, at least half of
@@ -874,13 +1025,42 @@ const ALSO: Record<'fr' | 'en' | 'ar' | 'arabizi', { lead: string; at: (name: st
   ar: { lead: 'وعندنا ثاني', at: (n, p) => `${n} بـ ${p}`, from: (n, p) => `${n} ابتداء من ${p}`, join: '، ', last: ' و ', cur: 'دج' },
   arabizi: { lead: '3andna tani', at: (n, p) => `${n} b ${p}`, from: (n, p) => `${n} men ${p}`, join: ', ', last: ' w ', cur: 'DA' },
 };
+/** « <lead> : A à 1 500 DA, B à partir de 2 000 DA et C à 30 000 DA. » */
+const productsSentence = (products: readonly { name: string; price: number; from: boolean }[], lead: string, loc: keyof typeof ALSO): string => {
+  const t = ALSO[loc];
+  const items = products.map((p) => (p.from ? t.from : t.at)(p.name, `${money(p.price)} ${t.cur}`));
+  const list = items.length > 1 ? `${items.slice(0, -1).join(t.join)}${t.last}${items.at(-1)!}` : items[0]!;
+  return `${lead}${loc === 'fr' ? ' : ' : ': '}${list}.`;
+};
 /** UX-080: « On a aussi : A à 1 500 DA, B à partir de 2 000 DA et C à 30 000 DA. » — the products a list left out, in the reply's language. */
 export const alsoSentence = (missing: readonly { name: string; price: number; from: boolean }[], lang: AiLanguage, shopLocale?: GuardFacts['shopLocale'], lead?: 'have'): string => {
   const loc = serverTextLanguage(lang, shopLocale);
-  const t = ALSO[loc];
-  const items = missing.map((p) => (p.from ? t.from : t.at)(p.name, `${money(p.price)} ${t.cur}`));
-  const list = items.length > 1 ? `${items.slice(0, -1).join(t.join)}${t.last}${items.at(-1)!}` : items[0]!;
-  return `${lead ? WE_HAVE[loc] : t.lead}${loc === 'fr' ? ' : ' : ': '}${list}.`;
+  return productsSentence(missing, lead ? WE_HAVE[loc] : ALSO[loc].lead, loc);
+};
+
+const SOLD_OUT_LEAD: Record<'fr' | 'en' | 'ar' | 'arabizi', string> = { fr: 'En rupture de stock pour le moment', en: 'Out of stock right now', ar: 'ماهمش متوفرين درك', arabizi: 'Makach dork (rupture de stock)' };
+/**
+ * Shop option `outOfStockInList: mentioned` (owner decision 21/12/2026): the list of what the shop sells ends — before its closing question —
+ * with the out-of-stock products, in one sentence that says so (« En rupture de stock pour le moment : Sac à 6 200 DA et Veste à 3 000 DA. »).
+ * Written by the server after every guard: the model never lists them, so none can be shown as available, and no card goes with them. A
+ * product the reply already names is not repeated; a sentence that would not fit in the message is left out (`max`).
+ */
+export const withSoldOutListed = (reply: string, facts: Pick<GuardFacts, 'soldOut' | 'listable' | 'customerText' | 'lang' | 'shopLocale'>, max = 2000): string => {
+  if (!facts.soldOut?.length || !reply.trim()) return reply;
+  if (!(facts.listable ? isListReply(reply, facts) : listAsked(facts.customerText))) return reply;
+  // « Montre » is not named by the « Montre connectée » of the list
+  let rest = ` ${plainWords(reply)} `;
+  for (const k of (facts.listable ?? []).flatMap((p) => p.keys).sort((a, b) => b.length - a.length)) while (rest.includes(` ${k} `)) rest = rest.replace(` ${k} `, ' ');
+  const left = facts.soldOut.filter((p) => !p.keys.some((k) => rest.includes(` ${k} `)));
+  if (!left.length) return reply;
+  const loc = serverTextLanguage(facts.lang, facts.shopLocale);
+  const line = productsSentence(left, SOLD_OUT_LEAD[loc], loc);
+  const text = reply.trim();
+  const sentences = splitSentences(text);
+  const tail = sentences.length > 1 && /[?؟]\s*$/.test(sentences.at(-1)!) ? sentences.at(-1)!.trim() : '';
+  const head = (tail ? sentences.slice(0, -1).join('') : text).trim();
+  const out = [head, line, tail].filter(Boolean).join(head.includes('\n') ? '\n' : ' ');
+  return out.length <= max ? out : reply;
 };
 
 /**
@@ -1015,7 +1195,8 @@ export function guardInstruction(violations: GuardViolation[], facts: GuardFacts
     const zero = uniq(facts.zeroStockNames ?? []);
     if (names.length || !zero.length) lines.push(`- OUT OF STOCK: ${names.join(', ') || 'a product you named'} ${names.length > 1 ? 'are' : 'is'} out of stock: never offer, suggest or list it — offer only products that are in stock. Name it only when the customer asks about it, and then say it is out of stock.`);
     // journey retest R17-3 (18/11)
-    if (zero.length) lines.push(`- NOT IN STOCK NOW: ${zero.join(', ')} ${zero.length > 1 ? 'are' : 'is'} at stock 0 (orderable only when the customer asks for it, with a longer delay): never offer, suggest or list it as an alternative — offer only products that are in stock.`);
+    // (shop option `delayNotice`, 21/12: the longer delay is named only to a shop that tells it — `off`, the default, treats the product like the others)
+    if (zero.length) lines.push(`- NOT IN STOCK NOW: ${zero.join(', ')} ${zero.length > 1 ? 'are' : 'is'} at stock 0 (orderable only when the customer asks for it${facts.shopOptions?.delayNotice === 'on' ? ', with a longer delay' : ''}): never offer, suggest or list it as an alternative — offer only products that are in stock.`);
   }
   if (rules.includes('photo_claim'))
     lines.push('- NO PHOTO IS SENT with this answer: never say « voici les photos », « here are the pictures », « hak tsawer », « هاهي التصاور » without sending them. When the product has photos (its line has no PHOTO:none), send them: put its ID in "productPhotos" (UX-142: never say it has none). Only when the product has no photo (PHOTO:none, imageUrl null), say the shop has no photo of it for now (« ma 3andnach tsawer ta3ou f had lwaqt », « ما عندناش تصاور تاعو درك », « nous n\'avons pas encore de photo de ce produit ») and describe it in words.');
@@ -1311,6 +1492,8 @@ export type GuardFactsInput = {
   awaitingReview?: boolean;
   /** UX-080: the whole catalogue is in the prompt (`CatalogueSlice.full`) */
   catalogueFull?: boolean;
+  /** Shop options (owner decision 21/12/2026); absent ⇒ every option at its default */
+  shopOptions?: ShopOptions;
 };
 
 /**
@@ -1390,10 +1573,13 @@ export function buildGuardFacts(i: GuardFactsInput): GuardFacts {
   const zeroStock = [...new Set(zero.flatMap((p) => nameKeys(p.name)))];
   // UX-080: what the shop sells — everything but the out-of-stock products, when the prompt holds the whole (short) catalogue
   const sold = i.products.filter((p) => !out.includes(p) && (!p.hasVariants || p.variants.length));
-  const listable = i.catalogueFull && sold.length >= 2 && sold.length <= LIST_MAX ? sold.map((p) => {
+  const listed = (p: (typeof sold)[number]) => {
     const variantPrices = p.hasVariants ? sellableVariants({ stock: p.stock ?? null, sellOutOfStock: !!p.sellOutOfStock, variants: p.variants }).map((v) => v.price) : [];
     return { keys: listKeys(p.name), name: p.name, price: variantPrices.length ? Math.min(...variantPrices) : p.price, from: variantPrices.length > 1 && Math.min(...variantPrices) !== Math.max(...variantPrices) };
-  }).filter((p) => p.keys.length) : [];
+  };
+  const listable = i.catalogueFull && sold.length >= 2 && sold.length <= LIST_MAX ? sold.map(listed).filter((p) => p.keys.length) : [];
+  // shop option `outOfStockInList` (21/12): `hidden` (the default) ⇒ no such fact, nothing changes
+  const soldOut = i.catalogueFull && sold.length <= LIST_MAX && i.shopOptions?.outOfStockInList === 'mentioned' ? out.map((p) => ({ ...(p.id ? { id: p.id } : {}), ...listed(p) })).filter((p) => p.keys.length) : [];
   // client rows 93 / 94 (02/12)
   const shelf: ShelfProduct[] = i.products.filter((p) => p.id).map((p) => {
     const variantPrices = p.hasVariants ? sellableVariants({ stock: p.stock ?? null, sellOutOfStock: !!p.sellOutOfStock, variants: p.variants }).map((v) => v.price) : [];
@@ -1425,6 +1611,7 @@ export function buildGuardFacts(i: GuardFactsInput): GuardFacts {
     ...(unavailable.length || zeroStock.length ? { unavailable, unavailableNames: out.map((p) => p.name), available } : {}),
     ...(zeroStock.length ? { zeroStock, zeroStockNames: zero.map((p) => p.name) } : {}),
     ...(listable.length >= 2 ? { listable } : {}),
+    ...(soldOut.length ? { soldOut } : {}),
     ...(shelf.length ? { shelf } : {}),
     ...(noPhoto.length ? { noPhoto } : {}),
     ...(i.galleries?.length ? { galleries: i.galleries } : {}),
@@ -1433,6 +1620,7 @@ export function buildGuardFacts(i: GuardFactsInput): GuardFacts {
     ...(i.products.some((p) => p.id) ? { cataloguePrices: i.products.filter((p) => p.id).map((p) => ({ id: p.id!, name: p.name, price: p.price, variants: p.variants.map((v) => ({ id: (v as { id?: string }).id ?? '', name: v.name, price: v.price })) })) } : {}),
     ...(i.outOfHours ? { outOfHours: true } : {}),
     ...(i.awaitingReview ? { awaitingReview: true } : {}),
+    ...(i.shopOptions ? { shopOptions: i.shopOptions } : {}),
   };
   const quoted = quotedWilayasIn(i.earlierToolResults ?? []);
   if (quoted.length) base.quotedWilayas = quoted;
@@ -1466,6 +1654,7 @@ export function guardFactsOf(p: Omit<PromptContext, 'descriptionMax'>, o: Omit<G
     ...(p.outOfHours ? { outOfHours: true } : {}),
     ...(p.catalogue.count === 0 && p.catalogue.awaitingReview ? { awaitingReview: true } : {}),
     ...(p.catalogue.full ? { catalogueFull: true } : {}),
+    ...(p.workspace.options ? { shopOptions: p.workspace.options } : {}),
     products: p.catalogue.products,
     shopTexts,
     freeDeliveryThreshold: p.workspace.freeDeliveryThreshold,

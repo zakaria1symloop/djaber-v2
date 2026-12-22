@@ -35,6 +35,28 @@ type ModelRow = AiModel & { provider: AiProvider };
  */
 export const breakerTrips = (total: number, errors: number, thresholdPct: number): boolean => total >= BREAKER_MIN_CALLS && errors >= BREAKER_MIN_ERRORS && (errors / total) * 100 > thresholdPct;
 
+/** Redis key that exists while a model's circuit breaker is open (read by `isOpen` and by the health tile of OPS-04). */
+export const breakerOpenKey = (modelId: string) => `ai:cb:${modelId}:open`;
+
+/**
+ * QA 21/12 (point 10): the model that answers a capability right now — the same choice as `route()` + `call()`. The
+ * fallback answers only when it is usable AND (the bascule is forced, or the primary / its provider is off, or the primary's
+ * breaker is open). A forced bascule onto a fallback that is switched off changes nothing: `route()` drops that fallback and
+ * the primary answers — the merchant's badge showed the fallback.
+ */
+export const answeringModel = <T extends { isActive: boolean; provider: { isActive: boolean } }>(r: { failoverActive: boolean; primaryModel: T; fallbackModel: T | null }, breakerOpen: boolean): { model: T; failover: boolean } => {
+  const usable = (m: T | null): m is T => !!m && m.isActive && m.provider.isActive;
+  const fallback = usable(r.fallbackModel) ? r.fallbackModel : null;
+  const failover = !!fallback && (r.failoverActive || !usable(r.primaryModel) || breakerOpen);
+  return { model: failover ? fallback! : r.primaryModel, failover };
+};
+
+/**
+ * QA 21/12 (Groq « 413 … on_demand »): how long the admin screens keep saying that a provider refused a request as too
+ * large for a model (routing table, overview alert) after the last time it happened.
+ */
+export const TOO_LARGE_TTL_S = 24 * 3600;
+
 const ENV_KEYS ={ openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', google: 'GOOGLE_AI_API_KEY', groq: 'GROQ_API_KEY' } as const;
 
 @Injectable()
@@ -120,7 +142,7 @@ export class RoutingService {
   // --- circuit breaker ----------------------------------------------------------------------------------------------------
   private k = (modelId: string, s: string) => `ai:cb:${modelId}:${s}`;
   async isOpen(modelId: string) {
-    return (await this.redis.client.exists(this.k(modelId, 'open'))) === 1;
+    return (await this.redis.client.exists(breakerOpenKey(modelId))) === 1;
   }
   private async record(model: RoutedModel, ok: boolean, thresholdPct: number) {
     const c = this.redis.client;
@@ -142,6 +164,28 @@ export class RoutingService {
   /** Test / admin helper: forget the breaker state of a model. */
   async resetBreaker(modelId: string) {
     await this.redis.client.del(this.k(modelId, 'open'), this.k(modelId, 'total'), this.k(modelId, 'err'));
+  }
+
+  // --- « request too large for this model » (QA 21/12) ---------------------------------------------------------------------
+  /**
+   * The provider refused a request as too large for `model` (`AiProviderError.tooLarge`): remembered for 24 h after the
+   * last time, so that the routing table and the overview alerts can say it. Never a breaker error: the provider is up.
+   */
+  private async markTooLarge(model: RoutedModel) {
+    await this.redis.client.set(this.k(model.id, 'too_large'), new Date().toISOString(), 'EX', TOO_LARGE_TTL_S).catch((e) => this.log.warn({ err: String(e) }, 'too-large marker not written'));
+  }
+  /** ISO time of the last « request too large » answer for this model in the last 24 h, else null. */
+  async tooLargeAt(modelId: string): Promise<string | null> {
+    return (await this.redis.client.get(this.k(modelId, 'too_large'))) || null;
+  }
+  /** The models of a route that refused a request as too large in the last 24 h (primary first). */
+  async tooLargeOf(r: { primaryModelId: string; fallbackModelId: string | null }): Promise<{ role: 'primary' | 'fallback'; at: string }[]> {
+    const [p, f] = await Promise.all([this.tooLargeAt(r.primaryModelId), r.fallbackModelId ? this.tooLargeAt(r.fallbackModelId) : null]);
+    return [...(p ? [{ role: 'primary' as const, at: p }] : []), ...(f ? [{ role: 'fallback' as const, at: f }] : [])];
+  }
+  /** The admin changed the model's size limit (« Contexte (tokens) »): the remark is dropped until it happens again. */
+  async clearTooLarge(modelId: string) {
+    await this.redis.client.del(this.k(modelId, 'too_large'));
   }
 
   /**
@@ -170,8 +214,11 @@ export class RoutingService {
         if (!(e instanceof AiProviderError)) throw e;
         last = e;
         // journey retest R1-1: a failure of this process (the SDK refused the request or the step) is not the provider's
-        if (!e.local) await this.record(model, false, route.errorThresholdPct);
-        this.log.warn({ provider: model.provider, model: model.modelId, kind: e.kind, status: e.status ?? null, detail: e.detail ?? null, local: e.local }, 'ai provider call failed');
+        // QA 21/12 (Groq 413): nor is a request the provider found too large for this model — the provider is up, so the
+        // breaker does not count it (it opened as if the provider were down); the admin screens say it instead
+        if (e.tooLarge) await this.markTooLarge(model);
+        else if (!e.local) await this.record(model, false, route.errorThresholdPct);
+        this.log.warn({ provider: model.provider, model: model.modelId, kind: e.kind, status: e.status ?? null, detail: e.detail ?? null, local: e.local, tooLarge: e.tooLarge }, 'ai provider call failed');
         if (e.kind === 'provider_rejected') {
           this.ws.emit('admin:platform', 'platform.alert', { kind: 'provider_down', payload: { provider: model.provider, code: 'AI_PROVIDER_KEY_REJECTED' } });
           // a key the provider refuses (revoked, or a user key without its workspace): once per provider and hour
@@ -184,15 +231,14 @@ export class RoutingService {
 
   /**
    * `GET /ai/routes`: capability → model label of the read-only model badge (R-H « refreshed at run time on fallback »). QA 10/12 R3: the
-   * model that answers now — the fallback when the failover is forced, the primary (or its provider) is off, or its breaker is open.
+   * model that answers now — the fallback when the failover is forced, the primary (or its provider) is off, or its breaker is open;
+   * never a fallback that is itself switched off (QA 21/12, `answeringModel`).
    */
   async badges() {
     const rows = await TenantContext.runSystem(() => prisma.aiRoute.findMany({ include: { primaryModel: { include: { provider: true } }, fallbackModel: { include: { provider: true } } }, orderBy: { capability: 'asc' } }));
     return Promise.all(
       rows.map(async (r) => {
-        const usable = (m: ModelRow | null) => !!m && m.isActive && m.provider.isActive;
-        const failover = r.failoverActive || (usable(r.fallbackModel) && (!usable(r.primaryModel) || (await this.isOpen(r.primaryModelId))));
-        const m = failover && r.fallbackModel ? r.fallbackModel : r.primaryModel;
+        const { model: m, failover } = answeringModel<ModelRow>(r, await this.isOpen(r.primaryModelId));
         return { capability: r.capability, model: { id: m.id, label: m.displayName, provider: m.provider.displayName }, failover };
       }),
     );

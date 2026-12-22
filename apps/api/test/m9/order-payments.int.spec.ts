@@ -114,6 +114,138 @@ describe('order payment link (PAY-02)', () => {
   });
 });
 
+// Workflow test 20/12, BIL-038 (04 §6): the app closes a replaced link on its own side only — its checkout stays open at
+// the gateway. A payment made there is money received for the order: never lost, never credited twice.
+describe('BIL-038 — a payment made on a link the app had closed', () => {
+  /** Two links with a checkout each: the first one replaced by the second (first `expired`, second `pending`). */
+  const twoLinks = async (owner: Owner, orderId: string) => {
+    const first = (await owner.post(`/orders/${orderId}/payment-link`, { send: false }).expect(201)).body.data;
+    await runPayments(app, [owner.workspaceId]);
+    const second = (await owner.post(`/orders/${orderId}/payment-link`, { send: false }).expect(201)).body.data;
+    await runPayments(app, [owner.workspaceId]);
+    const [l1, l2] = await Promise.all([db.orderPayment.findUniqueOrThrow({ where: { id: first.id } }), db.orderPayment.findUniqueOrThrow({ where: { id: second.id } })]);
+    expect(l1).toMatchObject({ status: 'expired', checkoutUrl: expect.stringContaining('/dev-payments/') });
+    expect(l2).toMatchObject({ status: 'pending', checkoutUrl: expect.stringContaining('/dev-payments/') });
+    return { l1, l2 };
+  };
+  const cashRows = (workspaceId: string) => db.cashTransaction.count({ where: { workspaceId, type: 'income', category: 'order' } });
+  const received = (workspaceId: string) => db.notification.findMany({ where: { workspaceId, type: 'payment_received' } });
+
+  it('order still unpaid: the payment on the replaced link pays the order once (entry, cash row, history, notification, customer text); the new link is closed; a second confirmation credits nothing', async () => {
+    const owner = await shop();
+    await enableOnline(owner);
+    const { order, conversation } = await orderWithConversation(owner);
+    const { l1, l2 } = await twoLinks(owner, order.id);
+
+    await payFake(app, l1.checkoutUrl!, 'paid');
+    await runPayments(app, [owner.workspaceId]);
+    const paid = (await owner.get(`/orders/${order.id}`).expect(200)).body.data;
+    expect(paid).toMatchObject({ paymentStatus: 'paid', amountPaid: order.total, remaining: 0 });
+    expect(paid.payments).toEqual([expect.objectContaining({ amount: order.total, method: 'card', reference: `chargily:${l1.providerRef}` })]);
+    expect(paid.history.filter((h: any) => h.field === 'paymentStatus').map((h: any) => h.to)).toContain('paid');
+    expect(await cashRows(owner.workspaceId)).toBe(1);
+    expect(await db.orderPayment.findUniqueOrThrow({ where: { id: l1.id } })).toMatchObject({ status: 'paid', raw: expect.objectContaining({ late: true }) });
+    expect((await db.orderPayment.findUniqueOrThrow({ where: { id: l1.id } })).raw).not.toHaveProperty('surplus');
+    // the link that replaced it is closed on our side: the order owes nothing any more
+    expect((await db.orderPayment.findUniqueOrThrow({ where: { id: l2.id } })).status).toBe('expired');
+    const told = await received(owner.workspaceId);
+    expect(told.length).toBeGreaterThan(0);
+    expect(told.every((n) => (n.data as any).kind === undefined)).toBe(true);
+    expect((await systemTexts(conversation.id)).filter((m) => (m.payload as any)?.templateKey === 'paymentReceived')).toHaveLength(1);
+    expect(await db.auditLog.count({ where: { action: 'order.payment_surplus', entityId: order.id } })).toBe(0);
+
+    // the gateway confirms the same checkout again (another event id): nothing more
+    const again = await fakeChargily(app).decide(l1.providerRef!, 'paid');
+    await postChargilyWebhook(app, again!.webhook!.rawBody, again!.webhook!.signature).expect(200);
+    await runPayments(app, [owner.workspaceId]);
+    const after = (await owner.get(`/orders/${order.id}`).expect(200)).body.data;
+    expect(after).toMatchObject({ paymentStatus: 'paid', amountPaid: order.total });
+    expect(after.payments).toHaveLength(1);
+    expect(await cashRows(owner.workspaceId)).toBe(1);
+    expect(await received(owner.workspaceId)).toHaveLength(told.length);
+  });
+
+  it('order already paid by the new link: the payment on the replaced link is recorded, the order is not paid twice, the shop is told what to refund; replay credits nothing; the refund squares the order', async () => {
+    const owner = await shop();
+    await enableOnline(owner);
+    const { order } = await orderWithConversation(owner);
+    const { l1, l2 } = await twoLinks(owner, order.id);
+    await payFake(app, l2.checkoutUrl!, 'paid');
+    await runPayments(app, [owner.workspaceId]);
+    expect((await owner.get(`/orders/${order.id}`).expect(200)).body.data).toMatchObject({ paymentStatus: 'paid', amountPaid: order.total });
+    const paidHooks = () => db.outbox.count({ where: { workspaceId: owner.workspaceId, topic: 'webhook', key: { startsWith: `order.paid:${order.id}:` } } });
+    const hooks = await paidHooks();
+
+    await payFake(app, l1.checkoutUrl!, 'paid');
+    await runPayments(app, [owner.workspaceId]);
+    const twice = (await owner.get(`/orders/${order.id}`).expect(200)).body.data;
+    // not paid twice: the amount paid stays the total, the order stays « payée »
+    expect(twice).toMatchObject({ paymentStatus: 'paid', amountPaid: order.total, remaining: 0 });
+    // recorded: the money received is in the order's payments and in the cash journal
+    expect(twice.payments.map((p: any) => p.reference).sort()).toEqual([`chargily:${l1.providerRef}`, `chargily:${l2.providerRef}`].sort());
+    expect(await cashRows(owner.workspaceId)).toBe(2);
+    expect(await paidHooks()).toBe(hooks); // `order.paid` is not announced a second time
+    // flagged for refund: on the link, in the audit log and to the owner / admin
+    expect(await db.orderPayment.findUniqueOrThrow({ where: { id: l1.id } })).toMatchObject({ status: 'paid', raw: expect.objectContaining({ late: true, surplus: order.total }) });
+    expect(await eventually(() => db.auditLog.count({ where: { action: 'order.payment_surplus', entityId: order.id } }))).toBe(1);
+    const flagged = (await received(owner.workspaceId)).filter((n) => (n.data as any).kind === 'surplus');
+    expect(flagged.length).toBeGreaterThan(0);
+    const shown = (await owner.get('/notifications?type=payment_received').expect(200)).body.data.find((n: any) => /à rembourser/.test(n.title));
+    expect(shown.title.replace(/[\u202f\u00a0]/g, ' ')).toBe(`Paiement en trop #${order.number} : ${order.total.toLocaleString('fr-FR').replace(/[\u202f\u00a0]/g, ' ')} DA à rembourser`);
+    expect(shown.body).toContain('Remboursez');
+
+    // replayed confirmation of the old checkout: nothing more
+    const again = await fakeChargily(app).decide(l1.providerRef!, 'paid');
+    await postChargilyWebhook(app, again!.webhook!.rawBody, again!.webhook!.signature).expect(200);
+    await runPayments(app, [owner.workspaceId]);
+    expect((await owner.get(`/orders/${order.id}`).expect(200)).body.data.payments).toHaveLength(2);
+    expect(await cashRows(owner.workspaceId)).toBe(2);
+    expect(await db.auditLog.count({ where: { action: 'order.payment_surplus', entityId: order.id } })).toBe(1);
+
+    // the shop gives the second payment back with « Rembourser »: the order stays paid for its total, the old link reads refunded
+    const refunded = (await owner.post(`/orders/${order.id}/refunds`, { amount: order.total, reason: 'Payé deux fois' }).expect(200)).body.data;
+    expect(refunded).toMatchObject({ amountPaid: order.total, remaining: 0 });
+    expect((await db.orderPayment.findUniqueOrThrow({ where: { id: l1.id } })).status).toBe('refunded');
+    expect((await db.orderPayment.findUniqueOrThrow({ where: { id: l2.id } })).status).toBe('paid');
+  });
+
+  it('a link expired after its 15 min and paid later is credited the same way; a payment on a replaced link of a cancelled order is flagged whole; a wrong amount on a replaced link is not credited', async () => {
+    const owner = await shop();
+    await enableOnline(owner);
+    // (1) expired by the reconcile job, then the gateway reports it paid
+    const { order } = await newOrder(owner);
+    const link = (await owner.post(`/orders/${order.id}/payment-link`, { send: false }).expect(201)).body.data;
+    await runPayments(app, [owner.workspaceId]);
+    await db.orderPayment.update({ where: { id: link.id }, data: { expiresAt: new Date(Date.now() - 60_000) } });
+    await runReconcileCron(app);
+    const expired = await db.orderPayment.findUniqueOrThrow({ where: { id: link.id } });
+    expect(expired.status).toBe('expired');
+    expect((await owner.get(`/orders/${order.id}`).expect(200)).body.data.paymentStatus).toBe('unpaid');
+    await payFake(app, expired.checkoutUrl!, 'paid');
+    await runPayments(app, [owner.workspaceId]);
+    expect((await owner.get(`/orders/${order.id}`).expect(200)).body.data).toMatchObject({ paymentStatus: 'paid', amountPaid: order.total, paymentLink: { status: 'paid' } });
+
+    // (2) the order is cancelled after its link was replaced, then the first link is paid: recorded, everything to refund
+    const { order: second } = await newOrder(owner);
+    const { l1 } = await twoLinks(owner, second.id);
+    await owner.post(`/orders/${second.id}/cancel`, { reason: 'unreachable' }).expect(200);
+    await payFake(app, l1.checkoutUrl!, 'paid');
+    await runPayments(app, [owner.workspaceId]);
+    expect(await db.orderPayment.findUniqueOrThrow({ where: { id: l1.id } })).toMatchObject({ status: 'paid', raw: expect.objectContaining({ late: true, surplus: second.total }) });
+    expect((await owner.get(`/orders/${second.id}`).expect(200)).body.data.payments).toEqual([expect.objectContaining({ amount: second.total, reference: `chargily:${l1.providerRef}` })]);
+    expect(await eventually(() => db.auditLog.count({ where: { action: 'order.payment_surplus', entityId: second.id } }))).toBe(1);
+
+    // (3) a signed « paid » for another amount on a replaced link: flagged `mismatch`, not paid (04 §6)
+    const { order: third } = await newOrder(owner);
+    const links = await twoLinks(owner, third.id);
+    const ok = await fakeChargily(app).decide(links.l1.providerRef!, 'paid');
+    await postChargilyWebhook(app, Buffer.from(ok!.webhook!.rawBody.toString().replace(/"amount":\d+/, '"amount":10').replace('"id":"evt_', '"id":"evt_y'))).expect(200);
+    await runPayments(app, [owner.workspaceId]);
+    expect((await db.orderPayment.findUniqueOrThrow({ where: { id: links.l1.id } })).status).toBe('mismatch');
+    expect((await owner.get(`/orders/${third.id}`).expect(200)).body.data).toMatchObject({ paymentStatus: 'pending_link', amountPaid: 0, payments: [] });
+  });
+});
+
 describe('refunds (PAY-03)', () => {
   it('nothing paid ⇒ ORDER_NOTHING_TO_REFUND (UX-060); > amount paid ⇒ 422 fields.amount; refund ⇒ refunded, negative payment entry + locked refund expense; Operator 403; audited', async () => {
     const owner = await shop();

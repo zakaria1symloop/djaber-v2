@@ -1,6 +1,6 @@
 // DLV-04 / 04 §1.5 / §22 / 05-integrations §2.6 — pure rules of the tracking sync (no database): which courier status
 // may replace which, the attempt counter, the polling cadence, and the order's `deliveryStatus` that follows.
-import { DELIVERY_STATUS_OF_SHIPMENT, SHIPMENT_PROGRESS, SHIPMENT_STALE_STATUS_AFTER_DAYS, TRACKING_CADENCE, type ShipmentStatusName } from '@djaber/shared';
+import { DELIVERY_STATUS_OF_SHIPMENT, SHIPMENT_PROGRESS, SHIPMENT_STALE_STATUS_AFTER_DAYS, storedText, TRACKING_CADENCE, type ShipmentStatusName, type ShopOptions } from '@djaber/shared';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -59,6 +59,52 @@ export const orderDeliveryStatusAfter = (current: string, shipment: ShipmentStat
   if (current === 'failed') return target;
   if (current === 'returned') return null;
   return (DELIVERY_RANK[target] ?? 0) > (DELIVERY_RANK[current] ?? 0) ? target : null;
+};
+
+/**
+ * Shop option `shippedWhen` (04 §1.2, owner decision 21/12/2026) — read ONCE, when the parcel is created at the courier:
+ * is its order put to wait for the courier's pickup before it becomes « Expédiée »?
+ * - `parcel_created` (default): never — the order is « Expédiée » and the customer gets « en route » when the parcel is created.
+ * - `picked_up`: yes for a parcel created at a courier. A « Livraison propre » parcel (`provider = manual`) is not
+ *   concerned: no courier will ever report its pickup (it is never polled), so its order is « Expédiée » at once, as before.
+ */
+export const shipsAtPickup = (shippedWhen: ShopOptions['shippedWhen'], provider: string): boolean => shippedWhen === 'picked_up' && provider !== 'manual';
+
+/**
+ * The line of the order history written when an order is put to wait for the pickup of a parcel (a stored key, read in
+ * each reader's language by the order presenter). It is also the MARK of that wait: an order whose history holds it since
+ * its parcel exists was put to wait for that parcel — whatever the shop option says afterwards
+ * (`ShipmentEffects.waitedForPickup`). So a shop that goes back to `parcel_created` does not leave its waiting orders
+ * behind their parcels, and choosing `picked_up` concerns only the parcels created afterwards.
+ */
+export const AWAITING_PICKUP_REASON = storedText('orders.history.reason.awaiting_pickup');
+
+/** The parcel is on its way to the customer: the moment the customer is told « en route » under `picked_up`. */
+const ON_THE_WAY: readonly ShipmentStatusName[] = ['picked_up', 'in_transit', 'out_for_delivery'];
+/** The parcel left the shop — on its way, or already at the end of the trip when the courier never reported the pickup. */
+const LEFT_THE_SHOP: readonly ShipmentStatusName[] = [...ON_THE_WAY, 'delivered', 'failed', 'returned'];
+
+/**
+ * `ship_and_tell`: the order becomes « Expédiée » and the customer receives « Votre commande … est en route · suivi … »;
+ * `ship`: the order becomes « Expédiée » without that message (the parcel is already delivered, failed or returned — the
+ * message of that status, when there is one, is the one that is true); `null`: nothing to do.
+ */
+export type PickupStep = 'ship_and_tell' | 'ship' | null;
+
+/**
+ * Shop option `shippedWhen = picked_up` — what the order does when its parcel reaches the status `parcel`. `waited`: the
+ * order was put to wait for THIS parcel when it was created (the mark `AWAITING_PICKUP_REASON`) — the option of the moment
+ * is not asked. Such an order, still « Confirmée » / « En préparation », leaves for « Expédiée » at the FIRST status that
+ * says the parcel left the shop — the pickup, or any later one when the courier never reported the pickup (in transit, out
+ * for delivery, delivered, failed attempt, returned): the order never stays behind its parcel. `sent` (created),
+ * `cancelled` and `stale` change nothing. An order that never waited for this parcel (shipped when the parcel was created,
+ * then put back to « Confirmée » by hand while the parcel lives) is left as before, and so is an order already shipped.
+ */
+export const pickupStep = (p: { waited: boolean; orderStatus: string; parcel: ShipmentStatusName }): PickupStep => {
+  if (!p.waited) return null;
+  if (p.orderStatus !== 'confirmed' && p.orderStatus !== 'preparing') return null;
+  if (!LEFT_THE_SHOP.includes(p.parcel)) return null;
+  return ON_THE_WAY.includes(p.parcel) ? 'ship_and_tell' : 'ship';
 };
 
 /** A line of a parcel's timeline as the rules read it (`ShipmentEvent`). */

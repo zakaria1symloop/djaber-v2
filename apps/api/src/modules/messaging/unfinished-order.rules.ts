@@ -1,5 +1,5 @@
 // Rules of the unfinished orders list (03 ORD-13, PV-DJABER-02 R5, client rows 55 / 88) — pure, unit-tested.
-import { UNFINISHED_ITEMS_MAX, type UnfinishedOrderItem, type UnfinishedOrderReason } from '@djaber/shared';
+import { UNFINISHED_ITEMS_MAX, UNFINISHED_ORDER_NEW_REQUEST_HOURS, type UnfinishedOrderItem, type UnfinishedOrderReason } from '@djaber/shared';
 import { looksForOrder, phonesIn, type ChosenItem } from '../ai/tools/order-confirmation';
 import { productsNamedIn } from '../ai/product-named';
 import { articleless, foldText } from '../ai/tools/wilaya-aliases';
@@ -92,3 +92,34 @@ export const reasonOf = (items: Pick<RawItem, 'missing'>[], recapShown: boolean)
 
 /** What an order leaves on the row: the missing products it does not hold (the shop can still call the customer back for them). */
 export const leftAfterOrder = <T extends RawItem>(items: T[], ordered: readonly string[]): T[] => items.filter((i) => i.missing && !ordered.includes(i.productId));
+
+// --- shop option `unfinishedOrderRows` « per_request » (client row 88, PV-01 R4 / R5, owner decision 21/12/2026) --------------------------
+// One row per request of the customer: the row of 8 days ago kept the product asked then and gave its « Rupture de stock » to what the
+// customer asks today. With « per_conversation » none of the three rules below is used (one open row per conversation, as before).
+type Listed = Pick<RawItem, 'productId'>;
+
+/** The customer wrote nothing on the row for `UNFINISHED_ORDER_NEW_REQUEST_HOURS` (6 h): the row takes nothing more. */
+export const silentTooLong = (lastActivityAt: Date, at: Date): boolean => at.getTime() - lastActivityAt.getTime() >= UNFINISHED_ORDER_NEW_REQUEST_HOURS * 3_600_000;
+
+/**
+ * Is what the customer does now another request than the open row's? (a) They come back after 6 h of silence on it; or (b) its
+ * recap was already shown and none of the products they ask now is on it (another size of a product of the row is the same request).
+ * Within one request the row keeps accumulating (`mergeItems`).
+ */
+export const startsNewRequest = (row: { lastActivityAt: Date; recapShown: boolean; items: Listed[] }, now: { at: Date; asked: Listed[] }): boolean =>
+  silentTooLong(row.lastActivityAt, now.at) || (row.recapShown && row.items.length > 0 && now.asked.length > 0 && !now.asked.some((a) => row.items.some((i) => i.productId === a.productId)));
+
+/**
+ * The open rows of a customer that an order answers. A row that lists one of the products ordered is that request, and so is a row
+ * without any product (a number left); when no row of the conversation lists one (an order typed by the team for something
+ * else), the newest one is — so a conversation with a single row behaves as it always did. The other rows are requests for other
+ * products: they stay as they are.
+ */
+export const answeredByOrder = <R extends { conversationId: string; createdAt: Date; items: Listed[] }>(rows: R[], ordered: readonly string[]): R[] => {
+  const holds = (r: R) => r.items.some((i) => ordered.includes(i.productId));
+  return rows.filter((r) => {
+    if (!r.items.length || holds(r)) return true;
+    const same = rows.filter((o) => o.conversationId === r.conversationId);
+    return !same.some(holds) && !same.some((o) => o.createdAt > r.createdAt);
+  });
+};

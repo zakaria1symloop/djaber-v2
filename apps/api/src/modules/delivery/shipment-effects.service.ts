@@ -6,6 +6,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { SHIPMENT_TRACKED_STATUSES, type FailureReasonCode, type ShipmentStatusName } from '@djaber/shared';
 import { TenantContext, type NotificationType, type Prisma, type Shipment, type ShipmentEventSource, type Tx } from '@djaber/db';
+import { ConfigService } from '../../core/config/config.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { MetricsService } from '../../core/metrics/metrics.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
@@ -14,7 +15,7 @@ import { OrderService } from '../orders/order.service';
 import { OrderWorkflowService, type LockedOrder } from '../orders/order-workflow.service';
 import { PROVIDER_NAMES, type CourierProvider } from './adapters/courier-adapter';
 import { SHIPMENT_INCLUDE, shipmentUpdatedPayload, type ShipmentRow } from './shipment.presenter';
-import { attemptsAfter, decideStatus, isKnownCourierEvent, nextSyncAt, orderDeliveryStatusAfter } from './tracking-rules';
+import { attemptsAfter, AWAITING_PICKUP_REASON, decideStatus, isKnownCourierEvent, nextSyncAt, orderDeliveryStatusAfter, pickupStep } from './tracking-rules';
 
 export type CourierUpdate = {
   rawStatus: string;
@@ -40,6 +41,7 @@ export class ShipmentEffects {
     readonly workflow: OrderWorkflowService,
     private readonly outbox: OutboxService,
     private readonly i18n: I18nService,
+    private readonly config: ConfigService,
     @Optional() private readonly metrics?: MetricsService,
   ) {}
 
@@ -80,12 +82,37 @@ export class ShipmentEffects {
     return this.orders.effects.customerText(tx, o, key, params);
   }
 
-  /** Order `deliveryStatus` follows the parcel (never backwards) — with its history row and WS event. */
-  async followDeliveryStatus(tx: Tx, o: LockedOrder, status: ShipmentStatusName, actor: Actor) {
+  /**
+   * The customer's « Votre commande #… est en route · suivi … (transporteur) » of a courier parcel (MSG-06), with the public
+   * tracking page next to the number (UX-075) and the delivery company's name, never the shop's label of its account
+   * (CMD-1019). One text for the two moments it may leave (shop option `shippedWhen`, 04 §1.2): the creation of the parcel
+   * (`parcel_created`) or its pickup by the courier (`picked_up`).
+   */
+  async tellEnRoute(tx: Tx, o: Pick<LockedOrder, 'conversationId' | 'number'>, s: Pick<Shipment, 'provider' | 'trackingNumber' | 'publicTrackingToken'> & { courierAccount?: { displayName: string } | null }, courier?: string) {
+    const page = s.publicTrackingToken ? `${this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '')}/s/${s.publicTrackingToken}` : null;
+    const tracking = s.trackingNumber ?? '';
+    await this.customerText(tx, o, 'orderShipped', { number: o.number, tracking: page ? `${tracking} — ${page}` : tracking, courier: courier ?? PROVIDER_NAMES[s.provider as CourierProvider] ?? s.courierAccount?.displayName ?? s.provider });
+  }
+
+  /**
+   * Was this order put to wait for the pickup of THIS parcel (the shop option said `shippedWhen = picked_up` when the
+   * parcel was created)? The mark is the history line written at that moment (`AWAITING_PICKUP_REASON`), not older than
+   * the parcel's row — an earlier parcel's wait does not count. Read from the order, never from the option of the moment:
+   * a shop that goes back to `parcel_created` keeps its waiting orders moving with their parcels, and an order that never
+   * waited for this parcel is never touched (default option; a parcel created before the shop chose `picked_up`;
+   * « Livraison propre »). Both dates are written by the application, the line always after the parcel's row (`sendSucceeded`).
+   */
+  async waitedForPickup(tx: Tx, orderId: string, s: Pick<Shipment, 'provider' | 'createdAt'>): Promise<boolean> {
+    if (s.provider === 'manual') return false;
+    return !!(await tx.orderStatusHistory.findFirst({ where: { orderId, reason: AWAITING_PICKUP_REASON, at: { gte: s.createdAt } }, select: { id: true } }));
+  }
+
+  /** Order `deliveryStatus` follows the parcel (never backwards) — with its history row (and `reason`, when one explains it) and WS event. */
+  async followDeliveryStatus(tx: Tx, o: LockedOrder, status: ShipmentStatusName, actor: Actor, reason: string | null = null) {
     const next = orderDeliveryStatusAfter(o.deliveryStatus, status);
     if (!next) return o;
     const updated = await tx.order.update({ where: { id: o.id }, data: { deliveryStatus: next as never, version: { increment: 1 } } });
-    await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'deliveryStatus', from: o.deliveryStatus, to: next, actorType: actor.type, actorId: actor.id } });
+    await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'deliveryStatus', from: o.deliveryStatus, to: next, actorType: actor.type, actorId: actor.id, reason } });
     await this.orders.effects.emitUpdated(tx, updated, ['deliveryStatus']);
     await this.orders.effects.sheets(tx, updated);
     return this.orders.lock(tx, o.id);
@@ -145,7 +172,19 @@ export class ShipmentEffects {
       const actor: Actor = u.actor ?? { type: 'courier', id: null };
       const exceptUserId = actor.type === 'user' ? actor.id : null;
       const notifyCustomer = u.notifyCustomer !== false;
+      // shop option `shippedWhen = picked_up` (04 §1.2): the order was put to wait « En préparation » for the courier — at the
+      // first status that says the parcel left the shop (the pickup, or a later one the courier reports first) it becomes
+      // « Expédiée », before its `deliveryStatus` follows the parcel (the transition writes « sent »). The wait is read from
+      // the order (`waitedForPickup`), not from the option of the moment: a shop that went back to `parcel_created` leaves no
+      // order behind. An order shipped when its parcel was created never waited: nothing is read for it once it is « Expédiée »
+      const step = decision.change && (o.status === 'confirmed' || o.status === 'preparing') ? pickupStep({ waited: await this.waitedForPickup(tx, o.id, s), orderStatus: o.status, parcel: next }) : null;
+      if (step) {
+        await this.workflow.transition(tx, o, 'shipped', { actor, system: true, shipmentHandled: true, shipmentNotice: false, notifyCustomer: false, trackingNumber: updated.trackingNumber });
+        o = await this.orders.lock(tx, o.id);
+      }
       o = await this.followDeliveryStatus(tx, o, next, actor);
+      // the « en route » message the creation did not send: it leaves now, before the message of the status itself
+      if (step === 'ship_and_tell' && notifyCustomer) await this.tellEnRoute(tx, o, updated);
       const stamp = `${next}:${updated.deliveryAttempts}`;
       switch (next) {
         case 'out_for_delivery':

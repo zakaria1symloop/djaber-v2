@@ -26,11 +26,11 @@ import { ConfigService } from '../../core/config/config.service';
 import { CryptoService } from '../../core/crypto/crypto.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { AI_GATEWAY, AiProviderError, type AiGateway } from '../ai/provider/ai.gateway';
-import { RoutingService } from '../ai/routing.service';
+import { RoutingService, answeringModel } from '../ai/routing.service';
 import { gridCosts } from '../credits/credit.service';
 import { AdminBillingCatalogService } from './billing-admin.service';
 import { DAY, assertUuid, iso, requireReason, userSelect, type AdminActor } from './admin.util';
-import { routeHealth } from './ai-route-health';
+import { primaryIssueOf, routeHealth } from './ai-route-health';
 
 const ENV_KEYS: Record<AiProviderKey, string> = { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', google: 'GOOGLE_AI_API_KEY', groq: 'GROQ_API_KEY' };
 const CAPS: AiCapability[] = ['text', 'vision', 'transcription', 'embeddings'];
@@ -105,6 +105,15 @@ export class AiAdminService {
     // QA 10/12: no card said « PRINCIPAL » — the flag was on a disabled provider; then the provider of the text route's primary has it
     const flagged = rows.find((p) => p.isPrimary && p.isActive);
     const primaryId = flagged?.id ?? routes.find((r) => r.capability === 'text')?.primaryModel.providerId ?? null;
+    // QA 21/12 (point 11): « → bascule active » on a card = the fallback answers now instead of this provider (forced with a
+    // usable fallback, primary off, or its breaker open — the same reading as the routing table and the merchant's badge);
+    // it read the stored forced flag alone: silent on an automatic bascule, shown for a forced one that changes nothing
+    const providerOn = new Map(rows.map((p) => [p.id, p.isActive]));
+    const withProvider = <M extends { providerId: string }>(m: M) => ({ ...m, provider: { isActive: providerOn.get(m.providerId) ?? false } });
+    const switched = new Set<string>();
+    for (const r of routes) {
+      if (answeringModel({ failoverActive: r.failoverActive, primaryModel: withProvider(r.primaryModel), fallbackModel: r.fallbackModel ? withProvider(r.fallbackModel) : null }, await this.routing.isOpen(r.primaryModelId)).failover) switched.add(r.id);
+    }
     return rows.map((p) => {
       const { key, source } = this.keyOf(p);
       const mine = runs.filter((r) => r.providerId === p.id);
@@ -125,7 +134,7 @@ export class AiAdminService {
         lastTestedAt: iso(p.lastTestedAt),
         lastTestOk: p.lastTestOk,
         models: p.models.map((m) => ({ id: m.id, modelId: m.modelId, displayName: m.displayName, capabilities: m.capabilities, isActive: m.isActive })),
-        health: { runs24h: total, errors24h: errors, errorRatePct: total ? Math.round((errors / total) * 1000) / 10 : null, thresholdPct: threshold, failoverActive: primaryRoutes.some((r) => r.failoverActive) },
+        health: { runs24h: total, errors24h: errors, errorRatePct: total ? Math.round((errors / total) * 1000) / 10 : null, thresholdPct: threshold, failoverActive: primaryRoutes.some((r) => switched.has(r.id)) },
       };
     });
   }
@@ -246,6 +255,9 @@ export class AiAdminService {
     }
     const row = await prisma.aiModel.update({ where: { id }, data, include: { provider: true } });
     for (const r of await prisma.aiRoute.findMany({ where: { OR: [{ primaryModelId: id }, { fallbackModelId: id }] } })) await this.routing.resetBreaker(r.primaryModelId);
+    // QA 21/12 (Groq 413): a new « Contexte (tokens) » is the admin's answer to « request too large for this model » — the
+    // remark leaves the routing table and the overview until the provider says it again
+    if (data.contextTokens !== undefined && data.contextTokens !== m.contextTokens) await this.routing.clearTooLarge(id);
     await this.log(actor, 'ai_model.update', 'AiModel', id, Object.fromEntries(Object.keys(data).map((k) => [k, (m as Record<string, unknown>)[k]])), data, reason?.trim() || null);
     return this.modelDto(row, await prisma.aiRoute.findMany());
   }
@@ -292,7 +304,7 @@ export class AiAdminService {
     return cap === 'text' ? costs.text : cap === 'vision' ? costs.image : cap === 'transcription' ? costs.voice : stored;
   }
 
-  private routeDto(r: Prisma.AiRouteGetPayload<{ include: { primaryModel: { include: { provider: true } }; fallbackModel: { include: { provider: true } } } }>, pricing: { usdToDzd: number; creditPriceDzd: number; avgTokens: number; costs: CreditCosts }, open: boolean): AiRouteDto {
+  private routeDto(r: Prisma.AiRouteGetPayload<{ include: { primaryModel: { include: { provider: true } }; fallbackModel: { include: { provider: true } } } }>, pricing: { usdToDzd: number; creditPriceDzd: number; avgTokens: number; costs: CreditCosts }, open: boolean, tooLarge: AiRouteDto['tooLarge']): AiRouteDto {
     const cost = this.unitCostUsd(r.primaryModel, r.capability, pricing.avgTokens);
     const credits = this.creditsOf(r.capability, pricing.costs, r.creditCost);
     const revenueDzd = credits * pricing.creditPriceDzd;
@@ -313,6 +325,12 @@ export class AiAdminService {
       state: health.state,
       issue: health.issue,
       failoverSince: iso(r.failoverSince),
+      // QA 21/12 (point 11): forced (the stored flag, what « Lever la bascule » clears) or automatic (the primary cannot
+      // answer: `primaryIssue` says why) — the screen offered to lift a bascule that nothing had forced
+      failoverForced: r.failoverActive,
+      primaryIssue: primaryIssueOf(r.primaryModel, open),
+      // QA 21/12 (Groq 413): a provider refused a request as too large for one of the route's models in the last 24 h
+      tooLarge,
       timeoutSec: r.timeoutSec,
       errorThresholdPct: r.errorThresholdPct,
     };
@@ -323,7 +341,7 @@ export class AiAdminService {
     const [rows, pr] = await Promise.all([prisma.aiRoute.findMany({ include: this.routeInclude }), this.currentPricing()]);
     const pricing = { usdToDzd: Number(pr?.usdToDzd ?? 135), creditPriceDzd: Number(pr?.creditPriceDzd ?? 0.9), avgTokens: pr?.avgTokensPerMessage ?? 1800, costs: gridCosts(pr?.costs) };
     const out: AiRouteDto[] = [];
-    for (const r of rows.sort((a, b) => CAPS.indexOf(a.capability) - CAPS.indexOf(b.capability))) out.push(this.routeDto(r, pricing, await this.routing.isOpen(r.primaryModelId)));
+    for (const r of rows.sort((a, b) => CAPS.indexOf(a.capability) - CAPS.indexOf(b.capability))) out.push(this.routeDto(r, pricing, await this.routing.isOpen(r.primaryModelId), await this.routing.tooLargeOf(r)));
     return out;
   }
 

@@ -22,7 +22,7 @@ export type ShipmentRow = Shipment & {
   events: { at: Date; rawStatus: string; mappedStatus: ShipmentView['status'] | null; description: string | null; location: string | null; source: string; actor: { id: string; firstName: string; lastName: string; avatarUrl: string | null } | null }[];
 };
 export type ShipmentOrderLike = { id: string; number: string; status: string; clientPhone?: string | null };
-export type ShipmentPresentCtx = { publicWebUrl?: string; now?: number; syncAvailableAt?: string | null; portalUrl?: string | null; locale?: string; hasCourier?: boolean };
+export type ShipmentPresentCtx = { publicWebUrl?: string; now?: number; syncAvailableAt?: string | null; portalUrl?: string | null; locale?: string; hasCourier?: boolean; returnStock?: 'restored' | 'not_restored' | null };
 
 /** `Shipment.lastError` = `CODE` or `CODE|field|message` (courier validation errors keep the field for the dialog). */
 export const encodeShipmentError = (code: string, field?: string | null, message?: string | null) => [code, field ?? '', (message ?? '').replace(/\|/g, '/').slice(0, 400)].join('|').replace(/\|+$/, '');
@@ -207,6 +207,7 @@ export const presentShipment = (s: ShipmentRow, order: ShipmentOrderLike, client
     lastEventAt: (s.lastEventAt ?? s.createdAt).toISOString(),
     noMovement: isNoMovement(s, now),
     returnPending: isReturnPending(s, order.status),
+    returnStock: ctx.returnStock ?? null,
     failureHandled: failureHandledAs(s.status, order.status),
     labelSource: s.labelUrl || (caps.label && s.provider !== 'manual') ? 'courier' : 'djaber',
     events: dedupeTimeline(s.events).map((e) => presentShipmentEvent(e, ctx.locale ?? viewerLocale())),

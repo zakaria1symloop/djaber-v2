@@ -13,11 +13,12 @@ import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import type { CancellableOrder, OrderToolContext, ToolResult } from '../ai/tools/order-tools';
 import { withinWindow } from '../messaging/window-rules';
-import { aiCancelNote, codPlan, callPlan, checkEffectiveAt, checkTransition, isTerminal, remainingOf, transitionPlan } from './order-rules';
+import { aiCancelNote, codPlan, callPlan, checkEffectiveAt, checkTransition, isTerminal, remainingOf, statusHistoryReason, transitionPlan } from './order-rules';
 import type { Actor } from './order-effects.service';
 export type LockedOrder = Locked;
 import { addressSnapshot, hasDeliveryAddress, stateOf } from './order.presenter';
 import { attemptsAfter } from '../delivery/tracking-rules';
+import { queueAutoSend } from './auto-send';
 import { OrderService, refuse, StaleVersion } from './order.service';
 
 export type TransitionOptions = {
@@ -36,6 +37,11 @@ export type TransitionOptions = {
   shipmentNotice?: boolean;
   /** the caller (delivery module) already wrote the parcel side: no manual parcel created / updated here */
   shipmentHandled?: boolean;
+  /**
+   * shop option `shippedWhen = picked_up`: the courier parcel the order was waiting on (« En préparation ») is cancelled —
+   * the order goes back to « Confirmée » (`checkTransition`, the only `preparing → confirmed`)
+   */
+  parcelCancelled?: boolean;
 };
 type Locked = Awaited<ReturnType<OrderService['lock']>>;
 const DAY = 86_400_000;
@@ -67,7 +73,7 @@ export class OrderWorkflowService implements OnModuleInit {
   async transition(tx: Tx, o: Locked, to: OrderStatusName, opt: TransitionOptions): Promise<Order> {
     const role = TenantContext.get().role;
     const active = this.orders.activeShipment(o);
-    const refusal = checkTransition(stateOf(o, active), to, { role, system: opt.system });
+    const refusal = checkTransition(stateOf(o, active), to, { role, system: opt.system, parcelCancelled: opt.parcelCancelled });
     if (refusal) throw refuse(refusal);
     const eff = checkEffectiveAt(opt.effectiveAt);
     if (eff) throw refuse(eff);
@@ -112,11 +118,12 @@ export class OrderWorkflowService implements OnModuleInit {
       await tx.shipment.update({ where: { id: active.id }, data: { status: 'cancelled', cancelledAt: new Date() } });
     }
 
-    // stock (04 §3: taken when a new order is confirmed, given back on cancel / return; a return without restock leaves a loss trail)
+    // stock (04 §3: taken when a new order is confirmed, given back on cancel / return). DLV-048: a return without restock
+    // gives nothing back and writes NO movement (the « AJUST. − 0 · Perte » line read as a stock change that never happened);
+    // the status line of the history says « marchandise non remise en stock » (`statusHistoryReason`)
     if (plan.stock === 'commit') await this.effects.syncStock(tx, o, lines, 'order_cancelled', actorUserId);
     if (plan.stock === 'restore_cancel') await this.effects.syncStock(tx, o, [], 'order_cancelled', actorUserId);
     if (plan.stock === 'restore_return') await this.effects.syncStock(tx, o, [], 'order_returned', actorUserId);
-    if (plan.stock === 'loss_trail') await this.effects.lossTrail(tx, o, lines, actorUserId);
 
     // money
     let paid: { amountPaid: number; paymentStatus: Order['paymentStatus'] } | null = null;
@@ -150,7 +157,7 @@ export class OrderWorkflowService implements OnModuleInit {
     if (paid) Object.assign(data, paid);
 
     const updated = await tx.order.update({ where: { id: o.id }, data });
-    await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'status', from: o.status, to, actorType: opt.actor.type, actorId: opt.actor.id, reason: [opt.reason, opt.note].filter(Boolean).join(' · ') || null, effectiveAt: opt.effectiveAt ?? null } });
+    await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'status', from: o.status, to, actorType: opt.actor.type, actorId: opt.actor.id, reason: statusHistoryReason({ reason: opt.reason, note: opt.note, stock: plan.stock, trackedLines: lines.filter((l) => l.trackStock).length }), effectiveAt: opt.effectiveAt ?? null } });
     if (paid && paid.paymentStatus !== o.paymentStatus) await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'paymentStatus', from: o.paymentStatus, to: paid.paymentStatus, actorType: opt.actor.type, actorId: opt.actor.id } });
     // journey J05v-1: a confirmation made by the status change (« Confirmer », or a `new` order moved on directly) is said in
     // the history — « Confirmation : À appeler → Confirmée » with its actor — never written silently
@@ -187,11 +194,10 @@ export class OrderWorkflowService implements OnModuleInit {
     }
     if (to === 'cancelled') await this.effects.threadEvent(tx, o, 'order_cancelled', { orderId: o.id, number: o.number, reason: data.cancelReason });
     if (to === 'cancelled') await this.effects.recoReverse(tx, o.id);
-    // DLV-05 / D9 optional auto-send: a confirmed order goes to the default courier (job `courier.auto-send`, delivery module)
-    if (to === 'confirmed' && o.status === 'new') {
-      const ws = await tx.workspace.findUnique({ where: { id: o.workspaceId }, select: { autoSendToCourier: true } });
-      if (ws?.autoSendToCourier) await this.queueOutbox.add(tx, 'courier', 'auto-send', { orderId: o.id, workspaceId: o.workspaceId, userId: actorUserId }, `autosend:${o.id}:${updated.version}`, { attempts: 1 });
-    }
+    // DLV-05 / D9 optional auto-send: a confirmed order goes to the default courier (job `courier.auto-send`, delivery module).
+    // Which events send it is the shop option `autoSendScope`: the « Confirmer » action only (default), or also a `new`
+    // order moved straight to « En préparation » (`autoSendApplies`)
+    await queueAutoSend(tx, this.queueOutbox, updated, o.status, actorUserId);
     return updated;
   }
 

@@ -79,6 +79,15 @@ describe('reports', () => {
     // reporter gets report.resolved; second decision refused
     await drainAll(app, ['notification']);
     expect(await db.notification.count({ where: { workspaceId: owner.workspaceId, type: 'report_resolved', userId: op.userId } })).toBe(1);
+    // 21/12: the notification opens Settings › Sécurité at the list of the shop's reports, and that list shows who was
+    // reported, the status and the decision (the page showed no report at all)
+    const notif = (await op.get('/notifications').expect(200)).body.data.find((n: { type: string }) => n.type === 'report_resolved');
+    expect(notif.deepLink).toEqual({ web: '/settings/security#reports', mobile: 'djaber://settings/security#reports' });
+    const sent = (await owner.get('/safety/reports?scope=workspace').expect(200)).body.data;
+    expect(sent).toEqual([expect.objectContaining({ id: reportId, type: 'conversation', targetLabel: 'Karim B.', reason: 'harassment', status: 'actioned', decision: 'platform_blacklist', reporter: expect.objectContaining({ id: op.userId }), resolvedAt: expect.any(String) })]);
+    expect(JSON.stringify(sent)).not.toContain('Harcèlement confirmé sur 2 boutiques'); // the moderator's logged note stays with the platform
+    await other.get(`/safety/reports/${reportId}`).expect(404);
+    expect((await other.get('/safety/reports?scope=workspace').expect(200)).body.data).toEqual([]);
     expect((await mod.post(`/admin/reports/${reportId}/decide`, { decision: 'dismissed', note: 'Erreur de traitement' }).expect(409)).body.error.code).toBe('CONFLICT');
     expect((await auditRows('report.platform_blacklist', reportId))[0]).toMatchObject({ actorType: 'admin', actorId: mod.userId, reason: 'Harcèlement confirmé sur 2 boutiques' });
     expect((await roomEvents(`ws:${owner.workspaceId}`, 'report.updated')).at(-1)?.payload).toMatchObject({ id: reportId, status: 'actioned' });
@@ -155,6 +164,38 @@ describe('reports', () => {
       const text = mail!.html;
       expect(text).not.toContain('block_confirmed');
       expect(text).toContain(getMessages(lang ?? 'fr')['notification.value.decision.block_confirmed']);
+    }
+  });
+
+  it('21/12 a report about a shop: the two greyed decisions say why, « bloquer » is refused, « signaler à Meta » only records and the author is not told it was sent', async () => {
+    const target = await asOwner(app);
+    const email = `m-${uniq()}@test.dz`;
+    const r = await db.report.create({ data: { type: 'merchant', reporterKind: 'end_customer', reporterEmail: email, targetWorkspaceId: target.workspaceId, reason: 'fraud', excerpt: { source: 'public_tracking' } } });
+    const row = (await mod.get(`/admin/reports/${r.id}`).expect(200)).body.data;
+    const action = (key: string) => row.actions.find((a: { key: string }) => a.key === key);
+    expect(action('block_confirmed')).toEqual({ key: 'block_confirmed', enabled: false, reasonCode: 'VALIDATION_ERROR', reasonParams: { cause: 'report_about_merchant' } });
+    expect(action('platform_blacklist')).toEqual({ key: 'platform_blacklist', enabled: false, primary: true, reasonCode: 'VALIDATION_ERROR', reasonParams: { cause: 'report_without_phone' } });
+    expect(action('reported_to_meta')).toEqual({ key: 'reported_to_meta', enabled: true });
+    // every cause has its sentence in the three languages
+    for (const lang of ['fr', 'ar', 'en'] as const) for (const cause of ['report_about_merchant', 'report_without_phone']) expect(getMessages(lang)[`adminSafety.decisionOff.${cause}`]).toBeTruthy();
+    // the greyed decisions are refused by the endpoint too, and nothing is written
+    for (const decision of ['block_confirmed', 'platform_blacklist']) {
+      expect((await mod.post(`/admin/reports/${r.id}/decide`, { decision, note: 'Décision impossible ici', notifyReporter: true }).expect(422)).body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { decision: expect.any(String) } });
+    }
+    expect(await db.report.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ status: 'open', decision: null });
+
+    const outboxBefore = await db.outbox.count({ where: { topic: { notIn: ['ws', 'mail', 'notification'] } } });
+    const decided = (await mod.post(`/admin/reports/${r.id}/decide`, { decision: 'reported_to_meta', note: 'Faux profil signalé à Meta', notifyReporter: true }).expect(200)).body.data;
+    expect(decided).toMatchObject({ status: 'actioned', decision: 'reported_to_meta' });
+    // recorded only: no Meta send, no webhook, no job
+    expect(await db.outbox.count({ where: { topic: { notIn: ['ws', 'mail', 'notification'] } } })).toBe(outboxBefore);
+    await drainMail(app);
+    const [mail] = await mailsTo(app, email, 'reports/resolved');
+    expect(mail!.html).toContain(getMessages('fr')['notification.value.decision.reported_to_meta']);
+    for (const lang of ['fr', 'ar', 'en'] as const) {
+      // what the author reads (notification, e-mail) and the moderator's toast never say it was sent
+      expect(getMessages(lang)['notification.value.decision.reported_to_meta']).not.toMatch(/transmis|sent|^reported to Meta$|تم إرسال|تم إبلاغ/);
+      expect(getMessages(lang)['adminSafety.toast.reported_to_meta']).not.toMatch(/^Signalement transmis|^Report sent|^تم إرسال/);
     }
   });
 

@@ -3,12 +3,15 @@
 // Every number is an event counted on its Africa/Algiers day (orders on `orderedAt`, revenue on `deliveredAt` / `soldAt`
 // per 04 §4, confirmations on `confirmedAt`, …). Rows are recomputed and overwritten, never incremented.
 import { Prisma, prisma } from '@djaber/db';
+import { leftTheShop, OWN_DELIVERY, OWN_DELIVERY_COD } from '../delivery/own-delivery';
 
 /** Bump when the shape or a formula changes: older rollup rows are then ignored (recomputed live, rewritten at night). */
 // 2: `revenue.salesPaid` (UX-052, 10/11) — cached days of version 1 are computed again
 // 3: handoffs = conversations of the day handed to a human (full-test 15/11 ANALYTICS-01)
 // 4: `products.*.unknownCost` = line amounts sold without a cost price (journeys 16/11 J11-3, out of the average margin)
-export const METRICS_VERSION = 4;
+// 5: parcel figures count the orders the shop delivered itself without a parcel as « Livraison propre » parcels; `orders.shipped`
+//    is gone — the delivery rate is read live over one set of orders, `shippedCohort` (workflow test 20/12, NUM-005 / NUM-008)
+export const METRICS_VERSION = 5;
 
 type Num = Record<string, number>;
 export type ChannelDay = { conv: number; handoffs: number; in: number; out: number; orders: number; aiOrders: number; aiRevenue: number; aiReplies: number };
@@ -22,7 +25,7 @@ export type ModelDay = { runs: number; inputTokens: number; outputTokens: number
 export type DayMetrics = {
   v: number;
   orders: {
-    created: number; ai: number; confirmed: number; confirmedAi: number; shipped: number; delivered: number; deliveredCod: number; cancelled: number; returned: number;
+    created: number; ai: number; confirmed: number; confirmedAi: number; delivered: number; deliveredCod: number; cancelled: number; returned: number;
     calls: number; orderedValue: number; cashCollected: number;
   };
   srcCreated: Num; srcDelivered: Num; srcRevenue: Num;
@@ -93,7 +96,7 @@ const zeros = (n: number) => Array.from({ length: n }, () => 0);
 
 export const emptyDay = (): DayMetrics => ({
   v: METRICS_VERSION,
-  orders: { created: 0, ai: 0, confirmed: 0, confirmedAi: 0, shipped: 0, delivered: 0, deliveredCod: 0, cancelled: 0, returned: 0, calls: 0, orderedValue: 0, cashCollected: 0 },
+  orders: { created: 0, ai: 0, confirmed: 0, confirmedAi: 0, delivered: 0, deliveredCod: 0, cancelled: 0, returned: 0, calls: 0, orderedValue: 0, cashCollected: 0 },
   srcCreated: {}, srcDelivered: {}, srcRevenue: {}, status: {}, cancelReasons: {}, payment: {},
   revenue: { sales: 0, salesCount: 0, salesPaid: 0, orders: 0, ordersAi: 0, deliveryFees: 0, salesDiscount: 0, ordersDiscount: 0, salesTax: 0, ordersTax: 0 },
   conv: { created: 0, handoffs: 0, purchaseIntent: 0, abandoned: 0 },
@@ -167,7 +170,7 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
   const chL = s.channelId ? Prisma.sql`AND l."channelId" = ${s.channelId}::uuid` : Prisma.empty;
   const q = <T>(sql: Prisma.Sql) => prisma.$queryRaw<T[]>(sql);
 
-  const [created, confirmed, cancelled, delivered, shipped, returned, sales, lines, requested, convs, msgCounts, handoffs, messages, reactions, runs, aiLat, humanLat, credits, shipCreated, shipDone] = await Promise.all([
+  const [created, confirmed, cancelled, delivered, returned, sales, lines, requested, convs, msgCounts, handoffs, messages, reactions, runs, aiLat, humanLat, credits, shipCreated, shipDone] = await Promise.all([
     q<{ d: string; source: string; status: string; ch: string | null; ag: string | null; wi: number | null; pm: string; c: number; total: bigint; paid: bigint; calls: bigint }>(Prisma.sql`
       SELECT ${D('o."orderedAt"')} d, o."source" source, o."status" status, o."channelId" ch, o."agentId" ag, o."wilayaId" wi, o."paymentMethod" pm,
              count(*)::int c, coalesce(sum(o."total"),0)::bigint total, coalesce(sum(o."amountPaid"),0)::bigint paid, coalesce(sum(o."callAttempts"),0)::bigint calls
@@ -185,9 +188,6 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
              coalesce(sum(o."total"),0)::bigint total, coalesce(sum(o."deliveryFee"),0)::bigint fees, coalesce(sum(o."discount"),0)::bigint disc, coalesce(sum(o."tax"),0)::bigint tax
       FROM "Order" o WHERE o."workspaceId" = ${ws} AND o."status" = 'delivered' AND o."deliveredAt" >= ${gte} AND o."deliveredAt" < ${lt} ${chO}
       GROUP BY 1,2,3,4,5,6`),
-    q<{ d: string; c: number }>(Prisma.sql`
-      SELECT ${D('o."shippedAt"')} d, count(*)::int c FROM "Order" o
-      WHERE o."workspaceId" = ${ws} AND o."shippedAt" >= ${gte} AND o."shippedAt" < ${lt} ${chO} GROUP BY 1`),
     q<{ d: string; wi: number | null; c: number }>(Prisma.sql`
       SELECT ${D('COALESCE(h."effectiveAt", h."at")')} d, o."wilayaId" wi, count(DISTINCT o."id")::int c
       FROM "OrderStatusHistory" h JOIN "Order" o ON o."id" = h."orderId"
@@ -273,22 +273,36 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
       SELECT ${D('l."createdAt"')} d, l."action"::text action, l."agentId" ag, l."channelId" ch, count(*)::int c, coalesce(-sum(l."credits"),0)::bigint credits
       FROM "CreditLedger" l WHERE l."workspaceId" = ${ws} AND l."kind" = 'debit' AND l."action" IN ('text_reply', 'image_recognition', 'voice_transcription') AND l."createdAt" >= ${gte} AND l."createdAt" < ${lt} ${chL}
       GROUP BY 1,2,3,4`),
+    // parcels of the day + (04 §22, NUM-008) the orders the shop delivered itself without a parcel: one « Livraison propre »
+    // parcel each, shipped and delivered on `deliveredAt`, no courier cost
     q<{ d: string; provider: string; acc: string | null; c: number; fees: bigint; customer: bigint }>(Prisma.sql`
-      SELECT ${D('s."createdAt"')} d, s."provider"::text provider, s."courierAccountId" acc, count(*)::int c,
-             coalesce(sum(s."courierCost"),0)::bigint fees, coalesce(sum(o."deliveryFee"),0)::bigint customer
-      FROM "Shipment" s JOIN "Order" o ON o."id" = s."orderId"
-      WHERE s."workspaceId" = ${ws} AND s."status" <> 'cancelled' AND s."createdAt" >= ${gte} AND s."createdAt" < ${lt} ${chO}
-      GROUP BY 1,2,3`),
-    q<{ d: string; status: string; provider: string; acc: string | null; b: number | null; c: number; days: number | null; cod: bigint; att1: number; att2: number }>(Prisma.sql`
-      SELECT x.d, x.status, x.provider, x.acc, CASE WHEN x.status = 'delivered' THEN width_bucket(x.days, ${thresholds('shipDays')}) END b, count(*)::int c,
+      SELECT x.d, x.provider, x.acc, count(*)::int c, coalesce(sum(x.fees),0)::bigint fees, coalesce(sum(x.customer),0)::bigint customer
+      FROM (
+        SELECT ${D('s."createdAt"')} d, s."provider"::text provider, s."courierAccountId" acc, s."courierCost" fees, o."deliveryFee" customer
+        FROM "Shipment" s JOIN "Order" o ON o."id" = s."orderId"
+        WHERE s."workspaceId" = ${ws} AND s."status" <> 'cancelled' AND s."createdAt" >= ${gte} AND s."createdAt" < ${lt} ${chO}
+        UNION ALL
+        SELECT ${D('o."deliveredAt"')} d, 'manual' provider, NULL::uuid acc, NULL::int fees, o."deliveryFee" customer
+        FROM "Order" o
+        WHERE o."workspaceId" = ${ws} AND ${OWN_DELIVERY} AND o."deliveredAt" >= ${gte} AND o."deliveredAt" < ${lt} ${chO}
+      ) x GROUP BY 1,2,3`),
+    // a delivery of the shop itself (no parcel) has no departure time: it is a delivery at the first attempt, out of the delay
+    // figures (`days` NULL ⇒ no bucket, not in `dc`)
+    q<{ d: string; status: string; provider: string; acc: string | null; b: number | null; c: number; dc: number; days: number | null; cod: bigint; att1: number; att2: number }>(Prisma.sql`
+      SELECT x.d, x.status, x.provider, x.acc, CASE WHEN x.status = 'delivered' AND x.days IS NOT NULL THEN width_bucket(x.days, ${thresholds('shipDays')}) END b, count(*)::int c,
+             count(x.days) FILTER (WHERE x.status = 'delivered')::int dc,
              sum(x.days) FILTER (WHERE x.status = 'delivered')::float8 days, coalesce(sum(x.cod) FILTER (WHERE x.status = 'delivered'),0)::bigint cod,
              count(*) FILTER (WHERE x.status = 'delivered' AND x.attempts <= 1)::int att1, count(*) FILTER (WHERE x.status = 'delivered' AND x.attempts = 2)::int att2
       FROM (
         SELECT ${D('COALESCE(s."lastEventAt", s."updatedAt")')} d, s."status"::text status, s."provider"::text provider, s."courierAccountId" acc, s."codAmount" cod, s."deliveryAttempts" attempts,
-               EXTRACT(EPOCH FROM (COALESCE(s."lastEventAt", s."updatedAt") - s."createdAt")) / 86400.0 days
+               (EXTRACT(EPOCH FROM (COALESCE(s."lastEventAt", s."updatedAt") - s."createdAt")) / 86400.0)::float8 days
         FROM "Shipment" s JOIN "Order" o ON o."id" = s."orderId"
         WHERE s."workspaceId" = ${ws} AND s."status" IN ('delivered', 'returned', 'failed')
           AND COALESCE(s."lastEventAt", s."updatedAt") >= ${gte} AND COALESCE(s."lastEventAt", s."updatedAt") < ${lt} ${chO}
+        UNION ALL
+        SELECT ${D('o."deliveredAt"')} d, 'delivered' status, 'manual' provider, NULL::uuid acc, ${OWN_DELIVERY_COD}::int cod, 1 attempts, NULL::float8 days
+        FROM "Order" o
+        WHERE o."workspaceId" = ${ws} AND ${OWN_DELIVERY} AND o."deliveredAt" >= ${gte} AND o."deliveredAt" < ${lt} ${chO}
       ) x GROUP BY 1,2,3,4,5`),
   ]);
 
@@ -351,7 +365,6 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
       w.revenue += total;
     }
   }
-  for (const r of shipped) day(r.d).orders.shipped += r.c;
   for (const r of returned) {
     const m = day(r.d);
     m.orders.returned += r.c;
@@ -466,14 +479,14 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
     if (r.status === 'delivered') {
       m.ship.delivered += r.c;
       m.ship.daysSum += Number(r.days ?? 0);
-      m.ship.daysCount += r.c;
+      m.ship.daysCount += r.dc;
       m.ship.cod += n(r.cod);
       m.ship.firstAttempt += r.att1;
       m.ship.secondAttempt += r.att2;
-      m.shipDays[idx(r.b, 'shipDays')]! += r.c;
+      if (r.b !== null) m.shipDays[idx(r.b, 'shipDays')]! += r.c;
       co.delivered += r.c;
       co.daysSum += Number(r.days ?? 0);
-      co.daysCount += r.c;
+      co.daysCount += r.dc;
       co.cod += n(r.cod);
     } else if (r.status === 'returned') {
       m.ship.returned += r.c;
@@ -489,4 +502,19 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
     for (const co of Object.values(m.couriers)) co.daysSum = Math.round(co.daysSum * 100) / 100;
   }
   return days;
+}
+
+/**
+ * 04 §22 « Taux de livraison » (workflow test 20/12, NUM-005): delivered ÷ shipped over ONE set of orders — those that left
+ * the shop in `[gte, lt)` (`leftTheShop`: by courier, marked shipped, or delivered by the shop itself) and, among these same
+ * orders, those delivered today — so the rate is never above 100 % and an own delivery counts on both sides. Read live, not
+ * from the rollup: an order shipped last week and delivered today changes the figure of last week's day. Recomputed at
+ * every read, never incremented.
+ */
+export async function shippedCohort(s: ComputeScope): Promise<{ shipped: number; delivered: number }> {
+  const chO = s.channelId ? Prisma.sql`AND o."channelId" = ${s.channelId}::uuid` : Prisma.empty;
+  const [r] = await prisma.$queryRaw<{ shipped: number; delivered: number }[]>(Prisma.sql`
+    SELECT count(*)::int shipped, count(*) FILTER (WHERE o."status" = 'delivered')::int delivered
+    FROM "Order" o WHERE o."workspaceId" = ${s.workspaceId}::uuid AND ${leftTheShop(s.gte, s.lt)} ${chO}`);
+  return { shipped: r?.shipped ?? 0, delivered: r?.delivered ?? 0 };
 }

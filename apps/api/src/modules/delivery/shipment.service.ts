@@ -18,6 +18,7 @@ import { JobService } from '../jobs/job.service';
 import type { Actor } from '../orders/order-effects.service';
 import type { LockedOrder } from '../orders/order-workflow.service';
 import { addressOf, clientRefOf, hasDeliveryAddress } from '../orders/order.presenter';
+import { shopOptionsOf } from '../workspace/shop-options';
 import { stopdeskLabels, stopdeskText } from './stopdesk-names';
 import { CourierAdapters } from './adapters/courier-registry';
 import { COURIER_ERROR_CODE, isCourierError, type CreateShipmentInput as AdapterInput, PROVIDER_NAMES, type CourierProvider } from './adapters/courier-adapter';
@@ -26,7 +27,9 @@ import { CourierLimiter } from './courier-limiter';
 import { ShipmentEffects } from './shipment-effects.service';
 import { cancelRefusal, changeCourierRefusal, courierFieldErrors, encodeShipmentError, errorCodeOf, isNotOfferedRefusal, isSendFailure, manualOpen, parseShipmentError, presentShipment, retryDeliveryRefusal, SHIPMENT_INCLUDE, type ShipmentRow } from './shipment.presenter';
 import { syncAvailableFromTtl, syncCooldownKey } from './sync-cooldown';
-import { attemptsAfter, CREATE_MAX_ATTEMPTS, CREATE_RETRY_DELAYS_MS, nextSyncAt } from './tracking-rules';
+import { returnStockOf } from './return-stock';
+import { autoSendSkipReason } from './auto-send-skip';
+import { attemptsAfter, AWAITING_PICKUP_REASON, CREATE_MAX_ATTEMPTS, CREATE_RETRY_DELAYS_MS, nextSyncAt, shipsAtPickup } from './tracking-rules';
 
 const SEND_STATUSES = ['confirmed', 'preparing'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -89,6 +92,8 @@ export class ShipmentService implements OnModuleInit {
   /**
    * DLV-05 / D9 `Workspace.autoSendToCourier`: the confirmed order is sent to the default courier with its own address.
    * A refusal (no courier, address incomplete, already sent) leaves the order confirmed — the team sends it by hand.
+   * ORD-060: when the order could not be sent as it is (office not chosen, address incomplete, no active courier) the
+   * reason is written as a line of its history — the page said nothing. Which orders are sent is unchanged.
    */
   async autoSend(data: { orderId: string; workspaceId: string; userId?: string | null }) {
     await TenantContext.runAs(data.workspaceId, async () => {
@@ -98,11 +103,27 @@ export class ShipmentService implements OnModuleInit {
       } catch (e) {
         if (e instanceof AppException) {
           this.log.log({ orderId: data.orderId, code: e.code }, 'auto-send skipped');
+          const reason = autoSendSkipReason(e);
+          if (reason) await this.noteAutoSendSkipped(data.orderId, reason);
           return;
         }
         throw e;
       }
       await this.attempt(shipmentId);
+    });
+  }
+
+  /**
+   * ORD-060 — one system line in the order history: « Livraison : Non envoyée · envoi automatique au transporteur non fait · … ».
+   * Safe to run twice (job retried): the line is not repeated while it is the last line of the order.
+   */
+  private async noteAutoSendSkipped(orderId: string, reason: string) {
+    await this.orders.inTx(async (tx) => {
+      const o = await this.orders.lock(tx, orderId);
+      const last = await tx.orderStatusHistory.findFirst({ where: { orderId }, orderBy: [{ at: 'desc' }, { id: 'desc' }], select: { field: true, reason: true } });
+      if (last?.field === 'deliveryStatus' && last.reason === reason) return;
+      await tx.orderStatusHistory.create({ data: { orderId, field: 'deliveryStatus', from: null, to: o.deliveryStatus, actorType: 'system', actorId: null, reason } });
+      await this.orders.effects.emitUpdated(tx, o, ['history']);
     });
   }
 
@@ -135,7 +156,7 @@ export class ShipmentService implements OnModuleInit {
     }
     const desk = s.order.isStopdesk && s.order.stopdeskId ? stopdeskText((await stopdeskLabels([s.order.stopdeskId])).get(s.order.stopdeskId)) : null;
     const hasCourier = (await prisma.courierAccount.count({ where: { isActive: true } })) > 0;
-    return presentShipment(s as unknown as ShipmentRow, s.order, client, addressOf(s.order, locale, desk), { publicWebUrl: this.config.get('PUBLIC_WEB_URL'), syncAvailableAt: await this.syncAvailableAt(id), portalUrl, locale, hasCourier });
+    return presentShipment(s as unknown as ShipmentRow, s.order, client, addressOf(s.order, locale, desk), { publicWebUrl: this.config.get('PUBLIC_WEB_URL'), syncAvailableAt: await this.syncAvailableAt(id), portalUrl, locale, hasCourier, returnStock: await returnStockOf(s.order) });
   }
 
   // --- send (DLV-05) ----------------------------------------------------------------------------------------------------------
@@ -401,7 +422,22 @@ export class ShipmentService implements OnModuleInit {
           include: { courierAccount: { select: { displayName: true } } },
         });
         const e = await tx.shipmentEvent.create({ data: { shipmentId, rawStatus: r.rawStatus ?? 'sent', mappedStatus: 'sent', at: now, source: 'system' }, include: { actor: SHIPMENT_INCLUDE.events.include.actor } });
-        if (SEND_STATUSES.includes(o.status)) {
+        // shop option `shippedWhen` (04 §1.2, owner decision 21/12/2026). `parcel_created` (default): the order is « Expédiée »
+        // and the customer is told « en route » now. `picked_up`: a courier parcel only puts the order « En préparation »
+        // (parcel created, waiting for the courier) — « Expédiée » and « en route » come with the pickup the tracking reports
+        // (`ShipmentEffects.apply`). A « Livraison propre » account is not concerned (`shipsAtPickup`). The option is read
+        // here only: the history line written now (`AWAITING_PICKUP_REASON`) is what says, later, that this order was put to
+        // wait for this parcel — also when the shop has gone back to `parcel_created` meanwhile (`waitedForPickup`)
+        const waitsForPickup = SEND_STATUSES.includes(o.status) && shipsAtPickup((await shopOptionsOf(tx, s.workspaceId)).shippedWhen, s.provider);
+        if (waitsForPickup) {
+          if (o.status === 'confirmed') {
+            await this.workflow.transition(tx, o, 'preparing', { actor: { type: 'courier', id: null }, system: true, shipmentHandled: true, shipmentNotice: false, notifyCustomer: false, note: AWAITING_PICKUP_REASON });
+            o = await this.orders.lock(tx, o.id);
+            o = await this.fx.followDeliveryStatus(tx, o, 'sent', { type: 'courier', id: null });
+          } else {
+            o = await this.fx.followDeliveryStatus(tx, o, 'sent', { type: 'courier', id: null }, AWAITING_PICKUP_REASON);
+          }
+        } else if (SEND_STATUSES.includes(o.status)) {
           await this.workflow.transition(tx, o, 'shipped', { actor: { type: 'courier', id: null }, system: true, shipmentHandled: true, shipmentNotice: false, notifyCustomer: false, trackingNumber: r.trackingNumber });
           o = await this.orders.lock(tx, o.id);
         } else {
@@ -409,9 +445,8 @@ export class ShipmentService implements OnModuleInit {
         }
         await this.fx.notify(tx, 'shipment_created', u, o, { stamp: 'created' });
         // tester log 23/11 UX-075 (« … en route · suivi 16-NDDYMPUZHJ-ZR (zr-api). », no link): the public tracking page goes with the number,
-        // so the customer follows the parcel from Messenger
-        const page = u.publicTrackingToken ? `${this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '')}/s/${u.publicTrackingToken}` : null;
-        await this.fx.customerText(tx, o, 'orderShipped', { number: o.number, tracking: page ? `${r.trackingNumber} — ${page}` : r.trackingNumber, courier: courierName });
+        // so the customer follows the parcel from Messenger (`tellEnRoute`: the same text leaves at the pickup under `picked_up`)
+        if (!waitsForPickup) await this.fx.tellEnRoute(tx, o, u, courierName);
         if ((await this.capsOf(tx, s)).label) await this.queueOutbox.add(tx, 'courier', 'fetch-label', { shipmentId, workspaceId: s.workspaceId }, `label:${shipmentId}`, { attempts: 3, backoff: { type: 'fixed', delay: 30_000 } });
         await this.fx.emit(tx, u, e as unknown as ShipmentRow['events'][number]);
       },
@@ -510,8 +545,15 @@ export class ShipmentService implements OnModuleInit {
     const u = await tx.shipment.update({ where: { id: s.id }, data: { status: 'cancelled', cancelledAt: now, nextSyncAt: null, lastEventAt: now } });
     const e = await tx.shipmentEvent.create({ data: { shipmentId: s.id, rawStatus, mappedStatus: 'cancelled', at: now, source, actorId: actor.type === 'user' ? actor.id : null, description: opt.note }, include: { actor: SHIPMENT_INCLUDE.events.include.actor } });
     let order = await this.orders.lock(tx, o.id);
+    // shop option `shippedWhen = picked_up`: the parcel was created at the courier and its order waited « En préparation »
+    // for the pickup — « Remettre la commande en « Confirmée » » puts it back where the cancel of a shipped order's parcel
+    // puts it (`confirmed`, not sent). A parcel never created (`pending`) leaves the order's status alone, as before. The
+    // wait is read from the order (`waitedForPickup`), so it holds when the shop went back to `parcel_created` meanwhile
+    const backToConfirmed = opt.then === 'confirmed' && order.status === 'preparing' && s.status === 'sent' && (await this.fx.waitedForPickup(tx, order.id, s));
     if (order.status === 'shipped') {
       await this.workflow.transition(tx, order, 'confirmed', { actor, system: true, shipmentHandled: true, shipmentNotice: false, notifyCustomer: false });
+    } else if (backToConfirmed) {
+      await this.workflow.transition(tx, order, 'confirmed', { actor, system: true, parcelCancelled: true, reason: 'parcel_cancelled', shipmentHandled: true, shipmentNotice: false, notifyCustomer: false });
     } else if (order.deliveryStatus !== 'not_sent' && SEND_STATUSES.includes(order.status)) {
       const updated = await tx.order.update({ where: { id: order.id }, data: { deliveryStatus: 'not_sent', version: { increment: 1 } } });
       await tx.orderStatusHistory.create({ data: { orderId: order.id, field: 'deliveryStatus', from: order.deliveryStatus, to: 'not_sent', actorType: actor.type, actorId: actor.id, reason: 'parcel_cancelled' } });
@@ -649,6 +691,12 @@ export class ShipmentService implements OnModuleInit {
       const u = await tx.shipment.update({ where: { id }, data: { status: 'returned', failureReason: reason, nextSyncAt: null, lastEventAt: now } });
       const e = await tx.shipmentEvent.create({ data: { shipmentId: id, rawStatus: 'return_received', mappedStatus: 'returned', at: now, source: 'manual', actorId: actor.type === 'user' ? actor.id : null, description: input.note ?? null }, include: { actor: SHIPMENT_INCLUDE.events.include.actor } });
       o = await this.orders.lock(tx, o.id);
+      // shop option `shippedWhen = picked_up`: the parcel comes back and no pickup was ever reported — its order still waited
+      // « En préparation ». It did leave the shop: « Expédiée » first (the matrix has no `preparing → returned`), no message
+      if (SEND_STATUSES.includes(o.status) && (await this.fx.waitedForPickup(tx, o.id, s))) {
+        await this.workflow.transition(tx, o, 'shipped', { actor, system: true, shipmentHandled: true, shipmentNotice: false, notifyCustomer: false });
+        o = await this.orders.lock(tx, o.id);
+      }
       await this.workflow.transition(tx, o, 'returned', { actor, system: courierReturn, reason, note: input.note, restoreStock: input.restoreStock, returnFee: input.returnFee, shipmentHandled: true });
       await this.fx.emit(tx, u, e as unknown as ShipmentRow['events'][number]);
     }, locale);

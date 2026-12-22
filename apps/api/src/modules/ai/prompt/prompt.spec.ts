@@ -1,5 +1,9 @@
 // 04-ai-pipeline §3 — every prompt section is a pure function with a snapshot; the builder keeps their order and the
 // token budget. A change of wording shows up here as a snapshot diff (and triggers the evals in CI).
+import { AiRunService, type TurnRequest } from '../ai-run.service';
+import { FakeAiGateway } from '../provider/fake-ai.gateway';
+import type { RoutedModel } from '../routing.service';
+import type { ToolRegistry } from '../tools/tool-registry';
 import { PromptBuilder, SECTION_ORDER, isOutOfHours, estimateTokens, promptAgentOf, type HistoryMessage } from './prompt-builder';
 import type { PromptContext } from './prompt.types';
 import { cardTemplateSection, closingSection, crossSellSection, handoffSection, imageRuleSection } from './sections/behaviour';
@@ -216,6 +220,124 @@ describe('PromptBuilder', () => {
     expect(tight.system).not.toContain('d'.repeat(101));
     // the identity, the catalogue and the output contract are never dropped
     expect(tight.sections.map((s) => s.key)).toEqual(expect.arrayContaining(['identity', 'catalogue', 'language', 'output_contract']));
+  });
+
+  // QA 21/12 — the fallback model answered « 413 … request too large »: the prompt was sized for the primary model only
+  describe('fitFor — the same prompt for the route’s other model', () => {
+    const long: HistoryMessage[] = Array.from({ length: 30 }, (_, i) => ({ author: i % 2 ? 'ai' : 'customer', text: `message ${i} ${'x'.repeat(400)}` }));
+    const big = { ...base, faqs: Array.from({ length: 40 }, (_, i) => ({ question: `Question ${i} ?`, answer: 'r'.repeat(300) })) };
+    const build = () => PromptBuilder.build(big, long, 'fin', { contextTokens: 128_000, maxTokens: 1200 });
+    const sizeOf = (system: string, messages: object[]) => estimateTokens(system) + messages.reduce<number>((n, m) => n + estimateTokens(typeof (m as { content?: unknown }).content === 'string' ? (m as { content: string }).content : ''), 0);
+
+    it('the model the prompt was built for, a larger one, or one whose window is unknown: the request is sent as it is', () => {
+      const p = build();
+      const request = { system: p.system, messages: [...p.messages], maxTokens: 1200 };
+      expect(p.fitFor!({ contextTokens: 128_000 }, request)).toEqual({});
+      expect(p.fitFor!({ contextTokens: 200_000 }, request)).toEqual({});
+      expect(p.fitFor!({ contextTokens: null }, request)).toEqual({});
+      // a smaller window in which the request already fits
+      expect(sizeOf(p.system, p.messages)).toBeLessThan(60_000 - 1200 - 512);
+      expect(p.fitFor!({ contextTokens: 60_000 }, request)).toEqual({});
+    });
+
+    const note = 'RUN NOTE: answer in Modern Standard Arabic.';
+    const rounds = [
+      { role: 'assistant' as const, content: '', toolCalls: [{ id: 'c1', name: 'search_products', args: { query: 'robe' } }] },
+      { role: 'tool' as const, toolCallId: 'c1', name: 'search_products', result: { products: [{ id: 'p1', name: 'Robe' }] } },
+    ];
+    // the run's request: the built prompt + a note after the system prompt + one tool round after the batch
+    const requestOf = (p: ReturnType<typeof build>) => ({ system: `${p.system}\n\n${note}`, messages: [...p.messages, ...rounds], maxTokens: 1200 });
+
+    it('a smaller window, a little short: only the oldest history goes — the system prompt, the batch, the run’s note and its tool round are kept', () => {
+      const p = build();
+      const request = requestOf(p);
+      expect(sizeOf(request.system, request.messages)).toBeGreaterThan(20_000 - 1200 - 512);
+      const fit = p.fitFor!({ contextTokens: 20_000 }, request);
+      expect(sizeOf(fit.system!, fit.messages!)).toBeLessThanOrEqual(20_000 - 1200 - 512);
+      expect(fit.system).toBe(request.system);
+      expect(fit.messages!.length).toBeLessThan(request.messages.length);
+      expect(fit.messages!.length).toBeGreaterThan(3); // some history is left: the most recent messages
+      expect(fit.messages!.slice(-2)).toEqual(rounds);
+      expect(fit.messages!.at(-3)).toEqual({ role: 'user', content: 'fin' });
+      expect(fit.messages!.at(-4)).toEqual(p.messages.at(-2));
+      // the prompt of the turn itself is not changed: the primary model's next try sends it whole
+      expect(request.messages).toHaveLength(p.messages.length + 2);
+      expect(p.messages).toHaveLength(31);
+    });
+
+    it('a much smaller window: all the history, then the FAQ — the request fits the model’s own budget', () => {
+      const p = build();
+      const request = requestOf(p);
+      const fit = p.fitFor!({ contextTokens: 16_000 }, request);
+      expect(sizeOf(fit.system!, fit.messages!)).toBeLessThanOrEqual(16_000 - 1200 - 512);
+      expect(fit.messages).toEqual([{ role: 'user', content: 'fin' }, ...rounds]);
+      expect(fit.system!.length).toBeLessThan(request.system.length);
+      // the run's note stays at the end of the system prompt; the fixed sections stay
+      expect(fit.system!.endsWith(`\n\n${note}`)).toBe(true);
+      expect(fit.system).toContain(p.sections.find((s) => s.key === 'identity')!.text);
+      expect(fit.system).toContain(p.sections.find((s) => s.key === 'output_contract')!.text);
+      // the cached prefix is the start of the trimmed system prompt (never the one of the full prompt)
+      expect(fit.systemCachePrefix).not.toBe(p.cachePrefix);
+      expect(fit.system!.startsWith(fit.systemCachePrefix!)).toBe(true);
+    });
+
+    it('a window smaller than the fixed sections: everything that can go is gone (same prompt as a build for that window) — and it is still over the limit', () => {
+      const p = build();
+      const fit = p.fitFor!({ contextTokens: 8000 }, { system: p.system, messages: [...p.messages], maxTokens: 1200 });
+      const tight = PromptBuilder.build(big, long, 'fin', { contextTokens: 8000, maxTokens: 1200 });
+      expect(fit.system).toBe(tight.system);
+      expect(fit.messages).toEqual([{ role: 'user', content: 'fin' }]);
+      expect(tight.dropped).toMatchObject({ history: 30, descriptions: true });
+      expect(fit.system).not.toContain('Question 0 ?');
+      // the limit of the fix: the fixed sections (and the tool definitions, not counted here) cannot be dropped
+      expect(sizeOf(fit.system!, fit.messages!)).toBeGreaterThan(8000 - 1200 - 512);
+    });
+
+    it('a format retry already shortened the history: never more history than the run sends; a request the builder does not know is left alone', () => {
+      const p = build();
+      const retry = p.messages.slice(-3); // 2 history messages + the batch
+      // it fits the smaller window as it is
+      expect(p.fitFor!({ contextTokens: 20_000 }, { system: p.system, messages: retry, maxTokens: 1200 })).toEqual({});
+      // over the limit by its system prompt: the history goes first, as in a build
+      const fit = p.fitFor!({ contextTokens: 16_000 }, { system: p.system, messages: retry, maxTokens: 1200 });
+      expect(fit.messages).toEqual([{ role: 'user', content: 'fin' }]);
+      expect(sizeOf(fit.system!, fit.messages!)).toBeLessThanOrEqual(16_000 - 1200 - 512);
+      // another system prompt, or messages that are not the built ones: untouched
+      expect(p.fitFor!({ contextTokens: 8000 }, { system: 'another system prompt', messages: [...p.messages], maxTokens: 1200 })).toEqual({});
+      expect(p.fitFor!({ contextTokens: 8000 }, { system: p.system, messages: p.messages.map((m) => ({ ...m })), maxTokens: 1200 })).toEqual({});
+    });
+
+    it('the run sends the fitted request to the model that answers: whole to the turn’s model, trimmed to a fallback with a smaller window', async () => {
+      const routed = (id: string, contextTokens: number | null) => ({ id, providerId: 'p', provider: 'groq', modelId: id, label: id, contextTokens, supportsTools: true, inputPricePerM: 1, outputPricePerM: 1, ref: { provider: 'groq', modelId: id } }) as unknown as RoutedModel;
+      const turnWith = async (answering: RoutedModel) => {
+        const gateway = new FakeAiGateway();
+        gateway.script('reply', { reply: 'Bonjour.', intent: 'OTHER', productCards: [] });
+        const routing = { call: async <T,>(_c: unknown, fn: (m: RoutedModel, t: number) => Promise<T>) => ({ value: await fn(answering, 20_000), model: answering, usedFallback: true }) };
+        const tools = { defsFor: async () => [], forcedHandoff: () => null, execute: async () => ({ ok: true }) } as unknown as ToolRegistry;
+        const svc = new AiRunService(gateway, routing as never, tools, {} as never, {} as never, {} as never);
+        const prompt = build();
+        const req: TurnRequest = { runId: 'r1', prompt, toolCtx: { workspaceId: 'w1', agent: { humanHandoffRules: null, handoffKeywords: [] } as never, conversationId: 'c1', clientId: null, channelId: 'ch1', runId: 'r1', dryRun: false, customerText: 'fin' }, temperature: 0.5, maxTokens: 1200, deadline: Date.now() + 30_000, persist: false };
+        await svc.turn(req);
+        return { sent: gateway.calls[0]!, prompt };
+      };
+      const whole = await turnWith(routed('primary', 128_000));
+      expect(whole.sent.system.startsWith(whole.prompt.system)).toBe(true);
+      expect(whole.sent.messages).toHaveLength(whole.prompt.messages.length);
+      expect(whole.sent.systemCachePrefix).toBe(whole.prompt.cachePrefix);
+
+      const small = await turnWith(routed('fallback', 16_000));
+      expect(small.sent.messages).toEqual([{ role: 'user', content: 'fin' }]);
+      expect(small.sent.system.length).toBeLessThan(small.prompt.system.length);
+      expect(sizeOf(small.sent.system, small.sent.messages)).toBeLessThanOrEqual(16_000 - 1200 - 512);
+      expect(small.sent.system.startsWith(small.sent.systemCachePrefix!)).toBe(true);
+    });
+
+    it('is not part of the copies or the stored form of a prompt', () => {
+      const p = build();
+      expect(Object.keys(p)).not.toContain('fitFor');
+      expect(JSON.parse(JSON.stringify(p)).fitFor).toBeUndefined();
+      expect(typeof p.fitFor).toBe('function');
+    });
   });
 
   it('business hours are evaluated in Africa/Algiers (UTC+1), overnight ranges included', () => {

@@ -13,6 +13,24 @@ import { WsEmitter } from '../../core/ws/ws.emitter';
 import { assertUuid, iso } from './admin.util';
 
 const RESULT_TTL_S = 24 * 3600;
+
+/** A flat record of short strings / numbers (an error's `params` or `details`), else null — nothing else is stored or served. */
+const flat = (v: unknown): Record<string, string | number> | null => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out = Object.fromEntries(Object.entries(v as Record<string, unknown>).filter((e): e is [string, string | number] => (typeof e[1] === 'string' && e[1].length <= 200) || (typeof e[1] === 'number' && Number.isFinite(e[1]))));
+  return Object.keys(out).length ? out : null;
+};
+/**
+ * What a failed job keeps of its error (QA 21/12, point 32a): the catalogue code, and — when the handler threw an
+ * `AppException` — its `params` (the message's placeholders) and its `details` (`reason`…), so that the admin reads why
+ * (« Traduction non enregistrée : titre trop long ») instead of the bare text of the code.
+ */
+export const jobFailure = (e: unknown): { code: string; params?: Record<string, string | number>; details?: Record<string, string | number> } => {
+  const x = (e ?? {}) as { code?: unknown; params?: unknown; details?: unknown };
+  const params = flat(x.params);
+  const details = flat(x.details);
+  return { code: typeof x.code === 'string' ? x.code : 'INTERNAL', ...(params ? { params } : {}), ...(details ? { details } : {}) };
+};
 export type AdminJobHandler = (job: Job) => Promise<{ result: Record<string, unknown>; file?: { body: Buffer; name: string; mime: string } }>;
 
 @Injectable()
@@ -66,7 +84,7 @@ export class AdminJobsService implements OnModuleInit {
         }
         await prisma.job.update({ where: { id: jobId }, data: { status: 'done', progress: 100, result: out.result as Prisma.InputJsonValue, resultUploadId } });
       } catch (e) {
-        await prisma.job.update({ where: { id: jobId }, data: { status: 'failed', error: JSON.stringify({ code: (e as { code?: string }).code ?? 'INTERNAL' }) } });
+        await prisma.job.update({ where: { id: jobId }, data: { status: 'failed', error: JSON.stringify(jobFailure(e)) } });
       }
       const after = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
       if (after.createdById) this.ws.emit(`user:${after.createdById}`, 'job.updated', { id: jobId, job: { id: jobId, kind: after.kind, status: after.status, progress: after.progress } });
@@ -77,10 +95,11 @@ export class AdminJobsService implements OnModuleInit {
     assertUuid(id);
     const job = await prisma.job.findFirst({ where: { id, workspaceId: null, createdById: adminId }, include: { resultUpload: true } });
     if (!job) throw notFound();
-    let error: { code: string } | null = null;
+    let error: AdminJobDto['error'] = null;
     if (job.error) {
       try {
-        error = { code: (JSON.parse(job.error) as { code?: string }).code ?? 'INTERNAL' };
+        const stored = JSON.parse(job.error) as { code?: string; params?: unknown; details?: unknown };
+        error = { code: stored.code ?? 'INTERNAL', ...(flat(stored.params) ? { params: flat(stored.params)! } : {}), ...(flat(stored.details) ? { details: flat(stored.details)! } : {}) };
       } catch {
         error = { code: 'INTERNAL' };
       }

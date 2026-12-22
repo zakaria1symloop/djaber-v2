@@ -3,7 +3,7 @@
 // CAT-05 / GDS-02 / GDS-03: manual adjustments, the movement journal, reversal, the stock dashboard and the snapshot.
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { prisma, Prisma, TenantContext, type MovementReason, type MovementRefType, type MovementType, type StockMovement, type Tx } from '@djaber/db';
-import { MovementTypeValues, renderStoredTextIn, textIn, type MovementStatsView, type StockAdjustmentInput, type StockMovementView, type StockPurchasingView } from '@djaber/shared';
+import { MovementTypeValues, renderStoredTextIn, reservedRemovalRefusal, textIn, type MovementStatsView, type ShopOptions, type StockAdjustmentInput, type StockMovementView, type StockPurchasingView } from '@djaber/shared';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { can } from '../../core/rbac/permission-matrix';
 import { AppException, notFound } from '../../core/errors/app.exception';
@@ -16,6 +16,7 @@ import { ExportService } from '../jobs/export.service';
 import { action, likePattern, shortageSince, stockStateOf } from './catalog.util';
 import type { MovementsQuery, SnapshotQuery } from './dto';
 import { COUNTED_PURCHASE } from '../gds/purchase-scope';
+import { shopOptionsOf } from '../workspace/shop-options';
 import { LowStockEvaluator } from './low-stock.evaluator';
 import { thumbUrlOf } from './product-image.util';
 
@@ -33,6 +34,13 @@ export type MoveInput = {
   actorId?: string | null;
   /** Admin+ `force`: the quantity may go below zero */
   allowNegative?: boolean;
+  /**
+   * Shop option `reservedStockRemoval` (04 §3, client row 95): set by the exits a person makes by hand (adjustment « Sortie »
+   * / « Définir », reversal of a manual entry) — the units the open orders hold are not taken; `force` is the box « Forcer »
+   * (left out by a path that has none: the reversal). Not set by the documents (order, sale, purchase, inventory count,
+   * import, archive): they are not concerned.
+   */
+  reserved?: { choice: ShopOptions['reservedStockRemoval']; force?: boolean };
   /** throw STOCK_QUANTITY_ZERO instead of silently doing nothing when the quantity does not change */
   requireChange?: boolean;
   /** bulk writers (import) emit their own events */
@@ -84,6 +92,14 @@ export async function reservedQuantities(db: Tx | typeof prisma, productIds: str
   return new Map(rows.filter((r) => r.reserved > 0).map((r) => [`${r.productId}:${r.variantId ?? ''}`, r.reserved]));
 }
 
+/**
+ * Workflow test 20/12 (ORD-004 / ORD-015) — the products that hold units for a `new` order: stock tracked and not sold out
+ * of stock (« Accepter les commandes en rupture de stock », 04 §3: nothing is held for such a product — `reserve` skips
+ * it). The screens show a reserved quantity for these only: the product page read « RÉSERVÉ 2 u » for a new order that
+ * held nothing.
+ */
+export const holdsStock = (p: { trackStock: boolean; sellOutOfStock: boolean }): boolean => p.trackStock && !p.sellOutOfStock;
+
 
 @Injectable()
 export class StockService implements OnModuleInit {
@@ -127,6 +143,17 @@ export class StockService implements OnModuleInit {
     // stock is meant to go negative, so « Stock insuffisant » + « Forcer » made no sense there (client list L76, 02/12);
     // counter sales and every other product keep the rule
     const backorder = product.sellOutOfStock && (input.refType === 'order' || input.refType === 'manual');
+    // shop option `reservedStockRemoval` (client row 95, owner decision 21/12/2026): a manual exit does not take the units the
+    // open orders hold — `warn` (default) unless « Forcer », `refuse` always, `allow` as before 21/12. Read after the row lock:
+    // an order placed meanwhile is counted. A product sold beyond its stock holds nothing (`holdsStock`): never concerned.
+    // Checked before the rule of the stock below zero: the units that are free are the ones the refusal names.
+    if (input.reserved && input.reserved.choice !== 'allow' && delta < 0 && holdsStock(product)) {
+      const held = (await reservedQuantities(tx, [product.id])).get(`${product.id}:${variant?.id ?? ''}`) ?? 0;
+      const refusal = reservedRemovalRefusal({ choice: input.reserved.choice, before, after, reserved: held, force: input.reserved.force });
+      if (refusal) {
+        throw new AppException('STOCK_INSUFFICIENT', { available: refusal.free }, { quantity: 'validation.quantity' }, { productId: product.id, variantId: variant?.id ?? null, available: refusal.free, physical: before, reserved: refusal.reserved, free: refusal.free, forceable: refusal.forceable && input.reserved.force !== undefined });
+      }
+    }
     // client list L75 (Boutique de Lalla 22/11): a stock already below 0 (orders sold at zero stock) must be refillable — only a move
     // that LOWERS the stock is refused below 0; an entry from -15 to -5 or a « définir » that raises it goes through
     if (after < 0 && delta < 0 && !input.allowNegative && !backorder) throw input.insufficient?.(before, { name: variant ? `${product.name} · ${variant.name}` : product.name }) ?? new AppException('STOCK_INSUFFICIENT', { available: before }, { quantity: 'validation.quantity' });
@@ -208,33 +235,6 @@ export class StockService implements OnModuleInit {
   }
 
   /**
-   * A journal line that does not change the quantity (04 §21: a return without restock leaves a `loss` trail of the
-   * units that will not come back). quantity = 0, before = after = the current quantity.
-   */
-  async trail(tx: Tx, input: { productId: string; variantId?: string | null; type: MovementType; reason: MovementReason; note: string; refType: MovementRefType; refId: string; actorId?: string | null }) {
-    const product = await tx.product.findFirst({ where: { id: input.productId }, select: { id: true, stock: true, trackStock: true } });
-    if (!product || !product.trackStock) return null;
-    const variant = input.variantId ? await tx.productVariant.findFirst({ where: { id: input.variantId }, select: { stock: true } }) : null;
-    const current = variant ? variant.stock : (product.stock ?? 0);
-    return tx.stockMovement.create({
-      data: {
-        productId: product.id,
-        variantId: input.variantId ?? null,
-        type: input.type,
-        quantity: 0,
-        quantityBefore: current,
-        quantityAfter: current,
-        reason: input.reason,
-        note: input.note,
-        refType: input.refType,
-        refId: input.refId,
-        actorId: input.actorId === undefined ? (TenantContext.get().userId ?? null) : input.actorId,
-        createdAt: new Date(),
-      } as Prisma.StockMovementUncheckedCreateInput,
-    });
-  }
-
-  /**
    * Opening quantities of products that hold their own stock, set-based (import commit: up to 2 000 rows in two
    * statements): the quantity is added and one `in` movement per product is written with before / after.
    */
@@ -288,6 +288,8 @@ export class StockService implements OnModuleInit {
       const tx = db as Tx;
       const live = await tx.product.findFirst({ where: { id: input.productId, deletedAt: null }, select: { id: true } });
       if (!live) throw notFound();
+      // « Sortie » and « Définir » may lower the stock: the shop's choice for the units held by open orders (an entry never asks)
+      const reserved = input.type === 'in' ? undefined : { choice: (await shopOptionsOf(tx, TenantContext.workspaceId())).reservedStockRemoval, force: input.force === true };
       const r = await this.move(tx, {
         productId: input.productId,
         variantId: input.variantId ?? null,
@@ -297,6 +299,7 @@ export class StockService implements OnModuleInit {
         refType: 'manual',
         allowNegative: input.force === true,
         requireChange: true,
+        reserved,
       });
       return r.movement!.id;
     });
@@ -452,6 +455,9 @@ export class StockService implements OnModuleInit {
       const m = await tx.stockMovement.findFirst({ where: { id }, include: { reverses: { select: { id: true } }, product: { select: { deletedAt: true } } } });
       if (!m) throw notFound();
       if (m.reverses || m.reversedByMovementId || !REVERSIBLE_REF.includes(m.refType) || m.product.deletedAt) throw new AppException('GDS_MOVEMENT_IMMUTABLE');
+      // the reversal of an entry is a manual exit: it does not take the units held by open orders either (shop option
+      // `reservedStockRemoval`; a reversal has no « Forcer », as for the stock below zero — `allow` keeps it as before 21/12)
+      const reserved = m.quantity > 0 ? { choice: (await shopOptionsOf(tx, TenantContext.workspaceId())).reservedStockRemoval } : undefined;
       const r = await this.move(tx, {
         productId: m.productId,
         variantId: m.variantId,
@@ -461,6 +467,7 @@ export class StockService implements OnModuleInit {
         refType: 'manual',
         refId: m.id,
         requireChange: true,
+        reserved,
       });
       // conditional update: two concurrent reversals of the same movement cannot both succeed
       const claimed = await tx.stockMovement.updateMany({ where: { id: m.id, reversedByMovementId: null }, data: { reversedByMovementId: r.movement!.id } });

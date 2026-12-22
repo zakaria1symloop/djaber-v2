@@ -180,12 +180,17 @@ describe('R6-3 — odd wording', () => {
     expect(fixMoroccan('Wach men wilaya t7ebb nwasslouk l\'commande ?')).toBe('Wach men wilaya t7ebb nwassloulek la commande ?');
     expect(wrongDarijaIn('صوف رقيق، مقاس واحد')).toBe(false);
   });
-  it('N10 T3: the server recap says the beyond-stock delay in plain words; the prompt forbids « au-delà du stock »', () => {
+  // shop option `delayNotice` (owner decision 21/12/2026): the sentence is written for a shop that chose `on` (the behaviour of 17/11) —
+  // with the default `off` the recap says nothing of a delay
+  it('N10 T3: the server recap says the beyond-stock delay in plain words (shop option delayNotice « on »); the prompt forbids « au-delà du stock »', () => {
     const r = recapOf({ items: [{ name: 'Montre connectée', quantity: 1, unitPrice: 15900 }], total: 16550, deliveryFee: 650, beyondStock: [{ name: 'Montre connectée', quantity: 1 }] });
-    const fr = orderRecapText(r, 'fr').split('\n');
+    const fr = orderRecapText(r, 'fr', { delayNotice: true }).split('\n');
     expect(fr.at(-2)).toBe('Une partie de la commande peut prendre un peu plus de temps à être livrée.');
-    expect(orderRecapText(r, 'arabizi')).toContain('Juz2 men la commande ymken yt3atel chwiya f tawsil.');
-    expect(orderRecapText(recapOf(), 'fr')).not.toContain('plus de temps');
+    expect(orderRecapText(r, 'arabizi', { delayNotice: true })).toContain('Juz2 men la commande ymken yt3atel chwiya f tawsil.');
+    expect(orderRecapText(recapOf(), 'fr', { delayNotice: true })).not.toContain('plus de temps');
+    // the default (`off`): the same recap without that line
+    expect(orderRecapText(r, 'fr')).toBe(fr.filter((_, k) => k !== fr.length - 2).join('\n'));
+    expect(orderRecapText(r, 'arabizi')).not.toContain('yt3atel');
     expect(productBlock({ id: 'm', name: 'Montre connectée', sku: 'M', price: 15900, oldPrice: null, stock: 0, sellOutOfStock: true, description: null, hasVariants: false, variants: [], imageUrl: 'u', imageKey: 'k', category: null, also: [] }, 1, 100)).toContain('never « au-delà du stock »');
   });
 });

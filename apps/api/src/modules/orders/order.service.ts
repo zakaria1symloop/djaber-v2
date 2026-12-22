@@ -9,6 +9,7 @@ import { prisma, TenantContext, type Order, type Prisma, type Tx } from '@djaber
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { CounterService } from '../../core/counter/counter.service';
+import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { RedisService } from '../../core/redis/redis.provider';
 import { AppException, conflict, forbidden, notFound } from '../../core/errors/app.exception';
 import { page, type Page } from '../../core/http/pagination';
@@ -16,16 +17,18 @@ import { memberRefusal } from '../../core/rbac/member-can';
 import { algiersDay, algiersTime } from '../../core/time/algiers';
 import { customerBlockedResult, type CreateOrderRequest, type OrderToolContext, type ToolResult } from '../ai/tools/order-tools';
 import { fold } from '../ai/tools/wilaya-aliases';
-import { reservedQuantities } from '../catalog/stock.service';
+import { holdsStock, reservedQuantities } from '../catalog/stock.service';
 import { ClientService } from '../clients/client.service';
 import { feeExplanation, FeeService, quoteFee } from '../delivery/fee.service';
 import { GeoService } from '../delivery/geo.service';
 import { stopdeskLabels, stopdeskText } from '../delivery/stopdesk-names';
 import { syncAvailability } from '../delivery/sync-cooldown';
+import { returnStockOf } from '../delivery/return-stock';
 import { exportDateTime, exportLabel } from '../jobs/export-cells';
 import { ExportService } from '../jobs/export.service';
 import { contextOf, type ConversationContext } from '../messaging/messaging.presenter';
 import { SafetyService } from '../messaging/safety.service';
+import { queueAutoSend } from './auto-send';
 import { OrderEffects, type Actor } from './order-effects.service';
 import { checkOrderedAt, checkPaymentPatch, isTerminal, itemsChange, itemsHistoryText, orderTotals, remainingOf, type Refusal, type StockLine } from './order-rules';
 import { ACTIVE_SHIPMENT, hasDeliveryAddress, ORDER_DETAIL_INCLUDE, ORDER_LIST_INCLUDE, parseAddressSnapshot, presentOrder, presentOrderListItem, type PresentCtx } from './order.presenter';
@@ -55,6 +58,7 @@ export class OrderService implements OnModuleInit {
     private readonly audit: AuditService,
     private readonly config: ConfigService,
     private readonly redis: RedisService,
+    private readonly queueOutbox: QueueOutbox,
   ) {}
 
   onModuleInit() {
@@ -140,7 +144,7 @@ export class OrderService implements OnModuleInit {
       this.presentCtx(locale),
       o.wilayaId ? prisma.deliveryFeeRule.findFirst({ where: { wilayaId: o.wilayaId } }) : null,
       prisma.workspace.findUniqueOrThrow({ where: { id: o.workspaceId }, select: { freeDeliveryThreshold: true } }),
-      o.status === 'new' ? reservedQuantities(prisma, o.items.filter((i) => i.product.trackStock).map((i) => i.product.id), [o.id]) : undefined,
+      o.status === 'new' ? reservedQuantities(prisma, o.items.filter((i) => holdsStock(i.product)).map((i) => i.product.id), [o.id]) : undefined, // ORD-004: nothing is held on a product sold out of stock
     ]);
     const actorNames = new Map<string, string>([...users.map((u) => [u.id, `${u.firstName} ${u.lastName}`.trim()] as [string, string]), ...agents.map((a) => [a.id, a.name] as [string, string])]);
     let explanation = '';
@@ -153,7 +157,7 @@ export class OrderService implements OnModuleInit {
       explanation = feeExplanation(q, o.wilaya ?? null, ctx.locale);
     }
     // the « Actualiser » wait of the order's parcels (UX-056 leftovers: same countdown as the tracking panel and the list)
-    const [desks, historyText, waits] = await Promise.all([stopdeskLabels([o.isStopdesk ? o.stopdeskId : null]), this.addressHistory(o.history, ctx.locale), syncAvailability(this.redis, o.shipments.map((s) => s.id))]);
+    const [desks, historyText, waits, returnStock] = await Promise.all([stopdeskLabels([o.isStopdesk ? o.stopdeskId : null]), this.addressHistory(o.history, ctx.locale), syncAvailability(this.redis, o.shipments.map((s) => s.id)), returnStockOf(o)]);
     ctx.syncAvailableAt = (shipmentId) => waits.get(shipmentId) ?? null;
     // full-test 15/11 ORDERS-03: a member's name for « Assignation ». Journey J05r-5: a « Rappel » line keeps its ISO instant
     // (the clients format it in the viewer's language — a server-formatted « 18 نوفمبر، 02:38 م » crashed the Arabic page);
@@ -165,7 +169,7 @@ export class OrderService implements OnModuleInit {
     const lineWord = (side: 'from' | 'to', name: string) => formatMessage(m[side === 'to' ? 'orders.history.itemRemoved' : 'orders.history.itemAdded'] ?? '{name}', { name });
     for (const h of o.history) if (h.field === 'items') historyText.set(h.id, { from: itemsHistoryText(h.from, 'from', lineWord), to: itemsHistoryText(h.to, 'to', lineWord) });
     const stopdeskName = o.isStopdesk && o.stopdeskId ? stopdeskText(desks.get(o.stopdeskId)) : null;
-    return presentOrder(o, { payments, actorNames, feeExplanation: explanation, stopdeskName, historyText, held }, ctx);
+    return presentOrder(o, { payments, actorNames, feeExplanation: explanation, stopdeskName, historyText, held, returnStock }, ctx);
   }
 
   /**
@@ -324,6 +328,10 @@ export class OrderService implements OnModuleInit {
         },
       });
       await this.afterCreate(tx, order, lines, actor, { amountPaid: input.amountPaid ?? 0, clientCreated: created });
+      // shop option `autoSendScope = all_confirmed` (04 §1.5): with « Envoi automatique » on, an order created directly
+      // « Confirmée » goes to the default courier like one confirmed with « Confirmer » (same job, same guards, same reason
+      // in its history when it cannot be sent). Default `confirm_action`: nothing is queued here
+      await queueAutoSend(tx, this.queueOutbox, order, null, actor.type === 'user' ? actor.id : null);
       return order.id;
     }, locale);
     return this.get(id, locale);

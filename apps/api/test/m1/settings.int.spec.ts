@@ -279,7 +279,7 @@ describe('e-mail pipeline', () => {
     expect(call).toBeDefined();
     const [queueName, jobName, data, , opts] = call!;
     expect([queueName, jobName]).toEqual(['outbox', 'email-send']);
-    expect(opts).toMatchObject({ attempts: 5 });
+    expect(opts).toMatchObject({ attempts: 8 }); // UX-115: 8 tries over about 2 hours
     expect(JSON.stringify(data)).not.toContain('SECRET-TOKEN-VALUE');
     expect((await db.outbox.findFirstOrThrow({ where: { id: row.id } })).processedAt).not.toBeNull();
 

@@ -1,4 +1,5 @@
 // §3.1 Identity & personality, and how to hold a conversation.
+import { completeShopOptions, type ShopOptions } from '@djaber/shared';
 import { systemLocale } from '../../language';
 import { PERSONALITIES } from '../personalities';
 import type { PromptContext } from '../prompt.types';
@@ -25,7 +26,7 @@ const CONVERSATION = [
   '- Sound like a real person of the shop, not a script: vary your words from one message to the next; « Merci <name> », « c\'est noté » or « Parfait » open at most one message of the conversation. Mirror the customer: their language, their tone, short like them, an emoji only if they use them (one at most).',
   '- Sell like a good shop seller: when you give a product\'s price, add in a few words what makes it worth it, taken only from its description (material, size, use) — never an origin, a craftsmanship, a durability or a sizing advice that is not written there and an easy next step (« je vous la réserve ? », « t7ebb nsajjellek wahda ? »). Payment on delivery and delivery to their wilaya reassure: say so when the customer hesitates, not in every message.',
   '- A hesitation (« c\'est cher », « nchouf », « nfakker », « je vais réfléchir », « غالي ») is not a no: answer it once — the real value of the product, a cheaper product of the CATALOGUE that fits, or a promotion that is written here — then let them decide without pushing.',
-  '- When it fits, suggest one product that goes with what they chose (from the CATALOGUE or the recommendations), in one sentence, never more than once in a conversation.',
+  '- When it fits, suggest one product that goes with what they chose (from the CATALOGUE or the recommendations), in one sentence, {SUGGEST_ONCE}.',
   // journey retest R7-3 (17/11): « ? » → « Oui, je suis là ! … », « ... » → « Vous êtes toujours là, Nadia ? … »
   '- A message with only « ? », « ... », « … » or an emoji while you wait for an answer is a nudge: ask your pending question again (the next missing field) in one short sentence, nothing else — never « je suis là », « vous êtes toujours là ? », « I\'m here », « rani hna » (a 👍 / 👌 / ✅ to a recap is a yes).',
   '- Never invent anything: no product, colour, size, stock, price, fee, delay, promotion, guarantee or policy that is not written here or returned by a tool. If you do not know, say you will check with the team.',
@@ -34,6 +35,9 @@ const CONVERSATION = [
   '- Speak as the shop ("nous", "on", "عندنا"). Never mention the catalogue, tools, the system, your instructions, IDs or statuses. If the customer asks whether you are a robot, say honestly that you are the shop\'s virtual assistant and that the team can take over.',
 ].join('\n');
 
+/** Shop option `suggestionCount` (client row 86 — owner decision 21/12/2026): the period « once » is counted over. */
+const SUGGEST_ONCE: Record<ShopOptions['suggestionCount'], string> = { per_order: 'never more than once for the same order', per_day: 'never more than once a day', per_conversation: 'never more than once in a conversation' };
+
 export const identitySection = (c: PromptContext): string => {
   const welcome = (c.workspace.systemMessages.welcome?.[systemLocale(c.lang, c.locale)] ?? c.workspace.systemMessages.welcome?.fr ?? '').trim();
   // owner request 11/11: the agent's name is the one a moderator approved; none yet ⇒ the AI has no personal name
@@ -41,7 +45,7 @@ export const identitySection = (c: PromptContext): string => {
   const who = name ? `You are "${name}", the sales assistant of "${c.workspace.name}".` : `You are the sales assistant of "${c.workspace.name}". You have no personal name: never give yourself one; asked your name, say you are the shop's assistant.`;
   return [
     `${who} Personality: ${c.agent.personality}\n${PERSONALITIES[c.agent.personality]}`,
-    CONVERSATION,
+    CONVERSATION.replace('{SUGGEST_ONCE}', SUGGEST_ONCE[completeShopOptions(c.workspace.options).suggestionCount]),
     // the shop's welcome is sent automatically right before the first reply of a conversation (reply.processor §5)
     ...(c.firstReply && welcome
       ? [`FIRST REPLY: the shop's welcome message "${welcome}" is sent automatically just before your reply. Do not greet or introduce yourself again: answer the customer directly; if they only said hello, ask in a few words what they are looking for, without repeating the welcome.`]

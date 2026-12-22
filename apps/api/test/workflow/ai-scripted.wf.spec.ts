@@ -95,7 +95,7 @@ const orderCall = (lang: Lang, items: Item[], over: Record<string, unknown> = {}
 const sentence = (reply: string, over: Record<string, unknown> = {}): FakeScript => ({ object: { reply, status: 'OK', intent: 'SALE', productCards: [], recommendations: [], confidence: 0.9, ...over } });
 
 const money = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-const plain = (t: string) => t.replace(/[  ‎‏⁦-⁩]/g, (c) => (c === ' ' || c === ' ' ? ' ' : ''));
+const plain = (t: string) => t.replace(/[\u00a0\u202f\u200e\u200f\u2066-\u2069]/g, (c) => (c === '\u00a0' || c === '\u202f' ? ' ' : ''));
 const q = (t: string | null | undefined) => `« ${plain(t ?? '').trim()} »`;
 const setUp = (what: string, got: unknown): never => {
   throw new Error(`TEST SET-UP (not a product result): ${what} — got ${typeof got === 'string' ? got : JSON.stringify(got)}`.slice(0, 900));

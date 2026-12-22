@@ -10,6 +10,7 @@ import { Controller, Get } from '@nestjs/common';
 import request from 'supertest';
 import { authenticator } from 'otplib';
 import { rawPrisma as db, TenantContext, type Tx } from '@djaber/db';
+import { ADMIN_TEXT_MAX } from '@djaber/shared';
 import { RequirePermission } from '../../src/core/auth/decorators';
 import { CryptoService } from '../../src/core/crypto/crypto.service';
 import { FlagsService } from '../../src/core/flags/flags.service';
@@ -110,6 +111,29 @@ describe('PFS-07 limits & versioned settings', () => {
     } finally {
       if (before) await db.platformSetting.update({ where: { key: 'limits' }, data: { value: before.value as object } });
     }
+  });
+
+  it('21/12 the texts of the settings have the maximum the fields show: a motive, a flag description, Meta notes or a legal contact too long is refused under its own field name, nothing is saved', async () => {
+    expect(ADMIN_TEXT_MAX).toEqual({ reason: 500, flagDescription: 500, metaNotes: 1000, legalUrl: 2048, email: 254 });
+    const contactsBefore = await db.platformSetting.findUnique({ where: { key: 'legal_contacts' } });
+    const contacts = { accountDeletionUrl: 'https://djaber.ai/suppression-compte', dpoEmail: 'dpo@djaber.ai' };
+    // the motive: 500 characters at most
+    const longReason = await sa.put('/admin/settings/legal_contacts', { value: contacts, reason: 'x'.repeat(ADMIN_TEXT_MAX.reason + 1) }).expect(422);
+    expect(longReason.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { reason: 'validation.length' } });
+    // the legal contacts: each refused value is named (`value.<field>`), the length with its own message
+    const longUrl = await sa.put('/admin/settings/legal_contacts', { value: { accountDeletionUrl: `https://djaber.ai/${'a'.repeat(ADMIN_TEXT_MAX.legalUrl)}`, dpoEmail: 'pas-un-e-mail' }, reason: REASON }).expect(422);
+    expect(longUrl.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { 'value.accountDeletionUrl': 'validation.length', 'value.dpoEmail': 'validation.email' } });
+    expect((await sa.put('/admin/settings/legal_contacts', { value: { ...contacts, accountDeletionUrl: 'http://djaber.ai/suppression' }, reason: REASON }).expect(422)).body.error.fields).toEqual({ 'value.accountDeletionUrl': 'validation.url' });
+    expect((await db.platformSetting.findUnique({ where: { key: 'legal_contacts' } }))?.version ?? 0).toBe(contactsBefore?.version ?? 0);
+    // the description of a flag: 500
+    const key = `len_${randomUUID().slice(0, 6)}`;
+    const flag = await sa.post('/admin/feature-flags', { key, description: 'd'.repeat(ADMIN_TEXT_MAX.flagDescription + 1) }).expect(422);
+    expect(flag.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { description: 'validation.length' } });
+    expect(await db.featureFlag.findUnique({ where: { key } })).toBeNull();
+    // the notes of a Meta permission: 1 000
+    const scope = (await sa.get('/admin/meta/permissions').expect(200)).body.data[0].scope as string;
+    const notes = await sa.patch(`/admin/meta/permissions/${scope}`, { status: 'not_requested', notes: 'n'.repeat(ADMIN_TEXT_MAX.metaNotes + 1) }).expect(422);
+    expect(notes.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { notes: 'validation.length' } });
   });
 });
 

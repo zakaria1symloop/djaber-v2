@@ -2,6 +2,8 @@
 // items incl. auto-approved and 0 rejected in 30 d), `any → watch` automatically (≥ 3 counterfeit rejections in 90 d; at 5
 // the workspace is proposed for suspension in ADM-01, never suspended automatically), `standard → trusted` and
 // `watch → standard` manual only (moderator, reason, audited). Automatic changes are audited with `actorType=system`.
+// A level set by hand is not undone by the count that was already there: `any → watch` needs a counterfeit refusal decided
+// after the manual change (`evaluateWatch`).
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { prisma, type Prisma, type TrustLevel, type Tx } from '@djaber/db';
 import { AuditService } from '../../../core/audit/audit.service';
@@ -32,8 +34,15 @@ export class TrustLevelService implements OnModuleInit {
     this.registry.cron('sched-trust-levels', '45 3 * * *', () => this.sweep());
   }
 
-  private counterfeit90d(workspaceId: string) {
-    return prisma.moderationItem.count({ where: { workspaceId, decision: 'counterfeit', status: { in: ['rejected', 'appealed', 'appeal_rejected'] }, decidedAt: { gte: new Date(Date.now() - 90 * DAY) } } });
+  /** Counterfeit refusals of the last 90 days; `after`: only those decided after that moment. */
+  private counterfeit90d(workspaceId: string, after?: Date) {
+    return prisma.moderationItem.count({ where: { workspaceId, decision: 'counterfeit', status: { in: ['rejected', 'appealed', 'appeal_rejected'] }, decidedAt: { gte: new Date(Date.now() - 90 * DAY), ...(after ? { gt: after } : {}) } } });
+  }
+
+  /** When a moderator last set the level by hand (`change`, audited as an admin action; kept 24 months), else null. */
+  private async lastManualChange(workspaceId: string): Promise<Date | null> {
+    const row = await prisma.auditLog.findFirst({ where: { entity: 'Workspace', entityId: workspaceId, action: 'workspace.trust_level', actorType: 'admin' }, orderBy: { at: 'desc' }, select: { at: true } });
+    return row?.at ?? null;
   }
 
   private async setLevel(tx: Tx | typeof prisma, workspaceId: string, from: TrustLevel, to: TrustLevel, by: PlatformActor | null, reason: string) {
@@ -60,13 +69,21 @@ export class TrustLevelService implements OnModuleInit {
     });
   }
 
-  /** `any → watch` at ≥ 3 counterfeit rejections in 90 days (every item then goes to human review). */
+  /**
+   * `any → watch` at ≥ 3 counterfeit rejections in 90 days (every item then goes to human review).
+   * Workflow test 20/12 (MOD-035): a level set by hand holds until a NEW counterfeit refusal. The count alone put the shop
+   * back on watch at its next refusal of any reason, and at 03:45 with no refusal at all — the return `watch → standard`
+   * (manual only, 04 §12) never lasted a day while the three refusals were under 90 days old. The 90-day count itself is
+   * unchanged: one counterfeit refusal after the manual change is enough when the total is still ≥ 3.
+   */
   async evaluateWatch(workspaceId: string) {
     return sys(async () => {
       const ws = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { trustLevel: true } });
       if (!ws || ws.trustLevel === 'watch') return null;
       const n = await this.counterfeit90d(workspaceId);
       if (n < WATCH_COUNTERFEIT) return null;
+      const manual = await this.lastManualChange(workspaceId);
+      if (manual && (await this.counterfeit90d(workspaceId, manual)) === 0) return null;
       await this.setLevel(prisma, workspaceId, ws.trustLevel, 'watch', null, `auto: ${n} counterfeit rejections in 90 d`);
       await this.outbox.ws(prisma, 'admin:platform', 'platform.alert', { kind: 'trust_watch', payload: { workspaceId, counterfeit90d: n } }, `platform.alert:watch:${workspaceId}:${n}`);
       const shop = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { name: true } });

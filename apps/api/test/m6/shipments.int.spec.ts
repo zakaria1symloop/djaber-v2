@@ -4,12 +4,13 @@ import { TenantContext, type Tx } from '@djaber/db';
 import { ProcessorRegistry } from '../../src/core/queue/processor.registry';
 import { RedisService } from '../../src/core/redis/redis.provider';
 import { ShipmentEffects } from '../../src/modules/delivery/shipment-effects.service';
+import { ShipmentService } from '../../src/modules/delivery/shipment.service';
 import { anonymous, asAdmin, asOperator, asOwner } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { jobOf } from '../support/m2';
 import { connectedPage, forbidNetwork, newSender, receive, wsOf } from '../support/m3';
 import { closeOutbox } from '../support/m4';
-import { cashOf, newOrder, orderBody, postOrder, productStock, seedFees } from '../support/m5';
+import { address, cashOf, newOrder, orderBody, postOrder, productStock, seedFees, status } from '../support/m5';
 import { addCourier, confirmedOrder, db, drain, fakeCourier, idem, reloadOrder, send, sendAndWork, sendBody, shipmentRow } from '../support/m6';
 
 let app: TestApp;
@@ -435,6 +436,46 @@ describe('auto-send & stop-desks (D9, DLV-09)', () => {
     expect((await reloadOrder(owner, manual.id)).deliveryStatus).toBe('not_sent');
   });
 
+  it('ORD-060 — automatic send on and the order cannot be sent as it is: it stays confirmed, no parcel, and its history says why (office to choose, no active courier) — once', async () => {
+    const { owner, courier } = await shop('yalidine');
+    await owner.patch('/workspace', { autoSendToCourier: true }).expect(200);
+    const autoLines = (o: Record<string, any>) => o.history.filter((h: any) => h.field === 'deliveryStatus');
+    // office (stop-desk) order saved without an office of the courier
+    const { order } = await confirmedOrder(owner, { delivery: address({ isStopdesk: true, address: null }) });
+    await drain(app, owner.workspaceId);
+    const o = await reloadOrder(owner, order.id);
+    expect(o).toMatchObject({ status: 'confirmed', deliveryStatus: 'not_sent' });
+    expect(o.shipments).toHaveLength(0);
+    expect(await db.shipment.count({ where: { orderId: order.id } })).toBe(0);
+    expect(autoLines(o)).toHaveLength(1);
+    expect(autoLines(o)[0]).toMatchObject({ to: 'not_sent', actor: { type: 'system' }, reason: 'envoi automatique au transporteur non fait · choisissez le bureau du transporteur (stop-desk), puis envoyez la commande' });
+    // the job run twice says it once; the order is still sendable by hand
+    await TenantContext.runSystem(() => app.app.get(ShipmentService).autoSend({ orderId: order.id, workspaceId: owner.workspaceId }));
+    const again = await reloadOrder(owner, order.id);
+    expect(autoLines(again)).toHaveLength(1);
+    expect(again.version).toBe(o.version);
+    expect(again.actions.find((a: any) => a.key === 'send_courier')).toMatchObject({ enabled: true });
+    expect(fakeCourier(app).callsOf('create', 'yalidine')).toHaveLength(0);
+
+    // the courier switched off after the option was turned on: the line names it
+    await owner.patch(`/delivery/couriers/${courier.id}`, { isActive: false }).expect(200);
+    const { order: home } = await confirmedOrder(owner);
+    await drain(app, owner.workspaceId);
+    const h = await reloadOrder(owner, home.id);
+    expect(h).toMatchObject({ status: 'confirmed', deliveryStatus: 'not_sent' });
+    expect(autoLines(h)).toHaveLength(1);
+    expect(autoLines(h)[0].reason).toMatch(/^envoi automatique au transporteur non fait · Aucun transporteur actif/);
+
+    // an order that IS sent automatically carries no such line (which orders are sent is unchanged)
+    await owner.patch(`/delivery/couriers/${courier.id}`, { isActive: true }).expect(200);
+    const { order: sendable } = await confirmedOrder(owner);
+    await drain(app, owner.workspaceId);
+    const s = await reloadOrder(owner, sendable.id);
+    expect(await db.shipment.count({ where: { orderId: sendable.id } })).toBe(1);
+    expect(s.deliveryStatus).not.toBe('not_sent');
+    expect(s.history.some((x: any) => /envoi automatique/.test(x.reason ?? ''))).toBe(false);
+  });
+
   it('a Yalidine account loads its stop-desks (centers) for the send dialog', async () => {
     const { owner } = await shop('yalidine');
     await drain(app, owner.workspaceId);
@@ -712,5 +753,395 @@ describe('journey J08 — self-delivery parcels and delivery figures', () => {
     expect(new Map(orows.map((r) => [r[oh!.indexOf('N°')], Number(r[oh!.indexOf('Reste')])]))).toEqual(expected);
     const [zh, ...zrows] = parseCsv((await fileOf('/orders/export?scope=all&format=csv&courierFormat=zrexpress')).toString('utf8'));
     expect(new Map(zrows.map((r) => [r[zh!.indexOf('Référence')], Number(r[zh!.indexOf('Total')])]))).toEqual(expected);
+  });
+});
+
+describe('shop options `shippedWhen` and `autoSendScope` (04 §1.2 / §1.5, owner decision 21/12/2026)', () => {
+  type Owner = Awaited<ReturnType<typeof asOwner>>;
+  const WAITING = 'colis créé chez le transporteur : la commande passera à « Expédiée » au ramassage';
+  const option = (owner: Owner, options: Record<string, string>) => owner.patch('/workspace', { options }).expect(200);
+  /** The courier reports `raw` for the parcel; « Actualiser » (its 5-min wait cleared) + the worker. */
+  const courierSays = async (owner: Owner, parcel: Record<string, any>, raw: string) => {
+    fakeCourier(app).setStatus(parcel.trackingNumber, raw);
+    await app.app.get(RedisService).client.del(`trk:manual:${parcel.id}`);
+    await owner.post(`/shipments/${parcel.id}/sync`).expect(202);
+    await drain(app, owner.workspaceId);
+  };
+  /** A confirmed order taken in a Messenger conversation (the customer texts land there). */
+  const talkingOrder = async (owner: Owner, page: Awaited<ReturnType<typeof connectedPage>>) => {
+    const { conversation } = await receive(app, page, newSender(), { text: 'bonjour' });
+    const { order, product } = await confirmedOrder(owner);
+    await db.order.update({ where: { id: order.id }, data: { conversationId: conversation.id } });
+    return { order, product, conversationId: conversation.id };
+  };
+  const texts = async (conversationId: string) => (await db.message.findMany({ where: { conversationId, author: 'system' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { text: true } })).map((m) => m.text ?? '');
+  const enRoute = async (conversationId: string) => (await texts(conversationId)).filter((t) => t.includes('en route'));
+  const statusLines = (o: Record<string, any>) => o.history.filter((h: any) => h.field === 'status').map((h: any) => `${h.from ?? ''}>${h.to}`);
+  const shippedHooks = (orderId: string) => db.outbox.count({ where: { topic: 'webhook', key: { startsWith: `order.shipped:${orderId}` } } });
+  const leftTheShop = async (owner: Owner) => (await owner.get('/analytics/overview?period=30d').expect(200)).body.data.kpis.deliveryRate.hint.shipped as number;
+
+  it('shippedWhen = picked_up: the parcel is created, the order waits « En préparation » without « en route »; the pickup makes it « Expédiée » and sends the message — once', async () => {
+    const { owner } = await shop('zrexpress');
+    await option(owner, { shippedWhen: 'picked_up' });
+    const page = await connectedPage(owner, app);
+    const { order, conversationId } = await talkingOrder(owner, page);
+
+    const parcel = await sendAndWork(app, owner, order);
+    expect(parcel).toMatchObject({ status: 'sent', trackingNumber: expect.stringMatching(/^ZR-\d{6}$/) });
+    let o = await reloadOrder(owner, order.id);
+    expect(o).toMatchObject({ status: 'preparing', deliveryStatus: 'sent', shippedAt: null, shipment: { provider: 'zrexpress', status: 'sent', trackingNumber: parcel.trackingNumber } });
+    // the order page says why a parcel exists and the order is not « Expédiée »
+    expect(o.history.find((h: any) => h.field === 'status' && h.to === 'preparing')).toMatchObject({ from: 'confirmed', actor: { type: 'courier' }, reason: WAITING });
+    expect(await enRoute(conversationId)).toEqual([]);
+    expect(await shippedHooks(order.id)).toBe(0);
+    // the team is told the parcel exists, as before
+    expect(await db.notification.count({ where: { workspaceId: owner.workspaceId, type: 'shipment_created' } })).toBeGreaterThan(0);
+    // the figures: a parcel waiting for the courier (« en attente de ramassage »), an order that has not left the shop yet
+    expect((await owner.get('/delivery/overview').expect(200)).body.data.kpis).toMatchObject({ toSend: 0, pendingPickup: 1, inTransit: 0 });
+    expect(await leftTheShop(owner)).toBe(0);
+    // an order waiting for its courier is not cancelled / sent twice (as a shipped one)
+    expect((await owner.post(`/orders/${order.id}/cancel`, { reason: 'changed_mind' }).set(idem()).expect(409)).body.error.code).toBe('DELIVERY_ORDER_ALREADY_SENT');
+    expect((await send(owner, o).expect(409)).body.error.code).toBe('DELIVERY_ORDER_ALREADY_SENT');
+
+    await courierSays(owner, parcel, 'Ramassé');
+    o = await reloadOrder(owner, order.id);
+    expect(o).toMatchObject({ status: 'shipped', deliveryStatus: 'in_transit', shipment: { status: 'picked_up' } });
+    expect(o.shippedAt).not.toBeNull();
+    expect(statusLines(o)).toEqual(expect.arrayContaining(['confirmed>preparing', 'preparing>shipped']));
+    expect(o.history.find((h: any) => h.field === 'status' && h.to === 'shipped')).toMatchObject({ actor: { type: 'courier' } });
+    const sent = await enRoute(conversationId);
+    expect(sent).toHaveLength(1);
+    // the same text as at creation under the default: number, public tracking page, the delivery company
+    const row = await shipmentRow(parcel.id);
+    expect(sent[0]).toContain(parcel.trackingNumber);
+    expect(sent[0]).toContain(`/s/${row.publicTrackingToken}`);
+    expect(sent[0]).toContain('(ZR Express)');
+    expect(await shippedHooks(order.id)).toBe(1);
+    expect(await leftTheShop(owner)).toBe(1);
+    expect((await owner.get('/delivery/overview').expect(200)).body.data.kpis).toMatchObject({ pendingPickup: 0, inTransit: 1 });
+
+    // the rest of the trip is unchanged — and « en route » is never said twice
+    await courierSays(owner, parcel, 'Sorti en livraison');
+    await courierSays(owner, parcel, 'Livré');
+    o = await reloadOrder(owner, order.id);
+    expect(o).toMatchObject({ status: 'delivered', deliveryStatus: 'delivered', paymentStatus: 'paid' });
+    expect(await enRoute(conversationId)).toHaveLength(1);
+    expect((await texts(conversationId)).some((t) => t.includes('en cours de livraison'))).toBe(true);
+    expect(await shippedHooks(order.id)).toBe(1);
+  });
+
+  it('shippedWhen = picked_up: the pickup is never reported — the first later status ships the order (never behind its parcel); « en route » only while the parcel is on its way', async () => {
+    const { owner } = await shop('ecotrack');
+    await option(owner, { shippedWhen: 'picked_up' });
+    const page = await connectedPage(owner, app);
+
+    // out for delivery first: « en route » (with the tracking link), then « en cours de livraison »
+    const out = await talkingOrder(owner, page);
+    const p1 = await sendAndWork(app, owner, out.order);
+    expect(await reloadOrder(owner, out.order.id)).toMatchObject({ status: 'preparing', deliveryStatus: 'sent' });
+    await courierSays(owner, p1, 'Sorti en livraison');
+    expect(await reloadOrder(owner, out.order.id)).toMatchObject({ status: 'shipped', deliveryStatus: 'out_for_delivery' });
+    const said = (await texts(out.conversationId)).filter((t) => t.includes('en route') || t.includes('en cours de livraison'));
+    expect(said).toHaveLength(2);
+    expect(said[0]).toContain('en route');
+    expect(said[0]).toContain(p1.trackingNumber);
+    expect(said[1]).toContain('en cours de livraison');
+
+    // an order the merchant had put « En préparation » himself waits there too (the delivery line of its history says why)
+    const prepared = await talkingOrder(owner, page);
+    const byHand = (await status(owner, prepared.order, 'preparing').expect(200)).body.data;
+    const p2 = await sendAndWork(app, owner, byHand);
+    let o = await reloadOrder(owner, prepared.order.id);
+    expect(o).toMatchObject({ status: 'preparing', deliveryStatus: 'sent' });
+    expect(o.history.find((h: any) => h.field === 'deliveryStatus' && h.to === 'sent')).toMatchObject({ reason: WAITING });
+    // delivered first: the order is « Expédiée » then « Livrée » in the same instant (COD rule as before), no « en route » after the fact
+    await courierSays(owner, p2, 'Livré');
+    o = await reloadOrder(owner, prepared.order.id);
+    expect(o).toMatchObject({ status: 'delivered', deliveryStatus: 'delivered', paymentStatus: 'paid', amountPaid: prepared.order.total });
+    expect(o.shippedAt).not.toBeNull();
+    expect(statusLines(o)).toEqual(expect.arrayContaining(['preparing>shipped', 'shipped>delivered']));
+    expect(await enRoute(prepared.conversationId)).toEqual([]);
+    expect(await shippedHooks(prepared.order.id)).toBe(1);
+
+    // a failed attempt first: « Expédiée », the failure message, no « en route »
+    const failed = await talkingOrder(owner, page);
+    const p3 = await sendAndWork(app, owner, failed.order);
+    await courierSays(owner, p3, 'Client absent');
+    expect(await reloadOrder(owner, failed.order.id)).toMatchObject({ status: 'shipped', deliveryStatus: 'failed' });
+    expect(await enRoute(failed.conversationId)).toEqual([]);
+
+    // a return reported first (webhook): « Expédiée », waiting for the reception — which then closes the order as before
+    const back = await talkingOrder(owner, page);
+    const p4 = await sendAndWork(app, owner, back.order);
+    await TenantContext.runAs(owner.workspaceId, () => db.$transaction((tx) => app.app.get(ShipmentEffects).apply(tx as unknown as Tx, p4.id, { rawStatus: 'Retour livré', mapped: 'returned', source: 'webhook' })));
+    expect(await reloadOrder(owner, back.order.id)).toMatchObject({ status: 'shipped', deliveryStatus: 'returned' });
+    expect(await enRoute(back.conversationId)).toEqual([]);
+    await owner.post(`/shipments/${p4.id}/mark-returned`, { restoreStock: true }).set(idem()).expect(200);
+    expect(await reloadOrder(owner, back.order.id)).toMatchObject({ status: 'returned' });
+
+    // « Marquer retournée » by hand on a parcel still waiting (no courier report at all): the order closes, no refusal
+    const silent = await talkingOrder(owner, page);
+    const p5 = await sendAndWork(app, owner, silent.order);
+    const stockBefore = await productStock(silent.product.id);
+    await owner.post(`/shipments/${p5.id}/mark-returned`, { reason: 'refused', restoreStock: true }).set(idem()).expect(200);
+    o = await reloadOrder(owner, silent.order.id);
+    expect(o).toMatchObject({ status: 'returned', deliveryStatus: 'returned' });
+    expect(statusLines(o)).toEqual(expect.arrayContaining(['preparing>shipped', 'shipped>returned']));
+    expect(await productStock(silent.product.id)).toBe((stockBefore ?? 0) + 1);
+    expect(await enRoute(silent.conversationId)).toEqual([]);
+  });
+
+  it('shippedWhen = picked_up: the parcel cancelled before the pickup puts the order back to « Confirmée » / not sent (or cancels it), as the cancel of a shipped order does', async () => {
+    const { owner } = await shop('yalidine');
+    await option(owner, { shippedWhen: 'picked_up' });
+    const { order } = await confirmedOrder(owner);
+    const parcel = await sendAndWork(app, owner, order, { isStopdesk: false });
+    expect(await reloadOrder(owner, order.id)).toMatchObject({ status: 'preparing', deliveryStatus: 'sent' });
+    await owner.post(`/shipments/${parcel.id}/cancel`, { then: 'confirmed' }).expect(202);
+    await drain(app, owner.workspaceId);
+    expect((await shipmentRow(parcel.id)).status).toBe('cancelled');
+    const o = await reloadOrder(owner, order.id);
+    expect(o).toMatchObject({ status: 'confirmed', deliveryStatus: 'not_sent', shippedAt: null });
+    expect(o.history.find((h: any) => h.field === 'status' && h.from === 'preparing' && h.to === 'confirmed')).toMatchObject({ reason: 'parcel_cancelled' });
+    expect(o.actions.find((a: any) => a.key === 'send_courier')).toMatchObject({ enabled: true });
+    // sent again: it waits again
+    const again = await sendAndWork(app, owner, o, { isStopdesk: false });
+    expect(again.status).toBe('sent');
+    expect(await reloadOrder(owner, order.id)).toMatchObject({ status: 'preparing', deliveryStatus: 'sent' });
+    // « Annuler aussi la commande »
+    await owner.post(`/shipments/${again.id}/cancel`, { then: 'cancelled', reason: 'changed_mind' }).expect(202);
+    await drain(app, owner.workspaceId);
+    expect(await reloadOrder(owner, order.id)).toMatchObject({ status: 'cancelled', cancelReason: 'changed_mind' });
+
+    // a parcel never created at the courier (still queued at Djaber) leaves the order where it was, as before
+    const { order: q } = await confirmedOrder(owner);
+    fakeCourier(app).unavailable('yalidine', true);
+    const queued = await send(owner, q, { isStopdesk: false }).expect(202);
+    await db.outbox.updateMany({ where: { workspaceId: owner.workspaceId, processedAt: null, topic: 'job' }, data: { processedAt: new Date() } });
+    await owner.post(`/shipments/${queued.body.data.id}/cancel`, { then: 'confirmed' }).expect(200);
+    expect(await reloadOrder(owner, q.id)).toMatchObject({ status: 'confirmed', deliveryStatus: 'not_sent' });
+    fakeCourier(app).unavailable('yalidine', false);
+
+    // after the pickup the cancel is refused as before
+    const { order: picked } = await confirmedOrder(owner);
+    const p2 = await sendAndWork(app, owner, picked, { isStopdesk: false });
+    await courierSays(owner, p2, 'Ramassé');
+    expect((await owner.post(`/shipments/${p2.id}/cancel`, {}).expect(409)).body.error.code).toBe('COURIER_CANCEL_NOT_ALLOWED');
+    expect(await reloadOrder(owner, picked.id)).toMatchObject({ status: 'shipped' });
+  });
+
+  it('shippedWhen = picked_up: own delivery is not concerned (shipped at once); « Marquer expédiée » by hand on a waiting order works as before and the pickup adds nothing', async () => {
+    const { owner } = await shop('zrexpress');
+    await option(owner, { shippedWhen: 'picked_up' });
+    // « Livraison propre »: no courier will ever report a pickup
+    const { order: own } = await confirmedOrder(owner);
+    const ownParcel = (await owner.post(`/orders/${own.id}/ship-manual`, {}).expect(200)).body.data;
+    expect(ownParcel).toMatchObject({ status: 'shipped', deliveryStatus: 'sent', shipments: [expect.objectContaining({ provider: 'manual', status: 'sent' })] });
+    expect(ownParcel.shippedAt).not.toBeNull();
+    const { order: bulk } = await confirmedOrder(owner);
+    await owner.post('/shipments/bulk/ship-manual', { ids: [bulk.id] }).set(idem()).expect(200);
+    expect(await reloadOrder(owner, bulk.id)).toMatchObject({ status: 'shipped', shipment: { provider: 'manual', status: 'sent' } });
+
+    // a courier parcel waits; the merchant marks the order shipped himself
+    const page = await connectedPage(owner, app);
+    const { order, conversationId } = await talkingOrder(owner, page);
+    const parcel = await sendAndWork(app, owner, order);
+    const waiting = await reloadOrder(owner, order.id);
+    expect(waiting).toMatchObject({ status: 'preparing', deliveryStatus: 'sent' });
+    await status(owner, waiting, 'shipped').expect(200);
+    let o = await reloadOrder(owner, order.id);
+    expect(o).toMatchObject({ status: 'shipped', deliveryStatus: 'sent', shipment: { provider: 'zrexpress', status: 'sent' } });
+    expect(await db.shipment.count({ where: { orderId: order.id } })).toBe(1);
+    await courierSays(owner, parcel, 'Ramassé');
+    o = await reloadOrder(owner, order.id);
+    expect(o).toMatchObject({ status: 'shipped', deliveryStatus: 'in_transit' });
+    expect(statusLines(o).filter((l: string) => l.endsWith('>shipped'))).toHaveLength(1);
+    expect(await enRoute(conversationId)).toEqual([]);
+  });
+
+  it('shippedWhen = parcel_created (default, also when chosen back): « Expédiée » and « en route » at the creation of the parcel; the pickup changes the delivery status only', async () => {
+    const { owner } = await shop('zrexpress');
+    expect((await owner.get('/workspace').expect(200)).body.data.options).toMatchObject({ shippedWhen: 'parcel_created', autoSendScope: 'confirm_action' });
+    await option(owner, { shippedWhen: 'picked_up' });
+    await option(owner, { shippedWhen: 'parcel_created' });
+    const page = await connectedPage(owner, app);
+    const { order, conversationId } = await talkingOrder(owner, page);
+    const parcel = await sendAndWork(app, owner, order);
+    let o = await reloadOrder(owner, order.id);
+    expect(o).toMatchObject({ status: 'shipped', deliveryStatus: 'sent' });
+    expect(o.shippedAt).not.toBeNull();
+    expect(o.history.some((h: any) => h.reason === WAITING)).toBe(false);
+    expect(await enRoute(conversationId)).toHaveLength(1);
+    expect(await leftTheShop(owner)).toBe(1);
+    const version = o.version;
+    await courierSays(owner, parcel, 'Ramassé');
+    o = await reloadOrder(owner, order.id);
+    expect(o).toMatchObject({ status: 'shipped', deliveryStatus: 'in_transit', version: version + 1 });
+    expect([...statusLines(o)].sort()).toEqual(['>new', 'confirmed>shipped', 'new>confirmed']);
+    expect(await enRoute(conversationId)).toHaveLength(1);
+    expect(await shippedHooks(order.id)).toBe(1);
+  });
+
+  it('shippedWhen switched back to parcel_created while orders wait for their pickup: they still follow their parcel (« Expédiée » + one « en route » at the pickup, cancel before it ⇒ « Confirmée », return ⇒ « Retournée »); an order that never waited for its parcel keeps today\'s behaviour', async () => {
+    const { owner } = await shop('yalidine');
+    const page = await connectedPage(owner, app);
+    await option(owner, { shippedWhen: 'picked_up' });
+    const a = await talkingOrder(owner, page);
+    const parcelA = await sendAndWork(app, owner, a.order, { isStopdesk: false });
+    const { order: b } = await confirmedOrder(owner);
+    const parcelB = await sendAndWork(app, owner, b, { isStopdesk: false });
+    const { order: c } = await confirmedOrder(owner);
+    const parcelC = await sendAndWork(app, owner, c, { isStopdesk: false });
+    const e = await talkingOrder(owner, page);
+    const parcelE = await sendAndWork(app, owner, e.order, { isStopdesk: false });
+    for (const id of [a.order.id, b.id, c.id, e.order.id]) expect(await reloadOrder(owner, id)).toMatchObject({ status: 'preparing', deliveryStatus: 'sent', shippedAt: null });
+
+    // the shop goes back to the default while four orders wait for their courier
+    await option(owner, { shippedWhen: 'parcel_created' });
+    expect((await owner.get('/workspace').expect(200)).body.data.options).toMatchObject({ shippedWhen: 'parcel_created' });
+    expect(await enRoute(a.conversationId)).toEqual([]);
+
+    // the pickup is reported: « Expédiée » and « en route », once — the order is not left « En préparation » behind its parcel
+    await courierSays(owner, parcelA, 'Ramassé');
+    let o = await reloadOrder(owner, a.order.id);
+    expect(o).toMatchObject({ status: 'shipped', deliveryStatus: 'in_transit', shipment: { status: 'picked_up' } });
+    expect(o.shippedAt).not.toBeNull();
+    const sent = await enRoute(a.conversationId);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(parcelA.trackingNumber);
+    expect(await shippedHooks(a.order.id)).toBe(1);
+    // the rest of the trip is unchanged — « en route » is never said twice
+    await courierSays(owner, parcelA, 'Sorti en livraison');
+    await courierSays(owner, parcelA, 'Livré');
+    o = await reloadOrder(owner, a.order.id);
+    expect(o).toMatchObject({ status: 'delivered', deliveryStatus: 'delivered' });
+    expect(statusLines(o).filter((l: string) => l.endsWith('>shipped'))).toHaveLength(1);
+    expect(await enRoute(a.conversationId)).toHaveLength(1);
+    expect(await shippedHooks(a.order.id)).toBe(1);
+
+    // a waiting parcel cancelled before its pickup: the order is back to « Confirmée » / not sent
+    await owner.post(`/shipments/${parcelB.id}/cancel`, { then: 'confirmed' }).expect(202);
+    await drain(app, owner.workspaceId);
+    o = await reloadOrder(owner, b.id);
+    expect(o).toMatchObject({ status: 'confirmed', deliveryStatus: 'not_sent', shippedAt: null });
+    expect(o.history.find((h: any) => h.field === 'status' && h.from === 'preparing' && h.to === 'confirmed')).toMatchObject({ reason: 'parcel_cancelled' });
+    // sent again under the default: « Expédiée » at once. This order waited for its FIRST parcel only: put back to
+    // « Confirmée » by hand while the new parcel lives, the pickup of that one leaves it alone (today's behaviour)
+    const parcelB2 = await sendAndWork(app, owner, o, { isStopdesk: false });
+    o = await reloadOrder(owner, b.id);
+    expect(o).toMatchObject({ status: 'shipped', deliveryStatus: 'sent', shipment: { status: 'sent' } });
+    await status(owner, o, 'confirmed').expect(200);
+    await courierSays(owner, parcelB2, 'Ramassé');
+    o = await reloadOrder(owner, b.id);
+    expect(o).toMatchObject({ status: 'confirmed', deliveryStatus: 'in_transit', shipment: { status: 'picked_up' } });
+    expect(statusLines(o).filter((l: string) => l.endsWith('>shipped'))).toHaveLength(1);
+
+    // a waiting parcel that comes back without any pickup reported: « Expédiée » then « Retournée » (the matrix has no « En préparation » → « Retournée »)
+    await owner.post(`/shipments/${parcelC.id}/mark-returned`, { reason: 'refused', restoreStock: true }).set(idem()).expect(200);
+    o = await reloadOrder(owner, c.id);
+    expect(o).toMatchObject({ status: 'returned', deliveryStatus: 'returned' });
+    expect(statusLines(o)).toEqual(expect.arrayContaining(['preparing>shipped', 'shipped>returned']));
+
+    // a waiting order marked « Expédiée » then put back to « Confirmée » by hand: it was put to wait for this parcel, so the pickup still ships it and says « en route »
+    await status(owner, await reloadOrder(owner, e.order.id), 'shipped').expect(200);
+    await status(owner, await reloadOrder(owner, e.order.id), 'confirmed').expect(200);
+    expect(await reloadOrder(owner, e.order.id)).toMatchObject({ status: 'confirmed', deliveryStatus: 'not_sent', shipment: { status: 'sent' } });
+    expect(await enRoute(e.conversationId)).toEqual([]);
+    await courierSays(owner, parcelE, 'Ramassé');
+    expect(await reloadOrder(owner, e.order.id)).toMatchObject({ status: 'shipped', deliveryStatus: 'in_transit' });
+    expect(await enRoute(e.conversationId)).toHaveLength(1);
+
+    // an order that never waited (sent under the default, put back to « Confirmée » by hand while its parcel lives): today's behaviour — the pickup moves its delivery status only
+    const d = await talkingOrder(owner, page);
+    const parcelD = await sendAndWork(app, owner, d.order, { isStopdesk: false });
+    o = await reloadOrder(owner, d.order.id);
+    expect(o).toMatchObject({ status: 'shipped', deliveryStatus: 'sent' });
+    expect(o.history.some((h: any) => h.reason === WAITING)).toBe(false);
+    expect(await enRoute(d.conversationId)).toHaveLength(1);
+    await status(owner, o, 'confirmed').expect(200);
+    await courierSays(owner, parcelD, 'Ramassé');
+    o = await reloadOrder(owner, d.order.id);
+    expect(o).toMatchObject({ status: 'confirmed', deliveryStatus: 'in_transit', shipment: { status: 'picked_up' } });
+    expect(statusLines(o).filter((l: string) => l.endsWith('>shipped'))).toHaveLength(1);
+    expect(await enRoute(d.conversationId)).toHaveLength(1);
+    expect(await shippedHooks(d.order.id)).toBe(1);
+  });
+
+  it('autoSendScope = confirm_action (default): with « Envoi automatique » on, an order created « Confirmée » (DLV-006) or moved straight to « En préparation » (ORD-021) is not sent', async () => {
+    const { owner } = await shop('zrexpress');
+    await owner.patch('/workspace', { autoSendToCourier: true }).expect(200);
+    const { order: created } = await newOrder(owner, { status: 'confirmed' });
+    expect(created.status).toBe('confirmed');
+    const { order: fresh } = await newOrder(owner);
+    const prepared = (await status(owner, fresh, 'preparing').expect(200)).body.data;
+    await drain(app, owner.workspaceId);
+    for (const o of [created, prepared]) {
+      expect(await reloadOrder(owner, o.id)).toMatchObject({ status: o.status, deliveryStatus: 'not_sent' });
+      expect(await db.shipment.count({ where: { orderId: o.id } })).toBe(0);
+      expect(await db.outbox.count({ where: { topic: 'job', key: { startsWith: `autosend:${o.id}:` } } })).toBe(0);
+    }
+    expect(fakeCourier(app).callsOf('create', 'zrexpress')).toHaveLength(0);
+    // the « Confirmer » action still sends
+    const { order: confirmed } = await confirmedOrder(owner);
+    await drain(app, owner.workspaceId);
+    expect(await reloadOrder(owner, confirmed.id)).toMatchObject({ status: 'shipped', deliveryStatus: 'sent' });
+  });
+
+  it('autoSendScope = all_confirmed: an order created « Confirmée » and one moved straight to « En préparation » are sent too — once per order, only with « Envoi automatique » on', async () => {
+    const { owner } = await shop('zrexpress');
+    await option(owner, { autoSendScope: 'all_confirmed' });
+    // the switch off: the option sends nothing by itself
+    const { order: off } = await newOrder(owner, { status: 'confirmed' });
+    await drain(app, owner.workspaceId);
+    expect(await reloadOrder(owner, off.id)).toMatchObject({ status: 'confirmed', deliveryStatus: 'not_sent' });
+    expect(await db.outbox.count({ where: { topic: 'job', key: { startsWith: `autosend:${off.id}:` } } })).toBe(0);
+
+    await owner.patch('/workspace', { autoSendToCourier: true }).expect(200);
+    const { order: created } = await newOrder(owner, { status: 'confirmed' });
+    const { order: fresh } = await newOrder(owner);
+    const prepared = (await status(owner, fresh, 'preparing').expect(200)).body.data;
+    const { order: viaConfirm } = await confirmedOrder(owner);
+    await drain(app, owner.workspaceId);
+    for (const o of [created, prepared, viaConfirm]) {
+      expect(await reloadOrder(owner, o.id)).toMatchObject({ status: 'shipped', deliveryStatus: 'sent', shipment: { provider: 'zrexpress', trackingNumber: expect.stringMatching(/^ZR-/) } });
+      expect(await db.shipment.count({ where: { orderId: o.id } })).toBe(1);
+      // one job per order
+      expect(await db.outbox.count({ where: { topic: 'job', key: { startsWith: `autosend:${o.id}:` } } })).toBe(1);
+    }
+    expect(fakeCourier(app).callsOf('create', 'zrexpress')).toHaveLength(3);
+    // the job run again changes nothing (already sent); a new order (« Nouvelle ») and confirmed → preparing send nothing
+    await TenantContext.runSystem(() => app.app.get(ShipmentService).autoSend({ orderId: created.id, workspaceId: owner.workspaceId }));
+    expect(await db.shipment.count({ where: { orderId: created.id } })).toBe(1);
+    const { order: untouched } = await newOrder(owner);
+    await owner.patch('/workspace', { autoSendToCourier: false }).expect(200);
+    const { order: later } = await confirmedOrder(owner);
+    await owner.patch('/workspace', { autoSendToCourier: true }).expect(200);
+    await status(owner, later, 'preparing').expect(200);
+    await drain(app, owner.workspaceId);
+    expect(await reloadOrder(owner, untouched.id)).toMatchObject({ status: 'new', deliveryStatus: 'not_sent' });
+    expect(await reloadOrder(owner, later.id)).toMatchObject({ status: 'preparing', deliveryStatus: 'not_sent' });
+    expect(fakeCourier(app).callsOf('create', 'zrexpress')).toHaveLength(3);
+  });
+
+  it('autoSendScope = all_confirmed: same guards and same reason in the history when the order cannot be sent (office to choose); with shippedWhen = picked_up the sent order waits for the pickup', async () => {
+    const { owner } = await shop('yalidine');
+    await owner.patch('/workspace', { autoSendToCourier: true, options: { autoSendScope: 'all_confirmed' } }).expect(200);
+    const { order: desk } = await newOrder(owner, { status: 'confirmed', delivery: address({ isStopdesk: true, address: null }) });
+    await drain(app, owner.workspaceId);
+    const o = await reloadOrder(owner, desk.id);
+    expect(o).toMatchObject({ status: 'confirmed', deliveryStatus: 'not_sent' });
+    expect(await db.shipment.count({ where: { orderId: desk.id } })).toBe(0);
+    const lines = o.history.filter((h: any) => h.field === 'deliveryStatus');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ to: 'not_sent', actor: { type: 'system' }, reason: 'envoi automatique au transporteur non fait · choisissez le bureau du transporteur (stop-desk), puis envoyez la commande' });
+    expect(fakeCourier(app).callsOf('create', 'yalidine')).toHaveLength(0);
+
+    await option(owner, { shippedWhen: 'picked_up' });
+    const { order: home } = await newOrder(owner, { status: 'confirmed' });
+    await drain(app, owner.workspaceId);
+    const waiting = await reloadOrder(owner, home.id);
+    expect(waiting).toMatchObject({ status: 'preparing', deliveryStatus: 'sent', shipment: { provider: 'yalidine', status: 'sent', trackingNumber: expect.stringMatching(/^YAL-/) } });
+    await courierSays(owner, waiting.shipments[0], 'Ramassé');
+    expect(await reloadOrder(owner, home.id)).toMatchObject({ status: 'shipped', deliveryStatus: 'in_transit' });
   });
 });

@@ -32,6 +32,8 @@ import { AdminNotifier } from '../../notifications/admin-notifier.service';
 
 export type DecisionKind = 'approve' | 'reject' | 'request_changes';
 const OPEN: ModerationItem['status'][] = ['pending'];
+/** The statuses the « Rejetés » tab of ADM-10 lists (web `tabQuery('rejected')`): its count reads the same set. */
+const REJECTED_TAB: ModerationItem['status'][] = ['rejected', 'appeal_rejected'];
 /**
  * Client row 71: a product, or a change of a validated one, that went live without a moderator can be removed afterwards (« Auto-approuvés »)
  * — only its current version: refusing an older one would hide content nobody judged.
@@ -463,13 +465,15 @@ export class ModerationService {
       const to = r.lt ?? new Date();
       const since7 = new Date(Date.now() - 7 * 86400_000);
       const now = new Date();
-      const [pending, overSla, urgent, appealsPending, autoApproved7d, rejected7d, byReason, decided, agentPrompts, delays] = await Promise.all([
+      const [pending, overSla, urgent, appealsPending, autoApproved7d, rejected7d, rejectedTotal, byReason, decided, agentPrompts, delays] = await Promise.all([
         prisma.moderationItem.count({ where: { status: 'pending' } }),
         prisma.moderationItem.count({ where: { status: 'pending', slaDueAt: { lt: now } } }),
         prisma.moderationItem.count({ where: { status: 'pending', priority: 'urgent' } }),
         prisma.moderationAppeal.count({ where: { decision: null } }),
         prisma.moderationItem.count({ where: { status: 'auto_approved', decidedAt: { gte: since7 } } }),
         prisma.moderationItem.count({ where: { status: { in: ['rejected', 'appealed', 'appeal_rejected'] }, decidedAt: { gte: since7 } } }),
+        // MOD-030: the « Rejetés » tab counts what it lists — every refused item, whatever its date (a contested one waits in « Appels »)
+        prisma.moderationItem.count({ where: { status: { in: REJECTED_TAB } } }),
         prisma.moderationItem.groupBy({ by: ['decision'], where: { decision: { not: null }, decidedAt: { gte: from, lte: to } }, _count: { _all: true } }),
         prisma.moderationItem.groupBy({ by: ['status'], where: { decidedAt: { gte: from, lte: to }, reviewerId: { not: null } }, _count: { _all: true } }),
         prisma.moderationItem.count({ where: { status: 'pending', type: { in: ['agent_prompt', 'agent_name'] } } }),
@@ -485,6 +489,7 @@ export class ModerationService {
         appealsPending,
         autoApproved7d,
         rejected7d,
+        rejectedTotal,
         rejectedByReason: byReason.map((g) => ({ decision: g.decision!, count: g._count._all })).sort((a, b) => b.count - a.count),
         rejectionRatePct: total ? Math.round((rejected / total) * 100) : 0,
         medianDelayMinutes: delays[0]?.median === null || delays[0]?.median === undefined ? null : Math.round(delays[0].median),

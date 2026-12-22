@@ -66,6 +66,54 @@ describe('ADM-04 plans', () => {
     expect((await fin.delete(`/admin/plans/${(await db.plan.findUniqueOrThrow({ where: { slug: 'free' } })).id}`).expect(409)).body.error.code).toBe('CONFLICT');
   });
 
+  it('21/12 « Dupliquer »: the copy keeps its three descriptions; « Actif » unticked ⇒ nobody can subscribe until it is ticked in the editor; one « Populaire » plan only — taking it on create or edit removes it from the other, which gets no new version', async () => {
+    const fin = await asPlatform(app, 'finance');
+    const owner = await asOwner(app);
+    const featuredBefore = await db.plan.findMany({ where: { isFeatured: true }, select: { id: true, slug: true, version: true } });
+    expect(featuredBefore.map((p) => p.slug)).toEqual(['pro']); // seed
+    const slugA = `dup-a-${randomUUID().slice(0, 6)}`;
+    const slugB = `dup-b-${randomUUID().slice(0, 6)}`;
+    const featured = async () => (await db.plan.findMany({ where: { isFeatured: true }, select: { slug: true } })).map((p) => p.slug);
+    const listed = async () => (await owner.get('/plans').expect(200)).body.data.map((p: { slug: string }) => p.slug);
+    try {
+      // what the dialog sends for a copy: the texts in three languages, « Actif » unticked, « Populaire » ticked by hand
+      const description = { fr: 'Copie du plan Pro', ar: 'نسخة من الخطة', en: 'Copy of the Pro plan' };
+      const a = (await fin.post('/admin/plans', { ...planBody(slugA), description, isActive: false, isVisible: true, isFeatured: true }).expect(201)).body.data;
+      expect(a).toMatchObject({ slug: slugA, version: 1, descriptionI18n: description, isActive: false, isVisible: true, isFeatured: true });
+      expect(await featured()).toEqual([slugA]);
+      // the plan that lost « Populaire » keeps its version (its subscribers' renewals follow Plan.version)
+      expect((await db.plan.findUniqueOrThrow({ where: { slug: 'pro' } })).version).toBe(featuredBefore[0]!.version);
+      expect((await lastAudit('plan.create', a.id))!.after).toMatchObject({ isActive: false, isFeatured: true, unfeatured: ['pro'] });
+      // inactive: absent from the shops' plan list, refused at the preview
+      expect(await listed()).not.toContain(slugA);
+      expect((await owner.post('/billing/preview', { planId: a.id, cycle: 'monthly' }).expect(404)).body.error.code).toBe('PLAN_NOT_FOUND');
+      // ticked in the editor ⇒ version 2, subscribable
+      const edited = (await fin.patch(`/admin/plans/${a.id}`, { isActive: true, reason: REASON }).expect(200)).body.data.plan;
+      expect(edited).toMatchObject({ isActive: true, version: 2 });
+      expect(await listed()).toContain(slugA);
+      expect((await lastAudit('plan.update', a.id))!.after).toMatchObject({ isActive: true });
+
+      // a plan created without the boxes is active, visible, not « Populaire » — and leaves the flag where it is
+      const b = (await fin.post('/admin/plans', planBody(slugB)).expect(201)).body.data;
+      expect(b).toMatchObject({ isActive: true, isVisible: true, isFeatured: false });
+      expect(await featured()).toEqual([slugA]);
+      // the editor moves « Populaire »: B takes it, A loses it without a new version; a dry run moves nothing
+      await fin.patch(`/admin/plans/${b.id}`, { isFeatured: true, dryRun: true }).expect(200);
+      expect(await featured()).toEqual([slugA]);
+      expect((await fin.patch(`/admin/plans/${b.id}`, { isFeatured: true, reason: REASON }).expect(200)).body.data.plan).toMatchObject({ isFeatured: true, version: 2 });
+      expect(await featured()).toEqual([slugB]);
+      expect((await db.plan.findUniqueOrThrow({ where: { id: a.id } })).version).toBe(2);
+      expect((await lastAudit('plan.update', b.id))!.after).toMatchObject({ isFeatured: true, unfeatured: [slugA] });
+      // saving the featured plan again keeps it (nobody else to unset)
+      await fin.patch(`/admin/plans/${b.id}`, { isFeatured: true, sortOrder: 9, reason: REASON }).expect(200);
+      expect(await featured()).toEqual([slugB]);
+    } finally {
+      // the seed state back (same test database for the other suites): « pro » alone is featured, at its version
+      await db.plan.updateMany({ where: { isFeatured: true }, data: { isFeatured: false } });
+      await db.plan.updateMany({ where: { id: { in: featuredBefore.map((p) => p.id) } }, data: { isFeatured: true } });
+    }
+  });
+
   it('AT-BIL-08 plan edit maxPages 3 → 2: impact (dry run) lists the grandfathered workspace, version +1, workspace keeps its 3 pages, a 4th ⇒ PLAN_LIMIT_GRANDFATHERED (no pause); price change ⇒ notice to subscribers; diff audited', async () => {
     const sa = await asPlatform(app);
     const slug = `g-${randomUUID().slice(0, 6)}`;

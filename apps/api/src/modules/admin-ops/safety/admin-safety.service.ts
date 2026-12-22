@@ -163,8 +163,10 @@ export class AdminSafetyService implements OnModuleInit {
       resolvedAt: iso(r.resolvedAt),
       signals: sig(r),
       actions: [
-        { key: 'block_confirmed', enabled: !reason && r.type !== 'merchant', ...(reason ? { reasonCode: reason } : {}) },
-        { key: 'platform_blacklist', enabled: !reason && !!this.phoneOf(r), primary: true, ...(reason ? { reasonCode: reason } : !this.phoneOf(r) ? { reasonCode: 'VALIDATION_ERROR' } : {}) },
+        // a greyed decision says why (`reasonParams.cause`, shown under its label — 21/12): the shop's block is confirmed on a
+        // report about a customer; the platform blacklist needs the customer's phone
+        { key: 'block_confirmed', enabled: !reason && r.type !== 'merchant', ...(reason ? { reasonCode: reason } : r.type === 'merchant' ? { reasonCode: 'VALIDATION_ERROR', reasonParams: { cause: 'report_about_merchant' } } : {}) },
+        { key: 'platform_blacklist', enabled: !reason && !!this.phoneOf(r), primary: true, ...(reason ? { reasonCode: reason } : !this.phoneOf(r) ? { reasonCode: 'VALIDATION_ERROR', reasonParams: { cause: 'report_without_phone' } } : {}) },
         { key: 'reported_to_meta', enabled: !reason, ...(reason ? { reasonCode: reason } : {}) },
         { key: 'dismissed', enabled: !reason, ...(reason ? { reasonCode: reason } : {}) },
         { key: 'more_info', enabled: !reason, ...(reason ? { reasonCode: reason } : {}) },
@@ -273,6 +275,8 @@ export class AdminSafetyService implements OnModuleInit {
       if (!r) throw notFound();
       if (FINAL.includes(r.status)) throw new AppException('CONFLICT', {}, {}, { status: r.status, decision: r.decision });
       const final = input.decision !== 'more_info';
+      // the decision the panel greys on a report about a shop is refused here too (no customer to block)
+      if (input.decision === 'block_confirmed' && r.type === 'merchant') throw validationError({ decision: 'validation.invalid' });
       let blacklistId: string | null = null;
       if (input.decision === 'platform_blacklist') {
         const phone = this.phoneOf(r);

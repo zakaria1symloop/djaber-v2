@@ -1,5 +1,5 @@
 // Input of the prompt sections (04-ai-pipeline §3). Plain data: the sections are pure functions.
-import type { AgentBusinessHours, AgentCapabilities, AgentHandoffRule, AgentOrderField, AgentPolicies, AppLocale } from '@djaber/shared';
+import type { AgentBusinessHours, AgentCapabilities, AgentHandoffRule, AgentOrderField, AgentPolicies, AppLocale, ShopOptions } from '@djaber/shared';
 import type { Personality } from '@djaber/db';
 import type { CatalogueSlice } from '../catalogue.service';
 import type { AiLanguage } from '../language';
@@ -29,7 +29,8 @@ export type PromptAgent = {
 export type PromptFaq = { question: string; answer: string };
 export type PromptContext = {
   agent: PromptAgent;
-  workspace: { name: string; freeDeliveryThreshold: number | null; senderWilaya: string | null; systemMessages: Record<string, Record<string, string>> };
+  /** `options`: the shop's options (owner decision 21/12/2026), complete; absent (older callers, tests) ⇒ every option at its default */
+  workspace: { name: string; freeDeliveryThreshold: number | null; senderWilaya: string | null; systemMessages: Record<string, Record<string, string>>; options?: ShopOptions };
   faqs: PromptFaq[];
   catalogue: CatalogueSlice;
   lang: AiLanguage;

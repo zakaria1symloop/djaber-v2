@@ -6,6 +6,7 @@ import { formatMoney, getMessages, PRODUCT_CARDS_MAX, type AppLocale, type Messa
 import type { prisma, Tx } from '@djaber/db';
 import { approvedFields, approvedImages, approvedVariants } from '../catalog/approved-content';
 import { reservedQuantities } from '../catalog/stock.service';
+import { arabicAmount, bidiSafeAmounts, hasArabic } from './bidi';
 
 export type CardButton = { title: string; payload: string };
 export type CardElement = { title: string; subtitle?: string; imageUrl?: string; buttons: CardButton[] };
@@ -27,8 +28,11 @@ export const cardLabels = (locale: AppLocale): CardLabels => {
 };
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-export const cardPrice = (c: Pick<MessageCardView, 'price' | 'priceMax' | 'oldPrice'>) =>
-  `${formatMoney(c.price)}${c.priceMax && c.priceMax !== c.price ? ` – ${formatMoney(c.priceMax)}` : ''}${c.oldPrice && c.oldPrice > c.price ? ` (${formatMoney(c.oldPrice)})` : ''}`;
+/** `arabic`: the price of a line with Arabic letters — « 5200 دج », as the texts of an Arabic conversation are sent (`bidi.ts`). */
+export const cardPrice = (c: Pick<MessageCardView, 'price' | 'priceMax' | 'oldPrice'>, arabic = false) => {
+  const money = arabic ? arabicAmount : formatMoney;
+  return `${money(c.price)}${c.priceMax && c.priceMax !== c.price ? ` – ${money(c.priceMax)}` : ''}${c.oldPrice && c.oldPrice > c.price ? ` (${money(c.oldPrice)})` : ''}`;
+};
 
 const SEP = ' · ';
 /**
@@ -38,26 +42,34 @@ const SEP = ' · ';
  */
 export const cardSubtitle = (c: MessageCardView, l: CardLabels): string => {
   const photo = c.photo ? l.photo.replace('{n}', String(c.photo.n)).replace('{total}', String(c.photo.total)) : null;
-  const price = cardPrice(c);
-  const fixed = [photo, price].filter(Boolean).join(SEP);
-  const room = SUBTITLE_MAX - fixed.length - SEP.length;
-  let variants = c.variants ?? null;
-  if (variants && variants.length > room) {
-    // shorten on a separator so no variant name is cut in the middle; keep « … » to say there are more
-    const names = variants.split(SEP);
-    let kept = '';
-    for (const n of names) {
-      const next = kept ? `${kept}${SEP}${n}` : n;
-      if (next.length + 2 > room) break; // room for « · … » / « … »
-      kept = next;
+  const parts = (price: string): string[] => {
+    const fixed = [photo, price].filter(Boolean).join(SEP);
+    const room = SUBTITLE_MAX - fixed.length - SEP.length;
+    let variants = c.variants ?? null;
+    if (variants && variants.length > room) {
+      // shorten on a separator so no variant name is cut in the middle; keep « … » to say there are more
+      const names = variants.split(SEP);
+      let kept = '';
+      for (const n of names) {
+        const next = kept ? `${kept}${SEP}${n}` : n;
+        if (next.length + 2 > room) break; // room for « · … » / « … »
+        kept = next;
+      }
+      variants = kept ? `${kept} …` : null;
     }
-    variants = kept ? `${kept} …` : null;
-  }
-  return cut([photo, variants, price].filter(Boolean).join(SEP), SUBTITLE_MAX);
+    return [photo, variants, price].filter((x): x is string => !!x);
+  };
+  const line = parts(cardPrice(c));
+  // 06/12 (PV-DJABER-01 R6 on the card): in an Arabic conversation the price line showed reversed on Messenger — « صورة 1/3 · 5 200 DA »
+  // is a right-to-left line, its Latin currency goes to the other side of the amount (« DA 5 200 »). The card of an Arabic conversation
+  // (its own labels are in Arabic letters), and any line whose variants are named in Arabic letters, writes the price as the Arabic
+  // texts carry it: « 5200 دج ». A card in Latin letters keeps « 5 200 DA ».
+  return cut((hasArabic(l.order) || hasArabic(l.photo) || line.slice(0, -1).some(hasArabic) ? parts(cardPrice(c, true)) : line).join(SEP), SUBTITLE_MAX);
 };
 
 export const cardElement = (c: MessageCardView, l: CardLabels): CardElement => ({
-  title: cut(c.name, TITLE_MAX),
+  // (an amount inside a name in Arabic letters, « عرض 2 000 DA », reads « عرض 2000 دج »: same rule as the subtitle)
+  title: cut(bidiSafeAmounts(c.name), TITLE_MAX),
   subtitle: cardSubtitle(c, l),
   ...(c.imageUrl ? { imageUrl: c.imageUrl } : {}),
   buttons: [

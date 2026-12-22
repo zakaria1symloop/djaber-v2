@@ -80,9 +80,19 @@ describe('creation (ORD-01 / ORD-02, 04 §3 "Order created")', () => {
     expect(refused.body.error.code).toBe('ORDER_INSUFFICIENT_STOCK');
     const res = await postOrder(owner, orderBody(backorder.id, { items: [{ productId: backorder.id, quantity: 2 }] })).expect(201);
     expect(res.body.data.status).toBe('new');
+    // ORD-004 / ORD-015 (04 §3): nothing is held for a new order of such a product — the product page shows no reserved
+    // unit (it read « RÉSERVÉ 2 u »), and the line of another new order counts none either; a normal product still does
+    expect((await owner.get(`/products/${backorder.id}`).expect(200)).body.data.stockDetail).toMatchObject({ total: 0, reserved: 0 });
+    expect(await movementsOf(res.body.data.id)).toHaveLength(0);
+    const other = await postOrder(owner, orderBody(backorder.id)).expect(201);
+    expect((await owner.get(`/orders/${other.body.data.id}`).expect(200)).body.data.items[0].stock).toEqual({ physical: 0, reserved: 0, free: 0 });
+    const normal = await createProduct(owner, { name: 'Coffret suivi', price: 3000, stock: 5 });
+    await postOrder(owner, orderBody(normal.id, { items: [{ productId: normal.id, quantity: 2 }] })).expect(201);
+    expect((await owner.get(`/products/${normal.id}`).expect(200)).body.data.stockDetail).toMatchObject({ total: 5, reserved: 2, availableForAi: 3 });
     await status(owner, res.body.data, 'confirmed').expect(200);
     expect(await productStock(backorder.id)).toBe(-2);
     expect((await movementsOf(res.body.data.id)).map((m) => m.quantity)).toEqual([-2]);
+    expect((await owner.get(`/products/${backorder.id}`).expect(200)).body.data.stockDetail).toMatchObject({ total: -2, reserved: 0 });
     // switched off again: back to the normal rule
     const p = (await owner.get(`/products/${backorder.id}`).expect(200)).body.data;
     await owner.patch(`/products/${backorder.id}`, { sellOutOfStock: false, version: p.version }).expect(200);
@@ -284,14 +294,37 @@ describe('status machine and effects (04 §1.2, §3)', () => {
     expect((await movementsOf(order.id)).map((m) => [m.type, m.reason])).toEqual([['out', 'order_created'], ['return', 'order_returned']]);
   });
 
-  it('AT-ORD-28 return with restock unchecked ⇒ one `adjustment_out` / loss line (quantity 0), no `return` movement', async () => {
+  // DLV-048 (workflow test 20/12): the quantity-0 « AJUST. − · Perte » line is gone — it read as a stock change that never
+  // happened; the order says « non remise en stock » in its history and in its delivery block
+  it('AT-ORD-28 return with restock unchecked ⇒ nothing given back and NO stock movement; the history and the parcel say « non remise en stock »', async () => {
     const owner = await shop();
     const { order, product } = await newOrder(owner, { status: 'confirmed' });
     await owner.post(`/orders/${order.id}/ship-manual`, {}).expect(200);
-    const r = await owner.post(`/orders/${order.id}/return`, { reason: 'damaged', restoreStock: false, returnFee: 350 }).expect(200);
+    const r = await owner.post(`/orders/${order.id}/return`, { reason: 'damaged', restoreStock: false, returnFee: 350, note: 'carton écrasé' }).expect(200);
     expect(r.body.data.returnFee).toBe(350);
     expect(await productStock(product.id)).toBe(9);
-    expect((await movementsOf(order.id)).map((m) => [m.type, m.reason, m.quantity])).toEqual([['out', 'order_created', -1], ['adjustment_out', 'loss', 0]]);
+    expect((await movementsOf(order.id)).map((m) => [m.type, m.reason, m.quantity])).toEqual([['out', 'order_created', -1]]);
+    expect(await db.stockMovement.count({ where: { productId: product.id, quantity: 0 } })).toBe(0);
+    // the order page: the status line of the history carries the code, the parcel says the goods did not come back
+    const view = (await owner.get(`/orders/${order.id}`).expect(200)).body.data;
+    expect(view.history.find((h: any) => h.field === 'status' && h.to === 'returned').reason).toBe('damaged · marchandise non remise en stock · carton écrasé');
+    expect((await db.orderStatusHistory.findFirstOrThrow({ where: { orderId: order.id, field: 'status', to: 'returned' } })).reason).toBe('damaged · §orders.history.reason.not_restocked · carton écrasé');
+    expect(view.shipments[0]).toMatchObject({ status: 'returned', returnPending: false, returnStock: 'not_restored' });
+    // the tracking panel of Livraison & suivi reads the same
+    expect((await owner.get(`/shipments/${view.shipments[0].id}`).expect(200)).body.data).toMatchObject({ status: 'returned', returnStock: 'not_restored' });
+
+    // with restock: « stock réintégré » stays true, no code in the history
+    const b = await newOrder(owner, { status: 'confirmed' });
+    await owner.post(`/orders/${b.order.id}/ship-manual`, {}).expect(200);
+    await owner.post(`/orders/${b.order.id}/return`, { reason: 'refused', restoreStock: true }).expect(200);
+    const restocked = (await owner.get(`/orders/${b.order.id}`).expect(200)).body.data;
+    expect(restocked.history.find((h: any) => h.field === 'status' && h.to === 'returned').reason).toBe('refused');
+    expect(restocked.shipments[0]).toMatchObject({ status: 'returned', returnStock: 'restored' });
+    expect(await productStock(b.product.id)).toBe(10);
+    // an order that is not returned says nothing
+    const c = await newOrder(owner, { status: 'confirmed' });
+    await owner.post(`/orders/${c.order.id}/ship-manual`, {}).expect(200);
+    expect((await owner.get(`/orders/${c.order.id}`).expect(200)).body.data.shipments[0].returnStock).toBeNull();
   });
 
   it('delivered → returned is Admin+ (operator 403)', async () => {

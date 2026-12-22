@@ -7,6 +7,7 @@ import { csv, drain, jobOf, upload } from '../support/m2';
 import request from 'supertest';
 import { orderBody, seedFees } from '../support/m5';
 import { db, idem, product } from '../support/m7';
+import { addCourier } from '../support/m6';
 import { TenantResolver } from '../../src/core/tenancy/tenant.resolver';
 import { RecommendationsScheduler } from '../../src/modules/recommendations/recommendations.module';
 import { algiersDay } from '../../src/core/time/algiers';
@@ -283,6 +284,124 @@ describe('order import (carry-over M5, D69)', () => {
     await owner.post(`/orders/${second!.id}/cancel`, { reason: 'other', version: s2.version }).expect(200);
     expect((await db.product.findUniqueOrThrow({ where: { id: robe.id } })).stock).toBe(5);
     expect((await owner.get(`/products/${robe.id}`).expect(200)).body.data.stockDetail.reserved).toBe(0);
+  });
+
+  it('row 80 / PV-03 D3 (21/12): office (stop-desk) orders — our export (standard and ZR Express) comes back as office orders at the office fee with their office; hand-made office rows; without a courier the row is still an office order', async () => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    await addCourier(owner, 'yalidine');
+    await drain(app, owner.workspaceId);
+    const desk = (await owner.get('/delivery/stopdesks?wilayaId=16').expect(200)).body.data.find((d: any) => d.name === 'Bureau 16-1');
+    expect(desk).toMatchObject({ externalId: '1601' });
+    const fee = (await owner.get('/delivery/fees').expect(200)).body.data.find((g: any) => g.wilayaId === 16);
+    expect(fee.stopdeskPrice).toBeGreaterThan(0);
+    expect(fee.stopdeskPrice).not.toBe(fee.homePrice);
+    const robe = await product(owner, { name: 'Robe', sku: 'ROBE-O', price: 4500, stock: 80 });
+    const place = (name: string, phone: string, delivery: Record<string, unknown>) => owner.post('/orders', orderBody(robe.id, { client: { name, phone }, delivery })).set(idem()).expect(201);
+    await place('Karim Bureau', '0555123471', { wilayaId: 16, communeId: desk.communeId, isStopdesk: true, stopdeskId: desk.id });
+    // an office order saved without an office (the client's CMD-1049: the export writes « Bureau » alone)
+    await place('Nadia Bureau Libre', '0555123472', { wilayaId: 16, communeId: desk.communeId, isStopdesk: true });
+    await place('Amina Domicile', '0555123473', { wilayaId: 16, communeId: desk.communeId, isStopdesk: false, address: 'Cité 200 logements, Bt 4, Bab Ezzouar' });
+    const exported = async (query: string) => {
+      const jobId = (await owner.get(`/orders/export?${query}`).expect(202)).body.data.jobId;
+      await drain(app, owner.workspaceId, ['job']);
+      const job = await jobOf(owner, jobId);
+      expect(job.status).toBe('done');
+      return [{ buffer: (await download(job.resultUrl).expect(200)).body as Buffer, name: job.result.fileName as string, type: job.result.fileName.endsWith('.csv') ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }];
+    };
+    const preview = async (actor: typeof owner, files: { buffer: Buffer; name: string; type: string }[]) => {
+      const jobId = (await upload(actor, app, '/orders/import', 'file', files).expect(202)).body.data.jobId as string;
+      await drain(app, actor.workspaceId, ['job']);
+      return { jobId, job: await jobOf(actor, jobId) };
+    };
+    const commit = async (actor: typeof owner, jobId: string) => {
+      await actor.post(`/orders/import/${jobId}/commit`).set(idem()).expect(202);
+      await drain(app, actor.workspaceId, ['job']);
+      const report = (await jobOf(actor, jobId)).result.report;
+      const views = await Promise.all((report.orderIds as string[]).map(async (id) => (await actor.get(`/orders/${id}`).expect(200)).body.data));
+      return { report, byName: new Map<string, any>(views.map((v) => [v.client.name, v])) };
+    };
+    const rowsOf = (job: any) => new Map<string, any>(job.result.rows.map((r: any) => [r.values.clientName, r]));
+    // both files are written before anything is imported back
+    const [standard, zr] = [await exported('scope=all'), await exported('scope=all&format=csv&courierFormat=zrexpress')];
+
+    // 1. the standard export: 3 rows accepted, the office rows are office rows (no « Adresse invalide »), the office is found again
+    const first = await preview(owner, standard);
+    expect(first.job.result.totals).toMatchObject({ rows: 3, valid: 3, invalid: 0 });
+    const rows = rowsOf(first.job);
+    expect(rows.get('Karim Bureau')).toMatchObject({ ok: true, errors: [], total: 4500 + fee.stopdeskPrice, values: { wilayaId: 16, communeId: desk.communeId, isStopdesk: true, stopdeskId: desk.id, stopdeskName: 'Bureau 16-1', address: null } });
+    expect(rows.get('Nadia Bureau Libre')).toMatchObject({ ok: true, errors: [], total: 4500 + fee.stopdeskPrice, values: { isStopdesk: true, stopdeskId: null, address: null } });
+    expect(rows.get('Amina Domicile')).toMatchObject({ ok: true, total: 4500 + fee.homePrice, values: { address: 'Cité 200 logements, Bt 4, Bab Ezzouar' } });
+    expect(rows.get('Amina Domicile').values.isStopdesk).toBeUndefined();
+    expect(first.job.result.rows.flatMap((r: any) => r.warnings ?? [])).toEqual([]);
+    const back = await commit(owner, first.jobId);
+    expect(back.report).toMatchObject({ created: 3, skipped: 0, failed: [] });
+    expect(back.byName.get('Karim Bureau')).toMatchObject({ deliveryFee: fee.stopdeskPrice, total: 4500 + fee.stopdeskPrice, address: { wilayaId: 16, communeId: desk.communeId, isStopdesk: true, stopdeskId: desk.id, stopdeskName: 'Bureau 16-1' } });
+    expect(back.byName.get('Nadia Bureau Libre')).toMatchObject({ deliveryFee: fee.stopdeskPrice, address: { isStopdesk: true, stopdeskId: null } });
+    expect(back.byName.get('Amina Domicile')).toMatchObject({ deliveryFee: fee.homePrice, address: { isStopdesk: false, address: 'Cité 200 logements, Bt 4, Bab Ezzouar' } });
+
+    // 2. the ZR Express layout: « Stop desk » = 1 with an empty address is an office order (the layout carries no office name)
+    const second = await preview(owner, zr);
+    expect(second.job.result).toMatchObject({ mapping: { stopdesk: 'Stop desk' }, totals: { rows: 3, valid: 3, invalid: 0 } });
+    expect([...rowsOf(second.job)].map(([name, r]) => [name, !!r.values.isStopdesk, r.total]).sort()).toEqual([
+      ['Amina Domicile', false, 4500 + fee.homePrice],
+      ['Karim Bureau', true, 4500 + fee.stopdeskPrice],
+      ['Nadia Bureau Libre', true, 4500 + fee.stopdeskPrice],
+    ]);
+
+    // 3. a hand-made file: the word in the address, an office name (found / not found), the two columns, the courier's code
+    const hand = await preview(owner, file([
+      ['Client', 'Téléphone', 'Wilaya', 'Commune', 'Adresse', 'Type de livraison', 'Stop desk', 'Articles'],
+      ['Client Mot', '0555123481', 'Alger', '', 'bureau', '', '', 'ROBE-O×1'],
+      ['Client Arabe', '0555123482', '16', '', 'مكتب', '', '', 'ROBE-O×1'],
+      ['Client Nom', '0555123483', '16', '', 'Bureau 16-2', '', '', 'ROBE-O×1'],
+      ['Client Inconnu', '0555123484', '16', '', 'Bureau Yalidine Alger Centre', '', '', 'ROBE-O×1'],
+      ['Client Type', '0555123485', '16', '', '', 'Bureau', '', 'ROBE-O×1'],
+      ['Client Code', '0555123486', '16', '', '', '', '1601', 'ROBE-O×1'],
+      ['Client Drapeau', '0555123487', '16', '', 'Cité 200 logements Bt 4', 'Bureau', '1', 'ROBE-O×1'],
+      ['Client Maison', '0555123488', '16', '', 'Cité 200 logements Bt 4', 'Domicile', '0', 'ROBE-O×1'],
+      ['Client Sans Adresse', '0555123489', '16', '', '', 'Domicile', '', 'ROBE-O×1'],
+      ['Client Express', '0555123490', '16', '', 'Cité 200 logements Bt 4', 'Express', '', 'ROBE-O×1'],
+    ]));
+    expect(hand.job.result.mapping).toMatchObject({ deliveryType: 'Type de livraison', stopdesk: 'Stop desk' });
+    const h = rowsOf(hand.job);
+    const seen = (name: string) => [h.get(name).ok, !!h.get(name).values.isStopdesk, h.get(name).values.stopdeskName ?? null, h.get(name).values.address, h.get(name).errors.map((e: any) => [e.field, e.code]), (h.get(name).warnings ?? []).map((w: any) => [w.field, w.code, w.params])];
+    expect(seen('Client Mot')).toEqual([true, true, null, null, [], []]);
+    expect(seen('Client Arabe')).toEqual([true, true, null, null, [], []]);
+    expect(seen('Client Nom')).toEqual([true, true, 'Bureau 16-2', null, [], []]);
+    expect(seen('Client Inconnu')).toEqual([true, true, null, 'Bureau Yalidine Alger Centre', [], [['stopdesk', 'NOT_FOUND', { office: 'Yalidine Alger Centre', wilaya: 'Alger', offices: 2 }]]]);
+    expect(seen('Client Type')).toEqual([true, true, null, null, [], []]);
+    expect(seen('Client Code')).toEqual([true, true, 'Bureau 16-1', null, [], []]);
+    expect(seen('Client Drapeau')).toEqual([true, true, null, 'Cité 200 logements Bt 4', [], []]);
+    expect(seen('Client Maison')).toEqual([true, false, null, 'Cité 200 logements Bt 4', [], []]);
+    expect(seen('Client Sans Adresse')).toEqual([false, false, null, null, [['address', 'VALIDATION_ERROR']], []]);
+    expect(seen('Client Express')).toEqual([false, false, null, 'Cité 200 logements Bt 4', [['deliveryType', 'VALIDATION_ERROR']], []]);
+    const made = await commit(owner, hand.jobId);
+    expect(made.report).toMatchObject({ created: 8, skipped: 2, failed: [] });
+    for (const name of ['Client Mot', 'Client Arabe', 'Client Nom', 'Client Inconnu', 'Client Type', 'Client Code', 'Client Drapeau']) expect([name, made.byName.get(name).address.isStopdesk, made.byName.get(name).deliveryFee]).toEqual([name, true, fee.stopdeskPrice]);
+    expect(made.byName.get('Client Maison')).toMatchObject({ deliveryFee: fee.homePrice, address: { isStopdesk: false } });
+    expect(made.byName.get('Client Code').address).toMatchObject({ stopdeskId: desk.id, stopdeskName: 'Bureau 16-1', communeId: desk.communeId });
+    expect(made.byName.get('Client Inconnu').address).toMatchObject({ stopdeskId: null, address: 'Bureau Yalidine Alger Centre' });
+
+    // 4. a file of office orders only needs no address column
+    const noAddress = await preview(owner, file([['Client', 'Téléphone', 'Wilaya', 'Bureau', 'Articles'], ['Client Colonne', '0555123491', '16', 'Bureau 16-1', 'ROBE-O×1'], ['Client Oui', '0555123492', '16', 'oui', 'ROBE-O×1']]));
+    expect(noAddress.job).toMatchObject({ status: 'done', result: { stage: 'preview', missingColumns: [], mapping: { stopdesk: 'Bureau' }, totals: { valid: 2 } } });
+    expect(noAddress.job.result.rows.map((r: any) => [r.values.isStopdesk, r.values.stopdeskId])).toEqual([[true, desk.id], [true, null]]);
+
+    // 5. a shop without a courier sees no office (the list is the one of ITS couriers): the row is still an office order at the
+    //    office fee, and the warning says that no office is known
+    const alone = await asOwner(app);
+    await seedFees(app, alone.workspaceId);
+    expect((await alone.get('/delivery/stopdesks?wilayaId=16').expect(200)).body.data).toEqual([]);
+    await product(alone, { name: 'Robe', sku: 'ROBE-O', price: 4500, stock: 10 });
+    const lone = await preview(alone, file([['Client', 'Téléphone', 'Wilaya', 'Adresse', 'Articles'], ['Client Seul', '0555123493', '16', 'Bureau Bureau 16-1', 'ROBE-O×1'], ['Client Mot Seul', '0555123494', '16', 'Stop desk', 'ROBE-O×1']]));
+    expect(lone.job.result.rows.map((r: any) => [r.ok, r.values.isStopdesk, r.values.stopdeskId, (r.warnings ?? []).map((w: any) => w.params)])).toEqual([
+      [true, true, null, [{ office: 'Bureau 16-1', wilaya: 'Alger', offices: 0 }]],
+      [true, true, null, []],
+    ]);
+    const loneFee = (await alone.get('/delivery/fees').expect(200)).body.data.find((g: any) => g.wilayaId === 16).stopdeskPrice;
+    const loneMade = await commit(alone, lone.jobId);
+    expect([...loneMade.byName.values()].map((o) => [o.address.isStopdesk, o.address.stopdeskId, o.deliveryFee])).toEqual([[true, null, loneFee], [true, null, loneFee]]);
   });
 
   it('missing columns ⇒ failed with IMPORT_COLUMNS_MISSING and stage mapping; mapping dialog ⇒ preview again; roles (Admin+ only) and tenancy', async () => {

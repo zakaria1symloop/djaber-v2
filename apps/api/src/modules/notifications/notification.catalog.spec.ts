@@ -4,7 +4,7 @@
 import { getMessages, NotificationTypeValues, type AppLocale } from '@djaber/shared';
 import type { NotificationType } from '@djaber/db';
 import { mergeGroupIds } from './notification.producer';
-import { jobPath, jobRefs, missingNotificationParams, NOTIFICATION_PARAMS, NOTIFICATION_VARIANTS, notificationDeepLink, notificationGroup, notificationSlug, parcelPath, renderNotification } from './notification.catalog';
+import { jobPath, jobRefs, missingNotificationParams, moneyParam, NOTIFICATION_PARAMS, NOTIFICATION_VARIANTS, notificationDeepLink, notificationGroup, notificationSlug, parcelPath, renderNotification } from './notification.catalog';
 
 const LOCALES: AppLocale[] = ['fr', 'ar', 'en'];
 const sample = (keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, ['stock', 'min', 'minutes', 'failures', 'used', 'limit', 'count', 'credits', 'imported', 'skipped', 'total', 'amount'].includes(k) ? 7 : `<${k}>`]));
@@ -44,6 +44,51 @@ describe('notification catalogue', () => {
     expect(`${title}\n${body}`).not.toMatch(/[{}]/);
     expect(title).toBe(renderNotification(type, data, locale).title);
     expect(title).not.toBe(renderNotification(type, sample(NOTIFICATION_PARAMS[type]), locale).title); // the variant text, not the generic one
+  });
+
+  it('BIL-039: an amount is written like every amount of the application — « 1 900 DA », never « 1900 DA » — in the three languages', () => {
+    const NB = '\u00a0';
+    const unpaid = { invoiceId: 'i', number: 'F-2026-00012', amount: 1900, stage: 'd0' };
+    expect(renderNotification('invoice_unpaid', unpaid, 'fr').title).toBe(`Facture F-2026-00012 impayée — 1${NB}900 DA`);
+    expect(renderNotification('invoice_unpaid', unpaid, 'en').title).toBe(`Invoice F-2026-00012 unpaid — 1${NB}900 DA`);
+    expect(renderNotification('invoice_unpaid', unpaid, 'ar').title).toContain(`— 1${NB}900 DA`);
+    expect(renderNotification('invoice_unpaid', { ...unpaid, amount: 49000 }, 'fr').title).toContain(`— 49${NB}000 DA`);
+    expect(renderNotification('invoice_unpaid', { ...unpaid, amount: 1250000 }, 'fr').title).toContain(`— 1${NB}250${NB}000 DA`);
+    expect(renderNotification('invoice_unpaid', { ...unpaid, amount: 900 }, 'fr').title).toContain('— 900 DA');
+    // the family: a number before « دج », and an amount in a sentence that does not write the unit
+    const next = { kind: 'priceMonthly', plan: 'Starter', date: '31/01/2027' };
+    expect(renderNotification('subscription_trial_extended', { ...next, amount: 19000 }, 'ar').title).toContain(`19${NB}000 دج`);
+    expect(renderNotification('subscription_trial_extended', { ...next, amount: 19000 }, 'fr').title).toBe(`Votre prochain paiement change : 19${NB}000 DA le 31/01/2027`);
+    const order = { number: 'CMD-1027', agent: 'Lina', client: 'Amine', channel: 'Page' };
+    expect(renderNotification('order_ai_created', { ...order, total: 12500 }, 'fr').title).toBe(`Nouvelle commande #CMD-1027 · 12${NB}500${NB}DA`);
+    // a text its producer already formatted is kept as written (never « 12 500 DA DA »)
+    expect(renderNotification('order_ai_created', { ...order, total: `12${NB}500${NB}DA` }, 'fr').title).toBe(`Nouvelle commande #CMD-1027 · 12${NB}500${NB}DA`);
+    expect(renderNotification('subscription_trial_extended', { ...next, amount: `19${NB}000` }, 'fr').title).toBe(`Votre prochain paiement change : 19${NB}000 DA le 31/01/2027`);
+    // the rule itself: only numbers, only amounts
+    expect(moneyParam('amount', 1900, ' DA')).toBe(`1${NB}900`);
+    expect(moneyParam('amount', 1900, `${NB}DA le 31/01`)).toBe(`1${NB}900`);
+    expect(moneyParam('surplus', 1900, ' à rembourser')).toBe(`1${NB}900${NB}DA`);
+    expect(moneyParam('count', 1900, ' commandes')).toBeNull();
+    expect(moneyParam('count', 1900, ' DATES')).toBeNull();
+    expect(moneyParam('amount', '1900', ' DA')).toBeNull();
+  });
+
+  it('BIL-039: no notification text writes a bare number of four digits or more before « DA » / « دج » when its amount is a number', () => {
+    // every template of the catalogue, with every placeholder that precedes the unit fed a raw number
+    for (const locale of LOCALES) {
+      const entries = Object.entries(getMessages(locale)).filter(([k, v]) => k.startsWith('notification.') && /\{(\w+)\}\s*(?:DA|دج)/.test(v));
+      expect(entries.length).toBeGreaterThan(0);
+      for (const [key, template] of entries) {
+        const names = [...template.matchAll(/\{(\w+)\}\s*(?:DA|دج)/g)].map((m) => m[1]!);
+        const type = NotificationTypeValues.find((t) => key.startsWith(`notification.${notificationSlug(t)}.`));
+        expect(type).toBeDefined();
+        const variant = (NOTIFICATION_VARIANTS[type!] ?? []).find((v) => key.startsWith(`notification.${notificationSlug(type!)}.${v.suffix}.`));
+        const data = { ...sample([...NOTIFICATION_PARAMS[type!], ...(variant?.params ?? [])]), ...(variant?.example ?? {}), ...Object.fromEntries(names.map((n) => [n, 1234567])) };
+        const { title, body } = renderNotification(type!, data, locale);
+        expect(`${key}: ${title} ${body}`).not.toMatch(/\d{4,}\s*(?:DA|دج)/);
+        expect(`${title} ${body}`).toContain('1\u00a0234\u00a0567');
+      }
+    }
   });
 
   it('journey J05r-4: an order import says « commandes importées », a product import « produits importés »', () => {

@@ -1,5 +1,6 @@
 // Tabular files in and out: CSV / XLSX parser for imports, CSV / XLSX writer for exports (06 §7).
 // Generic on purpose: products now, orders / clients / reports in later milestones.
+import { startsSpreadsheetFormula } from '@djaber/shared';
 import { isDateCell, readXlsx, writeXlsx, XLSX_MIME, type Cell } from './xlsx';
 
 export type TableFormat = 'csv' | 'xlsx';
@@ -79,8 +80,11 @@ export const readTable = (buf: Buffer, fileName: string, mime: string): ParsedTa
   return { format, headers, rows };
 };
 
-/** Spreadsheet formula injection guard: a text cell never starts a formula. */
-const safe = (v: Cell): Cell => (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
+/**
+ * Spreadsheet formula injection guard: a text cell never starts a formula (`startsSpreadsheetFormula`: « = », « + », « - »,
+ * tab, CR, and « @ » unless the cell is a plain account name — PGR-006: an Instagram account in « Canal » read « '@boutique »).
+ */
+export const safe = (v: Cell): Cell => (typeof v === 'string' && startsSpreadsheetFormula(v) ? `'${v}` : v);
 
 const csvCell = (v: Cell) => {
   if (v === null || v === undefined) return '';

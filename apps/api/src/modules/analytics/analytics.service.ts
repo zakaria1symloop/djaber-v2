@@ -36,7 +36,7 @@ import { providerName } from '../delivery/adapters/courier-adapter';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { deadStock } from '../gds/reports/stock-queries';
 import { DailyStatsService } from './daily-stats.service';
-import { percentile, percentileAbove, sumDays, type DayMetrics, type HistName } from './day-metrics';
+import { percentile, percentileAbove, shippedCohort, sumDays, type DayMetrics, type HistName } from './day-metrics';
 import { addDays, deltaPct, eachDay, pct, resolveRange, round1, type DayRange } from './range';
 import { CONSUMPTION_ACTIONS } from '../credits/consumption';
 
@@ -156,6 +156,17 @@ export class AnalyticsService {
     return r._sum.total ?? 0;
   }
 
+  /**
+   * 04 §22 « Taux de livraison » (NUM-005): delivered ÷ shipped over ONE set of orders — those that left the shop in the
+   * period, own deliveries included (`shippedCohort`) — for the period and the one before it. Never above 100 %.
+   */
+  private async deliveryRate(ctx: Ctx) {
+    const scope = { workspaceId: ctx.workspaceId, channelId: ctx.channelId };
+    const p = ctx.range.previous;
+    const [cur, prev] = await Promise.all([shippedCohort({ ...scope, gte: ctx.range.gte, lt: ctx.range.lt }), p ? shippedCohort({ ...scope, gte: p.gte, lt: p.lt }) : Promise.resolve(null)]);
+    return { shipped: cur.shipped, delivered: cur.delivered, rate: pct(cur.delivered, cur.shipped), previousRate: prev ? pct(prev.delivered, prev.shipped) : null };
+  }
+
   private async moneyKpis(ctx: Ctx) {
     const { cur, prev } = ctx;
     return {
@@ -232,7 +243,7 @@ export class AnalyticsService {
   // --- overview ---------------------------------------------------------------------------------------------------------
   private async overview(ctx: Ctx): Promise<AnalyticsOverviewView> {
     const { cur, prev } = ctx;
-    const [money, credits, names, topProducts, topWilayas] = await Promise.all([this.moneyKpis(ctx), this.creditsHint(cur), this.channelNames(), this.productRows(ctx, 5), this.wilayaRows(ctx, 5, 'delivered')]);
+    const [money, credits, names, topProducts, topWilayas, left] = await Promise.all([this.moneyKpis(ctx), this.creditsHint(cur), this.channelNames(), this.productRows(ctx, 5), this.wilayaRows(ctx, 5, 'delivered'), this.deliveryRate(ctx)]);
     const series = this.series(ctx, ['revenue', 'orders'], (m, k) => (k === 'revenue' ? revenueOf(m) : m.orders.created));
     let bestDay: AnalyticsOverviewView['bestDay'] = null;
     for (const p of series.points) if (p.values.revenue > 0 && (!bestDay || p.values.revenue > bestDay.revenue)) bestDay = { day: p.day, revenue: p.values.revenue };
@@ -252,7 +263,9 @@ export class AnalyticsService {
       kpis: {
         revenue: money.revenue,
         orders: kpi(ctx, 'count', cur.orders.created, prev?.orders.created, { hint: { confirmedPct: pct(cur.orders.confirmed, cur.orders.created), aiOrders: cur.orders.ai } }),
-        deliveryRate: kpi(ctx, 'pct', pct(cur.orders.delivered, cur.orders.shipped), prev ? pct(prev.orders.delivered, prev.orders.shipped) : null, { hint: { shipped: cur.orders.shipped, delivered: cur.orders.delivered, returned: cur.orders.returned } }),
+        // NUM-005: `shipped` and `delivered` are the same set of orders (the rate was delivered of the period ÷ orders with a
+        // parcel: 233,3 % when the shop delivers itself)
+        deliveryRate: kpi(ctx, 'pct', left.rate, prev ? left.previousRate : null, { hint: { shipped: left.shipped, delivered: left.delivered, returned: cur.orders.returned } }),
         conversations: kpi(ctx, 'count', cur.conv.created, prev?.conv.created, { hint: { aiHandledPct: pct(cur.conv.created - cur.conv.handoffs, cur.conv.created), handoffs: cur.conv.handoffs } }),
         creditsUsed: kpi(ctx, 'credits', cur.credits.total, prev?.credits.total, { hint: credits.hint }),
         netRevenue: money.netRevenue,
@@ -496,7 +509,7 @@ export class AnalyticsService {
   // --- orders -----------------------------------------------------------------------------------------------------------
   private async orders(ctx: Ctx): Promise<AnalyticsOrdersView> {
     const { cur, prev } = ctx;
-    const [money, wilayas] = await Promise.all([this.moneyKpis(ctx), this.wilayaRows(ctx)]);
+    const [money, wilayas, left] = await Promise.all([this.moneyKpis(ctx), this.wilayaRows(ctx), this.deliveryRate(ctx)]);
     const share = (o: Record<string, number>) => {
       const total = sum(o);
       return Object.entries(o)
@@ -510,14 +523,15 @@ export class AnalyticsService {
       kpis: {
         orders: kpi(ctx, 'count', cur.orders.created, prev?.orders.created, { hint: { ai: cur.orders.ai, human: cur.orders.created - cur.orders.ai } }),
         confirmationRate: kpi(ctx, 'pct', pct(cur.orders.confirmed, cur.orders.created), prev ? pct(prev.orders.confirmed, prev.orders.created) : null, { hint: { callsPerOrder: cur.orders.created ? round1(cur.orders.calls / cur.orders.created) : null } }),
-        delivered: kpi(ctx, 'count', cur.orders.delivered, prev?.orders.delivered, { hint: { deliveryRate: pct(cur.orders.delivered, cur.orders.shipped), codPct: pct(cur.orders.deliveredCod, cur.orders.delivered) } }),
+        delivered: kpi(ctx, 'count', cur.orders.delivered, prev?.orders.delivered, { hint: { deliveryRate: left.rate, codPct: pct(cur.orders.deliveredCod, cur.orders.delivered) } }),
         cancelledPct: kpi(ctx, 'pct', pct(cur.orders.cancelled, cur.orders.created), prev ? pct(prev.orders.cancelled, prev.orders.created) : null, { hint: { cancelled: cur.orders.cancelled, wrongNumberPct: pct(cur.cancelReasons.fake ?? 0, cur.orders.created) } }),
         returnedPct: kpi(ctx, 'pct', returnedPct(cur), returnedPct(prev), { hint: { returned: cur.orders.returned } }),
         abandoned: kpi(ctx, 'count', cur.conv.abandoned, prev?.conv.abandoned, { hint: { pct: pct(cur.conv.abandoned, cur.conv.purchaseIntent) } }),
         ...money,
       },
       series: this.series(ctx, [...sources], (m, k) => m.srcCreated[k] ?? 0),
-      funnel: { created: cur.orders.created, confirmed: cur.orders.confirmed, shipped: cur.orders.shipped, delivered: cur.orders.delivered },
+      // « Expédiées » = the orders that left the shop in the period, own deliveries included (same set as the rate)
+      funnel: { created: cur.orders.created, confirmed: cur.orders.confirmed, shipped: left.shipped, delivered: cur.orders.delivered },
       bySource: sources.filter((s) => cur.srcCreated[s] || cur.srcDelivered[s]).map((source) => ({ source, orders: cur.srcCreated[source] ?? 0, delivered: cur.srcDelivered[source] ?? 0, revenue: cur.srcRevenue[source] ?? 0 })),
       wilayas,
       cancelReasons: share(cur.cancelReasons).map((r) => ({ reason: r.k, count: r.count, pct: r.pct })),

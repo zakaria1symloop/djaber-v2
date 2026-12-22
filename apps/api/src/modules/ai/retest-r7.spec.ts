@@ -66,9 +66,15 @@ describe('R7-1 — « quand même » is no question; a line of the server recap 
       result: { ok: false, error: { code: 'CONFIRMATION_REQUIRED', draft: 'd', core: 'c' }, recapToShow: true, recap: { items: [{ name: 'Montre connectée', quantity: 1, unitPrice: 15_900 }], deliveryFee: 650, total: 16_550, clientName: 'Karim Haddad', clientPhone: '0770112233', wilaya: 'Sétif', communeName: 'El Eulma', address: 'Cité 500 logements bloc 12', isStopdesk: false, beyondStock: [{ name: 'Montre connectée', quantity: 1 }] } },
     },
   ])!;
-  it('N10 T3: « Merci Karim ! » stays, « La montre peut prendre un peu plus de temps à être livrée. » is dropped (the recap says it)', () => {
-    const server = orderRecapText(recap, 'fr');
+  // shop option `delayNotice` (owner decision 21/12/2026): « on » is the behaviour of 17/11
+  it('N10 T3: « Merci Karim ! » stays, « La montre peut prendre un peu plus de temps à être livrée. » is dropped (the recap says it — shop option delayNotice « on »)', () => {
+    const server = orderRecapText(recap, 'fr', { delayNotice: true });
     expect(server).toContain('Une partie de la commande peut prendre un peu plus de temps à être livrée.');
+    expect(recapReply('Merci Karim ! La montre peut prendre un peu plus de temps à être livrée.', recap, 'fr', N10_C, { delayNotice: true }).text).toBe(`Merci Karim !\n\n${server}`);
+  });
+  it('N10 T3 with the default (delayNotice « off »): the model’s sentence is dropped all the same, and the recap says nothing of a delay', () => {
+    const server = orderRecapText(recap, 'fr');
+    expect(server).not.toMatch(/plus de temps/u);
     expect(recapReply('Merci Karim ! La montre peut prendre un peu plus de temps à être livrée.', recap, 'fr', N10_C).text).toBe(`Merci Karim !\n\n${server}`);
   });
   it('« quand même » asks nothing: an answer-like sentence is dropped; a real question keeps its answer', () => {

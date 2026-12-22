@@ -100,13 +100,6 @@ export class OrderEffects implements OnModuleInit {
     );
   }
 
-  /** Return without restock (04 §21): no `return` movement, one `adjustment_out` / `loss` line per tracked item for the audit trail. */
-  async lossTrail(tx: Tx, order: Pick<Order, 'id' | 'number'>, lines: StockLine[], actorId?: string | null) {
-    for (const l of lines.filter((x) => x.trackStock)) {
-      await this.stock.trail(tx, { productId: l.productId, variantId: l.variantId, type: 'adjustment_out', reason: 'loss', note: storedText('stored.stock.notRestocked', { number: order.number, quantity: l.quantity }), refType: 'order', refId: order.id, actorId });
-    }
-  }
-
   // --- money (04 §1.4, §3, §21; PaymentEntry rows → locked automatic cash rows) --------------------------------------------
   /**
    * The day of a cash row: the effective date only if that day is still open, else today (04 §20 / §21); today closed too ⇒

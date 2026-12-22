@@ -163,6 +163,101 @@ describe('ADM-06 AI providers, models, routes, pricing', () => {
       await db.creditPricing.delete({ where: { id: v.id } });
     }
   });
+
+  it('QA 21/12 (point 11): forced vs automatic bascule — the route says which, « lever » clears the forced flag only, the merchant badge shows the model that answers', async () => {
+    const sa = await asPlatform(app);
+    const owner = await asOwner(app);
+    const { RoutingService } = await import('../../src/modules/ai/routing.service');
+    const routing = app.app.get(RoutingService);
+    const route = async () => (await sa.get('/admin/ai-routes').expect(200)).body.data.find((r: any) => r.capability === 'text');
+    const badge = async () => (await owner.get('/ai/routes').expect(200)).body.data.find((b: any) => b.capability === 'text');
+    const text = await route();
+    // the card of the primary model's provider: « → bascule active » = the fallback answers now instead of it
+    const cardSwitched = async () => (await sa.get('/admin/ai-providers').expect(200)).body.data.find((p: any) => p.models.some((m: any) => m.id === text.primary.modelId)).health.failoverActive;
+    const fb = (await sa.post('/admin/ai-models', { providerKey: 'openai', modelId: `gpt-bascule-${randomUUID().slice(0, 4)}`, displayName: 'GPT bascule', capabilities: ['text'], inputPricePerM: 0.15, outputPricePerM: 0.6 }).expect(201)).body.data;
+    const put = async (failoverActive: boolean) => (await sa.put('/admin/ai-routes/text', { primaryModelId: text.primary.modelId, fallbackModelId: fb.id, creditCost: text.credits, failoverActive, reason: REASON }).expect(200)).body.data;
+    try {
+      // forced: the stored flag, with its date
+      const forced = await put(true);
+      expect(forced).toMatchObject({ state: 'failover', issue: null, failoverForced: true, primaryIssue: null });
+      expect(forced.failoverSince).not.toBeNull();
+      expect(await badge()).toMatchObject({ failover: true, model: { id: fb.id } });
+      expect(await cardSwitched()).toBe(true);
+      // forced onto a fallback that is switched off: the runtime keeps answering with the primary — badge and table say so
+      await sa.patch(`/admin/ai-models/${fb.id}`, { isActive: false }).expect(200);
+      expect((await routing.route('text')).primary.id).toBe(text.primary.modelId);
+      expect(await badge()).toMatchObject({ failover: false, model: { id: text.primary.modelId } });
+      expect(await route()).toMatchObject({ state: 'degraded', issue: 'no_fallback', failoverForced: true });
+      expect(await cardSwitched()).toBe(false);
+      await sa.patch(`/admin/ai-models/${fb.id}`, { isActive: true }).expect(200);
+      // « Lever la bascule »: the forced flag is cleared, the primary answers again
+      expect(await put(false)).toMatchObject({ state: 'ok', failoverForced: false, failoverSince: null, primaryIssue: null });
+      expect(await badge()).toMatchObject({ failover: false, model: { id: text.primary.modelId } });
+      // automatic: the primary model is switched off — nothing is forced, the reason is named, and « lever » changes nothing
+      await sa.patch(`/admin/ai-models/${text.primary.modelId}`, { isActive: false }).expect(200);
+      expect(await route()).toMatchObject({ state: 'failover', issue: 'primary_off', failoverForced: false, failoverSince: null, primaryIssue: 'model_off' });
+      expect(await put(false)).toMatchObject({ state: 'failover', failoverForced: false, primaryIssue: 'model_off' });
+      expect(await badge()).toMatchObject({ failover: true, model: { id: fb.id } });
+      expect(await cardSwitched()).toBe(true);
+      await sa.patch(`/admin/ai-models/${text.primary.modelId}`, { isActive: true }).expect(200);
+      expect(await route()).toMatchObject({ state: 'ok', primaryIssue: null });
+      expect(await cardSwitched()).toBe(false);
+      // automatic by errors: the primary's circuit is open (retried by itself after 5 min)
+      const { RedisService } = await import('../../src/core/redis/redis.provider');
+      await app.app.get(RedisService).client.set(`ai:cb:${text.primary.modelId}:open`, '1', 'EX', 60);
+      expect(await route()).toMatchObject({ state: 'failover', issue: 'primary_off', failoverForced: false, primaryIssue: 'errors' });
+      expect(await badge()).toMatchObject({ failover: true, model: { id: fb.id } });
+      expect(await cardSwitched()).toBe(true);
+    } finally {
+      await sa.patch(`/admin/ai-models/${text.primary.modelId}`, { isActive: true });
+      await sa.patch(`/admin/ai-models/${fb.id}`, { isActive: true });
+      await sa.put('/admin/ai-routes/text', { primaryModelId: text.primary.modelId, fallbackModelId: text.fallback?.modelId ?? null, creditCost: text.credits, failoverActive: false, reason: REASON });
+      await routing.resetBreaker(text.primary.modelId);
+      await sa.delete(`/admin/ai-models/${fb.id}`);
+    }
+  });
+
+  it('QA 21/12 (Groq « 413 … on_demand »): a request too large for a model is not an outage — no breaker, the routing table and the overview name the model; a new « Contexte (tokens) » drops the remark', async () => {
+    const sa = await asPlatform(app);
+    const { RoutingService } = await import('../../src/modules/ai/routing.service');
+    const { AiProviderError } = await import('../../src/modules/ai/provider/ai.gateway');
+    const routing = app.app.get(RoutingService);
+    const route = async () => (await sa.get('/admin/ai-routes').expect(200)).body.data.find((r: any) => r.capability === 'text');
+    const text = await route();
+    expect(text.tooLarge).toEqual([]);
+    const fb = (await sa.post('/admin/ai-models', { providerKey: 'openai', modelId: `llama-413-${randomUUID().slice(0, 4)}`, displayName: 'Llama 413', capabilities: ['text'], inputPricePerM: 0.15, outputPricePerM: 0.6, contextTokens: 128_000 }).expect(201)).body.data;
+    // the fallback is asked first (forced bascule) and refuses every request as too large; the primary then answers
+    await sa.put('/admin/ai-routes/text', { primaryModelId: text.primary.modelId, fallbackModelId: fb.id, creditCost: text.credits, failoverActive: true, reason: REASON }).expect(200);
+    try {
+      await routing.resetBreaker(fb.id);
+      const asked: string[] = [];
+      for (let i = 0; i < 25; i++) {
+        const r = await routing.call('text', async (m) => {
+          asked.push(m.id);
+          if (m.id === fb.id) throw new AiProviderError('provider_error', 'groq', 'groq 413', 413, 'request_too_large · tokens', false, true);
+          return 'ok';
+        });
+        expect(r).toMatchObject({ value: 'ok', model: { id: text.primary.modelId }, usedFallback: false });
+      }
+      // 25 refusals (over the 20 calls / 5 errors the breaker reads from): it stays closed — the fallback is still asked first
+      expect(await routing.isOpen(fb.id)).toBe(false);
+      expect(asked.slice(-2)).toEqual([fb.id, text.primary.modelId]);
+      const seen = await route();
+      expect(seen.tooLarge).toEqual([{ role: 'fallback', at: expect.any(String) }]);
+      expect(seen).toMatchObject({ state: 'failover', failoverForced: true });
+      const alerts = (await (await asPlatform(app, 'read')).get('/admin/alerts').expect(200)).body.data;
+      expect(alerts).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'ai_request_too_large', severity: 'warning', link: '/admin/ai', since: seen.tooLarge[0].at, params: expect.objectContaining({ capability: 'text', role: 'fallback', model: 'Llama 413' }) })]));
+      // the admin enters the model's real limit: the remark leaves both screens until the provider says it again
+      await sa.patch(`/admin/ai-models/${fb.id}`, { contextTokens: 8000 }).expect(200);
+      expect((await route()).tooLarge).toEqual([]);
+      expect((await sa.get('/admin/alerts').expect(200)).body.data.map((a: any) => a.code)).not.toContain('ai_request_too_large');
+    } finally {
+      await sa.put('/admin/ai-routes/text', { primaryModelId: text.primary.modelId, fallbackModelId: text.fallback?.modelId ?? null, creditCost: text.credits, failoverActive: false, reason: REASON });
+      await routing.resetBreaker(text.primary.modelId);
+      await routing.clearTooLarge(fb.id);
+      await sa.delete(`/admin/ai-models/${fb.id}`);
+    }
+  });
 });
 
 describe('ADM-07 presets', () => {
@@ -369,6 +464,35 @@ describe('ADM-08 CMS', () => {
     expect((await sa.get(`/admin/jobs/${job.jobId}`).expect(200)).body.data).toMatchObject({ status: 'done', result: { locales: ['en'] } });
     const en = (await sa.get(`/admin/cms/${e.id}`).expect(200)).body.data.locales.find((l: any) => l.locale === 'en');
     expect(en).toMatchObject({ status: 'draft', title: expect.stringContaining('Nouvelle grille') });
+    // QA 21/12 (point 32a): the answer is one validated JSON object per language — an answer that does not validate fails the
+    // job with its reason and leaves the entry as it was, even the language whose answer was fine
+    const answer = jest.spyOn(app.app.get(CmsAdminService) as any, 'translationAnswer');
+    try {
+      const stored = async () => (await sa.get(`/admin/cms/${e.id}`).expect(200)).body.data.locales;
+      const before = await stored();
+      const failed = async (to: string[]) => {
+        const j = (await sa.post(`/admin/cms/${e.id}/translate`, { to }).expect(202)).body.data;
+        await drainAll(app, ['job']);
+        return (await sa.get(`/admin/jobs/${j.jobId}`).expect(200)).body.data;
+      };
+      // 26/10: the model's reasoning as free text (it became the English title)
+      answer.mockResolvedValueOnce({ text: JSON.stringify({ locale: 'ar', title: 'شبكة جديدة للأسعار', body: 'ابتداءً من 1 نوفمبر…' }), live: false }).mockResolvedValueOnce({ text: 'The user wants the title in English. "Nouvelle grille" is "New grid".', live: false });
+      expect(await failed(['ar', 'en'])).toMatchObject({ status: 'failed', error: { code: 'VALIDATION_ERROR', details: { reason: 'translation_invalid', locale: 'en', why: 'no_json' } } });
+      expect(await stored()).toEqual(before);
+      // a title over the 300 characters of the manual input
+      answer.mockResolvedValueOnce({ text: JSON.stringify({ locale: 'en', title: `Let me think. ${'New grid. '.repeat(40)}`, body: 'From 1 November…' }), live: false });
+      expect(await failed(['en'])).toMatchObject({ status: 'failed', error: { code: 'VALIDATION_ERROR', details: { reason: 'translation_invalid', locale: 'en', why: 'title' } } });
+      // the fields of another language
+      answer.mockResolvedValueOnce({ text: JSON.stringify({ locale: 'ar', title: 'New grid', body: 'From 1 November…' }), live: false });
+      expect((await failed(['en'])).error.details).toMatchObject({ why: 'locale' });
+      expect(await stored()).toEqual(before);
+      // a valid answer is stored as a draft, title and body from the object
+      answer.mockResolvedValueOnce({ text: `\`\`\`json\n${JSON.stringify({ locale: 'en', title: ' New grid ', body: 'From 1 November…' })}\n\`\`\``, live: false });
+      expect(await failed(['en'])).toMatchObject({ status: 'done', error: null, result: { locales: ['en'] } });
+      expect((await stored()).find((l: any) => l.locale === 'en')).toMatchObject({ status: 'draft', title: 'New grid', body: 'From 1 November…' });
+    } finally {
+      answer.mockRestore();
+    }
     const list = (await sa.get('/admin/cms?type=announcement&missingLocale=en&pageSize=100').expect(200)).body;
     expect(list.meta.counts.announcement).toBeGreaterThanOrEqual(1);
     expect(list.data.map((x: any) => x.id)).not.toContain(e.id);

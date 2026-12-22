@@ -150,7 +150,7 @@ export class FakeAiGateway implements AiGateway {
   readonly calls: AiGenerateRequest[] = [];
   readonly transcriptions: AiTranscribeRequest[] = [];
   private readonly scripts = new Map<AiPurpose, FakeScript[]>();
-  private readonly modelFailures = new Map<string, { kind: AiErrorKind; left: number }>();
+  private readonly modelFailures = new Map<string, { kind: AiErrorKind; left: number; tooLarge?: boolean }>();
   private readonly transcripts: Transcript[] = [];
 
   // --- scripting (tests) ----------------------------------------------------------------------------------------------
@@ -164,6 +164,11 @@ export class FakeAiGateway implements AiGateway {
   /** Makes every call to `modelId` fail (`times` calls; default: until `reset`). */
   failModel(modelId: string, kind: AiErrorKind = 'provider_error', times = Number.POSITIVE_INFINITY) {
     this.modelFailures.set(modelId, { kind, left: times });
+    return this;
+  }
+  /** Makes every call to `modelId` fail as « request too large for this model » (HTTP 413 — QA 21/12, the Groq fallback). */
+  failModelTooLarge(modelId: string, times = Number.POSITIVE_INFINITY) {
+    this.modelFailures.set(modelId, { kind: 'provider_error', left: times, tooLarge: true });
     return this;
   }
   /** Queues transcription results (text or an error class), consumed in order. */
@@ -186,6 +191,7 @@ export class FakeAiGateway implements AiGateway {
     const f = this.modelFailures.get(modelId);
     if (!f || f.left <= 0) return;
     f.left -= 1;
+    if (f.tooLarge) throw new AiProviderError('provider_error', provider, `${provider} 413 (fake)`, 413, 'request_too_large · tokens', false, true);
     throw new AiProviderError(f.kind, provider, `${provider} ${f.kind} (fake)`, f.kind === 'provider_rejected' ? 401 : 500);
   }
 

@@ -1,9 +1,9 @@
 // AT-ORD-01 (table-driven over every (from, to) pair of 04 §1.2 + D14 + §21), AT-ORD-02 COD plan, AT-ORD-03 / 18 / 25
 // call outcomes, AT-ORD-22 payment rules, the 04 §3 effects plan of every allowed transition, totals and stock deltas.
 import { derivePaymentStatus, ORDER_STATUS_TRANSITIONS, type OrderStatusName } from '@djaber/shared';
-import { itemsChange, itemsHistoryText, remainingOf } from './order-rules';
-import { formatMessage } from '@djaber/shared';
-import { callPlan, checkEffectiveAt, checkOrderedAt, checkPaymentPatch, checkTransition, codPlan, orderTotals, paymentLinkRefusal, recordPaymentRefusal, refundRefusal, stockDeltas, transitionPlan, type OrderState } from './order-rules';
+import { allowedTargets, autoSendApplies, itemsChange, itemsHistoryText, remainingOf, statusHistoryReason } from './order-rules';
+import { formatMessage, renderStoredTextIn } from '@djaber/shared';
+import { callPlan, checkEffectiveAt, checkOrderedAt, checkPaymentPatch, checkTransition, codPlan, linkPaymentSurplus, orderTotals, paymentLinkRefusal, recordPaymentRefusal, refundRefusal, stockDeltas, transitionPlan, type OrderState } from './order-rules';
 
 const ALL: OrderStatusName[] = ['new', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled', 'returned'];
 /** 04 §1.2 as written in the spec (the matrix the code must match), + "Confirmée (retour arrière)" from shipped (04 §21). */
@@ -96,9 +96,19 @@ describe('04 §3 effects plan of every allowed transition', () => {
     if (to === 'delivered') expect(transitionPlan(from, to, { paymentStatus: 'paid', hasActiveShipment: false }).cash).toBeNull();
   });
 
-  it('return without restock writes the loss trail instead of the return movement (AT-ORD-28)', () => {
-    expect(transitionPlan('shipped', 'returned', { restoreStock: false, paymentStatus: 'unpaid', hasActiveShipment: true }).stock).toBe('loss_trail');
+  it('return without restock gives nothing back and writes no movement; the history line says it (AT-ORD-28, DLV-048)', () => {
+    expect(transitionPlan('shipped', 'returned', { restoreStock: false, paymentStatus: 'unpaid', hasActiveShipment: true }).stock).toBe('not_restocked');
     expect(transitionPlan('shipped', 'returned', { restoreStock: true, paymentStatus: 'unpaid', hasActiveShipment: true }).stock).toBe('restore_return');
+    // the status line of the history: reason · « non remise en stock » · the member's note
+    expect(statusHistoryReason({ reason: 'damaged', note: 'carton écrasé', stock: 'not_restocked', trackedLines: 1 })).toBe('damaged · §orders.history.reason.not_restocked · carton écrasé');
+    expect(statusHistoryReason({ reason: 'damaged', note: null, stock: 'not_restocked', trackedLines: 2 })).toBe('damaged · §orders.history.reason.not_restocked');
+    // stored as a key, read in the reader's language by the presenter (web and mobile)
+    expect(renderStoredTextIn(statusHistoryReason({ reason: 'damaged', note: 'carton écrasé', stock: 'not_restocked', trackedLines: 1 }), 'fr')).toBe('damaged · marchandise non remise en stock · carton écrasé');
+    expect(renderStoredTextIn(statusHistoryReason({ reason: null, note: null, stock: 'not_restocked', trackedLines: 1 }), 'en')).toBe('goods not put back in stock');
+    // nothing tracked on the order: there was nothing to put back, nothing is said
+    expect(statusHistoryReason({ reason: 'damaged', note: null, stock: 'not_restocked', trackedLines: 0 })).toBe('damaged');
+    expect(statusHistoryReason({ reason: 'refused', note: 'ok', stock: 'restore_return', trackedLines: 1 })).toBe('refused · ok');
+    expect(statusHistoryReason({ reason: null, note: null, stock: null, trackedLines: 1 })).toBeNull();
     // full-test ORDERS-16: closing the order ends a pending callback
     expect(transitionPlan('delivered', 'returned', { restoreStock: true, paymentStatus: 'paid', hasActiveShipment: false }).clearCallback).toBe(true);
   });
@@ -227,6 +237,23 @@ describe('money actions: the reason fits the order (UX-060)', () => {
     expect(paymentLinkRefusal(o('confirmed', 'refunded', 0))).toEqual({ code: 'ORDER_ALREADY_REFUNDED' });
     expect(paymentLinkRefusal(o('new', 'unpaid', 0))).toBeNull();
   });
+  it('BIL-038 — an online payment never pays an order above its total: what is above it is to refund (04 §6)', () => {
+    // the order still owed the amount: nothing to give back (entries after the payment = 5 000 of 5 000)
+    expect(linkPaymentSurplus({ status: 'new', total: 5000 }, 5000, 5000)).toBe(0);
+    expect(linkPaymentSurplus({ status: 'confirmed', total: 5000 }, 3000, 3000)).toBe(0);
+    // already paid by the new link: the whole second payment
+    expect(linkPaymentSurplus({ status: 'confirmed', total: 5000 }, 10_000, 5000)).toBe(5000);
+    // a deposit was recorded between the two links: only what goes above the total
+    expect(linkPaymentSurplus({ status: 'confirmed', total: 5000 }, 7000, 5000)).toBe(2000);
+    // delivered and collected at the door, then the link is paid
+    expect(linkPaymentSurplus({ status: 'delivered', total: 5000 }, 10_000, 5000)).toBe(5000);
+    // never more than the payment itself, never negative
+    expect(linkPaymentSurplus({ status: 'confirmed', total: 5000 }, 12_000, 3000)).toBe(3000);
+    expect(linkPaymentSurplus({ status: 'confirmed', total: 5000 }, 1000, 3000)).toBe(0);
+    // a closed order owes nothing: everything received is to refund
+    expect(linkPaymentSurplus({ status: 'cancelled', total: 5000 }, 5000, 5000)).toBe(5000);
+    expect(linkPaymentSurplus({ status: 'returned', total: 5000 }, 3000, 3000)).toBe(3000);
+  });
 });
 
 describe('journey 16/11 J05-5 / J05-10 / J05-17 — history of the lines, remainder, amounts in errors', () => {
@@ -280,5 +307,46 @@ describe('journey J05v-3 — « Articles » history: a removed line reads « ret
     expect(itemsHistoryText('Foulard (Bleu) ×0, Robe kabyle ×2', 'from', word)).toBe('Foulard (Bleu) (ajouté), Robe kabyle ×2');
     expect(itemsHistoryText('Robe kabyle ×20 · 4 500 DA', 'to', word)).toBe('Robe kabyle ×20 · 4 500 DA');
     expect(itemsHistoryText(null, 'to', word)).toBeNull();
+  });
+});
+
+describe('shop option autoSendScope — which event of an order starts the automatic send (04 §1.5, owner decision 21/12/2026)', () => {
+  it('confirm_action (default, today): only the « Confirmer » action — DLV-006 (created « Confirmée ») and ORD-021 (new → preparing) are not sent', () => {
+    expect(autoSendApplies('confirm_action', 'new', 'confirmed')).toBe(true);
+    expect(autoSendApplies('confirm_action', null, 'confirmed')).toBe(false);
+    expect(autoSendApplies('confirm_action', 'new', 'preparing')).toBe(false);
+  });
+  it('all_confirmed: also an order created directly « Confirmée » and a new order moved straight to « En préparation »', () => {
+    expect(autoSendApplies('all_confirmed', 'new', 'confirmed')).toBe(true);
+    expect(autoSendApplies('all_confirmed', null, 'confirmed')).toBe(true);
+    expect(autoSendApplies('all_confirmed', 'new', 'preparing')).toBe(true);
+  });
+  it('once per order in both choices: no other event sends (a creation as « Nouvelle », confirmed → preparing, the way back to « Confirmée », shipped…)', () => {
+    const sends: Record<'confirm_action' | 'all_confirmed', string[]> = { confirm_action: ['new>confirmed'], all_confirmed: ['null>confirmed', 'new>confirmed', 'new>preparing'] };
+    for (const scope of ['confirm_action', 'all_confirmed'] as const) {
+      const got = [null, ...ALL].flatMap((from) => ALL.filter((to) => autoSendApplies(scope, from, to)).map((to) => `${from}>${to}`));
+      expect(got).toEqual(sends[scope]);
+    }
+  });
+});
+
+describe('shop option shippedWhen = picked_up — the parcel an order « En préparation » waited on is cancelled (04 §22)', () => {
+  const invalid = { code: 'ORDER_INVALID_TRANSITION', params: { from: 'preparing', to: 'confirmed' } };
+  it('preparing → confirmed exists for the delivery module only (`parcelCancelled`): a member and the other system moves are refused as before', () => {
+    expect(checkTransition(state('preparing'), 'confirmed', { role: 'owner' })).toEqual(invalid);
+    expect(checkTransition(state('preparing'), 'confirmed', { role: undefined, system: true })).toEqual(invalid);
+    expect(checkTransition(state('preparing', { deliveryStatus: 'sent' }), 'confirmed', { role: undefined, system: true, parcelCancelled: true })).toBeNull();
+    expect(allowedTargets(state('preparing'), 'owner')).toEqual(['shipped', 'delivered', 'cancelled']);
+  });
+  it('the flag opens nothing else: every other pair answers as without it', () => {
+    for (const [from, to] of pairs) {
+      if (from === 'preparing' && to === 'confirmed') continue;
+      expect(checkTransition(state(from), to, { role: 'owner', parcelCancelled: true })).toEqual(checkTransition(state(from), to, { role: 'owner' }));
+    }
+  });
+  it('its plan: the order is « not sent » again — no stock, no cash, no customer message (as the way back from « Expédiée »)', () => {
+    const plan = transitionPlan('preparing', 'confirmed', { paymentStatus: 'unpaid', hasActiveShipment: false });
+    expect(plan).toMatchObject({ deliveryStatus: 'not_sent', stock: null, cash: null, customerText: null, webhooks: [], aggregates: false, confirmationStatus: 'confirmed' });
+    expect(transitionPlan('shipped', 'confirmed', { paymentStatus: 'unpaid', hasActiveShipment: true })).toMatchObject({ deliveryStatus: 'not_sent', shipment: 'cancel_manual', stock: null, cash: null, customerText: null });
   });
 });

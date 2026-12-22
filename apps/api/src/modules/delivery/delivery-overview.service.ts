@@ -19,6 +19,7 @@ import { providerName } from './adapters/courier-adapter';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { isNoMovement, isReturnPending, parseShipmentError, shipmentActions, errorCodeOf } from './shipment.presenter';
 import { syncAvailability } from './sync-cooldown';
+import { OWN_DELIVERY, OWN_DELIVERY_COD, withOwnDeliveries } from './own-delivery';
 
 const DAY = 86_400_000;
 const ACTIVE = Prisma.sql`('pending','sent','picked_up','in_transit','out_for_delivery','delivered')`;
@@ -273,6 +274,11 @@ export class DeliveryOverviewService implements OnModuleInit {
       FROM "Shipment" s LEFT JOIN "CourierAccount" a ON a."id" = s."courierAccountId"
       WHERE s."workspaceId" = ${ws}::uuid AND s."createdAt" >= ${since30} AND s."status" <> 'cancelled'
       GROUP BY s."provider", s."courierAccountId", a."displayName" ORDER BY sent DESC`;
+    // 04 §22 (workflow test 20/12, NUM-008): an order the shop delivered itself without a parcel is a delivery of « Livraison
+    // propre » — in « Livrées · 30 j » and in the per-courier figures, as in Analytics › Livraison (the tile said « 1 livrée
+    // 33 % / 2 retournées 67 % » for a shop that had delivered six orders itself)
+    const [own] = await prisma.$queryRaw<{ c: bigint; cod: bigint | null }[]>`
+      SELECT count(*) AS c, sum(${OWN_DELIVERY_COD}) AS cod FROM "Order" o WHERE o."workspaceId" = ${ws}::uuid AND ${OWN_DELIVERY} AND o."deliveredAt" >= ${since30}`;
     const [failures, stale, couriers, def] = await Promise.all([
       prisma.$queryRaw<{ id: string; sid: string | null }[]>`SELECT o."id", s."id" AS sid FROM "Order" o ${LATEST} WHERE ${this.where(DELIVERY_TABS.failed as Partial<ShipmentsQuery>, now)} ORDER BY s."updatedAt" DESC NULLS LAST, o."id" DESC LIMIT 20`,
       prisma.$queryRaw<{ id: string; sid: string | null }[]>`SELECT o."id", s."id" AS sid FROM "Order" o ${LATEST} WHERE ${this.where(DELIVERY_TABS.no_movement as Partial<ShipmentsQuery>, now)} ORDER BY ${lastEvent} ASC, o."id" DESC LIMIT 20`,
@@ -280,7 +286,8 @@ export class DeliveryOverviewService implements OnModuleInit {
       prisma.workspace.findUniqueOrThrow({ where: { id: ws }, select: { defaultCourierAccountId: true } }),
     ]);
     const n = (v: bigint | number | null | undefined) => Number(v ?? 0);
-    const delivered30d = n(closed?.delivered);
+    const ownDelivered = n(own?.c);
+    const delivered30d = n(closed?.delivered) + ownDelivered;
     const returned30d = n(closed?.returned);
     const closedTotal = delivered30d + returned30d;
     const round1 = (v: number | null | undefined) => (v === null || v === undefined ? null : Math.round(Number(v) * 10) / 10);
@@ -297,7 +304,10 @@ export class DeliveryOverviewService implements OnModuleInit {
         returned30d,
         returnedPct30d: closedTotal ? Math.round((returned30d / closedTotal) * 100) : 0,
         avgDays: round1(closed?.avg_days),
-        byCourier: byCourier.map((r) => ({ provider: r.provider as DeliveryOverviewView['kpis']['byCourier'][number]['provider'], courierAccountId: r.account, displayName: r.name ?? providerName(r.provider, viewerLocale()), sent: n(r.sent), delivered: n(r.delivered), failed: n(r.failed), returned: n(r.returned), avgDays: round1(r.avg_days), codCollected: n(r.cod) })),
+        byCourier: withOwnDeliveries(
+          byCourier.map((r) => ({ provider: r.provider as DeliveryOverviewView['kpis']['byCourier'][number]['provider'], courierAccountId: r.account, displayName: r.name ?? providerName(r.provider, viewerLocale()), sent: n(r.sent), delivered: n(r.delivered), failed: n(r.failed), returned: n(r.returned), avgDays: round1(r.avg_days), codCollected: n(r.cod) })),
+          { count: ownDelivered, cod: n(own?.cod), displayName: providerName('manual', viewerLocale()) },
+        ),
       },
       tabs: tabCounts,
       failures: await this.rows(failures, locale),

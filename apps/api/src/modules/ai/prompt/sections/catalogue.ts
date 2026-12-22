@@ -18,7 +18,16 @@ export const sellableVariants = <V extends { stock: number }>(p: { stock: number
   return sellable.length ? sellable : p.variants;
 };
 
-export const productBlock = (p: CatalogueProduct, n: number, descriptionMax: number): string => {
+/**
+ * Shop option `delayNotice` (client row 45, PV-03 D1 — owner decision 21/12/2026): `on` ⇒ the platform's recap and confirmation say the longer
+ * delay of a product sold beyond its stock (the model only when asked); `off` (the default, also when the option is absent) ⇒ nobody says it.
+ */
+export const BEYOND_STOCK_LINE = {
+  on: 'ORDERABLE BEYOND STOCK: take the order whatever the quantity, even out of stock (do not use OUT_OF_STOCK); present it as available. Never say that its delivery may take longer (in plain words or not: never « au-delà du stock », « beyond stock »): the platform says it once in the recap and once in the confirmation, and you say it only when the customer asks about the delay.',
+  off: 'ORDERABLE BEYOND STOCK: take the order whatever the quantity, even out of stock (do not use OUT_OF_STOCK); present it as available and treat it like any product in stock. Never say that its delivery may take longer (in plain words or not: never « au-delà du stock », « beyond stock »), even when the customer asks about the delay: it has the same delivery delay as the other products.',
+} as const;
+
+export const productBlock = (p: CatalogueProduct, n: number, descriptionMax: number, o: { delayNotice?: boolean } = {}): string => {
   // a product with variants is sold through one of them only: its price is the variants' range, never the base price
   // retest 03/12 (R3): « من 1100 إلى 2 000 دج » for Recette H-15 T-shirt, its 1 100 DA variant sold out — the range of the variants that can
   // be sold (in stock, sold beyond stock or not tracked), else of all of them
@@ -36,7 +45,7 @@ export const productBlock = (p: CatalogueProduct, n: number, descriptionMax: num
   // PV 22/10: the merchant takes orders for it at zero stock
   // PV 09/11 « il valide la commande seulement quand le produit est à 0 stock »: the line only came at STOCK 0, so with
   // STOCK 2 and 5 asked the model refused on its own although the shop takes such orders
-  if (p.sellOutOfStock && p.stock !== null) lines.push('ORDERABLE BEYOND STOCK: take the order whatever the quantity, even out of stock (do not use OUT_OF_STOCK); present it as available. Never say that its delivery may take longer (in plain words or not: never « au-delà du stock », « beyond stock »): the platform says it once in the recap and once in the confirmation, and you say it only when the customer asks about the delay.');
+  if (p.sellOutOfStock && p.stock !== null) lines.push(o.delayNotice ? BEYOND_STOCK_LINE.on : BEYOND_STOCK_LINE.off);
   for (const a of p.also) lines.push(`ALSO: ${a.name} [ID:${a.id}] ${a.price} DA — ${a.reason?.trim() || 'often bought together'}`);
   return lines.join('\n');
 };
@@ -46,7 +55,7 @@ export const catalogueSection = (c: PromptContext): string => {
   const head = catalogue.full
     ? `CATALOGUE (${catalogue.count} products — the complete list; never mention a product, a variant, a price or a stock that is not below; a product listed here needs no search_products, get_product or check_availability call — its line already gives the price, the stock word, the variants and the photos: answer from it at once. check_availability is only for a quantity of 2 or more)`
     : `CATALOGUE: ${catalogue.count} products. Use search_products before naming any product.`;
-  const blocks = catalogue.products.map((p, i) => productBlock(p, i + 1, c.descriptionMax));
+  const blocks = catalogue.products.map((p, i) => productBlock(p, i + 1, c.descriptionMax, { delayNotice: c.workspace.options?.delayNotice === 'on' }));
   const sentence = c.workspace.systemMessages.out_of_stock?.[systemLocale(c.lang, c.locale)] ?? c.workspace.systemMessages.out_of_stock?.fr ?? '';
   const rules: string[] = [];
   // tester log 26/10 UX-038: a product or variant waiting for Djaber's review is absent from this list (and from the tools);
@@ -70,7 +79,7 @@ export const catalogueSection = (c: PromptContext): string => {
   // Houssem live 23/11 UX-080 (client list L55 / L93): « quels produits vous avez » ⇒ 7 products named, 3 left out (a service, a product sold
   // beyond its stock, a product named « … à refuser »)
   rules.push('ALTERNATIVES_IN_STOCK: every product you offer or suggest on your own (an alternative, « je peux vous proposer … ») has STOCK in stock or service — never one that is out of stock, nor one at « orderable » (stock 0: it is sold only when the customer asks for it). An out-of-stock product is named only when the customer asks about it, and then as out of stock. Offered instead of an out-of-stock product, it has the same CATEGORY or is one of its ALSO products — never a product of another kind (a service for a T-shirt).');
-  if (catalogue.full) rules.push('PRODUCT_LIST: when the customer asks what the shop sells (« quels produits vous avez ? », « wach 3andkom ? », « واش عندكم؟ », « what do you sell? »), name EVERY product of this list whose STOCK is in stock, service or orderable — each with its price, none left out whatever its name or its kind (a service and an orderable product belong to the list; say « on a » / « nous proposons », not « en stock », for those). Only the out-of-stock ones stay out.');
+  if (catalogue.full) rules.push('PRODUCT_LIST: when the customer asks what the shop sells (« quels produits vous avez ? », « wach 3andkom ? », « واش عندكم؟ », « what do you sell? »), name EVERY product of this list whose STOCK is in stock, service or orderable — each with its price, none left out whatever its name or its kind (a service and an orderable product belong to the list; say « on a » / « nous proposons », not « en stock », for those). Only the out-of-stock ones stay out' + (c.workspace.options?.outOfStockInList === 'mentioned' ? ' of your list: the platform adds them itself at its end, marked out of stock — never list them yourself.' : '.'));
   // client row 93 (02/12): « et les vest? » ⇒ « Ila t7ebb tcommandi, galli w nkemlou. » (no product)
   rules.push('PRODUCT_FAMILY: a question about a kind of product (« et les vestes ? », « w les sacs ? », « kayen des t-shirts ? », « وعندكم فيستات؟ »), however it is spelled, is answered with EVERY matching product (by name or CATEGORY) that is in stock, service or orderable, each with its price — never with only « tell me if you want to order ».');
   rules.push('PHOTOS: a product has photos only when its line has no PHOTO:none (search_products / get_product: imageUrl is not null). Announce photos (« voici les photos », « hak tsawer », « هاهي التصاور ») only when you send them in this answer (productCards or productPhotos of that product); a product with PHOTO:none has no photo: say the shop has none of it for now (« ma 3andnach tsawer ta3ou f had lwaqt », « nous n\'avons pas encore de photo de ce produit ») and describe it in words — never promise a photo.');

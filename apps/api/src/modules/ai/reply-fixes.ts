@@ -7,7 +7,7 @@ import { offCatalogueWords, productNamedIn, productsNamedIn, productWanted, prod
 import { FIELD_QUESTIONS, foldGuard, numbersIn, PHOTO_WORD, splitSentences, type CataloguePrice, type QuoteFact } from './reply-guard';
 import { orderStatusAsk } from './handoff-judge';
 import { customerOwnName } from './tools/tool-registry';
-import { asksCancel, phonesIn } from './tools/order-confirmation';
+import { asksCancel, phonesIn, waitsForPickup } from './tools/order-confirmation';
 
 const PHOTO = new RegExp(String.raw`(?<![\p{L}])${PHOTO_WORD}(?![\p{L}])`, 'u');
 /**
@@ -148,6 +148,8 @@ const OPEN_ORDERS: Record<Loc, { lead: string; colon: string; more: (n: number) 
 };
 const orderStateKey = (o: LookedOrder): keyof (typeof ORDER_STATE)['fr'] => {
   if (o.status === 'delivered' || o.status === 'cancelled' || o.status === 'returned') return o.status;
+  // shop option `shippedWhen: picked_up` (21/12): the parcel exists but the courier has not taken it — the order is still in the shop
+  if (waitsForPickup(o)) return 'preparing';
   const byDelivery = ({ sent: 'sent', in_transit: 'on_way', out_for_delivery: 'out', failed: 'failed', returned: 'returning', delivered: 'delivered' } as const)[o.deliveryStatus ?? ''];
   if (byDelivery) return byDelivery;
   return o.status === 'shipped' ? 'sent' : o.status === 'preparing' ? 'preparing' : o.status === 'confirmed' ? 'confirmed' : 'new';
@@ -164,9 +166,10 @@ export const openOrdersReply = (reply: string, customerText: string | undefined,
   if (open.length < 2 || all.some((o) => orderNamed(said, o.number)) || open.every((o) => orderNamed(reply, o.number))) return null;
   const loc = locOf(lang);
   const t = OPEN_ORDERS[loc];
+  // client row 100 (17/12): « CMD-1002 (20/12) » — the date carries its year, as customers write it: « CMD-1002 (20/12/2026) »
   const ref = (o: LookedOrder) => {
-    const d = /^\d{4}-(\d{2})-(\d{2})/.exec(o.orderedAt ?? '');
-    return d ? `${o.number} (${d[2]}/${d[1]})` : o.number;
+    const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(o.orderedAt ?? '');
+    return d ? `${o.number} (${d[3]}/${d[2]}/${d[1]})` : o.number;
   };
   const state = (o: LookedOrder) => ORDER_STATE[loc][orderStateKey(o)];
   const travels = (o: LookedOrder) => !['new', 'confirmed', 'preparing'].includes(orderStateKey(o));
@@ -176,7 +179,129 @@ export const openOrdersReply = (reply: string, customerText: string | undefined,
   return [t.lead, ...lines, ...(CLOSED_ORDER.has(newest.status ?? '') ? [t.last(ref(newest), state(newest))] : []), t.ask].join('\n');
 };
 /** Retest of 10/12, F6 question 2: « في 2026-12-09 » — the tools' dates read as customers write them, « 09/12/2026 » (never inside a link). */
-export const withShortDates = (reply: string): string => reply.replace(/(?<![\p{L}\p{N}/_-])(20\d{2})-(\d{2})-(\d{2})(?![\p{L}\p{N}/_-])/gu, '$3/$2/$1').replace(/\s*\(Algeria time\)/gu, '');
+// Client row 100 (17/12): and a timestamp the model wrote the technical way (« 2026-12-09T14:05:00Z ») reads « 09/12/2026 14:05 » — the
+// tools give it the Algiers wall clock, so the hour is kept as written and the zone mark dropped.
+export const withShortDates = (reply: string): string =>
+  reply
+    .replace(/(?<![\p{L}\p{N}/_-])(20\d{2})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?(?![\p{L}\p{N}/_-])/gu, '$3/$2/$1 $4:$5')
+    .replace(/(?<![\p{L}\p{N}/_-])(20\d{2})-(\d{2})-(\d{2})(?![\p{L}\p{N}/_-])/gu, '$3/$2/$1')
+    .replace(/\s*\(Algeria time\)/gu, '');
+
+// --- client row 100 (17/12): « où est ma commande ? » — the dates with their year, the order's items by their real names ----------
+type LookedItem = { name?: unknown };
+type LookedDetail = { orderedAt?: unknown; lastEvent?: { at?: unknown } | null; items?: LookedItem[] };
+const lookedOrders = (lookups: readonly unknown[]): LookedDetail[] => lookups.flatMap((r) => (Array.isArray((r as { orders?: unknown } | null)?.orders) ? (r as { orders: LookedDetail[] }).orders : [])).filter((o) => !!o && typeof o === 'object');
+/**
+ * « Votre commande CMD-1002 du 20/12 … »: a « day/month » the model wrote without its year, when it is the day one of the orders
+ * `lookup_order` gave this turn was placed (or of its last courier event), gets that year — « 20/12/2026 ». A day/month that fits
+ * no looked-up date, or dates of two different years, stays as written; nothing else of the reply is read as a date.
+ */
+export const withOrderDateYears = (reply: string, lookups: readonly unknown[]): string => {
+  const years = new Map<string, Set<string>>();
+  for (const o of lookedOrders(lookups)) {
+    for (const at of [o.orderedAt, o.lastEvent?.at]) {
+      const d = typeof at === 'string' ? /^(\d{4})-(\d{2})-(\d{2})/.exec(at) : null;
+      if (d) years.set(`${d[3]}/${d[2]}`, (years.get(`${d[3]}/${d[2]}`) ?? new Set<string>()).add(d[1]!));
+    }
+  }
+  if (!years.size) return reply;
+  return reply.replace(/(?<![\p{L}\p{N}/.:_-])(\d{2})\/(\d{2})(?![\p{N}/]|\s*\/)/gu, (m, day: string, month: string) => {
+    const y = years.get(`${day}/${month}`);
+    return y?.size === 1 ? `${m}/${[...y][0]}` : m;
+  });
+};
+/** Edit distance where two swapped neighbours count for one (« satni » ↔ « satin »). */
+const editDistance = (a: string, b: string): number => {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array.from({ length: b.length }, () => 0)]);
+  for (let j = 1; j <= b.length; j++) d[0]![j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  }
+  return d[a.length]![b.length]!;
+};
+/** The words of a text with their place in it; a word's key is folded (case, accents, Arabic marks) and without the Arabic article. */
+const nameWords = (text: string) =>
+  [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((m) => {
+    const folded = foldGuard(m[0]);
+    return { at: m.index, end: m.index + m[0].length, key: /^ال[\u0600-\u06ff]{3,}$/u.test(folded) ? folded.slice(2) : folded };
+  });
+/** The word of the name itself, or its plural (« Robes » for « Robe »): nothing to correct. */
+const sameWord = (said: string, real: string): boolean => said === real || said === `${real}s`;
+/**
+ * A word written almost as the name's: one letter off (two in a word of 7 letters or more: « bordeux »), or cut short / its ending
+ * changed (« bordo » ↔ « bordeaux »). A number and a word under 4 letters are never « almost »: « Oud 50 » is not « Oud 100 », « A » not « B ».
+ */
+const almostWord = (said: string, real: string): boolean => {
+  if (sameWord(said, real)) return true;
+  if (/\p{N}/u.test(said + real) || Math.min(said.length, real.length) < 4) return false;
+  if (editDistance(said, real) <= (Math.max(said.length, real.length) >= 7 ? 2 : 1)) return true;
+  let same = 0;
+  while (same < said.length && same < real.length && said[same] === real[same]) same++;
+  return same >= 4 && same >= Math.min(said.length, real.length) - 1;
+};
+/** What may stand between two words of one product name (« Robe satin », « T-shirt », « Robe satin — M », « Robe (M) »). */
+const IN_A_NAME = /^[ \u00a0\-–—'’(]{1,4}$/u;
+/**
+ * Client row 100 (17/12): « Votre commande CMD-1001 (1 × Robe satan bordo) … », « T-shirm » — in the order-status answer the model
+ * misspells a product of the order, and the customer reads a product that does not exist. `lookup_order` gave the items of the
+ * customer's own orders: a run of words that follows an item's name from its first word, word for word, with a word « almost »
+ * right (`almostWord`), gets that word as the item's name writes it (« Robe satin bordeaux », « T-shirt »; a shortened name keeps
+ * its shortening: « Robe satan » → « Robe satin »; the words written right stay as the model wrote them). Never touched: a name
+ * written right, a real name of the shop's catalogue or of another item (« Pack Lina » beside « Pack Mina »), a link, and a
+ * one-word name unless it stands after its quantity (« 2 × Montr »).
+ */
+export const withOrderItemNames = (reply: string, lookups: readonly unknown[], realNames: readonly string[] = []): string => {
+  const items = [...new Set(lookedOrders(lookups).flatMap((o) => (Array.isArray(o.items) ? o.items : [])).map((i) => (typeof i?.name === 'string' ? i.name.trim() : '')).filter(Boolean))];
+  if (!items.length) return reply;
+  // « Robe satin bordeaux — M »: the name with its variant, and the product's name alone; the longest first
+  const names = [...new Set(items.flatMap((n) => [n, n.split(' — ')[0]!.trim()]))].map((name) => ({ name, words: nameWords(name) })).filter((n) => n.words.length).sort((a, b) => b.words.length - a.words.length);
+  const real = [...names.map((n) => n.words.map((w) => w.key)), ...realNames.map((n) => nameWords(n).map((w) => w.key))];
+  const said = nameWords(reply);
+  const links = [...reply.matchAll(/https?:\/\/\S+/giu)].map((m) => [m.index, m.index + m[0].length] as const);
+  const fixes: { at: number; end: number; text: string }[] = [];
+  for (let i = 0; i < said.length; i++) {
+    if (links.some(([from, to]) => said[i]!.at >= from && said[i]!.at < to)) continue;
+    let best: { m: number; words: { at: number; end: number; key: string }[]; name: string } | null = null;
+    let written = 0;
+    for (const n of names) {
+      let m = 0;
+      let exact = 0;
+      while (m < n.words.length && i + m < said.length && almostWord(said[i + m]!.key, n.words[m]!.key) && (m === 0 || IN_A_NAME.test(reply.slice(said[i + m - 1]!.end, said[i + m]!.at)))) {
+        if (sameWord(said[i + m]!.key, n.words[m]!.key)) exact++;
+        m++;
+      }
+      // the name (or its first words) written right: these words are not read again as the start of another name
+      if (m >= 1 && exact === m) written = Math.max(written, m);
+      const one = n.words.length === 1 && m === 1 && /\d\s*[x×]\s*$/iu.test(reply.slice(0, said[i]!.at));
+      const several = m >= 2 && (exact >= 1 || m === n.words.length);
+      if (exact === m || !(one || several) || (best && best.m >= m)) continue;
+      const run = said.slice(i, i + m).map((w) => w.key);
+      if (real.some((r) => r.length >= m && run.every((k, j) => sameWord(k, r[j]!)))) continue;
+      best = { m, words: n.words, name: n.name };
+    }
+    if (best && best.m > written) {
+      // only the words written wrong change: the model's own layout of the name (« t-shirt blanc (L) ») stays
+      for (let j = 0; j < best.m; j++) {
+        const w = said[i + j]!;
+        const r = best.words[j]!;
+        if (!sameWord(w.key, r.key)) fixes.push({ at: w.at, end: w.end, text: best.name.slice(r.at, r.end) });
+      }
+      i += best.m - 1;
+    } else if (written > 1) i += written - 1;
+  }
+  if (!fixes.length) return reply;
+  let out = '';
+  let from = 0;
+  for (const f of fixes) {
+    out += reply.slice(from, f.at) + f.text;
+    from = f.end;
+  }
+  return out + reply.slice(from);
+};
 /**
  * journey retest R9-3: « درك » and « دروك » in one reply (N11 T3) — one word, the prompt's « درك ».
  * Journey retest R11-6 (17/11): and « درك » once — « طلبيتك … درك عند الشركة … ما عندهاش رقم تتبع درك » (two sentences): the later ones

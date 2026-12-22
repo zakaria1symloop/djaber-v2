@@ -49,6 +49,24 @@ const UNKNOWN_ERROR_ATTEMPTS = 3;
 const DAY_MS = 86_400_000;
 /** longest wait of a message for the ones it must follow (`payload.waitFor`) */
 const WAIT_FOR_MAX_MS = 120_000;
+/** how long a waiting send job is put back for before it looks again */
+const WAIT_FOR_RETRY_MS = 400;
+/**
+ * The messages a stored message must follow to Meta (`payload.waitFor`), while it may still wait for them: the review question after
+ * the reply (PV-DJABER-02 D5), the product cards after the text of their reply and that text after the welcome message (workflow
+ * AIC-012 / AIC-013: each stored message is its own send job, and the card left a few ms before its text in 4 answers of 32). Empty
+ * once the message is older than 2 min — a send stuck in retries never holds the next ones for ever.
+ */
+export const awaitedIds = (payload: unknown, createdAt: Date, now = Date.now()): string[] => {
+  const waitFor = (payload as { waitFor?: unknown } | null)?.waitFor;
+  if (!Array.isArray(waitFor) || now - createdAt.getTime() >= WAIT_FOR_MAX_MS) return [];
+  return waitFor.filter((id): id is string => typeof id === 'string' && !!id);
+};
+/** `waitFor` for a draft's payload: the ids of the messages stored just before it (none ⇒ no key). */
+export const waitForOf = (before: readonly (string | null | undefined)[]): { waitFor?: string[] } => {
+  const ids = before.filter((id): id is string => typeof id === 'string' && !!id);
+  return ids.length ? { waitFor: ids } : {};
+};
 const WORKSPACE_KEYS = new Set(['handoff', 'out_of_hours', 'welcome']);
 
 @Injectable()
@@ -200,7 +218,7 @@ export class OutboundSendService implements OnModuleInit {
   }
 
   /** MSG-07: product cards (image + "name / price DA"), at most 5 per reply; unknown or inactive products are skipped. */
-  async sendCards(conversationId: string, productIds: string[], o: { author?: 'ai' | 'human' | 'system'; kind?: SendKind; aiRunId?: string | null; authorUserId?: string | null; tx?: Tx; gallery?: boolean } = {}): Promise<MessageRow | null> {
+  async sendCards(conversationId: string, productIds: string[], o: { author?: 'ai' | 'human' | 'system'; kind?: SendKind; aiRunId?: string | null; authorUserId?: string | null; tx?: Tx; gallery?: boolean; /** the messages these cards follow to Meta (the text of the same reply): sent once they are */ waitFor?: readonly (string | null | undefined)[] } = {}): Promise<MessageRow | null> {
     const run = async (tx: Tx) => {
       // an AI card shows only what moderation approved (tester report 25/10 UX-006); a member sends the product as it is
       const cards = await productCards(tx, productIds, { ai: (o.author ?? 'ai') === 'ai', gallery: o.gallery });
@@ -208,7 +226,7 @@ export class OutboundSendService implements OnModuleInit {
       // the buttons speak the conversation's language (PV 09/11)
       const conv = await tx.conversation.findFirst({ where: { id: conversationId }, select: { context: true } });
       const locale = systemLocale(contextOf(conv ?? { context: null }).lastLanguage);
-      const { message } = await this.store(tx, conversationId, { author: o.author ?? 'ai', kind: o.kind ?? 'ai', type: 'product_cards', payload: { cards, locale, ...(o.gallery ? { gallery: true } : {}) }, aiRunId: o.aiRunId ?? null, authorUserId: o.authorUserId ?? null });
+      const { message } = await this.store(tx, conversationId, { author: o.author ?? 'ai', kind: o.kind ?? 'ai', type: 'product_cards', payload: { cards, locale, ...(o.gallery ? { gallery: true } : {}), ...waitForOf(o.waitFor ?? []) }, aiRunId: o.aiRunId ?? null, authorUserId: o.authorUserId ?? null });
       return message;
     };
     return o.tx ? run(o.tx) : prisma.$transaction((tx) => run(tx as Tx));
@@ -250,11 +268,10 @@ export class OutboundSendService implements OnModuleInit {
       // PV-DJABER-02 D5 (QA 09/12 E4): the review question waits for the messages stored before it (the AI reply it follows), so it
       // reaches Meta last and keeps its buttons; it never waits more than 2 min (a send stuck in retries). The job is put back in
       // `delayed` (no attempt used); called outside BullMQ (tests) it is sent at once.
-      const waitFor = ((m.payload ?? null) as { waitFor?: unknown } | null)?.waitFor;
-      if (Array.isArray(waitFor) && waitFor.length && Date.now() - m.createdAt.getTime() < WAIT_FOR_MAX_MS) {
-        const ids = waitFor.filter((id): id is string => typeof id === 'string');
-        if (await prisma.message.count({ where: { id: { in: ids }, deliveryStatus: 'pending' } })) await deferJob(job, 700);
-      }
+      // workflow AIC-012 / AIC-013 (17/12): the same for the product cards of a reply (after its text) and for that text (after the
+      // welcome message) — the order the messages were stored in is the order the customer receives them in
+      const ids = awaitedIds(m.payload, m.createdAt);
+      if (ids.length && (await prisma.message.count({ where: { id: { in: ids }, deliveryStatus: 'pending' } }))) await deferJob(job, WAIT_FOR_RETRY_MS);
       const parts = OutboundSendService.partsOf(m);
       const doneKey = `send:${m.id}:parts`;
       let done = Number((await this.redis.client.get(doneKey)) ?? 0);

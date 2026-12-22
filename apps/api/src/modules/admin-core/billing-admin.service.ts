@@ -50,7 +50,7 @@ import { DAY, STATE_REFUSED, assertUuid, fromLocalized, adminLocale, iso, offere
 import { AdminWorkspacesService } from './workspaces.service';
 
 const LIMIT_KEYS = ['maxPages', 'maxAgents', 'maxProducts', 'maxConversationsPerMonth', 'maxMembers', 'maxApiKeys', 'maxWebhooks', 'monthlyCredits'] as const;
-const PLAN_SNAPSHOT_KEYS = ['name', 'description', 'priceMonthly', 'priceYearly', 'trialDays', ...LIMIT_KEYS, 'syncHistoryDays', 'features', 'isVisible', 'isFeatured', 'sortOrder'] as const;
+const PLAN_SNAPSHOT_KEYS = ['name', 'description', 'priceMonthly', 'priceYearly', 'trialDays', ...LIMIT_KEYS, 'syncHistoryDays', 'features', 'isActive', 'isVisible', 'isFeatured', 'sortOrder'] as const;
 /** A paid plan that renews within 7 days: the « Renouvellement › Sous 7 jours » filter and its card (QA 13/12 Q3) — a trial or a plan that ends is not one. */
 const renewsWithin7d = (now = new Date()): Prisma.SubscriptionWhereInput => ({ status: 'active', billingCycle: { not: 'none' }, provider: { not: 'none' }, cancelAtPeriodEnd: false, currentPeriodEnd: { gte: now, lt: new Date(now.getTime() + 7 * DAY) } });
 /** The billing desk's transactions pause / resume pages, agents and members too: the 5 s default was short for them (QA 13/12, « Internal error » then OK). */
@@ -141,12 +141,25 @@ export class AdminBillingCatalogService {
     return Object.fromEntries(PLAN_SNAPSHOT_KEYS.map((k) => [k, (p as Record<string, unknown>)[k]]));
   }
 
+  /**
+   * 05 `Plan.isFeatured (one)`, form hint « un seul » (21/12: duplicating the « Populaire » plan made a second one): the
+   * plan that takes the flag is the only one — it leaves the others. A display flag: the other plans get no new version
+   * (their subscribers' renewal follows `Plan.version`); their slugs go to the audit line of the change.
+   */
+  private async soleFeatured(db: Tx, exceptId?: string): Promise<string[]> {
+    const others = await db.plan.findMany({ where: { isFeatured: true, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true, slug: true } });
+    if (others.length) await db.plan.updateMany({ where: { id: { in: others.map((o) => o.id) } }, data: { isFeatured: false } });
+    return others.map((o) => o.slug);
+  }
+
   async createPlan(input: AdminCreatePlanInput, actor: AdminActor) {
     if (!LIMIT_KEYS.some((k) => ((input as Record<string, unknown>)[k] as number | undefined) !== undefined && ((input as Record<string, unknown>)[k] as number) !== 0)) {
       throw new AppException('VALIDATION_ERROR', {}, { maxPages: 'validation.range' });
     }
     if (await prisma.plan.findUnique({ where: { slug: input.slug } })) throw new AppException('PLAN_SLUG_TAKEN', {}, { slug: 'validation.taken' });
+    let unfeatured: string[] = [];
     const p = await prisma.$transaction(async (db) => {
+      if (input.isFeatured) unfeatured = await this.soleFeatured(db as Tx);
       const row = await db.plan.create({
         data: {
           slug: input.slug,
@@ -165,6 +178,8 @@ export class AdminBillingCatalogService {
           syncHistoryDays: input.syncHistoryDays ?? 30,
           monthlyCredits: input.monthlyCredits,
           features: input.features ?? [],
+          // « Actif (souscriptible) » unticked ⇒ nobody can subscribe to it until it is ticked in the editor
+          isActive: input.isActive ?? true,
           isVisible: input.isVisible ?? true,
           isFeatured: input.isFeatured ?? false,
           sortOrder: input.sortOrder ?? 0,
@@ -173,7 +188,7 @@ export class AdminBillingCatalogService {
       await db.planVersion.create({ data: { planId: row.id, version: 1, snapshot: this.snapshot(row) as Prisma.InputJsonValue, changedById: actor.userId } });
       return row;
     });
-    await this.log(actor, 'plan.create', 'Plan', p.id, null, this.snapshot(p), input.reason?.trim() || null);
+    await this.log(actor, 'plan.create', 'Plan', p.id, null, { ...this.snapshot(p), ...(unfeatured.length ? { unfeatured } : {}) }, input.reason?.trim() || null);
     return this.planDto(p, 0, actor);
   }
 
@@ -225,7 +240,9 @@ export class AdminBillingCatalogService {
     if (dryRun) return { plan: null, impact };
     // journeys 16/11 J13-4: a new version changes what subscribers pay / may use — reason ≥ 10 chars, logged (06 §9)
     const why = requireReason(reason);
+    let unfeatured: string[] = [];
     const updated = await prisma.$transaction(async (db) => {
+      if (next.isFeatured === true) unfeatured = await this.soleFeatured(db as Tx, id);
       const row = await db.plan.update({ where: { id }, data: { ...(next as Prisma.PlanUpdateInput), version: { increment: 1 } } });
       await db.planVersion.create({ data: { planId: id, version: row.version, snapshot: this.snapshot(row) as Prisma.InputJsonValue, changedById: actor.userId, impactCount: impact.subscribers } });
       // D63: a new price ⇒ every subscriber it reaches is told now, with their own amount and day (KO 13/12: the notice was the « plan
@@ -243,7 +260,7 @@ export class AdminBillingCatalogService {
     const before = this.snapshot(p);
     const after = this.snapshot(updated);
     const changed = Object.keys(after).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
-    await this.log(actor, 'plan.update', 'Plan', id, { version: p.version, ...Object.fromEntries(changed.map((k) => [k, before[k]])) }, { version: updated.version, ...Object.fromEntries(changed.map((k) => [k, after[k]])), impact: impact.subscribers }, why);
+    await this.log(actor, 'plan.update', 'Plan', id, { version: p.version, ...Object.fromEntries(changed.map((k) => [k, before[k]])) }, { version: updated.version, ...Object.fromEntries(changed.map((k) => [k, after[k]])), impact: impact.subscribers, ...(unfeatured.length ? { unfeatured } : {}) }, why);
     return { plan: this.planDto(updated, impact.subscribers, actor), impact };
   }
 

@@ -2,7 +2,7 @@
 // SDK produces, and the mapping of the provider answers and failures. NO network: `globalThis.fetch` is replaced by a
 // stub that replays scripted provider JSON and refuses any host other than the one the test expects.
 import { AiProviderError, type AiGenerateRequest, type AiToolDef } from './ai.gateway';
-import { LiveAiGateway } from './live-ai.gateway';
+import { LiveAiGateway, TOO_LARGE_DETAIL, requestTooLarge } from './live-ai.gateway';
 
 type Call = { method: string; url: string; host: string; path: string; headers: Record<string, string>; json: any; form: FormData | null };
 type Reply = { status?: number; json?: unknown; throws?: Error; hang?: true };
@@ -416,6 +416,40 @@ describe('failure classes (04 §6)', () => {
     expect(error.detail).toBe('invalid_request_error · params: messages.0.content');
     expect(error.detail).not.toContain(QUESTION);
     expect(net.calls).toHaveLength(1);
+  });
+
+  // QA 21/12: the Groq fallback answered « provider_error: 413 tokens … on_demand » — read as an outage of the provider
+  it('413 « Request too large for model … tokens per minute » (Groq) ⇒ provider_error marked tooLarge, its own detail, no retry', async () => {
+    const body = { error: { message: `Request too large for model \`llama-3.3-70b-versatile\` in organization \`org_x\` service tier \`on_demand\` on tokens per minute (TPM): Limit 12000, Requested 18255, please reduce your message size and try again. ${QUESTION}`, type: 'tokens', code: 'rate_limit_exceeded' } };
+    expectHost('api.groq.com').reply({ status: 413, json: body });
+    const error = await failure(gateway.generate(request('groq', 'llama-3.3-70b-versatile')));
+    expect(error).toMatchObject({ kind: 'provider_error', provider: 'groq', status: 413, message: 'groq 413', tooLarge: true, local: false });
+    expect(error.detail!.startsWith(`${TOO_LARGE_DETAIL} · tokens`)).toBe(true);
+    expect(error.detail).not.toContain(QUESTION);
+    expect(net.calls).toHaveLength(1);
+  });
+
+  it('400 « context_length_exceeded » (OpenAI) and « prompt is too long » (Anthropic) ⇒ tooLarge; another 400 is not', async () => {
+    expectHost('api.openai.com').reply({ status: 400, json: { error: { message: "This model's maximum context length is 128000 tokens. However, your messages resulted in 130112 tokens.", type: 'invalid_request_error', param: 'messages', code: 'context_length_exceeded' } } });
+    expect(await failure(gateway.generate(request('openai', 'gpt-4o-mini')))).toMatchObject({ kind: 'provider_error', status: 400, tooLarge: true, detail: `${TOO_LARGE_DETAIL} · invalid_request_error` });
+    net.calls.length = 0;
+    expectHost('api.anthropic.com').reply({ status: 400, json: { type: 'error', error: { type: 'invalid_request_error', message: 'prompt is too long: 213404 tokens > 200000 maximum' } } });
+    expect(await failure(gateway.generate(request('anthropic', 'claude-3-5-haiku-20241022')))).toMatchObject({ kind: 'provider_error', status: 400, tooLarge: true });
+    net.calls.length = 0;
+    expectHost('api.openai.com').reply({ status: 400, json: openaiError('Invalid value for max_tokens', 'invalid_request_error') });
+    expect(await failure(gateway.generate(request('openai', 'gpt-4o-mini')))).toMatchObject({ kind: 'provider_error', status: 400, tooLarge: false });
+  });
+
+  it('requestTooLarge: the size of the request, never a rate limit, an outage or a refused key', () => {
+    expect(requestTooLarge(413, '')).toBe(true);
+    expect(requestTooLarge(400, 'context_length_exceeded')).toBe(true);
+    expect(requestTooLarge(400, 'The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).')).toBe(true);
+    expect(requestTooLarge(429, 'Request too large for gpt-4o in organization org_x on tokens per min (TPM): Limit 30000, Requested 41000.')).toBe(true);
+    expect(requestTooLarge(429, 'Rate limit reached for model `llama-3.3-70b-versatile` on tokens per minute (TPM): Limit 12000, Used 11800, Requested 900. Please try again in 3.5s.')).toBe(false);
+    expect(requestTooLarge(500, 'request too large')).toBe(false);
+    expect(requestTooLarge(503, 'The model is overloaded')).toBe(false);
+    expect(requestTooLarge(401, 'request too large')).toBe(false);
+    expect(requestTooLarge(undefined, 'fetch failed')).toBe(false);
   });
 
   it('network failure (TypeError: fetch failed) ⇒ provider_error', async () => {

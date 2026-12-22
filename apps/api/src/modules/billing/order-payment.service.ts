@@ -20,12 +20,12 @@ import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { aiDateTime } from '../../core/time/algiers';
 import { OrderEffects } from '../orders/order-effects.service';
-import { paymentLinkRefusal, refundRefusal } from '../orders/order-rules';
+import { linkPaymentSurplus, paymentLinkRefusal, refundRefusal } from '../orders/order-rules';
 import { OrderService } from '../orders/order.service';
 import { PAYMENT_GATEWAY, PaymentProviderError, type CheckoutStatus, type PaymentGateway } from './gateway/payment-gateway';
 import { PaymentService } from './payment.service';
 
-type Raw = { send?: boolean; sentToCustomer?: boolean; createdBy?: string | null; source?: 'merchant' | 'ai'; failureReason?: string | null };
+type Raw = { send?: boolean; sentToCustomer?: boolean; createdBy?: string | null; source?: 'merchant' | 'ai'; failureReason?: string | null; /** paid after the app had closed the link (04 §6) */ late?: boolean; /** DA to give back to the customer (04 §6) */ surplus?: number };
 
 @Injectable()
 export class OrderPaymentService implements OnModuleInit {
@@ -146,18 +146,30 @@ export class OrderPaymentService implements OnModuleInit {
     return updated;
   }
 
-  /** Gateway verdict for an order link (webhook / reconcile). Returns false when the checkout is not an order link. */
+  /**
+   * Gateway verdict for an order link (webhook / reconcile). Returns false when the checkout is not an order link.
+   * Workflow test 20/12 (BIL-038, 04 §6): a link the app closed on its own side (`expired`: replaced by a new link, or past
+   * its 15 min) stays open at the gateway — nothing closes a checkout there. A `paid` verdict on such a link is money
+   * received: it is recorded like any link payment (payment entry + cash row, order recomputed, shop and customer told),
+   * once (`expired → paid` moves one row; a second confirmation finds `paid` and does nothing), and the other open links
+   * of the order are closed. The order is never paid above its total (`amountPaid` is clamped): what the payment brings
+   * above it — the order was already paid by the new link, or is closed — is flagged for refund (`raw.surplus`, audit line,
+   * notification « Paiement en trop … à rembourser »); the shop records the refund with « Rembourser ».
+   */
   async onCheckout(checkoutId: string, v: { status: CheckoutStatus; amount: number; method: 'cib' | 'edahabia' | null; raw: unknown }, source: 'webhook' | 'reconcile'): Promise<boolean> {
     const p = await TenantContext.runSystem(() => prisma.orderPayment.findUnique({ where: { providerRef: checkoutId } }));
     if (!p) return false;
-    if (p.status !== 'pending' || v.status === 'pending') return true;
+    const late = p.status === 'expired' && v.status === 'paid';
+    if ((p.status !== 'pending' && !late) || v.status === 'pending') return true;
+    const from = p.status;
+    let flagged: { orderId: string; surplus: number } | null = null;
     const tenant = await this.tenants.forWorker(p.workspaceId);
     await TenantContext.run(tenant, () =>
       prisma.$transaction(
         async (db) => {
           const tx = db as Tx;
           if (v.status === 'paid' && v.amount !== p.amount) {
-            const moved = await tx.orderPayment.updateMany({ where: { id: p.id, status: 'pending' }, data: { status: 'mismatch', raw: { ...((p.raw ?? {}) as object), received: v.amount, source } as Prisma.InputJsonValue } });
+            const moved = await tx.orderPayment.updateMany({ where: { id: p.id, status: from }, data: { status: 'mismatch', raw: { ...((p.raw ?? {}) as object), received: v.amount, source } as Prisma.InputJsonValue } });
             if (moved.count) {
               this.log.error({ orderPaymentId: p.id, expected: p.amount, received: v.amount }, 'PAYMENT_AMOUNT_MISMATCH on an order link: not marked paid');
               await this.settleOrder(tx, p.orderId, ['paymentLink']);
@@ -165,15 +177,22 @@ export class OrderPaymentService implements OnModuleInit {
             return;
           }
           const status = v.status === 'paid' ? 'paid' : v.status === 'expired' ? 'expired' : 'failed';
-          const moved = await tx.orderPayment.updateMany({ where: { id: p.id, status: 'pending' }, data: { status, paidAt: status === 'paid' ? new Date() : null } });
+          const moved = await tx.orderPayment.updateMany({ where: { id: p.id, status: from }, data: { status, paidAt: status === 'paid' ? new Date() : null } });
           if (!moved.count) return;
           const order = await this.orders.lock(tx, p.orderId);
           if (status === 'paid') {
+            // a payment on a closed link: the links still open were made for an amount the order no longer owes
+            if (late) await tx.orderPayment.updateMany({ where: { orderId: p.orderId, status: 'pending' }, data: { status: 'expired' } });
             await this.effects.addPayment(tx, order, { amount: p.amount, method: 'card', reference: `chargily:${checkoutId}`, note: v.method ? `Chargily ${v.method === 'cib' ? 'CIB' : 'Edahabia'}` : 'Chargily', description: `Commande #${order.number} (paiement en ligne)` }, { type: 'system', id: null });
             const updated = await this.settleOrder(tx, p.orderId, ['paymentLink', 'amountPaid']);
-            if (updated.paymentStatus === 'paid') await this.effects.webhook(tx, 'order.paid', p.orderId, { amountPaid: updated.amountPaid, method: 'card' }, ':paid');
+            const entries = await tx.paymentEntry.aggregate({ where: { sourceType: 'order', sourceId: p.orderId }, _sum: { amount: true } });
+            const surplus = linkPaymentSurplus(order, entries._sum.amount ?? 0, p.amount);
+            if (late || surplus) await tx.orderPayment.update({ where: { id: p.id }, data: { raw: { ...((p.raw ?? {}) as Raw), ...(late ? { late: true } : {}), ...(surplus ? { surplus } : {}) } as Prisma.InputJsonValue } });
+            if (surplus) flagged = { orderId: p.orderId, surplus };
+            // an order the new link (or the shop) had already paid in full is not announced as paid a second time
+            if (updated.paymentStatus === 'paid' && (order.paymentStatus !== 'paid' || !surplus)) await this.effects.webhook(tx, 'order.paid', p.orderId, { amountPaid: updated.amountPaid, method: 'card' }, ':paid');
             await this.effects.recomputeClient(tx, order.clientId);
-            await this.effects.notify(tx, 'payment_received', { workspaceId: p.workspaceId, key: `payment_received:${p.id}`, roles: ['owner', 'admin'], data: { orderId: p.orderId, paymentId: p.id, amount: p.amount, number: order.number } });
+            await this.effects.notify(tx, 'payment_received', { workspaceId: p.workspaceId, key: `payment_received:${p.id}`, roles: ['owner', 'admin'], data: { orderId: p.orderId, paymentId: p.id, amount: p.amount, number: order.number, ...(surplus ? { kind: 'surplus', surplus: formatMoney(surplus) } : {}) } });
             await this.effects.customerText(tx, order, 'paymentReceived', { number: order.number });
           } else {
             await this.settleOrder(tx, p.orderId, ['paymentLink']);
@@ -185,6 +204,11 @@ export class OrderPaymentService implements OnModuleInit {
         { timeout: 20_000 },
       ),
     );
+    const told = flagged as { orderId: string; surplus: number } | null;
+    if (told) {
+      this.log.warn({ orderPaymentId: p.id, orderId: told.orderId, amount: p.amount, surplus: told.surplus, late, source }, 'order link paid above what the order owed: flagged for refund');
+      await this.audit.write({ workspaceId: p.workspaceId, actorType: 'system', action: 'order.payment_surplus', entity: 'Order', entityId: told.orderId, after: { paymentId: p.id, amount: p.amount, surplus: told.surplus, late, source } });
+    }
     return true;
   }
 
