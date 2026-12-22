@@ -70,11 +70,21 @@ export const ConfigSchema = z.object({
   // OAuth `redirect_uri` path (must equal the one registered in Meta); `{platform}` = facebook | instagram
   META_OAUTH_CALLBACK_PATH: z.string().default('/api/v1/channels/callback/{platform}'),
 
-  // Payments (Chargily is the only gateway, D4)
-  PAYMENT_PROVIDER: z.literal('chargily').default('chargily'),
-  PAYMENT_DRIVER: z.enum(['fake', 'chargily']).default('fake'),
-  // safety guard: the Chargily adapter refuses to start in development / test unless this is true (no real payment from dev)
+  // Payments — owner decision 22/12/2026: Slick-Pay replaces Chargily (PAYMENT_DRIVER=slickpay); chargily stays as a fallback,
+  // fake = the simulated Chargily API (dev / tests)
+  PAYMENT_PROVIDER: z.enum(['chargily', 'slickpay']).default('slickpay'),
+  PAYMENT_DRIVER: z.enum(['fake', 'chargily', 'slickpay']).default('fake'),
+  // safety guard: the live adapters refuse to start in development / test unless this is true (no real payment from dev)
   PAYMENT_ALLOW_LIVE: bool.default(false),
+  // Slick-Pay: the account's public key (dashboard › API), test = sandbox devapi.slick-pay.com, live = prodapi.slick-pay.com
+  SLICKPAY_PUBLIC_KEY: z.string().optional(),
+  SLICKPAY_MODE: z.enum(['test', 'live']).default('test'),
+  // optional: UUID of the bank account that receives the money (empty = the account's default one)
+  SLICKPAY_ACCOUNT_UUID: z.string().default(''),
+  // optional: UUID of a Slick-Pay contact billed when the payer's name / phone / e-mail are not all known
+  SLICKPAY_CONTACT_UUID: z.string().default(''),
+  // optional: HMAC key of the webhook check (empty = derived from ENCRYPTION_KEYS)
+  SLICKPAY_WEBHOOK_SECRET: z.string().default(''),
   CHARGILY_API_KEY: z.string().optional(),
   CHARGILY_SECRET: z.string().optional(),
   CHARGILY_MODE: z.enum(['test', 'live']).default('test'),

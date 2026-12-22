@@ -81,7 +81,7 @@ describe('ChargilyGateway (05 §4.2)', () => {
   });
 
   it('SAFETY: the live driver refuses to start in development / test unless PAYMENT_ALLOW_LIVE=true; the default is the simulated Chargily', () => {
-    const base = { CHARGILY_SECRET: 'x', CHARGILY_API_KEY: undefined, CHARGILY_MODE: 'test' as const, PUBLIC_API_URL: 'http://localhost:4010' };
+    const base = { CHARGILY_SECRET: 'x', CHARGILY_API_KEY: undefined, CHARGILY_MODE: 'test' as const, PUBLIC_API_URL: 'http://localhost:4010', SLICKPAY_PUBLIC_KEY: undefined, SLICKPAY_MODE: 'test' as const, SLICKPAY_ACCOUNT_UUID: '', SLICKPAY_CONTACT_UUID: '', SLICKPAY_WEBHOOK_SECRET: '', ENCRYPTION_KEYS: '', MAIL_FROM: 'Djaber <no-reply@djaber.ai>' };
     expect(() => createPaymentGateway({ ...base, NODE_ENV: 'development', PAYMENT_DRIVER: 'chargily', PAYMENT_ALLOW_LIVE: false }, memoryRedis())).toThrow(/refused in development/);
     expect(() => createPaymentGateway({ ...base, NODE_ENV: 'test', PAYMENT_DRIVER: 'chargily', PAYMENT_ALLOW_LIVE: false }, memoryRedis())).toThrow(/refused/);
     const fake = createPaymentGateway({ ...base, NODE_ENV: 'test', PAYMENT_DRIVER: 'fake', PAYMENT_ALLOW_LIVE: false }, memoryRedis());

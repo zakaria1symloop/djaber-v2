@@ -171,7 +171,7 @@ export const TOOL_DEFS: Record<ToolName, AiToolDef> = {
   /** enabledWhen: workspace.onlinePaymentEnabled && flag `online_payment` (P2 — offered since M9). */
   create_payment_link: {
     name: 'create_payment_link',
-    description: 'Create an online payment link (Chargily: CIB / Edahabia card, valid 15 minutes) for an order of THIS customer, only when the customer asks to pay online. Give the returned url to the customer; cash on delivery stays possible.',
+    description: 'Create an online payment link (Slick-Pay: CIB / Edahabia card, valid 15 minutes) for an order of THIS customer, only when the customer asks to pay online. Give the returned url to the customer; cash on delivery stays possible.',
     parameters: { type: 'object', required: ['orderId'], additionalProperties: false, properties: { orderId: { type: 'string', description: 'order id or order number (CMD-1001)' } } },
   },
 };

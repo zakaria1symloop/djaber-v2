@@ -123,9 +123,9 @@ const ARTICLES: { key: string; category: string; pages: string[]; title: L; body
     pages: ['settings/billing', 'settings/credits'],
     title: l('Crédits et facturation', 'الأرصدة والفوترة', 'Credits and billing'),
     body: l(
-      'Votre plan inclut des crédits mensuels. Achetez un pack si vous en manquez : les packs n’expirent jamais. Le paiement se fait par Chargily (CIB / Edahabia).',
-      'تتضمن خطتك أرصدة شهرية. اشترِ حزمة إذا نفدت: لا تنتهي صلاحية الحزم. يتم الدفع عبر Chargily (CIB / الذهبية).',
-      'Your plan includes monthly credits. Buy a pack if you run out: packs never expire. Payment goes through Chargily (CIB / Edahabia).',
+      'Votre plan inclut des crédits mensuels. Achetez un pack si vous en manquez : les packs n’expirent jamais. Le paiement se fait par Slick-Pay (CIB / Edahabia).',
+      'تتضمن خطتك أرصدة شهرية. اشترِ حزمة إذا نفدت: لا تنتهي صلاحية الحزم. يتم الدفع عبر Slick-Pay (CIB / الذهبية).',
+      'Your plan includes monthly credits. Buy a pack if you run out: packs never expire. Payment goes through Slick-Pay (CIB / Edahabia).',
     ),
   },
   {

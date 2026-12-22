@@ -1,12 +1,15 @@
 // PAY-02 / PAY-03 / FL-10 / 04 §6 / 05-integrations §4.3 — online payment of an order (P2) and recorded refunds.
 //   POST /orders/:id/payment-link : one active link per order (a new one expires the previous), amount = what is left to
-//     pay, valid 15 min, `paymentStatus=pending_link` while open. The Chargily checkout is created by the worker
+//     pay, valid 15 min, `paymentStatus=pending_link` while open. The gateway checkout (Slick-Pay invoice since 22/12/2026,
+//     Chargily before) is created by the worker
 //     (`payments/order-link-create`, 03-events §7: no gateway call from a request handler), then the link is posted in the
 //     order's conversation (`customer.paymentLink`) unless `send=false`.
-//   Webhook / reconcile: paid ⇒ payment entry (card, `chargily:<id>`) through OrderEffects (cash row), `payment.received`
+//   Webhook / reconcile: paid ⇒ payment entry (card, `<provider>:<id>`) through OrderEffects (cash row), `payment.received`
 //     + `customer.paymentReceived`; failed / expired ⇒ `payment.failed` + `customer.paymentFailed` (retry or COD); amount
 //     mismatch ⇒ `mismatch`, not paid, admin alert.
-//   POST /orders/:id/refunds : recorded refund (Chargily has no refund API): negative payment entry + locked `refund`
+//   A Slick-Pay invoice never expires on its side: a link past its 15 min (or replaced by a new one) is closed there too
+//     (`expire`: deleted unless paid meanwhile — then it is applied).
+//   POST /orders/:id/refunds : recorded refund (neither Chargily nor Slick-Pay has a refund API): negative payment entry + locked `refund`
 //     expense row, `paymentStatus=refunded`.
 //   AI tool `create_payment_link` (worker): same link, created synchronously, returned to the model.
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
@@ -22,8 +25,8 @@ import { aiDateTime } from '../../core/time/algiers';
 import { OrderEffects } from '../orders/order-effects.service';
 import { linkPaymentSurplus, paymentLinkRefusal, refundRefusal } from '../orders/order-rules';
 import { OrderService } from '../orders/order.service';
-import { PAYMENT_GATEWAY, PaymentProviderError, type CheckoutStatus, type PaymentGateway } from './gateway/payment-gateway';
-import { PaymentService } from './payment.service';
+import { PAYMENT_GATEWAY, PaymentProviderError, type CheckoutStatus, type CheckoutVerified, type PaymentGateway } from './gateway/payment-gateway';
+import { amountWrong, PaymentService } from './payment.service';
 
 type Raw = { send?: boolean; sentToCustomer?: boolean; createdBy?: string | null; source?: 'merchant' | 'ai'; failureReason?: string | null; /** paid after the app had closed the link (04 §6) */ late?: boolean; /** DA to give back to the customer (04 §6) */ surplus?: number };
 
@@ -44,6 +47,7 @@ export class OrderPaymentService implements OnModuleInit {
 
   onModuleInit() {
     this.registry.register('payments', 'order-link-create', (data: { paymentId: string; workspaceId: string }) => this.createCheckout(data.paymentId, data.workspaceId), { concurrency: 4 });
+    this.registry.register('payments', 'order-link-close', (data: { paymentId: string }) => this.closeReplaced(data.paymentId), { concurrency: 2 });
     this.payments.onOrderCheckout((checkoutId, v, source) => this.onCheckout(checkoutId, v, source));
     this.registry.extendCron('sched-payment-reconcile', 'order-links', () => this.reconcile());
   }
@@ -65,8 +69,11 @@ export class OrderPaymentService implements OnModuleInit {
     // UX-060: closed order ⇒ ORDER_PAYMENT_LOCKED; refunded ⇒ ORDER_ALREADY_REFUNDED; nothing left ⇒ ORDER_ALREADY_PAID
     const refused = paymentLinkRefusal(o);
     if (refused) throw new AppException(refused.code);
+    const replaced = this.gateway.expire ? await tx.orderPayment.findMany({ where: { orderId, status: 'pending', providerRef: { not: null }, provider: this.gateway.provider }, select: { id: true } }) : [];
     await tx.orderPayment.updateMany({ where: { orderId, status: 'pending' }, data: { status: 'expired' } });
-    const p = await tx.orderPayment.create({ data: { workspaceId: o.workspaceId, orderId, provider: 'chargily', amount: remaining, status: 'pending', raw: raw as Prisma.InputJsonValue } });
+    // a Slick-Pay invoice stays payable at Slick-Pay: the replaced link is closed there by the worker (no gateway call here)
+    for (const r of replaced) await this.queue.add(tx, 'payments', 'order-link-close', { paymentId: r.id }, `olink-close:${r.id}`, { attempts: 5, backoff: { type: 'fixed', delay: 60_000 } });
+    const p = await tx.orderPayment.create({ data: { workspaceId: o.workspaceId, orderId, provider: this.gateway.provider, amount: remaining, status: 'pending', raw: raw as Prisma.InputJsonValue } });
     const updated = await tx.order.update({ where: { id: orderId }, data: { paymentStatus: 'pending_link', version: { increment: 1 } } });
     if (o.paymentStatus !== 'pending_link') await tx.orderStatusHistory.create({ data: { orderId, field: 'paymentStatus', from: o.paymentStatus, to: 'pending_link', actorType: raw.source === 'ai' ? 'ai' : 'user', actorId: raw.createdBy ?? null } });
     await this.effects.emitUpdated(tx, updated, ['paymentLink', 'paymentStatus']);
@@ -96,12 +103,16 @@ export class OrderPaymentService implements OnModuleInit {
     return p ? this.toDto(p) : null;
   }
 
-  private async checkout(p: OrderPayment, number: string, locale: 'fr' | 'ar' | 'en') {
+  private async checkout(p: OrderPayment, order: { number: string; clientId: string; clientName: string; clientPhone: string; address: string | null; communeText: string | null }, locale: 'fr' | 'ar' | 'en') {
     const web = this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '');
-    return this.gateway.createCheckout({ amount: p.amount, currency: 'DZD', orderRef: p.id, description: `Commande #${number}`, returnUrl: `${web}/`, failUrl: `${web}/`, metadata: { workspaceId: p.workspaceId, kind: 'order', targetId: p.orderId }, expiresInMin: PAYMENT_LINK_MINUTES, locale });
+    // Slick-Pay bills a named contact: the order's customer (first word = first name, the rest = last name)
+    const client = await prisma.client.findFirst({ where: { id: order.clientId }, select: { email: true } });
+    const [firstName, ...rest] = order.clientName.trim().split(/\s+/);
+    const payer = { firstName: firstName ?? null, lastName: rest.join(' ') || null, phone: order.clientPhone, email: client?.email ?? null, address: [order.address, order.communeText].filter(Boolean).join(', ') || null };
+    return this.gateway.createCheckout({ amount: p.amount, currency: 'DZD', orderRef: p.id, description: `Commande #${order.number}`, returnUrl: `${web}/`, failUrl: `${web}/`, payer, metadata: { workspaceId: p.workspaceId, kind: 'order', targetId: p.orderId }, expiresInMin: PAYMENT_LINK_MINUTES, locale });
   }
 
-  /** `payments/order-link-create`: the Chargily checkout of a `creating` link, then the customer message. */
+  /** `payments/order-link-create`: the gateway checkout of a `creating` link, then the customer message. */
   async createCheckout(paymentId: string, workspaceId: string) {
     const tenant = await this.tenants.forWorker(workspaceId);
     await TenantContext.run(tenant, async () => {
@@ -110,7 +121,7 @@ export class OrderPaymentService implements OnModuleInit {
       const order = await prisma.order.findFirstOrThrow({ where: { id: p.orderId } });
       let created;
       try {
-        created = await this.checkout(p, order.number, tenant.locale);
+        created = await this.checkout(p, order, tenant.locale);
       } catch (e) {
         if (e instanceof PaymentProviderError && e.kind === 'unavailable') throw e; // retried (3 / 10 s)
         await prisma.$transaction(async (db) => {
@@ -168,7 +179,7 @@ export class OrderPaymentService implements OnModuleInit {
       prisma.$transaction(
         async (db) => {
           const tx = db as Tx;
-          if (v.status === 'paid' && v.amount !== p.amount) {
+          if (v.status === 'paid' && amountWrong(this.gateway, v.amount, p.amount)) {
             const moved = await tx.orderPayment.updateMany({ where: { id: p.id, status: from }, data: { status: 'mismatch', raw: { ...((p.raw ?? {}) as object), received: v.amount, source } as Prisma.InputJsonValue } });
             if (moved.count) {
               this.log.error({ orderPaymentId: p.id, expected: p.amount, received: v.amount }, 'PAYMENT_AMOUNT_MISMATCH on an order link: not marked paid');
@@ -183,7 +194,8 @@ export class OrderPaymentService implements OnModuleInit {
           if (status === 'paid') {
             // a payment on a closed link: the links still open were made for an amount the order no longer owes
             if (late) await tx.orderPayment.updateMany({ where: { orderId: p.orderId, status: 'pending' }, data: { status: 'expired' } });
-            await this.effects.addPayment(tx, order, { amount: p.amount, method: 'card', reference: `chargily:${checkoutId}`, note: v.method ? `Chargily ${v.method === 'cib' ? 'CIB' : 'Edahabia'}` : 'Chargily', description: `Commande #${order.number} (paiement en ligne)` }, { type: 'system', id: null });
+            const label = p.provider === 'slickpay' ? 'Slick-Pay' : p.provider === 'chargily' ? 'Chargily' : this.gateway.label;
+            await this.effects.addPayment(tx, order, { amount: p.amount, method: 'card', reference: `${p.provider}:${checkoutId}`, note: v.method ? `${label} ${v.method === 'cib' ? 'CIB' : 'Edahabia'}` : label, description: `Commande #${order.number} (paiement en ligne)` }, { type: 'system', id: null });
             const updated = await this.settleOrder(tx, p.orderId, ['paymentLink', 'amountPaid']);
             const entries = await tx.paymentEntry.aggregate({ where: { sourceType: 'order', sourceId: p.orderId }, _sum: { amount: true } });
             const surplus = linkPaymentSurplus(order, entries._sum.amount ?? 0, p.amount);
@@ -212,7 +224,10 @@ export class OrderPaymentService implements OnModuleInit {
     return true;
   }
 
-  /** Links past their 15 min: verified once, then expired (part of `sched-payment-reconcile`). */
+  /**
+   * Links past their 15 min: verified once, then expired (part of `sched-payment-reconcile`). A gateway whose checkouts never
+   * expire (Slick-Pay) closes the checkout at the same time (`expire`); a link of the previous gateway just expires.
+   */
   async reconcile(now = new Date()) {
     const rows = await TenantContext.runSystem(() => prisma.orderPayment.findMany({ where: { status: 'pending', providerRef: { not: null }, expiresAt: { lt: now } }, take: 200 }));
     let n = 0;
@@ -220,17 +235,32 @@ export class OrderPaymentService implements OnModuleInit {
       let status: CheckoutStatus = 'expired';
       let amount = p.amount;
       let method: 'cib' | 'edahabia' | null = null;
-      try {
-        const v = await this.gateway.verify(p.providerRef!);
-        if (v.status !== 'pending') ({ status, amount, method } = v);
-      } catch (e) {
-        if (!(e instanceof PaymentProviderError)) throw e;
-        continue;
+      if (p.provider === this.gateway.provider) {
+        try {
+          const v: CheckoutVerified = this.gateway.expire ? await this.gateway.expire(p.providerRef!) : await this.gateway.verify(p.providerRef!);
+          if (v.status !== 'pending') ({ status, amount, method } = v);
+          if (status === 'pending') status = 'expired';
+        } catch (e) {
+          if (!(e instanceof PaymentProviderError)) throw e;
+          continue;
+        }
       }
       await this.onCheckout(p.providerRef!, { status, amount, method, raw: null }, 'reconcile');
       n++;
     }
     return n;
+  }
+
+  /**
+   * `payments/order-link-close`: a link replaced by a newer one is closed at the gateway (Slick-Pay invoices never expire).
+   * Paid in the meantime ⇒ recorded like any late payment of a closed link (`onCheckout`, workflow test 20/12 BIL-038).
+   */
+  async closeReplaced(paymentId: string) {
+    if (!this.gateway.expire) return;
+    const p = await TenantContext.runSystem(() => prisma.orderPayment.findUnique({ where: { id: paymentId } }));
+    if (!p?.providerRef || p.provider !== this.gateway.provider || p.status === 'paid') return;
+    const v = await this.gateway.expire(p.providerRef); // PaymentProviderError ⇒ the job is retried
+    if (v.status === 'paid') await this.onCheckout(p.providerRef, { status: 'paid', amount: v.amount, method: v.method, raw: null }, 'reconcile');
   }
 
   /** `POST /orders/:id/refunds { amount, reason, method? }` → the order detail. */
@@ -273,7 +303,7 @@ export class OrderPaymentService implements OnModuleInit {
     const isId = /^[0-9a-f-]{36}$/i.test(orderRef);
     const order = await prisma.order.findFirst({ where: { clientId: ctx.clientId, ...(isId ? { id: orderRef } : { number: { equals: orderRef, mode: 'insensitive' } }) } });
     if (!order) return { ok: false, error: { code: 'ORDER_NOT_FOUND' } };
-    if (ctx.dryRun) return { ok: true, simulated: true, url: 'https://pay.chargily.net/test/checkout/simulated', amount: order.total - order.amountPaid, minutes: PAYMENT_LINK_MINUTES };
+    if (ctx.dryRun) return { ok: true, simulated: true, url: 'https://devapi.slick-pay.com/simulated-payment', amount: order.total - order.amountPaid, minutes: PAYMENT_LINK_MINUTES };
     const open = await prisma.orderPayment.findFirst({ where: { orderId: order.id, status: 'pending', checkoutUrl: { not: null }, expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' } });
     if (open) return { ok: true, orderNumber: order.number, url: open.checkoutUrl, amount: open.amount, expiresAt: aiDateTime(open.expiresAt!), minutes: PAYMENT_LINK_MINUTES };
     let p: OrderPayment;
@@ -286,7 +316,7 @@ export class OrderPaymentService implements OnModuleInit {
     }
     try {
       // the payment page is the customer's: shop language, not the member's screen language (07 §4 Language source)
-      const created = await this.checkout(p, order.number, TenantContext.get().locale);
+      const created = await this.checkout(p, order, TenantContext.get().locale);
       await prisma.orderPayment.update({ where: { id: p.id }, data: { checkoutUrl: created.url, providerRef: created.checkoutId, expiresAt: created.expiresAt } });
       await prisma.$transaction(async (db) => {
         const o = await (db as Tx).order.update({ where: { id: order.id }, data: { version: { increment: 1 } } });

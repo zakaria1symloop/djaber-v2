@@ -36,7 +36,7 @@ class DevPackDto extends createZodDto(DevPackSchema) {}
 
 const loc = (req: any): 'fr' | 'ar' | 'en' => (req.locale === 'ar' || req.locale === 'en' ? req.locale : 'fr');
 
-/** `POST /webhooks/chargily` · `POST /webhooks/store/google-play` · `POST /webhooks/store/app-store` (raw body, verified, 200 at once). */
+/** `POST /webhooks/slickpay` · `POST /webhooks/chargily` · `POST /webhooks/store/google-play` · `POST /webhooks/store/app-store` (raw body, verified, 200 at once). */
 @Controller('webhooks')
 export class PaymentWebhooksController {
   constructor(
@@ -45,10 +45,17 @@ export class PaymentWebhooksController {
   ) {}
 
   @Public()
+  @Post('slickpay')
+  @HttpCode(200)
+  async slickpay(@Req() req: any) {
+    return new RawResponse(await this.payments.ingestWebhook(req.headers, req.rawBody, 'slickpay'));
+  }
+
+  @Public()
   @Post('chargily')
   @HttpCode(200)
   async chargily(@Req() req: any) {
-    return new RawResponse(await this.payments.ingestWebhook(req.headers, req.rawBody));
+    return new RawResponse(await this.payments.ingestWebhook(req.headers, req.rawBody, 'chargily'));
   }
 
   @Public()

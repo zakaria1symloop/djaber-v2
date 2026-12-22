@@ -68,7 +68,7 @@ export default function AdminSubscriptionsPage() {
         { kind: 'multi', key: 'planSlug', label: t('admin.common.plan'), options: (plans.data ?? []).map((p) => ({ value: p.slug, label: p.name })) },
         { kind: 'multi', key: 'status', label: t('admin.subs.filter.state'), options: statusOpts },
         { kind: 'multi', key: 'cycle', label: t('admin.common.cycle'), options: (['monthly', 'yearly'] as const).map((v) => ({ value: v, label: t(`admin.common.cycleOpt.${v}`) })) },
-        { kind: 'multi', key: 'method', label: t('admin.subs.filter.method'), options: (['chargily', 'manual'] as const).map((v) => ({ value: v, label: t(`admin.subs.provider.${v}`) })) },
+        { kind: 'multi', key: 'method', label: t('admin.subs.filter.method'), options: (['slickpay', 'chargily', 'manual'] as const).map((v) => ({ value: v, label: t(`admin.subs.provider.${v}`) })) },
         { kind: 'single', key: 'renewal', label: t('admin.subs.filter.renewal'), options: (['lt7d', 'overdue'] as const).map((v) => ({ value: v, label: t(`admin.subs.renewal.${v}`) })) },
       ];
     if (tab === 'invoices')

@@ -368,7 +368,7 @@ export type AdminSubscriptionRowDto = {
   status: 'trial' | 'active' | 'dunning' | 'expired' | 'cancelled';
   dunningStage: 'd_minus_7' | 'd0' | 'd_plus_3' | 'expired' | null;
   cycle: 'monthly' | 'yearly' | 'none';
-  provider: 'none' | 'chargily' | 'manual';
+  provider: 'none' | 'chargily' | 'slickpay' | 'manual';
   appliedPrice: number;
   /** what the renewal will cost */
   nextAmount?: number;
@@ -416,7 +416,7 @@ export type AdminInvoiceRowDto = InvoiceDto & { workspace: { id: string; name: s
 /** `GET /admin/invoices/export?from&to&format` → 202 `{ jobId }` (poll `GET /admin/jobs/:id`). */
 export const AdminInvoicesExportQuerySchema = z.object({ from: day, to: day, format: z.enum(['csv', 'xlsx']).default('csv') }).strict();
 /** `GET /admin/payments` — tab "Paiements manuels" (default `provider=manual`). */
-export const AdminPaymentsQuerySchema = z.object({ ...paging, provider: csv(z.enum(['chargily', 'manual', 'google_play', 'app_store'])).optional(), status: csv(z.enum(['pending', 'paid', 'failed', 'expired', 'refunded'])).optional(), from: day.optional(), to: day.optional(), q }).strict();
+export const AdminPaymentsQuerySchema = z.object({ ...paging, provider: csv(z.enum(['slickpay', 'chargily', 'manual', 'google_play', 'app_store'])).optional(), status: csv(z.enum(['pending', 'paid', 'failed', 'expired', 'refunded'])).optional(), from: day.optional(), to: day.optional(), q }).strict();
 export type AdminPaymentRowDto = { id: string; workspace: { id: string; name: string }; invoice: { id: string; number: string } | null; amount: number; status: string; provider: string; method: string | null; reference: string | null; proofUrl: string | null; recordedBy: AdminUserRef | null; paidAt: string | null; createdAt: string };
 
 // =============================================================================================================================

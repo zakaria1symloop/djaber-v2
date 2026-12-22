@@ -7,7 +7,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { PaymentProviderError, type CheckoutCreated, type CheckoutInput, type CheckoutStatus, type CheckoutVerified, type PaymentGateway, type WebhookEvent } from './payment-gateway';
 
-export type PayRequest = { method: 'GET' | 'POST'; url: string; headers: Record<string, string>; body?: unknown };
+export type PayRequest = { method: 'GET' | 'POST' | 'DELETE'; url: string; headers: Record<string, string>; body?: unknown };
 export type PayResponse = { status: number; json: unknown };
 export type PayTransport = (req: PayRequest) => Promise<PayResponse>;
 
@@ -41,6 +41,7 @@ const str = (v: unknown) => (typeof v === 'string' ? v : v === null || v === und
 
 export class ChargilyGateway implements PaymentGateway {
   readonly provider = 'chargily' as const;
+  readonly label = 'Chargily';
   constructor(
     readonly driver: 'fake' | 'chargily',
     private readonly transport: PayTransport,

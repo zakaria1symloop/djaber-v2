@@ -12,7 +12,7 @@ describe('retention periods (07-non-functional §4, 04 §9, 04 §13)', () => {
     expect(JOB_RETENTION_DAYS).toBe(90);
     expect(INBOUND_EVENT_RETENTION_DAYS).toBe(7);
     expect(PAYMENT_EVENT_RETENTION_DAYS).toBe(5 * 365);
-    expect([...PAYMENT_EVENT_PROVIDERS].sort()).toEqual(['app_store', 'chargily', 'google_play']);
+    expect([...PAYMENT_EVENT_PROVIDERS].sort()).toEqual(['app_store', 'chargily', 'google_play', 'slickpay']);
   });
 
   it('monthsAgo counts calendar months in UTC and never mutates its input', () => {

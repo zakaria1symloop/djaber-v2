@@ -321,7 +321,7 @@ export class SubscriptionService implements OnModuleInit {
       if (cur) await tx.subscription.update({ where: { id: cur.id }, data: { status: 'cancelled', cancelledAt: now, cancelReason: 'replaced', dunningStage: cur.status === 'dunning' ? cur.dunningStage : null } });
       const redemptionId = promo ? await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)), null, paid.paidAt) : null;
       sub = await tx.subscription.create({
-        data: { workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: intent.cycle, provider: paid.provider === 'manual' ? 'manual' : 'chargily', appliedPrice, discountPct: promo?.kind === 'percent_discount' ? promo.value : null, promoRedemptionId: redemptionId, currentPeriodStart: now, currentPeriodEnd: addCycle(now, intent.cycle) },
+        data: { workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: intent.cycle, provider: paid.provider, appliedPrice, discountPct: promo?.kind === 'percent_discount' ? promo.value : null, promoRedemptionId: redemptionId, currentPeriodStart: now, currentPeriodEnd: addCycle(now, intent.cycle) },
       });
       lines.push({ key: 'billingDoc.line.plan', label: '', params: { plan: this.plans.name(plan, 'fr'), cycle: intent.cycle }, amount: fullPrice, planId: plan.id, cycle: intent.cycle });
       if (intent.prorataDays && intent.amountBeforePromo < fullPrice) lines.push({ key: 'billingDoc.line.unused', label: '', params: { days: intent.prorataDays }, amount: intent.amountBeforePromo - fullPrice });
@@ -381,7 +381,7 @@ export class SubscriptionService implements OnModuleInit {
       // expired at J+7: the free subscription created by the expiry rule ends now, a new paid period starts
       const cur = await currentSub(tx, workspaceId);
       if (cur) await tx.subscription.update({ where: { id: cur.id }, data: { status: 'cancelled', cancelledAt: now, cancelReason: 'replaced' } });
-      row = await tx.subscription.create({ data: { workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: cycle, provider: sub.provider === 'none' ? 'chargily' : sub.provider, appliedPrice: inv.amount, currentPeriodStart: now, currentPeriodEnd: addCycle(now, cycle) } });
+      row = await tx.subscription.create({ data: { workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: cycle, provider: sub.provider === 'none' ? this.payments.gateway.provider : sub.provider, appliedPrice: inv.amount, currentPeriodStart: now, currentPeriodEnd: addCycle(now, cycle) } });
       await tx.invoice.update({ where: { id: inv.id }, data: { subscriptionId: row.id } });
     }
     await this.limits.apply(tx, workspaceId, plan, row.id);

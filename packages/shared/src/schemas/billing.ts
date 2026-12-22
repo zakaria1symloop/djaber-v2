@@ -8,7 +8,7 @@ import type { CreditsDto } from './agents';
 // --- constants (spec values) -------------------------------------------------------------------------------------------------
 export const BILLING_CYCLES = ['monthly', 'yearly'] as const;
 export type BillingCycleName = (typeof BILLING_CYCLES)[number];
-/** FL-28 / 05 §4.2: a Chargily checkout lives 15 min; the return page polls every 5 s, 12 times. */
+/** FL-28 / 05 §4.2: a gateway checkout (Slick-Pay, Chargily before) lives 15 min; the return page polls every 5 s, 12 times. */
 export const CHECKOUT_EXPIRES_MIN = 15;
 export const CHECKOUT_RETURN_POLL_S = 5;
 export const CHECKOUT_RETURN_POLLS = 12;
@@ -66,11 +66,11 @@ export const PromoValidateSchema = z.object({ code: promoCode, planId: id.option
 export type PromoValidateInput = z.infer<typeof PromoValidateSchema>;
 /** `POST /billing/promo/redeem { code }` (`billing.write`) — `credits`, `trial_extension` and `PARRAIN-*` codes. */
 export const PromoRedeemSchema = z.object({ code: promoCode }).strict();
-/** `GET /billing/checkout/return?ref` — ref = the `ref` returned by the checkout (or the Chargily checkout id). */
+/** `GET /billing/checkout/return?ref` — ref = the `ref` returned by the checkout (or the gateway checkout id). */
 export const CheckoutReturnQuerySchema = z.object({ ref: z.string().trim().min(1, 'validation.required').max(200, 'validation.length') }).strict();
 /** `GET /credit-packs?platform` — `platform` ⇒ only packs with that store product id and `visibleMobile`. */
 export const CreditPacksQuerySchema = z.object({ platform: z.enum(['google_play', 'app_store']).optional() }).strict();
-/** `POST /credits/packs/checkout { packId }` (web, Chargily, Idempotency-Key required). */
+/** `POST /credits/packs/checkout { packId }` (web, Slick-Pay, Idempotency-Key required). */
 export const PackCheckoutSchema = z.object({ packId: id }).strict();
 /** `GET /credits/packs/purchases?page`. */
 export const PackPurchasesQuerySchema = z.object({ ...paging }).strict();
@@ -188,7 +188,7 @@ export type SubscriptionDto = {
   plan: PlanPublicDto;
   status: SubscriptionStatusName;
   billingCycle: 'monthly' | 'yearly' | 'none';
-  provider: 'none' | 'chargily' | 'manual';
+  provider: 'none' | 'chargily' | 'slickpay' | 'manual';
   appliedPrice: number;
   discountPct: number | null;
   currentPeriodStart: string;
@@ -261,7 +261,7 @@ export type InvoiceDto = {
 };
 export type PayInvoiceResultDto = { checkoutUrl: string; ref: string };
 /** `GET /billing/payments`. */
-export type BillingPaymentDto = { id: string; amount: number; status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded'; provider: 'chargily' | 'manual' | 'google_play' | 'app_store'; method: PaymentMethodBillingName | null; reference: string | null; invoiceId: string | null; kind: 'subscription' | 'pack' | 'invoice' | 'manual'; createdAt: string; paidAt: string | null };
+export type BillingPaymentDto = { id: string; amount: number; status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded'; provider: 'chargily' | 'slickpay' | 'manual' | 'google_play' | 'app_store'; method: PaymentMethodBillingName | null; reference: string | null; invoiceId: string | null; kind: 'subscription' | 'pack' | 'invoice' | 'manual'; createdAt: string; paidAt: string | null };
 export type BillingInfoDto = { companyName: string | null; nif: string | null; address: string | null };
 /** `POST /billing/promo/validate` → `PromoCheckDto`; `POST /billing/promo/redeem` → `PromoRedeemDto`. */
 export type PromoCheckDto = { code: string; kind: 'percent_discount' | 'fixed_discount' | 'credits' | 'trial_extension'; value: number; periods: number | null; planSlugs: string[]; referral: boolean };

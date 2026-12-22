@@ -110,6 +110,11 @@ export class InvoiceService {
     const info = (inv.billingInfo ?? {}) as { workspaceName?: string; companyName?: string; nif?: string; address?: string };
     const payment = await prisma.billingPayment.findFirst({ where: { invoiceId: inv.id, status: 'paid' }, orderBy: { paidAt: 'desc' } });
     const remaining = await this.remaining(prisma as unknown as Tx, inv);
+    // the card gateway of the payment (Slick-Pay since 22/12/2026, Chargily before); Slick-Pay does not say CIB or Edahabia
+    const online = payment?.provider === 'slickpay' || payment?.provider === 'chargily';
+    const gatewayName = payment?.provider === 'chargily' ? 'Chargily' : 'Slick-Pay';
+    const card = inv.method === 'cib' || inv.method === 'edahabia';
+    const method = card ? `${gatewayName} (${inv.method === 'cib' ? 'CIB' : 'Edahabia'})` : (inv.method ?? (online ? `${gatewayName} (CIB / Edahabia)` : null));
     const lines = (inv.lines as unknown as InvoiceLine[]) ?? [];
     const meta = [
       { label: t('billingDoc.date'), value: dateLabel(inv.createdAt.toISOString()) },
@@ -119,7 +124,7 @@ export class InvoiceService {
       ...(info.address ? [{ label: t('billingDoc.address'), value: info.address }] : []),
       ...(inv.dueAt ? [{ label: t('billingDoc.dueAt'), value: dateLabel(inv.dueAt.toISOString()) }] : []),
       ...(inv.paidAt ? [{ label: t('billingDoc.paidAt'), value: dateLabel(inv.paidAt.toISOString()) }] : []),
-      ...(inv.method ? [{ label: t('billingDoc.method'), value: inv.method === 'cib' || inv.method === 'edahabia' ? `Chargily (${inv.method === 'cib' ? 'CIB' : 'Edahabia'})` : inv.method }] : []),
+      ...(method ? [{ label: t('billingDoc.method'), value: method }] : []),
       ...(payment ? [{ label: t('billingDoc.reference'), value: payment.reference ?? payment.providerCheckoutId }] : []),
     ];
     const body = await renderGdsDocument({
@@ -134,7 +139,7 @@ export class InvoiceService {
       ],
       rows: lines.map((l) => [this.lineText(l, lang), money(l.amount)]),
       totals: [{ label: t('billingDoc.total'), value: money(inv.amount), bold: true }, ...(remaining > 0 ? [{ label: t('billingDoc.remaining'), value: money(remaining) }] : [])],
-      note: `${t('billingDoc.noVat')} ${inv.method === 'cib' || inv.method === 'edahabia' ? t('billingDoc.chargilyNote') : ''}`.trim(),
+      note: `${t('billingDoc.noVat')} ${card || online ? t('billingDoc.chargilyNote') : ''}`.trim(),
     });
     return { body, fileName: `${inv.number}.pdf` };
   }

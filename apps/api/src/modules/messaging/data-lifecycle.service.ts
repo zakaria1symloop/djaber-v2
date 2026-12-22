@@ -33,7 +33,7 @@ export const MESSAGE_RETENTION_DAYS = 365; // D28: 12 months
 export const INBOUND_EVENT_RETENTION_DAYS = 7;
 /** 03 PAY-04 / 07-non-functional §4: payment events (`InboundEvent` of a payment provider) are kept 5 years. */
 export const PAYMENT_EVENT_RETENTION_DAYS = 5 * 365;
-export const PAYMENT_EVENT_PROVIDERS = ['chargily', 'google_play', 'app_store'] as const;
+export const PAYMENT_EVENT_PROVIDERS = ['chargily', 'slickpay', 'google_play', 'app_store'] as const;
 export const PLACEHOLDER_RETENTION_DAYS = 90;
 /** Name left on a customer card (and on its orders) once the person's data is deleted (MSG-08, PUB-05 « sans votre nom »). */
 export const ANONYMISED_CLIENT_NAME = 'Client supprimé';
@@ -320,7 +320,7 @@ export class DataLifecycleService implements OnModuleInit {
         await prisma.conversation.update({ where: { id: c.id }, data: { externalSenderId: `anon:${hash}`, lastMessagePreview: null, context: {} } });
         await prisma.unfinishedOrder.deleteMany({ where: { conversationId: c.id } });
       }
-      // raw Meta / courier / Google events: 7 days; payment events (Chargily, stores) are payment logs kept 5 years
+      // raw Meta / courier / Google events: 7 days; payment events (Slick-Pay, Chargily, stores) are payment logs kept 5 years
       const inbound = await prisma.inboundEvent.deleteMany({ where: { provider: { notIn: [...PAYMENT_EVENT_PROVIDERS] }, receivedAt: { lt: new Date(now.getTime() - INBOUND_EVENT_RETENTION_DAYS * DAY) } } });
       const payments = await prisma.inboundEvent.deleteMany({ where: { provider: { in: [...PAYMENT_EVENT_PROVIDERS] }, receivedAt: { lt: new Date(now.getTime() - PAYMENT_EVENT_RETENTION_DAYS * DAY) } } });
       const stale = await prisma.client.findMany({

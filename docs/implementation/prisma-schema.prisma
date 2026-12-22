@@ -123,6 +123,7 @@ enum BillingCycle {
 enum BillingProvider {
   none
   chargily
+  slickpay
   manual
 }
 
@@ -167,6 +168,7 @@ enum BillingPaymentStatus {
 
 enum BillingPaymentProvider {
   chargily
+  slickpay
   manual
   google_play
   app_store
@@ -337,6 +339,7 @@ enum MessageDeliveryStatus {
 enum InboundProvider {
   meta
   chargily
+  slickpay
   courier
   google
   google_play
@@ -3090,7 +3093,7 @@ model OrderPayment {
   id           String              @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   workspaceId  String              @db.Uuid
   orderId      String              @db.Uuid
-  provider     String              @default("chargily")
+  provider     String              @default("slickpay")
   amount       Int
   status       OnlinePaymentStatus @default(pending)
   checkoutUrl  String?
