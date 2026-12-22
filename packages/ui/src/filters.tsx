@@ -327,6 +327,7 @@ export function FilterPanel({
   children,
   resetLabel,
   onReset,
+  resetDisabledReason,
   applyLabel,
   closeLabel,
   extra,
@@ -339,6 +340,8 @@ export function FilterPanel({
   children: React.ReactNode;
   resetLabel: string;
   onReset: () => void;
+  /** sweep 22/12: with no filter set the button did nothing — the screen gives the reason and it is greyed */
+  resetDisabledReason?: string;
   /** "Afficher 24 produits" — filters apply live, the button closes the panel */
   applyLabel: string;
   closeLabel: string;
@@ -355,7 +358,7 @@ export function FilterPanel({
       closeLabel={closeLabel}
       footer={
         <>
-          <Button variant="ghost" onClick={onReset}>
+          <Button variant="ghost" onClick={onReset} disabledReason={resetDisabledReason}>
             {resetLabel}
           </Button>
           <Button variant="primary" onClick={onClose}>

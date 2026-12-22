@@ -142,6 +142,7 @@ export function ProductsFilterPanel({ open, onClose, list, categories, total, ad
       summary={total === null ? t('products.filter.summaryLoading', { count: list.activeCount }) : t('products.filter.summary', { count: list.activeCount, n: total, results: formatNumber(total) })}
       resetLabel={t('products.filter.reset')}
       onReset={list.clear}
+      resetDisabledReason={list.filtered ? undefined : t('filters.reset.nothing')}
       applyLabel={total === null ? t('action.apply') : t('products.filter.show', { count: total })}
       closeLabel={t('action.close')}
     >

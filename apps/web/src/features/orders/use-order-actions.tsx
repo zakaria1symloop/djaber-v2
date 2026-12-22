@@ -15,6 +15,7 @@ import { canTransition } from '@djaber/shared';
 import { ORDER_ACTION } from './action-keys';
 import { ordersApi, useOrder, useOrdersRefresh } from './api';
 import { ORDER_STATUSES, type Order, type OrderListItem, type OrderStatus } from './contracts';
+import { callDialogKind } from './logic';
 import { AddressDialog } from './dialogs/address-dialog';
 import { refusal } from './dialogs/common';
 import { ConfirmOrderDialog } from './dialogs/confirm-dialog';
@@ -34,7 +35,8 @@ export type OrderMenuOptions = { onPage?: boolean; canManageCouriers?: boolean }
 export function orderMenuActions(o: OrderLike, run: (kind: OrderDialogKind | 'confirmDirect' | 'prepare', order: OrderLike) => void, nav: (href: string) => void, t: TFunction, opt: OrderMenuOptions & { canWrite: boolean }): MenuAction[] {
   const handlers: Record<string, ActionHandler> = {
     open: { label: t('action.open'), onSelect: () => nav(`/orders/${o.id}`), hint: t('orders.menu.hint.page'), local: true, hidden: opt.onPage },
-    [ORDER_ACTION.call]: { label: t('action.callToConfirm').replace(/^✆\s*/, ''), onSelect: () => run('confirm', o) },
+    // sweep 22/12: past `new` the call no longer confirms anything — « Appeler le client », and `run` opens the call log
+    [ORDER_ACTION.call]: { label: o.status === 'new' ? t('action.callToConfirm').replace(/^✆\s*/, '') : t('orders.page.callCustomer'), onSelect: () => run('confirm', o) },
     [ORDER_ACTION.confirm]: { label: t('action.markConfirmed').replace(/^✓\s*/, ''), onSelect: () => run('confirmDirect', o) },
     [ORDER_ACTION.callback]: { label: t('action.scheduleReminder').replace(/^⏰\s*/, ''), onSelect: () => run('callback', o) },
     [ORDER_ACTION.prepare]: { label: t('action.prepare'), onSelect: () => run('prepare', o), hint: t('orders.menu.hint.prepare') },
@@ -104,7 +106,8 @@ export function useOrderActions(o: { onDeleted?: () => void; onChanged?: (orderI
       if (kind === 'confirmDirect') return void quickStatus(row, 'confirmed');
       if (kind === 'prepare') return void quickStatus(row, 'preparing');
       if (kind === 'assign') return setAssignIds([row.id]);
-      setState({ kind, id: row.id, error: extra?.error ?? null });
+      // « Appeler » confirms a `new` order only; afterwards it logs the call (`callDialogKind`, sweep 22/12)
+      setState({ kind: kind === 'confirm' ? callDialogKind(row.status) : kind, id: row.id, error: extra?.error ?? null });
     },
     [quickStatus],
   );

@@ -12,7 +12,7 @@ import { ApiError } from '@/lib/api';
 import type { ClientListItem } from '@/features/clients/contracts';
 import { DialogFooter, refusal, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
 import { useClientSearchPage } from '@/features/orders/form/api';
-import { useRouter } from '@/i18n/navigation';
+import { usePathname, useRouter } from '@/i18n/navigation';
 import { offlineMenu, toMenuActions } from '@/lib/actions';
 import { useOffline } from '@/features/orders/offline';
 import { useLocaleCode, useT } from '@/lib/i18n';
@@ -29,6 +29,8 @@ export function useSaleActions(o: { onDeleted?: () => void; onEditDraft?: (id: s
   const t = useT();
   const offline = useOffline();
   const router = useRouter();
+  // sweep 22/12: on the sale page, « Ouvrir » would open the page itself — not offered there
+  const pathname = usePathname();
   const locale = useLocaleCode();
   const refresh = useGdsRefresh();
   const [dlg, setDlg] = useState<Dlg>(null);
@@ -73,7 +75,7 @@ export function useSaleActions(o: { onDeleted?: () => void; onEditDraft?: (id: s
       {
         validate: { label: t('sales.action.validate'), hint: t('gds.hint.dialog'), onSelect: () => open({ kind: 'validate', id: s.id, number: s.number }) },
         collect: { label: t('sales.action.collect'), hint: t('gds.hint.dialog'), onSelect: () => open({ kind: 'collect', id: s.id, number: s.number }) },
-        open: { label: t('action.open'), hint: t('gds.hint.page'), onSelect: () => router.push(`/sales/${s.id}`) },
+        open: { label: t('action.open'), hint: t('gds.hint.page'), onSelect: () => router.push(`/sales/${s.id}`), to: `/sales/${s.id}` },
         receipt: { label: t('sales.action.receipt'), onSelect: () => void receipt(s.id) },
         link_client: { label: t('sales.action.linkClient'), hint: t('gds.hint.dialog'), onSelect: () => open({ kind: 'link', id: s.id, number: s.number }) },
         edit: { label: s.status === 'draft' ? t('action.edit') : t('sales.action.editPayment'), onSelect: () => (s.status === 'draft' && o.onEditDraft ? o.onEditDraft(s.id) : open({ kind: 'edit', id: s.id, number: s.number })) },
@@ -81,6 +83,7 @@ export function useSaleActions(o: { onDeleted?: () => void; onEditDraft?: (id: s
         delete: { label: t('action.delete'), destructive: true, onSelect: () => open({ kind: 'delete', id: s.id, number: s.number }) },
       },
       t,
+      { pathname },
     ), offline ? t('banner.offline') : undefined, ['open', 'receipt']);
   // the partial walk-in draft is finished from the sheet, where the client is added (04 §20 « Draft sale client »)
   const editDraft = dlgError?.code === 'SALE_PARTIAL_REQUIRES_CUSTOMER' && dlg && o.onEditDraft ? dlg.id : null;

@@ -37,7 +37,7 @@ Votre agent IA ne vend que les produits de votre catalogue, à leur prix et selo
 - « Dupliquer » crée une copie « (copie) », avec au choix les images, les variantes (stock à 0) et le prix de revient.
 - « Désactiver » retire le produit des réponses de l'IA ; « Réactiver » le remet en vente.
 - En cochant plusieurs produits, vous pouvez changer leur catégorie, leur seuil, leur prix (« Prix (+ / − %) »), les ajouter à un agent, les exporter ou les archiver.
-- « Archiver » masque le produit des listes et de l'IA en gardant son historique. Cochez « Sortir le stock restant » pour retirer son stock. « Supprimer définitivement » n'est possible que pour un produit jamais commandé ni vendu.
+- « Archiver » masque le produit des listes et de l'IA en gardant son historique. Cochez « Sortir le stock restant » pour retirer son stock. « Supprimer définitivement » n'est possible que pour un produit jamais commandé ni vendu. Dans le menu « Actions », « Archiver » et « Supprimer » ouvrent la même fenêtre, sur le choix cliqué.
 - Pour revenir en arrière : « Filtres » › Statut › « Archivés », puis « Restaurer ».
 
 ## Catégories et unités

@@ -6,7 +6,7 @@
 import { Button, buttonClass, Checkbox, Dialog, Field, FormAlert, Input, Ltr, Pill, toast, type MenuAction } from '@djaber/ui';
 import { formatDateTime, type ActionDescriptor, type AppLocale } from '@djaber/shared';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, useRouter } from '@/i18n/navigation';
+import { Link, usePathname, useRouter } from '@/i18n/navigation';
 import { toMenuActions } from '@/lib/actions';
 import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
@@ -60,6 +60,8 @@ const slug = (s: string) =>
 export function useAgentActions(o: { planLimit?: PlanLimit | null; /** the page already shows the agent: no "Ouvrir" item */ hideOpen?: boolean; onDeleted?: (a: Agent) => void } = {}) {
   const t = useT();
   const router = useRouter();
+  // sweep 22/12: the tab the reader is on is not offered in the menu (« Tester … » on the playground, « Modifier … » on the configuration)
+  const pathname = usePathname();
   const refresh = useAgentsRefresh();
   const { can } = useSession();
   const [open, setOpen] = useState<Open | null>(null);
@@ -108,21 +110,22 @@ export function useAgentActions(o: { planLimit?: PlanLimit | null; /** the page 
       agentDescriptors(a, manage, canTest),
       {
         open: { label: t('agents.action.open'), onSelect: () => router.push(`/agents/${a.id}`), local: true, hidden: o.hideOpen || a.status === 'draft' },
-        test: { label: t('agents.action.test'), onSelect: () => router.push(`/agents/${a.id}/playground`), hidden: !canTest },
-        edit: { label: a.status === 'draft' ? t('agents.action.resumeDraft') : t('agents.action.edit'), onSelect: () => router.push(editHref(a)), hidden: !manage },
+        test: { label: t('agents.action.test'), onSelect: () => router.push(`/agents/${a.id}/playground`), to: `/agents/${a.id}/playground`, hidden: !canTest },
+        edit: { label: a.status === 'draft' ? t('agents.action.resumeDraft') : t('agents.action.edit'), onSelect: () => router.push(editHref(a)), to: editHref(a), hidden: !manage },
         activate: { label: t('agents.action.activate'), onSelect: () => router.push(`/agents/new/activate?draft=${a.id}`), hidden: !manage || a.status !== 'draft' },
         pause: { label: t('action.pause'), onSelect: () => setOpen({ kind: 'pause', agent: a }), hidden: !manage || a.status !== 'active' },
         resume: { label: t('action.resume'), onSelect: () => void resume(a), hidden: !manage || a.status !== 'paused' },
         duplicate: { label: t('action.duplicate'), onSelect: () => void duplicate(a), hidden: !manage },
         conversations: { label: t('agents.action.conversations'), onSelect: () => router.push(`/inbox?agentId=${a.id}`), local: true, hidden: a.status === 'draft' || !can('inbox.read') },
         orders: { label: t('agents.action.orders'), onSelect: () => router.push(`/orders?source=ai&agentId=${a.id}`), local: true, hidden: a.status === 'draft' || !can('orders.read') },
-        insights: { label: t('agents.action.insights', { count: a.pendingInsights }), onSelect: () => router.push(`/agents/${a.id}/insights`), local: true, hidden: a.status === 'draft' || !can('insights.manage') },
+        insights: { label: t('agents.action.insights', { count: a.pendingInsights }), onSelect: () => router.push(`/agents/${a.id}/insights`), to: `/agents/${a.id}/insights`, local: true, hidden: a.status === 'draft' || !can('insights.manage') },
         // no server descriptor for these two: always possible for a member who manages agents (the API checks the key)
         export: { label: t('agents.action.export'), onSelect: () => void exportConfig(a), hidden: !manage, local: true },
         testLink: { label: t('agents.action.testLink'), onSelect: () => setOpen({ kind: 'link', agent: a }), hidden: !manage || a.status === 'draft', local: true },
         delete: { label: t('action.delete'), onSelect: () => setOpen({ kind: 'delete', agent: a }), destructive: true, separated: true, hidden: !manage },
       },
       t,
+      { pathname },
     );
 
   const dialogs: ReactNode = (

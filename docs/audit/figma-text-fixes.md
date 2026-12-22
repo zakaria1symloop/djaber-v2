@@ -254,3 +254,4 @@ Applied on 2026-10-11 by script to the Figma file: **95 / 95 rows** (Web V2: 86 
 | Web V2 | ADM-13 — Platform admin — platform settings | `La fonction est considérée comme désactivée partout (FEATURE_DISABLED).` | `La fonction est considérée comme désactivée partout.` |
 | Web V2 | ADM-13 / DLG (Mode maintenance) | `Lecture seule + bandeau ; les écritures répondent MAINTENANCE_MODE ; …` | `Lecture seule + bandeau ; les écritures sont refusées jusqu'à la fin ; …` |
 | Web V2 | ADM-13 / DLG (Mode maintenance) | `Affichée dans le bandeau et l'erreur MAINTENANCE_MODE.` | `Affichée dans le bandeau et dans le message de refus d'une écriture.` |
+| Web V2 | ADM-01…17 — admin shell, user menu | `Profil` (opens the merchant app, Settings › Profil) | `Profil` opens `/admin/account` inside the admin shell: tabs « Profil » · « Sécurité » (no frame drawn; same content as SET — Settings — Profile · Workspace · Security) |

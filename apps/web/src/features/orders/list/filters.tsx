@@ -210,6 +210,7 @@ export function OrdersFilterPanel({ open, onClose, list, total }: { open: boolea
       summary={total === null ? t('orders.filter.summaryLoading', { count: list.activeCount }) : t('orders.filter.summary', { count: list.activeCount, n: total, results: formatNumber(total) })}
       resetLabel={t('products.filter.reset')}
       onReset={list.clear}
+      resetDisabledReason={list.filtered ? undefined : t('filters.reset.nothing')}
       applyLabel={total === null ? t('action.apply') : t('orders.filter.show', { count: total })}
       closeLabel={t('action.close')}
     >

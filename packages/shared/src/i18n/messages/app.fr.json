@@ -7253,5 +7253,8 @@
  "adminSafety.panel.openConversationHint": "le numéro complet s’y affiche avec « Afficher » : Super admin, raison journalisée",
  "agents.insights.detail.reported": "Réponse signalée à Djaber par votre équipe",
  "adminSafety.systemDetails.blocked_word": "Mot bloqué par la plateforme dans une réponse de l’IA : « {word} » (réponse non envoyée)",
- "adminSafety.panel.excerptNone": "DÉTAIL DU SIGNALEMENT (lecture seule · aucun message joint · données client masquées partiellement)"
+ "adminSafety.panel.excerptNone": "DÉTAIL DU SIGNALEMENT (lecture seule · aucun message joint · données client masquées partiellement)",
+ "filters.reset.nothing": "Aucun filtre à réinitialiser.",
+ "settings.workspace.setup.confirm.title": "Reprendre la configuration guidée ?",
+ "settings.workspace.setup.confirm.description": "Le guide s’ouvre à sa première étape. Tant qu’il n’est pas terminé ou passé, vos pages (commandes, produits, boîte de réception…) ramènent au guide. Rien n’est effacé. Pour revenir à vos pages tout de suite : « {skip} », en haut du guide."
 }

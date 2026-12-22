@@ -649,7 +649,7 @@ These rules are in force on the live version (branch `deploy/tester-fixes-2026-1
 | L44 | The ordered variant is written on its own line under the product name, in the order detail and in the orders table. |
 | L95 | Confirm dialog: checks Adresse · Wilaya · Téléphone · **Stock**. A line the stock no longer covers shows « stock insuffisant pour <lignes> : réapprovisionnez-le (Produits › Ajuster le stock) ou réduisez la quantité avant de confirmer. »; the confirmation is refused with « Stock insuffisant pour <produit · variante> (N). » and passes after the restock. A line whose product got variants after the order was taken: `ORDER_LINE_VARIANT_MISSING` « « <produit> » a maintenant des variantes : modifiez la commande et choisissez la variante de cette ligne. ». |
 | L80 / L81 | Order import: optional « Date » column (Excel date, dd/mm/yyyy [hh:mm], yyyy-mm-dd [hh:mm], Algiers time); unreadable or later than now = row error; without it, today. An imported order is cancelled like any other; without a commune it cannot be confirmed (`ORDER_ADDRESS_REQUIRED`). |
-| UX-084 | Order page header: « Appeler & confirmer » (primary) while the order is `new`, « Appeler le client » afterwards. |
+| UX-084 | Order page header: « Appeler & confirmer » (primary) while the order is `new`, « Appeler le client » afterwards. Button sweep 22/12: « Appeler le client » opens « Résultat de l'appel » (call log: contact and number, outcome, note — `POST /orders/:id/calls`), not the three-step « Confirmer la commande » dialog, which is for a `new` order only; the row menu item follows the same rule (« Appeler pour confirmer » while `new`, « Appeler le client » afterwards, shortcut C). |
 
 ## DLV — delivery
 

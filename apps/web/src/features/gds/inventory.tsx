@@ -42,7 +42,7 @@ import { flattenCategories } from '@/features/catalog/contracts';
 import { ListPagination } from '@/features/catalog/ui';
 import { DialogFooter, refusal, RadioList, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
 import { useOffline } from '@/features/orders/offline';
-import { Link, useRouter } from '@/i18n/navigation';
+import { Link, usePathname as useAppPathname, useRouter } from '@/i18n/navigation';
 import { actionState, offlineMenu, toMenuActions, forbiddenReason } from '@/lib/actions';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { downloadUrl } from '@/lib/jobs';
@@ -66,6 +66,9 @@ function useInventoryActions() {
   const t = useT();
   const offline = useOffline();
   const router = useRouter();
+  // sweep 22/12: on the count page, « Compter » / « Ouvrir » would open the page itself — not offered there
+  // (the path without the locale, like the targets of the items)
+  const pathname = useAppPathname();
   const locale = useLocaleCode();
   const refresh = useGdsRefresh();
   const [cancel, setCancel] = useState<InventoryRow | null>(null);
@@ -83,12 +86,13 @@ function useInventoryActions() {
       r.actions,
       {
         validate: { label: t('inventory.action.validate'), hint: t('gds.hint.dialog'), onSelect: () => setValidate(r.id) },
-        count: { label: t('inventory.action.count'), hint: t('gds.hint.page'), onSelect: () => router.push(`/inventory/${r.id}`) },
-        open: { label: t('action.open'), hint: t('gds.hint.page'), onSelect: () => router.push(`/inventory/${r.id}`) },
+        count: { label: t('inventory.action.count'), hint: t('gds.hint.page'), onSelect: () => router.push(`/inventory/${r.id}`), to: `/inventory/${r.id}` },
+        open: { label: t('action.open'), hint: t('gds.hint.page'), onSelect: () => router.push(`/inventory/${r.id}`), to: `/inventory/${r.id}` },
         sheet: { label: t('inventory.action.sheet'), onSelect: () => void sheet(r.id) },
         cancel: { label: t('inventory.action.cancel'), separated: true, destructive: true, onSelect: () => setCancel(r) },
       },
       t,
+      { pathname },
     ), offline ? t('banner.offline') : undefined, ['count', 'open', 'sheet']);
   const element = (
     <>

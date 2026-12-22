@@ -84,7 +84,7 @@ export function InboxView() {
             </div>
           )
         }
-        panel={selectedId ? <ClientPanel id={selectedId} noteRef={noteRef} onClose={() => setPanelOpen(false)} /> : undefined}
+        panel={selectedId ? <ClientPanel id={selectedId} noteRef={noteRef} onClose={() => setPanelOpen(false)} onComplete={(clientId, conversationId) => void actions.completeClient(clientId, conversationId)} /> : undefined}
       />
       {actions.dialogs}
     </div>

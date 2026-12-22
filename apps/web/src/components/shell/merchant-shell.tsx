@@ -412,7 +412,8 @@ function WorkspaceSwitcher() {
   );
 }
 
-export function UserMenu() {
+/** `profileHref`: the admin shell keeps « Profil » inside the admin area (`/admin/account`); a platform account may own no shop. */
+export function UserMenu({ profileHref = '/settings/profile' }: { profileHref?: string } = {}) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
   const s = useSession();
@@ -443,7 +444,7 @@ export function UserMenu() {
         </div>
         <MenuSeparator />
         <MenuItem asChild>
-          <Link href="/settings/profile">{t('userMenu.profile')}</Link>
+          <Link href={profileHref}>{t('userMenu.profile')}</Link>
         </MenuItem>
         <MenuItem onSelect={() => setLanguage(true)}>{t('userMenu.language', { language: LOCALE_NAMES[locale] })}</MenuItem>
         {s.me.ownedWorkspaceId === null ? (

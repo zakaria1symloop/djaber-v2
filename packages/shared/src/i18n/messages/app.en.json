@@ -7253,5 +7253,8 @@
  "adminSafety.panel.openConversationHint": "the full number is shown there with “Show”: Super admin, logged reason",
  "agents.insights.detail.reported": "Answer reported to Djaber by your team",
  "adminSafety.systemDetails.blocked_word": "Platform blocked word in an AI reply: “{word}” (reply not sent)",
- "adminSafety.panel.excerptNone": "REPORT DETAILS (read only · no message attached · customer data partially masked)"
+ "adminSafety.panel.excerptNone": "REPORT DETAILS (read only · no message attached · customer data partially masked)",
+ "filters.reset.nothing": "No filter to reset.",
+ "settings.workspace.setup.confirm.title": "Resume the guided setup?",
+ "settings.workspace.setup.confirm.description": "The guide opens at its first step. Until it is finished or skipped, your pages (orders, products, inbox…) lead back to the guide. Nothing is erased. To go back to your pages right away: “{skip}”, at the top of the guide."
 }

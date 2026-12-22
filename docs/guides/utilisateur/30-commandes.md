@@ -97,7 +97,7 @@ Chaque ligne valide devient une commande « Nouvelle », source Import ; le clie
 
 ## La page d'une commande
 
-En haut : la date, l'auteur (un membre, ou l'agent suivi de « (IA) »), la source, la page d'origine, et les boutons « Imprimer », « Annuler », « Appeler & confirmer » (« Appeler le client » une fois confirmée) et « Actions ».
+En haut : la date, l'auteur (un membre, ou l'agent suivi de « (IA) »), la source, la page d'origine, et les boutons « Imprimer », « Annuler », « Appeler & confirmer » (« Appeler le client » une fois confirmée : il ouvre « Résultat de l'appel » pour noter l'appel, plus la confirmation) et « Actions ».
 
 - **CLIENT** : nom, téléphones, adresse, liens vers la fiche client et la conversation.
 - **ARTICLES** : produits, variantes, quantités, prix, remise, frais et total. Modifiables tant que le colis n'est pas parti (prix, remise et frais : admins).

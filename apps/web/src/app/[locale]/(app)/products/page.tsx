@@ -30,7 +30,7 @@ import { compactAmount, priceRangeOf } from '@/lib/money';
 import { useSession } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 
-type RowDialog = { kind: 'archive' | 'duplicate' | 'restore' | 'card' | 'adjust' | 'agent'; product: ProductListItem } | null;
+type RowDialog = { kind: 'archive' | 'duplicate' | 'restore' | 'card' | 'adjust' | 'agent'; product: ProductListItem; /** sweep 22/12: « Supprimer » opens the dialog on the deletion */ intent?: 'archive' | 'delete' } | null;
 
 export default function ProductsPage() {
   const t = useT();
@@ -96,7 +96,7 @@ export default function ProductsPage() {
         toggleActive: () => void toggleActive(row),
         archive: () => setDialog({ kind: 'archive', product: row }),
         restore: () => setDialog({ kind: 'restore', product: row }),
-        remove: () => setDialog({ kind: 'archive', product: row }),
+        remove: () => setDialog({ kind: 'archive', product: row, intent: 'delete' }),
       },
       { t, advanced, canWrite },
     );
@@ -411,7 +411,7 @@ export default function ProductsPage() {
         position={sheetIndex >= 0 ? `${sheetIndex + 1} / ${rows.length}` : undefined}
       />
       <AdjustStockDialog open={dialog?.kind === 'adjust'} product={dialog?.kind === 'adjust' ? dialog.product : null} onClose={() => setDialog(null)} />
-      <ArchiveProductDialog product={dialog?.kind === 'archive' ? dialog.product : null} onClose={() => setDialog(null)} />
+      <ArchiveProductDialog product={dialog?.kind === 'archive' ? dialog.product : null} intent={dialog?.kind === 'archive' ? dialog.intent : undefined} onClose={() => setDialog(null)} />
       <DuplicateProductDialog product={dialog?.kind === 'duplicate' ? dialog.product : null} onClose={() => setDialog(null)} onDone={(copy) => router.push(`/products/${copy.id}/edit`)} />
       <RestoreProductDialog product={dialog?.kind === 'restore' ? dialog.product : null} onClose={() => setDialog(null)} />
       <CardPreviewDialog product={dialog?.kind === 'card' ? dialog.product : null} onClose={() => setDialog(null)} />

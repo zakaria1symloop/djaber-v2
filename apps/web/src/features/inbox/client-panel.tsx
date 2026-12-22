@@ -14,9 +14,10 @@ import { useT } from '@/lib/i18n';
 import { useSession, useWorkspaceId } from '@/lib/session';
 import { inboxApi, inboxKeys, useConversation, useNotes } from './api';
 import type { Conversation, Note } from './contracts';
+import { clientEntry } from './logic';
 import { isolate, Phone, shortUserName, useLocale } from './ui';
 
-export function ClientPanel({ id, noteRef, onClose }: { id: string; noteRef: RefObject<HTMLTextAreaElement | null>; onClose: () => void }) {
+export function ClientPanel({ id, noteRef, onClose, onComplete }: { id: string; noteRef: RefObject<HTMLTextAreaElement | null>; onClose: () => void; /** « Compléter la fiche » opens the dialog in place (sweep 22/12) */ onComplete?: (clientId: string, conversationId: string) => void }) {
   const t = useT();
   const q = useConversation(id);
   const c = q.data;
@@ -36,7 +37,7 @@ export function ClientPanel({ id, noteRef, onClose }: { id: string; noteRef: Ref
         </div>
       ) : (
         <>
-          <ClientCard c={c} />
+          <ClientCard c={c} onComplete={onComplete} />
           <Orders c={c} />
           <Notes id={c.id} noteRef={noteRef} />
         </>
@@ -45,7 +46,7 @@ export function ClientPanel({ id, noteRef, onClose }: { id: string; noteRef: Ref
   );
 }
 
-function ClientCard({ c }: { c: Conversation }) {
+function ClientCard({ c, onComplete }: { c: Conversation; onComplete?: (clientId: string, conversationId: string) => void }) {
   const t = useT();
   const locale = useLocale();
   const client = c.clientPanel?.client ?? null;
@@ -112,7 +113,7 @@ function ClientCard({ c }: { c: Conversation }) {
         {placeholder ? <p className="mt-3 text-[13px] text-text-secondary">{t('inbox.client.placeholder.description')}</p> : null}
         {c.mergedInto ? <p className="mt-3 text-[13px] text-text-secondary">{t('inbox.client.merged.description', { name: c.mergedInto.name })}</p> : null}
         {base.riskLevel === 'high' && !placeholder ? <p className="mt-3 text-[13px] text-text-secondary">{t('inbox.client.risk.description')}</p> : null}
-        <ClientLinks c={c} clientId={base.id} placeholder={placeholder} />
+        <ClientLinks c={c} clientId={base.id} placeholder={placeholder} onComplete={onComplete} />
         {client?.notes ? (
           <p className="mt-3 whitespace-pre-wrap border-t border-line-hairline pt-3 text-[13px] text-text-secondary" dir="auto">
             {client.notes}
@@ -159,16 +160,21 @@ function Orders({ c }: { c: Conversation }) {
 }
 
 /** "Fiche client" / "Compléter la fiche" (placeholder) → client sheet; "Commandes de ce client" → orders filtered by client. */
-function ClientLinks({ c, clientId, placeholder }: { c: Conversation; clientId: string; placeholder: boolean }) {
+function ClientLinks({ c, clientId, placeholder, onComplete }: { c: Conversation; clientId: string; placeholder: boolean; onComplete?: (clientId: string, conversationId: string) => void }) {
   const t = useT();
   const { can } = useSession();
   if (!clientId) return null;
   const link = 'ts-label-meta text-accent-inbound hover:underline';
+  const entry = clientEntry({ isPlaceholder: placeholder }, { read: can('clients.read'), write: can('clients.write') });
   return (
     <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1" data-testid="client-panel-links">
-      {can('clients.read') ? (
+      {entry === 'complete' && onComplete ? (
+        <button type="button" className={link} onClick={() => onComplete(clientId, c.id)} data-testid="client-complete">
+          {t('inbox.client.complete')}
+        </button>
+      ) : entry ? (
         <Link href={`/clients?sheet=${clientId}`} className={link} data-testid="client-sheet-link">
-          {placeholder ? t('inbox.client.complete') : t('inbox.client.sheet')}
+          {t('inbox.client.sheet')}
         </Link>
       ) : null}
       {can('orders.read') && !placeholder && (c.client?.orderCount ?? 0) > 0 ? (

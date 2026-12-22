@@ -7253,5 +7253,8 @@
  "adminSafety.panel.openConversationHint": "يظهر الرقم كاملًا هناك عبر «إظهار»: مشرف عام، مع سبب مسجَّل",
  "agents.insights.detail.reported": "رد أبلغ عنه فريقك إلى Djaber",
  "adminSafety.systemDetails.blocked_word": "كلمة محظورة من المنصة في رد الذكاء الاصطناعي: «{word}» (لم يُرسَل الرد)",
- "adminSafety.panel.excerptNone": "تفاصيل البلاغ (قراءة فقط · لا توجد رسائل مرفقة · بيانات العميل مخفية جزئيًا)"
+ "adminSafety.panel.excerptNone": "تفاصيل البلاغ (قراءة فقط · لا توجد رسائل مرفقة · بيانات العميل مخفية جزئيًا)",
+ "filters.reset.nothing": "لا يوجد فلتر لإعادة ضبطه.",
+ "settings.workspace.setup.confirm.title": "استئناف الإعداد الموجَّه؟",
+ "settings.workspace.setup.confirm.description": "يفتح الدليل عند خطوته الأولى. ما دام لم يكتمل أو لم يُتخطَّ، تعيدك صفحاتك (الطلبات، المنتجات، صندوق الوارد…) إلى الدليل. لا يُحذف أي شيء. للعودة إلى صفحاتك فورًا: «{skip}»، أعلى الدليل."
 }

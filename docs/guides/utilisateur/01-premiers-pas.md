@@ -82,4 +82,4 @@ Vous recevez un e-mail « Votre boutique … est prête sur Djaber ». Cliquez s
 
 ### J'ai passé la configuration guidée par erreur.
 
-Le propriétaire la relance depuis « Paramètres › Espace de travail » › « Reprendre la configuration ». Rien de ce qui a déjà été créé n'est perdu.
+Le propriétaire la relance depuis « Paramètres › Espace de travail » › « Reprendre la configuration ». Une fenêtre demande confirmation : tant que le guide n'est pas terminé ou passé, vos pages ramènent au guide ; « Passer la configuration », en haut du guide, vous les rend tout de suite. Rien de ce qui a déjà été créé n'est perdu.

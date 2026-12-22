@@ -1519,5 +1519,8 @@
  "admin.presets.preview.fallback": "No published preset: the merchant sees these four default models.",
  "admin.presets.preview.status.published": "Published: offered to merchants.",
  "admin.presets.preview.status.draft": "Draft: not offered to merchants yet.",
- "admin.presets.preview.status.archived": "Archived: no longer offered for new agents."
+ "admin.presets.preview.status.archived": "Archived: no longer offered for new agents.",
+ "admin.account.tabs": "My account",
+ "admin.account.tab.profile": "Profile",
+ "admin.account.tab.security": "Security"
 }

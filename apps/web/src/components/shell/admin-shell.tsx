@@ -71,10 +71,12 @@ function AdminFrame({ children }: { children: ReactNode }) {
   const counters = useAdminBadges();
   const banners = useAdminBanners();
   const ws = useWsStatus();
+  // « Retour à mon espace » only for a person who has one: a platform account without a shop would land on « Créer mon espace »
+  const hasShop = (useSession().me?.memberships.length ?? 0) > 0;
   return (
     <AppShell
       groups={groups}
-      footer={ADMIN_FOOTER_NAV}
+      footer={hasShop ? ADMIN_FOOTER_NAV : []}
       counters={counters}
       homeHref="/admin"
       banners={banners}
@@ -92,7 +94,7 @@ function AdminFrame({ children }: { children: ReactNode }) {
             </span>
           ) : null}
           <AdminNotificationBell />
-          <UserMenu />
+          <UserMenu profileHref="/admin/account" />
         </>
       }
     >

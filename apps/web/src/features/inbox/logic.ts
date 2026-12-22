@@ -337,6 +337,18 @@ export const countPanelFilters = (f: InboxFilters): number =>
   (f.ai ? 1 : 0) + (f.unread ? 1 : 0) + (f.assignee ? 1 : 0) + (f.order ? 1 : 0) + f.intent.length + f.client.length + f.language.length + (f.lastMessage ? 1 : 0) + (f.sort !== 'lastMessageAt' ? 1 : 0);
 export const isFiltered = (f: InboxFilters): boolean => f.q.trim().length >= 2 || !!f.agent || countPanelFilters(f) - (f.sort !== 'lastMessageAt' ? 1 : 0) > 0;
 export const resetPanelFilters = (f: InboxFilters): InboxFilters => ({ ...DEFAULT_FILTERS, tab: f.tab, channel: f.channel });
+/** « Réinitialiser » of the « Filtres » panel: everything but the page chosen in the channel selector. */
+export const resetAllFilters = (f: InboxFilters): InboxFilters => ({ ...DEFAULT_FILTERS, channel: f.channel });
+/**
+ * Sweep 22/12: « Compléter la fiche » (row menu, thread menu, client panel) left the conversation for the client sheet,
+ * where a second « Compléter la fiche » had to be clicked. Same label, same effect as on the clients list: it opens the
+ * dialog in place (`complete`). A known client, or a member who cannot write clients, gets « Fiche client » (`sheet`:
+ * the link to the sheet); no client or no right to read clients: no entry.
+ */
+export const clientEntry = (client: { isPlaceholder?: boolean } | null | undefined, may: { read: boolean; write: boolean }): 'complete' | 'sheet' | null =>
+  !client || !may.read ? null : client.isPlaceholder && may.write ? 'complete' : 'sheet';
+/** Sweep 22/12: with nothing set the button did nothing — it is greyed with its reason (`filters.reset.nothing`). */
+export const canResetFilters = (f: InboxFilters): boolean => JSON.stringify(resetAllFilters(f)) !== JSON.stringify({ ...DEFAULT_FILTERS, ...f });
 
 export const tabCount = (counts: ConversationCounts | undefined, tab: InboxTab): number | null => (counts ? (counts[tab] ?? 0) : null);
 

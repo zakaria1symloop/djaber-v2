@@ -1,6 +1,7 @@
 // M5 — links that earlier screens were waiting for (docs/implementation/carry-overs.md, rows closed in M5):
 //  - inbox client panel + conversation menu: order cards → /orders/:id, "Nouvelle commande pour {client}",
-//    "Fiche client" / "Compléter la fiche" → client sheet, "Commandes de ce client", "Marquer « risque »";
+//    "Fiche client" → client sheet, "Compléter la fiche" → its dialog over the conversation (button sweep 22/12),
+//    "Commandes de ce client", "Marquer « risque »";
 //  - products "Commandes de ce produit"; agents "Voir les commandes générées" + agent page Conversations / Commandes;
 //  - channel overview tile "COMMANDES IA (30 J)" (figure of `GET /orders/stats`).
 // On the REAL API (fake Meta pages, deterministic fake AI, worker running).
@@ -25,14 +26,17 @@ test.beforeAll(async ({ request }) => {
   clientId = (conversation.client as { id: string; name: string }).id;
 });
 
-test('inbox: a placeholder client offers "Compléter la fiche" (→ client sheet), no order button yet', async ({ page }) => {
+test('inbox: a placeholder client offers "Compléter la fiche" (→ the dialog, in place), no order button yet', async ({ page }) => {
   await loginHome(page, shop.owner);
   await page.goto(`/fr/inbox/${conversationId}`);
   const panel = page.getByTestId('client-panel');
-  await expect(panel.getByTestId('client-sheet-link')).toHaveText('Compléter la fiche');
+  await expect(panel.getByTestId('client-complete')).toHaveText('Compléter la fiche');
+  await expect(panel.getByTestId('client-sheet-link')).toHaveCount(0);
   await expect(panel.getByTestId('client-panel-new-order')).toHaveCount(0);
-  await panel.getByTestId('client-sheet-link').click();
-  await expectUrl(page, `**/fr/clients?sheet=${clientId}`);
+  // button sweep 22/12: the click opens « Compléter la fiche » over the conversation (it used to leave for the client sheet)
+  await panel.getByTestId('client-complete').click();
+  await expect(page.getByRole('dialog', { name: 'Compléter la fiche' })).toBeVisible();
+  await expectUrl(page, `**/fr/inbox/${conversationId}`);
 });
 
 test('inbox: a completed client with an order — order card → order page, "Nouvelle commande pour …", "Commandes de ce client"', async ({ page, request }) => {

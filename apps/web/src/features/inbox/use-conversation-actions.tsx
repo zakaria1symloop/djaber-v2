@@ -8,7 +8,10 @@ import { useCallback, useState } from 'react';
 import { ConflictDialog } from '@/components/global-states';
 import { useCredits } from '@/features/credits/api';
 import { BlockCustomerDialog, ReportCustomerDialog, type ReportTarget } from '@/features/safety/dialogs';
-import { useRouter } from '@/i18n/navigation';
+import { clientsApi } from '@/features/clients/api';
+import type { Client } from '@/features/clients/contracts';
+import { ClientFormDialog } from '@/features/clients/dialogs';
+import { usePathname, useRouter } from '@/i18n/navigation';
 import { toMenuActions, type ActionHandler } from '@/lib/actions';
 import { api } from '@/lib/api';
 import { conflictOf } from '@/lib/conflict';
@@ -19,6 +22,7 @@ import { relativeTime } from '@/lib/time';
 import { AiRunDialog, ThreadInsightsDialog } from './ai-run';
 import { inboxApi, inboxKeys, useInboxRefresh, writeConversation } from './api';
 import type { ActionDescriptor, Conversation, ConversationListItem, ConversationPatchBody } from './contracts';
+import { clientEntry } from './logic';
 
 type Row = ConversationListItem | Conversation;
 
@@ -51,6 +55,8 @@ export function useConversationActions(o: { onDeleted?: (id: string) => void } =
   const ws = useWorkspaceId();
   const qc = useQueryClient();
   const router = useRouter();
+  // sweep 22/12: « Ouvrir » of the conversation already open (list beside the thread) is not offered
+  const pathname = usePathname();
   const { me, can } = useSession();
   const creditsOut = !!useCredits().data?.exhausted;
   const refresh = useInboxRefresh();
@@ -63,6 +69,18 @@ export function useConversationActions(o: { onDeleted?: (id: string) => void } =
   const [toReport, setToReport] = useState<{ target: ReportTarget; name: string } | null>(null);
   const [aiRun, setAiRun] = useState<{ messageId: string; agentName: string | null } | null>(null);
   const [insightsOf, setInsightsOf] = useState<string | null>(null);
+  // sweep 22/12: « Compléter la fiche » opens its dialog here, over the conversation (it left for the client sheet)
+  const [toComplete, setToComplete] = useState<{ client: Client; conversationId: string } | null>(null);
+  const completeClient = useCallback(
+    async (clientId: string, conversationId: string) => {
+      try {
+        setToComplete({ client: await clientsApi.client(clientId), conversationId });
+      } catch (e) {
+        toast({ tone: 'danger', message: errorMessage(e, t) });
+      }
+    },
+    [t],
+  );
 
   /** Versioned PATCH. The version comes from the freshest copy in the cache (WS keeps it current). */
   const patch = useCallback(
@@ -166,8 +184,9 @@ export function useConversationActions(o: { onDeleted?: (id: string) => void } =
     const descriptors: ActionDescriptor[] = 'actions' in row && row.actions?.length ? row.actions : localActions(row, { block: can('safety.block'), unblock: can('safety.manage'), remove: can('inbox.delete') }, creditsOut);
     // a role that may not delete / unblock does not see the item at all (permission ⇒ hidden, state ⇒ greyed)
     const hidden = (key: string, allowed: boolean) => !allowed || descriptors.some((d) => d.key === key && !d.enabled && d.reasonCode === 'FORBIDDEN');
+    const entry = clientEntry(row.client, { read: can('clients.read'), write: can('clients.write') });
     const handlers: Record<string, ActionHandler> = {
-      open: { label: t('action.open'), onSelect: () => router.push(`/inbox/${row.id}`), hint: t('common.shortcut.enter'), local: true, hidden: !!opts.inThread },
+      open: { label: t('action.open'), onSelect: () => router.push(`/inbox/${row.id}`), to: `/inbox/${row.id}`, hint: t('common.shortcut.enter'), local: true, hidden: !!opts.inThread },
       resumeAi: { label: t('action.resumeAi'), onSelect: () => void resumeAi(row), hidden: !(row.aiPaused || row.status === 'needs_human') },
       pauseAi: { label: t('action.pauseAi'), onSelect: () => void pauseAi(row), hidden: row.aiPaused || row.status === 'needs_human' },
       assign: { label: mine ? t('action.unassign') : t('inbox.menu.assignMe'), onSelect: () => void assign(row, mine ? null : (me?.id ?? null)) },
@@ -175,7 +194,14 @@ export function useConversationActions(o: { onDeleted?: (id: string) => void } =
       reopen: { label: t('inbox.menu.reopen'), onSelect: () => void reopen(row), hidden: row.status !== 'resolved' && row.status !== 'archived' },
       archive: { label: t('action.archive'), onSelect: () => void archive(row), hidden: row.status === 'archived' },
       markUnread: { label: t('inbox.menu.markUnread'), onSelect: () => void markUnread(row), hidden: row.unreadCount > 0 },
-      clientSheet: { label: row.client?.isPlaceholder ? t('inbox.client.complete') : t('inbox.client.sheet'), onSelect: () => router.push(`/clients?sheet=${row.client?.id}`), local: true, separated: true, hidden: !row.client || !can('clients.read') },
+      clientSheet: {
+        label: entry === 'complete' ? t('inbox.client.complete') : t('inbox.client.sheet'),
+        onSelect: () => (entry === 'complete' && row.client ? void completeClient(row.client.id, row.id) : router.push(`/clients?sheet=${row.client?.id}`)),
+        hint: entry === 'complete' ? t('clients.hint.dialog') : undefined,
+        local: true,
+        separated: true,
+        hidden: !entry,
+      },
       newOrder: { label: t('inbox.orders.new', { name: (row.client?.name ?? '').trim().split(/\s+/)[0] ?? '' }), onSelect: () => router.push(`/orders/new?clientId=${row.client?.id}&conversationId=${row.id}`), local: true, hidden: !row.client || row.client.isPlaceholder || !can('orders.write') },
       clientOrders: { label: t('inbox.client.ordersLink'), onSelect: () => router.push(`/orders?clientId=${row.client?.id}`), local: true, hidden: !row.client || row.client.isPlaceholder || !can('orders.read') },
       markRisk: { label: t('inbox.menu.markRisk'), onSelect: () => void setRisk(row, 'high'), local: true, hidden: !row.client || row.client.isPlaceholder || row.client.riskLevel === 'high' || !can('clients.write') },
@@ -186,7 +212,7 @@ export function useConversationActions(o: { onDeleted?: (id: string) => void } =
       report: { label: t('inbox.menu.report'), onSelect: () => setToReport({ target: { type: 'customer', conversationId: row.id, clientId: row.client?.id }, name }), hidden: hidden('report', can('safety.block')) },
       delete: { label: t('inbox.menu.delete'), onSelect: () => setToDelete(row), destructive: true, separated: true, hidden: hidden('delete', can('inbox.delete')) }, // full-test 15/11 CHANNELS-INBOX-05: no « ADMIN · SOFT » hint
     };
-    return toMenuActions(descriptors, handlers, t).map((a) => (a.key === 'open' ? { ...a, primary: true } : a));
+    return toMenuActions(descriptors, handlers, t, { pathname }).map((a) => (a.key === 'open' ? { ...a, primary: true } : a));
   };
 
   const dialogs = (
@@ -226,6 +252,22 @@ export function useConversationActions(o: { onDeleted?: (id: string) => void } =
           </p>
         ) : null}
       </ConfirmDialog>
+      <ClientFormDialog
+        open={!!toComplete}
+        client={toComplete?.client ?? null}
+        onClose={() => setToComplete(null)}
+        onSaved={() => {
+          // the dialog refreshed the client; the conversation shows the completed card at once (name, pills, « Nouvelle commande »)
+          const id = toComplete?.conversationId;
+          setToComplete(null);
+          void refresh({ id });
+        }}
+        onUseExisting={(id) => {
+          // the phone belongs to another card: that card is shown (the clients list handles the merge)
+          setToComplete(null);
+          router.push(`/clients?sheet=${id}`);
+        }}
+      />
       <AiRunDialog messageId={aiRun?.messageId ?? null} agentName={aiRun?.agentName} onClose={() => setAiRun(null)} />
       <ThreadInsightsDialog conversationId={insightsOf} onClose={() => setInsightsOf(null)} />
       <BlockCustomerDialog
@@ -245,6 +287,6 @@ export function useConversationActions(o: { onDeleted?: (id: string) => void } =
     </>
   );
 
-  return { busy, menu, dialogs, patch, resolve, reopen, archive, pauseAi, resumeAi, assign, markUnread, unblock, restore, askDelete: setToDelete, askBlock: setToBlock, askReport: setToReport, askAiRun: setAiRun, askInsights: setInsightsOf };
+  return { busy, menu, dialogs, patch, resolve, reopen, archive, pauseAi, resumeAi, assign, markUnread, unblock, restore, completeClient, askDelete: setToDelete, askBlock: setToBlock, askReport: setToReport, askAiRun: setAiRun, askInsights: setInsightsOf };
 }
 export type ConversationActions = ReturnType<typeof useConversationActions>;

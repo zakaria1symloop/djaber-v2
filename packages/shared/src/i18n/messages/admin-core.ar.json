@@ -1519,5 +1519,8 @@
  "admin.presets.preview.fallback": "لا يوجد إعداد مسبق منشور: يرى التاجر هذه النماذج الأربعة الافتراضية.",
  "admin.presets.preview.status.published": "منشور: معروض على التجار.",
  "admin.presets.preview.status.draft": "مسودة: غير معروض على التجار بعد.",
- "admin.presets.preview.status.archived": "مؤرشف: لم يعد معروضًا للوكلاء الجدد."
+ "admin.presets.preview.status.archived": "مؤرشف: لم يعد معروضًا للوكلاء الجدد.",
+ "admin.account.tabs": "حسابي",
+ "admin.account.tab.profile": "الملف الشخصي",
+ "admin.account.tab.security": "الأمان"
 }

@@ -1519,5 +1519,8 @@
  "admin.presets.preview.fallback": "Aucun préréglage publié : le marchand voit ces quatre modèles par défaut.",
  "admin.presets.preview.status.published": "Publié : proposé aux marchands.",
  "admin.presets.preview.status.draft": "Brouillon : pas encore proposé aux marchands.",
- "admin.presets.preview.status.archived": "Archivé : n’est plus proposé pour les nouveaux agents."
+ "admin.presets.preview.status.archived": "Archivé : n’est plus proposé pour les nouveaux agents.",
+ "admin.account.tabs": "Mon compte",
+ "admin.account.tab.profile": "Profil",
+ "admin.account.tab.security": "Sécurité"
 }

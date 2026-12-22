@@ -124,6 +124,14 @@ export function itemsSummary(items: OrderListItem['items']): { first: string; mo
 /* ---------- order page ---------- */
 export const isReadOnly = (status: OrderStatus): boolean => ORDER_READ_ONLY_STATUSES.includes(status);
 
+/**
+ * Button sweep 22/12: « Appeler le client » of an order already confirmed / shipped opened « Confirmer la commande #… »
+ * (Vérifier → Appel → Résultat) — a confirmation of an order that is confirmed. The call is confirmed only while the order
+ * is `new`; afterwards the same item logs the call (« Résultat de l'appel »: the contact with its number, the outcome,
+ * the note). One rule for the page button, the row menu and its shortcut.
+ */
+export const callDialogKind = (status: OrderStatus): 'confirm' | 'log_call' => (status === 'new' ? 'confirm' : 'log_call');
+
 /** 04 §1.6: confirming needs the wilaya, the commune and an address (or a stop-desk). */
 export function addressMissing(o: Pick<Order, 'address'> & { noDelivery?: boolean }): boolean {
   // UX-084: an order that is not delivered (services only) has no address to give

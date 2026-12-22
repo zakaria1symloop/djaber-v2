@@ -162,6 +162,7 @@ export function MovementFilterPanel({ open, onClose, list, f, total }: { open: b
       summary={t('movements.panel.summary', { active: list.activeCount })}
       resetLabel={t('movements.panel.reset')}
       onReset={list.clear}
+      resetDisabledReason={list.filtered ? undefined : t('filters.reset.nothing')}
       applyLabel={total === null ? t('action.apply') : t('action.applyCount', { count: formatNumber(total) })}
       closeLabel={t('action.close')}
     >

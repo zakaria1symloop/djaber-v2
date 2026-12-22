@@ -4,7 +4,7 @@
 // PAY-02 P2 — saved at once, like the stock mode).
 import { zodResolver } from '@hookform/resolvers/zod';
 import { normalizePhoneDz, WorkspaceProfileSchema, type WorkspaceProfileInput } from '@djaber/shared';
-import { Avatar, Button, Field, FormAlert, Input, MoneyInput, NumberInput, PhoneInput, Select, Skeleton, Switch, toast } from '@djaber/ui';
+import { Avatar, Button, ConfirmDialog, Field, FormAlert, Input, MoneyInput, NumberInput, PhoneInput, Select, Skeleton, Switch, toast } from '@djaber/ui';
 import { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { ConflictDialog } from '@/components/global-states';
@@ -56,26 +56,43 @@ export default function WorkspaceSettingsPage() {
 /**
  * full-test 15/11 ONBOARDING-10: « Passer la configuration » is not final — the owner can reopen the guided setup here
  * (step 1: the resume rule then leads through the tunnel again; « Passer » stays available).
+ * Button sweep 22/12: one click wrote step 1 at once, and from then on every page of the app led to the guided setup — a
+ * shop that had skipped it and set everything up by hand looked locked out. Like « Passer la configuration », it is
+ * confirmed first: the dialog says what happens (the pages wait behind the guide, nothing is erased) and how to leave.
  */
 function ResumeSetup() {
   const t = useT();
   const { workspace, role } = useSession();
   const step = useOnboardingStep();
   const router = useRouter();
+  const [confirm, setConfirm] = useState(false);
   if (role !== 'owner' || workspace?.onboardingStep !== ONBOARDING_SKIPPED) return null;
   const resume = async () => {
     try {
       await step.mutateAsync(1);
+      setConfirm(false);
       router.push(onboardingPath(1));
     } catch (e) {
+      setConfirm(false);
       toast({ tone: 'danger', message: errorMessage(e, t) });
     }
   };
   return (
     <Section title={t('settings.workspace.setup.title')} description={t('settings.workspace.setup.hint')}>
-      <Button onClick={() => void resume()} loading={step.isPending} data-testid="resume-onboarding">
+      <Button onClick={() => setConfirm(true)} data-testid="resume-onboarding">
         {t('settings.workspace.setup.resume')}
       </Button>
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={(o) => !step.isPending && setConfirm(o)}
+        title={t('settings.workspace.setup.confirm.title')}
+        description={t('settings.workspace.setup.confirm.description', { skip: t('onboarding.skip') })}
+        confirmLabel={t('settings.workspace.setup.resume')}
+        cancelLabel={t('action.cancel')}
+        closeLabel={t('action.close')}
+        onConfirm={() => void resume()}
+        loading={step.isPending}
+      />
     </Section>
   );
 }

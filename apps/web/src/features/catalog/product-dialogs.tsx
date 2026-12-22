@@ -15,6 +15,7 @@ import { useT } from '@/lib/i18n';
 import { useSession, useWorkspaceId } from '@/lib/session';
 import { catalogApi, useCatalogRefresh } from './api';
 import type { Product, ProductListItem } from './contracts';
+import { deleteDialogStart, type DeleteIntent, type DeleteMode } from './delete-mode';
 import { ProductThumb } from './ui';
 
 
@@ -60,20 +61,23 @@ export function PlanLimitDialog({ info, onClose }: { info: PlanLimitInfo | null;
 }
 
 /* ---------- Supprimer / archiver ---------- */
-type ArchiveTarget = Pick<ProductListItem, 'id' | 'name' | 'stock' | 'trackStock'> & { actions?: ActionDescriptor[] };
-export function ArchiveProductDialog({ product, onClose, onDone }: { product: ArchiveTarget | null; onClose: () => void; onDone?: (mode: 'archive' | 'hard') => void }) {
+type ArchiveTarget = Pick<ProductListItem, 'id' | 'name' | 'stock' | 'trackStock'> & { actions?: ActionDescriptor[]; archived?: boolean };
+/** `intent`: the menu item that opened it — « Supprimer » opens on « Supprimer définitivement » (sweep 22/12, `delete-mode.ts`). */
+export function ArchiveProductDialog({ product, intent = 'archive', onClose, onDone }: { product: ArchiveTarget | null; intent?: DeleteIntent; onClose: () => void; onDone?: (mode: 'archive' | 'hard') => void }) {
   const t = useT();
   const refresh = useCatalogRefresh();
-  const [mode, setMode] = useState<'archive' | 'hard'>('archive');
+  const start = deleteDialogStart(intent, { archived: product?.archived, actions: product?.actions });
+  const [mode, setMode] = useState<DeleteMode>(start.mode);
   const [release, setRelease] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [blocked, setBlocked] = useState<string | null>(null);
   useEffect(() => {
-    setMode('archive');
+    setMode(start.mode);
     setRelease(false);
     setError(null);
     setBlocked(null);
-  }, [product?.id]);
+    // reset when the dialog opens on another product or from the other menu item
+  }, [product?.id, start.mode]);
   const remove = useMutation({ mutationFn: () => catalogApi.deleteProduct(product!.id, { mode, releaseStock: mode === 'archive' && release }) });
   const hard = actionState(product?.actions, 'delete', t);
   const hardReason = blocked ?? (hard.present && !hard.enabled ? hard.reason : undefined);
@@ -90,9 +94,10 @@ export function ArchiveProductDialog({ product, onClose, onDone }: { product: Ar
       onClose();
     } catch (e) {
       if (e instanceof ApiError && e.code === 'PRODUCT_HAS_ORDERS') {
-        // hard delete refused: the archive option stays available
+        // hard delete refused: the archive option stays available (an archived product keeps the refusal in words)
         setBlocked(errorMessage(e, t));
-        setMode('archive');
+        if (start.modes.includes('archive')) setMode('archive');
+        else setError(errorMessage(e, t));
       } else setError(errorMessage(e, t));
     }
   };
@@ -128,9 +133,9 @@ export function ArchiveProductDialog({ product, onClose, onDone }: { product: Ar
           value={mode}
           onChange={setMode}
           options={[
-            { value: 'archive', label: t('action.archive'), description: t('products.delete.archiveHint') },
-            { value: 'hard', label: t('products.delete.hard'), description: t('products.delete.hardHint'), disabledReason: hardReason },
-          ]}
+            { value: 'archive' as const, label: t('action.archive'), description: t('products.delete.archiveHint') },
+            { value: 'hard' as const, label: t('products.delete.hard'), description: t('products.delete.hardHint'), disabledReason: hardReason },
+          ].filter((o) => start.modes.includes(o.value))}
         />
         {mode === 'archive' && stock > 0 ? (
           <>

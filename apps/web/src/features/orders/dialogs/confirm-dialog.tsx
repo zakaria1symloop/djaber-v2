@@ -231,7 +231,8 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
           <>
             {order.status === 'cancelled' || order.status === 'returned' ? <FormAlert tone="warning">{t('orders.call.terminalWarning')}</FormAlert> : null}
             <OutcomeFields value={outcome} onChange={setOutcome} disabled={s.busy} errors={{ result: errors.result && t(errors.result), callbackAt: errors.callbackAt && t(errors.callbackAt, { min: '', max: '' }) }} />
-            {outcome.result === 'picked_up' ? (
+            {/* sweep 22/12: « la commande peut être confirmée » is said of a `new` order only (a shipped one is not confirmed again) */}
+            {outcome.result === 'picked_up' && order.status === 'new' ? (
               <ChecksNote
                 tone={missing || short.length || noVariant.length ? 'danger' : 'success'}
                 items={[

@@ -52,19 +52,20 @@ export class DevBillingService {
   }
 
   // --- the fake checkout page -------------------------------------------------------------------------------------------
+  // No script on this page (its policy refuses inline handlers): the failure reason belongs to the « Échoué » form by its `form` attribute.
   async page(id: string, locale: string): Promise<string> {
     const fake = this.assertFakePay();
     const c = await fake.get(id);
     if (!c) throw notFound();
     const amount = `${c.amount.toLocaleString('fr-FR').replace(/\s/g, ' ')} DA`;
     const btn = (outcome: DevPaymentOutcome, label: string, color: string) =>
-      `<form method="post" action="${esc(id)}" style="display:inline"><input type="hidden" name="outcome" value="${outcome}">${outcome === 'failed' ? '<input type="hidden" name="reason" id="reason-field" value="card_declined">' : ''}<button data-testid="dev-pay-${outcome}" style="background:${color}">${label}</button></form>`;
+      `<form method="post" action="${esc(id)}" style="display:inline"${outcome === 'failed' ? ' id="dev-pay-failed-form"' : ''}><input type="hidden" name="outcome" value="${outcome}"><button data-testid="dev-pay-${outcome}" style="background:${color}">${label}</button></form>`;
     const title = locale === 'ar' ? 'دفع تجريبي (بدون أموال حقيقية)' : locale === 'en' ? 'Simulated payment (no real money)' : 'Paiement simulé (aucun argent réel)';
     return `<!doctype html><html lang="${esc(locale)}" dir="${locale === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
 <style>body{font-family:system-ui,sans-serif;max-width:520px;margin:40px auto;padding:0 16px;color:#111}h1{font-size:20px}.card{border:1px solid #ddd;border-radius:12px;padding:20px}.amt{font-size:32px;font-weight:700;margin:8px 0}button{color:#fff;border:0;border-radius:8px;padding:10px 14px;margin:6px 6px 0 0;font-size:15px;cursor:pointer}.muted{color:#666;font-size:13px}select{margin-top:12px;padding:6px}</style></head>
 <body><h1>${esc(title)}</h1><div class="card"><div class="muted">Chargily Pay (CIB / Edahabia) — PAYMENT_DRIVER=fake</div><div class="amt" data-testid="dev-pay-amount">${esc(amount)}</div><div>${esc(c.description)}</div><div class="muted">Statut : <b data-testid="dev-pay-status">${esc(c.status)}</b> · ${esc(c.id)}</div>
 <div style="margin-top:16px">${btn('paid', 'Payé', '#16a34a')}${btn('failed', 'Échoué', '#dc2626')}${btn('expired', 'Expiré', '#6b7280')}${btn('pending', 'En attente', '#d97706')}</div>
-<label class="muted">Motif bancaire (échec) <select data-testid="dev-pay-reason" onchange="var f=document.getElementById('reason-field');if(f)f.value=this.value"><option value="card_declined">card_declined</option><option value="insufficient_funds">insufficient_funds</option><option value="expired_card">expired_card</option><option value="otp_failed">otp_failed</option></select></label>
+<label class="muted">Motif bancaire (échec) <select data-testid="dev-pay-reason" name="reason" form="dev-pay-failed-form"><option value="card_declined">card_declined</option><option value="insufficient_funds">insufficient_funds</option><option value="expired_card">expired_card</option><option value="otp_failed">otp_failed</option></select></label>
 <p class="muted">Aucun argent réel. Le choix envoie le webhook signé comme Chargily puis revient sur la page de retour.</p></div></body></html>`;
   }
 
