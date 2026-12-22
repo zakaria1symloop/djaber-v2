@@ -23,6 +23,22 @@ export class OutboxService {
       ON CONFLICT ("topic","key") DO NOTHING`;
   }
 
+  /**
+   * Several WebSocket events in ONE statement (ADM-PERF-01, 22/12: one platform notification is pushed to every platform
+   * account — a statement per account made the caller's transaction grow with the size of the team). Same rows and same
+   * « once per key » rule as `ws`.
+   */
+  async wsMany(tx: Tx | RawExecutor, events: { room: string; event: string; payload: Record<string, unknown>; key: string }[]) {
+    if (!events.length) return;
+    const keys = events.map((e) => `ws:${e.key}`);
+    const payloads = events.map((e) => JSON.stringify({ room: e.room, event: e.event, payload: e.payload }));
+    await (tx as RawExecutor).$executeRaw`
+      INSERT INTO "Outbox" ("id","workspaceId","topic","key","payload","attempts","createdAt")
+      SELECT uuid_generate_v7(), NULL, 'ws', t.k, t.p::jsonb, 0, now()
+      FROM unnest(${keys}::text[], ${payloads}::text[]) AS t(k, p)
+      ON CONFLICT ("topic","key") DO NOTHING`;
+  }
+
   /** Outside a transaction (audit rows written after the response, best effort). */
   enqueueNoTx(m: OutboxMessage) {
     return this.enqueue(prisma as unknown as RawExecutor, m);

@@ -207,3 +207,4 @@ Applied on 2026-10-11 by script to the Figma file: **95 / 95 rows** (Web V2: 86 
 | Web V2 | Orders list v2 | EN TRANSIT · ZR | EN TRANSIT |
 | Web V2 | DLG GDS II — « Ajuster le stock — cas » | (no state for units reserved by open orders) | add the state: « N unités réservées par des commandes en cours, M libres sur S en stock » + box « Forcer (prendre des unités réservées) »; variant « Refuser » without the box |
 | Web V2 | Settings (new) — « Options de la boutique » | (no frame) | page `/settings/options`: 8 options in 3 sections (Stock · Commandes et livraison · Agent IA), texts of 03 §20 |
+| Web V2 | Agent — Configuration › Capacités | max 1 suggestion par conversation | au plus 3 suggestions par commande, par jour ou par conversation, selon Paramètres › Options |

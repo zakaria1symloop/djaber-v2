@@ -7,6 +7,7 @@ import { createTestApp, type TestApp } from '../support/app';
 import { createProduct } from '../support/m2';
 import { platformUser, type PlatformActorT } from '../support/m10-ops';
 import { ProvisioningService } from '../../src/modules/workspace/provisioning.service';
+import { AdminNotifier } from '../../src/modules/notifications/admin-notifier.service';
 
 let app: TestApp;
 let sa: PlatformActorT;
@@ -28,6 +29,24 @@ const kindsOf = async (actor: PlatformActorT) => ((await actor.get('/admin/notif
 const live = (userId: string) => db.outbox.findMany({ where: { topic: 'ws', payload: { path: ['room'], equals: `user:${userId}` } }, orderBy: { createdAt: 'asc' } }).then((rows) => rows.map((r) => r.payload as { event: string; payload: any }).filter((p) => p.event === 'admin.notification'));
 
 describe('super admin notifications (owner request 09/11)', () => {
+  // ADM-PERF-01 (workflow test 22/12): the lookup scanned every platform notification and each platform account cost two
+  // statements inside the merchant's transaction — a product photo upload answered 500 under load
+  it('one notification per key however often the event is raised; the lookup has its index and the live events are written together', async () => {
+    const notifier = app.app.get(AdminNotifier);
+    const key = `adm-perf-01:${Date.now()}`;
+    const told = await notifier.notify(prisma, { kind: 'moderation_pending_many', key, params: { count: 3 } });
+    expect(told).toBeGreaterThanOrEqual(2); // the super admin and the moderator at least
+    expect(await notifier.notify(prisma, { kind: 'moderation_pending_many', key, params: { count: 3 } })).toBe(0);
+    expect(await db.notification.count({ where: { type: 'platform_admin', data: { path: ['key'], equals: key } } })).toBe(told);
+    expect(await db.outbox.count({ where: { topic: 'ws', key: { startsWith: `ws:admin.notification:${key}:` } } })).toBe(told);
+    const mine = (await live(mod.userId)).filter((e) => e.payload.notification.kind === 'moderation_pending_many');
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.payload.unreadCount).toBeGreaterThanOrEqual(1);
+    const index = await db.$queryRaw<{ indexdef: string }[]>`SELECT indexdef FROM pg_indexes WHERE indexname = 'Notification_platform_key_idx'`;
+    expect(index[0]?.indexdef).toContain("(data ->> 'key'::text)");
+    expect(index[0]?.indexdef).toContain('platform_admin');
+  });
+
   it('a new shop, a product to review, a support ticket and a report reach the platform users who act on them, live; list, count, read, read all; a merchant never sees them', async () => {
     // a new shop (signup → ProvisioningService): super admin + support
     const owner = await asOwner(app);
