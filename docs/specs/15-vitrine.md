@@ -14,8 +14,15 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 
 | Section | State |
 |---|---|
-| 1. Header and hero | second version built 22/12/2026 after Houssem's remarks (black and white, order sheet in place of the dashboard copy, more information), waiting for approval |
-| 2–9. The merchant's day · showcases · dashboard · languages · how to start · features · prices · last call and footer | to plan |
+| 1. Header and hero | approved by Houssem 22/12/2026 (second version: black and white, order sheet in place of the dashboard copy, more information) |
+| 2. Your page becomes your shop (Facebook, Instagram) | built 22/12/2026, waiting for approval |
+| 3. The AI answers, you stay in control (inbox, agent, customers) | planned |
+| 4. From the order to the customer's door (orders, delivery) | planned |
+| 5. A stock that is always right (stock, purchases, counter sales, cash) | planned |
+| 6. Your figures, clear (statistics, reports, Google Sheets) | planned |
+| 7. Start today (3 steps, plans, last call, footer) | planned |
+
+Plan approved by Houssem on 22/12/2026. Sections 2 to 6 take the place of the 6 CMS feature cards on `/`; the cards stay on `/features`. Until section 6 is built, the cards stay on `/` under the sections already made. Left out: automatic sending to the courier (not proven), product suggestions (services are never suggested, row 55), unfinished orders (row 88), sentiment analysis, loyalty offers. **EcoTrack is not named** until it is tested with a real account (project log §8, 6.4.1).
 
 ## 2. Section 1 — header and hero (`/`)
 
@@ -39,6 +46,20 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 - Buttons in the chat header: Messenger, Instagram (starts that example), pause / play. The scene plays only while it is on screen. With « reduced motion » the finished order is shown, without movement.
 - Screen readers get one sentence that describes the scene; the drawing itself is hidden from them.
 
-**Facts** (what the product does today): 5 languages (Darija, Arabic, French, English, Arabizi) · 24 h/24, 7 j/7 with handover to the merchant · photos and voice messages understood · 3 couriers (ZR Express, EcoTrack, Yalidine) with tracking.
+**Facts** (what the product does today): 5 languages (Darija, Arabic, French, English, Arabizi) · 24 h/24, 7 j/7 with handover to the merchant · photos and voice messages understood · delivery built in (ZR Express, Yalidine) with tracking.
 
 Test: AT-PUB-06; logic in `features/public/vitrine/scenes.spec.ts`.
+
+## 3. Section 2 — your page becomes your shop
+
+Features shown: connecting Facebook pages and Instagram accounts (CHN-01, CHN-02), page analysis (CHN-08), agent prepared from past conversations (AGT-03), page figures from Meta (CHN-07).
+
+**The scene**: a wall of 8 posts of a fictional shop, under the name and figures of its page (followers, impressions, engagements). A line reads each post from top to bottom; the post becomes the product card found in it, under the same photo (name, category, price). Below, a white bar counts the posts, then gives the summary and the import.
+
+Same rules as the real analysis: a post without product is skipped (« Pas un produit »); a product without a price is « Prix manquant »; a product already in the catalogue is « Existe déjà »; only the complete new ones are ticked. 8 posts → 7 products found → 5 imported. The posts are written as shops write them (French, Arabic), the same in the three interface languages.
+
+It plays once when it reaches the middle of the screen (button: pause, play, play again). With « reduced motion » the end is shown. Screen readers get one sentence. 4 posts per row from 768 px, 2 below.
+
+**Facts**: the last 30 posts of each page are read, free of charge · nothing is created without the merchant's OK · past conversations give the tone and the frequent questions of the agent · figures of each page.
+
+Test: AT-PUB-07; logic in `features/public/vitrine/posts.spec.ts`.

@@ -1,0 +1,19 @@
+/* Vitrine section 2 (15-vitrine §3): a line reads the post from top to bottom; the product card is uncovered above it. */
+.card { clip-path: inset(0 0 100% 0); }
+.cardOn { clip-path: inset(0); transition: clip-path 0.85s linear; }
+.line { animation: line 0.85s linear both; }
+@keyframes line {
+  from { top: 0; opacity: 1; }
+  96% { opacity: 1; }
+  to { top: 100%; opacity: 0; }
+}
+.pop { animation: pop 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes pop {
+  from { opacity: 0; transform: scale(0.7); }
+}
+.bar { transition: width 0.85s linear; }
+@media (prefers-reduced-motion: reduce) {
+  .cardOn, .bar { transition: none; }
+  .line { display: none; }
+  .pop { animation: none; }
+}

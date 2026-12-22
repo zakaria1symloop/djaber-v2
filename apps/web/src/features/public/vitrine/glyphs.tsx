@@ -25,6 +25,18 @@ function InstagramGlyph(p: P) {
     </svg>
   );
 }
+/** For posts: a Facebook page publishes on Facebook, its messages arrive on Messenger. */
+export function FacebookGlyph(p: P) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden {...p}>
+      <path
+        fillRule="evenodd"
+        d="M12 2.3a9.7 9.7 0 0 0-1.6 19.3v-6.8H8v-2.8h2.4V9.9c0-2.5 1.4-3.8 3.6-3.8 1 0 2.1.2 2.1.2v2.4h-1.2c-1.2 0-1.5.7-1.5 1.5V12h2.6l-.4 2.8h-2.2v6.8A9.7 9.7 0 0 0 12 2.3Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
 export const PlatformGlyph = ({ platform, ...p }: P & { platform: Platform }) => (platform === 'messenger' ? <MessengerGlyph {...p} /> : <InstagramGlyph {...p} />);
 
 /** The logo mark (three nodes in a circle), without its outer ring: the hub draws its own. */
@@ -40,16 +52,22 @@ export function DjaberNodes(p: P) {
 }
 
 /** Greys between the two brand colours: 0 = white, 100 = black. */
-const ink = (n: number) => `color-mix(in oklab, var(--text-primary), var(--ink-base) ${n}%)`;
+export const ink = (n: number) => `color-mix(in oklab, var(--text-primary), var(--ink-base) ${n}%)`;
 
+/** The « Robe Leïla » of the examples, on a 96 × 96 drawing, without its background. */
+export const DressShape = () => (
+  <>
+    <path d="M36 9v4M60 9v4" stroke={ink(88)} strokeWidth="2.6" strokeLinecap="round" />
+    <path d="M36 12c2 8 6 11 12 11s10-3 12-11l5 2c1 9-1 16-5 22 0 3 1 6 3 9 7 12 12 24 14 37-8 5-17 7-29 7s-21-2-29-7c2-13 7-25 14-37 2-3 3-6 3-9-4-6-6-13-5-22l5-2Z" fill={ink(88)} />
+    <path d="M36 36h24l2 7H34l2-7Z" fill={ink(66)} />
+    <path d="M42 45c-3 13-7 27-12 40M48 45v43M54 45c3 13 7 27 12 40" stroke={ink(68)} strokeWidth="1.5" fill="none" strokeLinecap="round" />
+  </>
+);
 function Dress(p: P) {
   return (
     <svg viewBox="0 0 96 96" aria-hidden {...p}>
       <rect width="96" height="96" fill={ink(14)} />
-      <path d="M36 9v4M60 9v4" stroke={ink(88)} strokeWidth="2.6" strokeLinecap="round" />
-      <path d="M36 12c2 8 6 11 12 11s10-3 12-11l5 2c1 9-1 16-5 22 0 3 1 6 3 9 7 12 12 24 14 37-8 5-17 7-29 7s-21-2-29-7c2-13 7-25 14-37 2-3 3-6 3-9-4-6-6-13-5-22l5-2Z" fill={ink(88)} />
-      <path d="M36 36h24l2 7H34l2-7Z" fill={ink(66)} />
-      <path d="M42 45c-3 13-7 27-12 40M48 45v43M54 45c3 13 7 27 12 40" stroke={ink(68)} strokeWidth="1.5" fill="none" strokeLinecap="round" />
+      <DressShape />
     </svg>
   );
 }

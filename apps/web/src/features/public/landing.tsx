@@ -13,6 +13,7 @@ import { markdownSections, type PublicPlan } from './logic';
 import { PricingCards } from './pricing-cards';
 import { CmsBody, FallbackBanner, PreviewBanner, PublicError } from './shared';
 import { Hero } from './vitrine/hero';
+import { PageSection } from './vitrine/page-section';
 
 import type { Read } from '@/lib/public-fetch';
 
@@ -48,6 +49,7 @@ export function LandingView({ hero, features, plans }: { hero: CmsEntryDto | nul
         </div>
       ) : null}
       <Hero hero={hero} />
+      <PageSection />
       <Section>
         <MarketingHeading level={2} title={features.ok && features.data ? features.data.title : t('public.landing.features.title')} />
         {!features.ok ? <PublicError refId={features.ref} /> : features.data ? <FeatureGrid entry={features.data} /> : null}

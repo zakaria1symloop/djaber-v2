@@ -9,6 +9,7 @@ import { useT } from '@/lib/i18n';
 import { CmsBody } from '../shared';
 import { PlatformGlyph } from './glyphs';
 import { HeroStage } from './hero-stage';
+import { Facts } from './parts';
 
 /** What the product does today (03 AI, DEL): languages, day and night, photos and voice messages, couriers. */
 const FACTS = ['languages', 'always', 'media', 'couriers'] as const;
@@ -50,14 +51,7 @@ export function Hero({ hero }: { hero: CmsEntryDto | null }) {
           </div>
         </div>
         <HeroStage />
-        <ul className="grid grid-cols-1 gap-x-8 gap-y-6 min-[480px]:grid-cols-2 max-lg:border-t max-lg:border-line-edge max-lg:pt-7 lg:grid-cols-4" data-testid="hero-facts">
-          {FACTS.map((f) => (
-            <li key={f} className="flex flex-col gap-1.5">
-              <span className="text-[20px] font-semibold leading-tight tracking-[-0.01em] rtl:tracking-normal">{t(`public.hero.fact.${f}`)}</span>
-              <span className="text-[14.5px] leading-relaxed text-text-secondary">{t(`public.hero.fact.${f}.text`)}</span>
-            </li>
-          ))}
-        </ul>
+        <Facts prefix="public.hero.fact" keys={FACTS} testid="hero-facts" className="max-lg:border-t max-lg:border-line-edge max-lg:pt-7" />
         <p className="text-[13px] text-text-muted max-lg:hidden">{t('public.hero.stage.example')}</p>
       </div>
     </section>

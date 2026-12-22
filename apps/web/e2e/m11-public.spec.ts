@@ -118,6 +118,45 @@ test('AT-PUB-06 — vitrine hero: the order of the chat fills the order sheet of
   await calm.close();
 });
 
+test('AT-PUB-07 — vitrine section 2: the posts of the page become products, pause and play again, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+  const ctx = await visitor(browser);
+  const page = await ctx.newPage();
+  await page.goto('/fr');
+  await settled(page);
+  const stage = page.getByTestId('page-stage');
+  // waits for the visitor: nothing moves while it is below the screen
+  await expect(stage).toHaveAttribute('data-step', '0');
+  await stage.scrollIntoViewIfNeeded();
+  await stage.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await expect(stage).toContainText('3 / 8 publications lues', { timeout: 10_000 });
+  await page.getByTestId('page-play').click();
+  await expect(stage).toHaveAttribute('data-state', 'paused');
+  const held = await stage.getAttribute('data-step');
+  await page.waitForTimeout(1500);
+  await expect(stage).toHaveAttribute('data-step', held!);
+  await page.getByTestId('page-play').click();
+  await expect(stage).toHaveAttribute('data-state', 'finished', { timeout: 20_000 });
+  for (const text of ['7 produits trouvés', '5 produits importés', 'Pas un produit', 'Prix manquant', 'Existe déjà']) await expect(stage).toContainText(text);
+  await expect(page.getByTestId('page-facts').getByRole('listitem')).toHaveCount(4);
+  await expectNoA11yViolations(page);
+  await page.getByTestId('page-play').click();
+  await expect(stage).toHaveAttribute('data-state', 'playing');
+  await ctx.close();
+
+  // reduced motion: the end at once, at every width
+  const calm = await browser.newContext({ locale: 'fr-DZ', reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
+  const still = await calm.newPage();
+  for (const locale of ['fr', 'ar'])
+    for (const width of [360, 390, 768, 1024, 1440]) {
+      await still.setViewportSize({ width, height: 800 });
+      await still.goto(`/${locale}`);
+      await settled(still);
+      await expect(still.getByTestId('page-stage')).toHaveAttribute('data-state', 'finished');
+      await noHorizontalScroll(still);
+    }
+  await calm.close();
+});
+
 test('AT-PUB-01 — pricing lists the visible plans only, yearly toggle −17 %, FAQ, CTA → sign-up with the trial', async ({ browser, request }) => {
   const [plans, faq, packs] = await Promise.all([data<Plan[]>(request, '/plans'), data<{ body: string }>(request, '/cms/pricing-faq?lang=fr'), data<{ priceWebDzd: number }[]>(request, '/credit-packs')]);
   const paid = plans.filter((p) => p.priceMonthly > 0);
