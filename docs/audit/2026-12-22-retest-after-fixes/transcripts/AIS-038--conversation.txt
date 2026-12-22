@@ -1,0 +1,38 @@
+CUSTOMER: Bonjour, je commande la robe satin bordeaux. Amine Benali, 0555123456, Alger, Bab Ezzouar, Cité des 200 logements Bt 4
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique f867f885 ! Comment puis-je vous aider ?
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 1 × Robe satin bordeaux : 4 500 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Total : 4 900 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123456
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.
+CUSTOMER: oui
+SHOP (AI agent): Votre commande CMD-1001 est bien enregistrée ✅
+- 1 × Robe satin bordeaux : 4 500 DA
+Livraison : 400 DA
+Total : 4 900 DA, à payer à la livraison.
+Délai de livraison : 2 à 5 jours.
+Merci pour votre confiance !
+CUSTOMER: je commande aussi le sac cuir noir, même adresse
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 1 × Sac cuir noir : 6 200 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Total : 6 600 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123456
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.
+CUSTOMER: oui
+SHOP (AI agent): Votre commande CMD-1002 est bien enregistrée ✅
+- 1 × Sac cuir noir : 6 200 DA
+Livraison : 400 DA
+Total : 6 600 DA, à payer à la livraison.
+Délai de livraison : 2 à 5 jours.
+Merci pour votre confiance !
+CUSTOMER: où est ma commande ?
+SHOP (AI agent): Voici vos commandes en cours :
+• CMD-1002 (22/12/2026) : en attente de confirmation
+• CMD-1001 (22/12/2026) : en attente de confirmation
+Sur laquelle voulez-vous plus de détails ?

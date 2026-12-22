@@ -21,7 +21,8 @@ import { cardState } from './logic';
 
 type Open = { kind: 'delete' | 'pause' | 'link'; agent: Agent } | { kind: 'limit'; agent: Agent | null; limit: PlanLimit | null };
 
-export const isPlanLimit = (e: unknown) => e instanceof ApiError && e.code === 'PLAN_LIMIT';
+// 22/12: above a lowered limit the server answers PLAN_LIMIT_GRANDFATHERED (04 §14) — the same window
+export const isPlanLimit = (e: unknown) => e instanceof ApiError && (e.code === 'PLAN_LIMIT' || e.code === 'PLAN_LIMIT_GRANDFATHERED');
 
 /**
  * Descriptors of an agent. The API sends them on every row; a row without any (older cache entry) falls back to what

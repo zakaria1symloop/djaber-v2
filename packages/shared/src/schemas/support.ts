@@ -81,7 +81,7 @@ export type HelpArticleDto = { key: string; category: string | null; locale: str
 export type StatusPageDto = {
   overall: 'operational' | 'degraded' | 'incident';
   components: { key: string; name: string; status: 'operational' | 'degraded' | 'incident'; uptime90d: number; /** 90 Africa/Algiers days, oldest first (PUB status bars) */ days?: ('ok' | 'degraded' | 'incident')[] }[];
-  incidents: { id: string; title: string; status: string; severity: string; components: string[]; startedAt: string; resolvedAt: string | null; durationMinutes: number | null; updates: { at: string; status: string; body: string }[] }[];
+  incidents: { id: string; title: string; status: string; severity: string; components: string[]; startedAt: string; resolvedAt: string | null; durationMinutes: number | null; /** OPS-05: the post-mortem of a resolved incident, as the team typed it (one text, any language); null otherwise */ postMortem?: string | null; updates: { at: string; status: string; body: string }[] }[];
   banner: string | null;
   maintenance: { active: boolean; scheduledFrom: string | null; scheduledTo: string | null; scope: string; text: string | null } | null;
   updatedAt: string;

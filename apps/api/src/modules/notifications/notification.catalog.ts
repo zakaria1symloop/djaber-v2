@@ -258,6 +258,8 @@ export const NOTIFICATION_VARIANTS: Partial<Record<NotificationType, { suffix: s
   // QA 13/12 (2.4): « Cancel now » by the platform read « Plan expired »
   subscription_expired: [{ suffix: 'platform', params: ['plan'], when: (d) => d.kind === 'platform', example: { kind: 'platform', plan: 'Starter' } }],
   channel_needs_reconnect: [{ suffix: 'released', params: ['page'], when: (d) => d.kind === 'released', example: { kind: 'released', page: 'Ma page' } }],
+  // workflow test 22/12 (ADW-005, 04 §16 « detail visible to the merchant »): the admin's detail is in the notice and its e-mail
+  workspace_suspended: [{ suffix: 'detail', params: ['reason', 'note'], when: (d) => typeof d.note === 'string' && d.note.trim() !== '', example: { reason: 'content', note: 'Acomptes demandés hors Djaber.' } }],
   // tester 02/12 (S4): the « scheduled » notice stayed alone in the bell after the deletion was cancelled; a member made read-only by the
   // plan (or free again) read nothing
   workspace_deletion_scheduled: [{ suffix: 'cancelled', params: [], when: (d) => d.kind === 'cancelled', example: { kind: 'cancelled' } }],
@@ -318,6 +320,8 @@ const display = (type: string, key: string, value: string | number, messages: Re
   if (type === 'platform_announcement' && key === 'title' && typeof data[`title_${locale}`] === 'string' && data[`title_${locale}`]) return String(data[`title_${locale}`]);
   if (type.startsWith('member_') && ROLE_PARAMS.has(key)) return messages[`enum.Membership.role.${v}`] ?? v;
   if (type === 'shipment_failed' && key === 'reason') return failureLabel(value, messages, locale);
+  // workflow test 22/12 (ADW-005): « Espace suspendu : content » — the reason reads as on the suspended page, in the reader's language
+  if (type === 'workspace_suspended' && key === 'reason') return messages[`shell.suspendReason.${v}`] ?? messages['shell.suspendReason.other'] ?? v;
   if (type === 'conversation_handoff' && key === 'reason') return handoffLabel(v, messages);
   if (type === 'order_status_changed' && (key === 'from' || key === 'to')) return inSentence(messages[`enum.Order.status.${v}`] ?? v);
   if (type === 'agent_insight' && key === 'type') return inSentence(messages[`enum.AgentInsight.type.${v}`] ?? v);

@@ -17,6 +17,7 @@ import {
   type FeatureFlagEvaluationDto,
   type IncidentBannerDto,
   type IncidentBannerInput,
+  type InboxUserRef,
   type LegalAcceptanceStatsDto,
   type LegalDocumentDto,
   type LegalPublishInput,
@@ -76,7 +77,16 @@ const parseOr422 = <T>(schema: ZodTypeAny, value: unknown, prefix = 'value'): T 
   for (const i of r.error.issues) fields[[prefix, ...i.path].join('.')] = i.message.startsWith('validation.') ? i.message : 'validation.invalid';
   throw validationError(fields);
 };
+type SettingRow = Prisma.PlatformSettingGetPayload<{ include: { updatedBy: typeof userRefSelect } }>;
+/** Optimistic check (pure — platform-settings.rules.spec): `read` left out ⇒ no check; anything but what is stored ⇒ stale. */
+export const isStaleRead = (read: number | undefined, stored: number): boolean => read !== undefined && read !== stored;
+/** `details` of the `409 CONFLICT` of a stale save (api-contract §1.8): who saved meanwhile, when, and what is stored now. */
+export const staleSave = <T>(last: { by: InboxUserRef | null; at: Date } | null, current: T) => ({ changedBy: last?.by ?? null, changedAt: last?.at.toISOString() ?? null, current });
 const lt = (o: Record<string, string | undefined> | null | undefined): OpsLocalizedText | null => (o && typeof o === 'object' && o.fr ? { fr: o.fr, ...(o.ar ? { ar: o.ar } : {}), ...(o.en ? { en: o.en } : {}) } : null);
+const presentBanner = (row: { value: unknown; version: number } | null): IncidentBannerDto => {
+  const v = (row?.value ?? null) as { visible?: boolean; text?: Record<string, string> | null } | null;
+  return { visible: !!v?.visible, text: lt(v?.text ?? null), version: row?.version ?? 0 };
+};
 
 @Injectable()
 export class PlatformSettingsService implements OnModuleInit {
@@ -104,23 +114,33 @@ export class PlatformSettingsService implements OnModuleInit {
     return { key: s.key, value: s.key === 'meta_app' ? { appId: (s.value as { appId?: string })?.appId ?? null } : s.value, version: s.version, updatedBy: toUserRef(s.updatedBy), updatedAt: s.updatedAt.toISOString() };
   }
 
-  /** Writes a setting value + its `PlatformSettingVersion` row (inside the caller's transaction). */
-  private async writeSetting(tx: Tx, key: string, value: unknown, actor: PlatformActor, reason: string | null) {
-    const current = await tx.platformSetting.findUnique({ where: { key } });
+  /**
+   * Writes a setting value + its `PlatformSettingVersion` row (inside the caller's transaction).
+   * `read` = the optimistic check (api-contract §1.8; fix 22/12, PFS-018): the version the tab read and how to show the stored
+   * value — another member saved since ⇒ `409 CONFLICT` with who, when and the value now stored; nothing is written. The
+   * update itself is conditional on the version just read, so two saves of the same instant cannot both pass.
+   */
+  private async writeSetting(tx: Tx, key: string, value: unknown, actor: PlatformActor, reason: string | null, read?: { version: number | undefined; present: (row: SettingRow | null) => unknown }) {
+    const current = await tx.platformSetting.findUnique({ where: { key }, include: { updatedBy: userRefSelect } });
+    const stale = (row: SettingRow | null) => conflict(staleSave(row ? { by: toUserRef(row.updatedBy), at: row.updatedAt } : null, read?.present(row) ?? null));
+    if (isStaleRead(read?.version, current?.version ?? 0)) throw stale(current);
     const version = (current?.version ?? 0) + 1;
-    const row = current
-      ? await tx.platformSetting.update({ where: { key }, data: { value: value as Prisma.InputJsonValue, version, updatedById: actor.userId } })
-      : await tx.platformSetting.create({ data: { key, value: value as Prisma.InputJsonValue, version, updatedById: actor.userId } });
+    const data = { value: value as Prisma.InputJsonValue, version, updatedById: actor.userId };
+    if (current) {
+      const done = await tx.platformSetting.updateMany({ where: { key, version: current.version }, data });
+      if (!done.count) throw stale(await tx.platformSetting.findUnique({ where: { key }, include: { updatedBy: userRefSelect } }));
+    }
+    const row = current ? await tx.platformSetting.findUniqueOrThrow({ where: { key } }) : await tx.platformSetting.create({ data: { key, ...data } });
     await tx.platformSettingVersion.create({ data: { settingId: row.id, version, value: value as Prisma.InputJsonValue, changedById: actor.userId, reason } });
     return { row, before: current?.value ?? null };
   }
 
-  async updateSetting(key: string, value: unknown, reason: string | undefined, actor: PlatformActor): Promise<PlatformSettingDto> {
+  async updateSetting(key: string, value: unknown, reason: string | undefined, actor: PlatformActor, readVersion?: number): Promise<PlatformSettingDto> {
     if (!(SETTING_KEYS as readonly string[]).includes(key)) throw notFound();
     const r = (reason ?? '').trim();
     if (r.length < 10) throw new AppException('ADMIN_REASON_REQUIRED', {}, { reason: 'validation.length' });
     const parsed = parseOr422(SETTING_SCHEMAS[key as SettingKey], value);
-    const { before } = await sysTx((tx) => this.writeSetting(tx, key, parsed, actor, r));
+    const { before } = await sysTx((tx) => this.writeSetting(tx, key, parsed, actor, r, { version: readVersion, present: (row) => (row ? this.presentSetting(row) : null) }));
     await auditAdmin(this.audit, actor, { action: 'setting.update', entity: 'PlatformSetting', entityId: key, before, after: parsed, reason: r });
     return sys(async () => this.presentSetting(await prisma.platformSetting.findUniqueOrThrow({ where: { key }, include: { updatedBy: userRefSelect } })));
   }
@@ -149,32 +169,33 @@ export class PlatformSettingsService implements OnModuleInit {
   }
 
   // --- maintenance & incident banner (admin.health.write) -------------------------------------------------------------
-  private presentMaintenance(v: MaintenanceValue | null): MaintenanceDto {
-    return { enabled: !!(v?.enabled ?? v?.from), active: isMaintenanceActive(v), scheduledFrom: v?.from ?? null, scheduledTo: v?.to ?? null, scope: v?.scope ?? 'all', text: lt(v?.text ?? null) };
+  private presentMaintenance(v: MaintenanceValue | null, version: number): MaintenanceDto {
+    return { enabled: !!(v?.enabled ?? v?.from), active: isMaintenanceActive(v), scheduledFrom: v?.from ?? null, scheduledTo: v?.to ?? null, scope: v?.scope ?? 'all', text: lt(v?.text ?? null), version };
   }
   async maintenance(): Promise<MaintenanceDto> {
     const row = await sys(() => prisma.platformSetting.findUnique({ where: { key: 'maintenance' } }));
-    return this.presentMaintenance((row?.value ?? null) as MaintenanceValue | null);
+    return this.presentMaintenance((row?.value ?? null) as MaintenanceValue | null, row?.version ?? 0);
   }
   async setMaintenance(input: MaintenanceInput, actor: PlatformActor): Promise<MaintenanceDto> {
     if (input.scheduledFrom && input.scheduledTo && new Date(input.scheduledTo) <= new Date(input.scheduledFrom)) throw validationError({ scheduledTo: 'validation.end_before_start' });
     const value: MaintenanceValue = { enabled: input.enabled, from: input.scheduledFrom ?? (input.enabled ? new Date().toISOString() : null), to: input.scheduledTo ?? null, scope: input.scope, text: input.text ?? null };
-    const { before } = await sysTx((tx) => this.writeSetting(tx, 'maintenance', value, actor, input.reason ?? null));
+    const { before, row } = await sysTx((tx) =>
+      this.writeSetting(tx, 'maintenance', value, actor, input.reason ?? null, { version: input.version, present: (r) => this.presentMaintenance((r?.value ?? null) as MaintenanceValue | null, r?.version ?? 0) }),
+    );
     resetMaintenanceCache();
     await auditAdmin(this.audit, actor, { action: 'maintenance.update', entity: 'PlatformSetting', entityId: 'maintenance', before, after: value, reason: input.reason ?? null });
-    return this.presentMaintenance(value);
+    return this.presentMaintenance(value, row.version);
   }
   async incidentBanner(): Promise<IncidentBannerDto> {
     const row = await sys(() => prisma.platformSetting.findUnique({ where: { key: 'incident_banner' } }));
-    const v = (row?.value ?? null) as { visible?: boolean; text?: Record<string, string> | null } | null;
-    return { visible: !!v?.visible, text: lt(v?.text ?? null) };
+    return presentBanner(row);
   }
   async setIncidentBanner(input: IncidentBannerInput, actor: PlatformActor): Promise<IncidentBannerDto> {
     if (input.visible && !input.text) throw validationError({ text: 'validation.required' });
     const value = { visible: input.visible, text: input.text ?? null };
-    const { before } = await sysTx((tx) => this.writeSetting(tx, 'incident_banner', value, actor, null));
+    const { before, row } = await sysTx((tx) => this.writeSetting(tx, 'incident_banner', value, actor, null, { version: input.version, present: presentBanner }));
     await auditAdmin(this.audit, actor, { action: 'incident_banner.update', entity: 'PlatformSetting', entityId: 'incident_banner', before, after: value });
-    return { visible: value.visible, text: lt(value.text) };
+    return { visible: value.visible, text: lt(value.text), version: row.version };
   }
 
   // --- app versions (PFS-01, force update) ------------------------------------------------------------------------------
@@ -212,7 +233,11 @@ export class PlatformSettingsService implements OnModuleInit {
 
   /** `PUT /admin/app-versions/:platform` — 04 §15 "Force update": a rising `minVersion` needs a valid 2FA code. */
   async updateAppVersion(platform: AppPlatform, input: AppVersionUpdateInput, actor: PlatformActor): Promise<AppVersionDto> {
-    const current = await sys(() => prisma.appVersion.findUnique({ where: { platform } }));
+    const current = await sys(() => prisma.appVersion.findUnique({ where: { platform }, include: { updatedBy: userRefSelect } }));
+    // optimistic check first (fix 22/12, PFS-018): a form filled on an older reading is refused before its 2FA code is used
+    if (current && isStaleRead(input.updatedAt ? Date.parse(input.updatedAt) : undefined, current.updatedAt.getTime())) {
+      throw conflict(staleSave({ by: toUserRef(current.updatedBy), at: current.updatedAt }, await sys(() => this.presentVersion(current))));
+    }
     if (compareVersions(input.recommendedVersion, input.minVersion) < 0) throw validationError({ recommendedVersion: 'validation.range' });
     if (compareVersions(input.latestVersion, input.recommendedVersion) < 0) throw validationError({ latestVersion: 'validation.range' });
     const storeStatus = input.storeStatus ?? current?.storeStatus ?? 'published';

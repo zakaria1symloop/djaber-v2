@@ -6,6 +6,8 @@ import type { ReactNode } from 'react';
 export const BANNER_PRIORITY = [
   'maintenance',
   'suspended',
+  // platform incident banner (PFS-03, D58): right after "suspendu" (12 GLOBAL « Banners »)
+  'incident',
   'deletionScheduled',
   'reconnect',
   'credits100',

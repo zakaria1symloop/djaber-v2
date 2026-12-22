@@ -46,12 +46,12 @@ test('ADM-03 users: search, NON VÉRIFIÉ / ACTIF pill, user sheet blocks, Bloqu
   await row.click();
   await expect(page).toHaveURL(/sheet=/);
   const sheet = page.getByTestId('user-sheet');
-  for (const label of ['Identité', 'Espaces (Membership)', 'Sessions & appareils', 'Activité & audit']) await expect(sheet).toContainText(label, { ignoreCase: true });
+  for (const label of ['Identité', 'Espaces', 'Sessions & appareils', 'Activité & audit']) await expect(sheet).toContainText(label, { ignoreCase: true });
   await page.keyboard.press('Escape');
   await row.getByRole('button', { name: 'Actions' }).click();
   await page.getByRole('menuitem', { name: 'Bloquer' }).click();
   const dlg = page.getByTestId('dlg-user-block');
-  await expect(dlg).toContainText('AUTH_USER_BLOCKED');
+  await expect(dlg).toContainText('Connexion refusée tant que le compte est bloqué'); // in words since 22/12 (no code in a static text)
   await dlg.getByLabel('Raison').fill('Spam / fraude signalée ×3');
   await page.getByTestId('dlg-user-block-submit').click();
   await expect(page.getByText('Utilisateur bloqué.')).toBeVisible();
@@ -78,7 +78,7 @@ test('AT-DLG-74 Inviter un membre plateforme: x@gmail.com ⇒ ADMIN_EMAIL_DOMAIN
   const me = page.getByTestId('platform-members').getByRole('row', { name: new RegExp(admin.email.replace(/[.+]/g, '\$&')) });
   await me.getByRole('button', { name: 'Actions' }).click();
   await expect(page.getByRole('menuitem', { name: 'Modifier le rôle' })).toHaveAttribute('data-disabled', '');
-  await expect(page.getByRole('menu')).toContainText('ADMIN_CANNOT_DEMOTE_SELF');
+  await expect(page.getByRole('menu')).toContainText('Vous ne pouvez pas retirer vos propres droits.'); // the reason in words, never the code
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('deletion-requests')).toContainText('Demandes de suppression de compte');
 });

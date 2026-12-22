@@ -2,6 +2,7 @@
 import { Injectable } from '@nestjs/common';
 import { prisma, TenantContext, NO_LIMITS, type TenantInfo, type TenantLimits, type MembershipRole } from '@djaber/db';
 import { AppException } from '../errors/app.exception';
+import { impersonationAllows } from '../privacy/mask';
 import { RedisService } from '../redis/redis.provider';
 import { loadConfig } from '../config/config.service';
 import type { AuthUser } from '../auth/decorators';
@@ -214,7 +215,7 @@ export class TenantResolver {
           action: 'impersonation.action',
           entity: 'ImpersonationSession',
           entityId: session.id,
-          after: { method: req.method, path: req.path.slice(0, 300), allowed: req.method === 'GET' || req.method === 'HEAD' },
+          after: { method: req.method, path: req.path.slice(0, 300), allowed: impersonationAllows(req.method, req.path) },
           impersonationSessionId: session.id,
           ip: req.ip ?? null,
           userAgent: req.userAgent?.slice(0, 300) ?? null,

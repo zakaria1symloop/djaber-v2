@@ -698,14 +698,17 @@ export function MonoChip({ tone = 'neutral', children, className, title }: { ton
   );
 }
 
-/** One line of a readiness checklist: ✓ / ⚠ / ✕, text, optional link on the end side. */
+/**
+ * One line of a readiness checklist: ✓ / ⚠ / ✕, text, optional link on the end side. A failing line (`missing`) reads as
+ * failing as a whole: its sentence takes the error token of the mark (22/12 — only the ✕ was red, the sentence read as passed).
+ */
 export function ReadinessRow({ state, children, action, name }: { state: 'ok' | 'warning' | 'missing'; children: React.ReactNode; action?: React.ReactNode; name?: string }) {
   return (
     <li data-check={name} data-state={state} className="flex items-center gap-3 py-2.5">
       <span aria-hidden className={cn('flex size-4 shrink-0 items-center justify-center text-[13px]', state === 'ok' ? 'text-accent-money' : state === 'warning' ? 'text-accent-starred' : 'text-accent-alert')}>
         {state === 'ok' ? <Check className="size-4" /> : state === 'warning' ? '⚠' : <X className="size-4" />}
       </span>
-      <span className="min-w-0 flex-1 text-[13px]">{children}</span>
+      <span className={cn('min-w-0 flex-1 text-[13px]', state === 'missing' && 'text-accent-alert')}>{children}</span>
       {action}
     </li>
   );

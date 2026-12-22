@@ -20,7 +20,7 @@ import { cardState, limitReached, swapCandidates } from './logic';
 
 type Open = { kind: 'disconnect' | 'swap' | 'approval'; channel: Channel };
 
-const isLimit = (e: unknown) => e instanceof ApiError && (e.code === 'PLAN_LIMIT' || e.code === 'CHANNEL_PAUSED_BY_PLAN');
+const isLimit = (e: unknown) => e instanceof ApiError && (e.code === 'PLAN_LIMIT' || e.code === 'PLAN_LIMIT_GRANDFATHERED' || e.code === 'CHANNEL_PAUSED_BY_PLAN');
 
 export function useChannelActions(o: { connect: ConnectFlow; /** the page already shows the channel: no "Ouvrir la page" item */ hideOpen?: boolean; onDisconnected?: (c: Channel) => void }) {
   const t = useT();

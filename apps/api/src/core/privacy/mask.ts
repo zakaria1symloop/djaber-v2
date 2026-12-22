@@ -21,8 +21,18 @@ export const maskText = (t: string | null | undefined): string | null => (t ? t.
 /** Links of a text (a parcel's public tracking page…) are not opened from a list read without a reason (UX-118). */
 export const maskLinks = (t: string | null | undefined): string | null => (t ? t.replace(/\b(?:https?:\/\/|www\.)\S+/gi, '••••') : t ?? null);
 
+/**
+ * What a read-only « Se connecter en tant que » session may call (04 §17): reads only, and no export — `GET …/export` and
+ * `GET /me/data-export` start a job whose file holds the customers' names and phones in clear, which the admin never reads
+ * (workflow test 22/12, ADW-022: 5 exports of 5 downloaded). One rule for the guard and for the audit row (`allowed`).
+ */
+export const impersonationAllows = (method: string, path: string): boolean => (method === 'GET' || method === 'HEAD') && !/\/(?:export|data-export)\/?$/.test(path.split('?')[0]!);
+
 /** The request is a platform admin looking at a workspace through « Se connecter en tant que » (read-only session). */
 export const impersonating = (): boolean => !!TenantContext.maybe()?.impersonation;
+
+/** A job's file link: never for an export under a read-only admin session — a file the shop exported earlier holds names and phones in clear (04 §17). */
+export const jobFileReadable = (kind: string): boolean => !(kind === 'export' && impersonating());
 
 /**
  * J13r-1 — the user whose per-user rows a screen shows: the signed-in user, or during a read-only impersonation the shop

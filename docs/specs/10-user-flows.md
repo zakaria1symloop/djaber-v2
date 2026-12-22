@@ -285,7 +285,7 @@ Same notation. Decisions D36–D78 (README) are final (DECIDED 2026-10-11); the 
 | # | Step |
 |---|---|
 | 1 | U(member): Aide › Contacter le support (or "?" panel): subject category, priority, message ≥ 20 chars, attachments; auto-context block shown (editable); the form suggests a matching guide. |
-| 2 | S: `SupportTicket(status=open, channel=web|mobile, slaDueAt per plan: Pro 1 h / Starter 4 h / Free 24 h business hours)`; `SupportMessage` with the auto-context; toast + e-mail "#T-n reçu"; appears in "Mes demandes". |
+| 2 | S: `SupportTicket(status=open, channel=web|mobile, slaDueAt per plan: Pro 1 h / Starter 4 h / Free 24 h business hours)`; `SupportMessage` with the auto-context; toast + e-mail "#T-n reçu" (to the member who opened the ticket, in the ticket's language = the shop owner's, with the date a first answer is due and a link to the ticket; mail outbox, same transaction); appears in "Mes demandes". |
 | 3 | U(support): ADM-12 › Ouverts (over-SLA in red); replies (`CannedReply`, attachments, internal notes); "Envoyer & attendre le client" ⇒ `status=pending_customer`; may open a read-only impersonation session from the ticket (FL-29, `ticketId`) or link an incident / escalate. |
 | 4 | S: `firstResponseAt` set; notification `support.reply` (push on mobile, e-mail). U(member): replies from Aide › ticket (status back to `open`). |
 | 5 | U(support): "Résoudre" ⇒ `resolved`; member gets a satisfaction prompt (1–5) in the ticket; score stored. |
@@ -296,7 +296,7 @@ Same notation. Decisions D36–D78 (README) are final (DECIDED 2026-10-11); the 
 | F-2 | Reply on a ticket resolved > 30 d ago (daily job sets `status=closed` at resolvedAt + 30 d) | `TICKET_CLOSED` ⇒ "ouvrir une nouvelle demande". |
 | F-3 | Operator picks "Facturation" | category hidden for Operators (403 `FORBIDDEN` via API). |
 | F-4 | SLA breached | pill "DÉPASSÉ DE n", ADM-01 alert, ticket sorted first. |
-| F-5 | > 10 tickets / h / workspace | `RATE_LIMITED`. |
+| F-5 | > 10 tickets / h / workspace | `RATE_LIMITED` {retryAfter}: counted on the tickets the shop opened itself (web + mobile) in the last 60 minutes; the form says « Trop de tentatives, réessayez dans n s. » and keeps the message; nothing is created, no e-mail. |
 
 ## FL-19 Plan creation and edition (admin) `[D63][FIG ADM-04, DLG Platform admin "Créer un plan"]`
 
@@ -304,7 +304,7 @@ Same notation. Decisions D36–D78 (README) are final (DECIDED 2026-10-11); the 
 |---|---|
 | 1 | U(finance / super admin): Plans › + Nouveau plan: slug (immutable), names FR/AR/EN, descriptions, monthly / yearly price (−17 % label computed), trial days, display order, limits (−1 unlimited: pages, agents, products, conversations / month, members, credits / month, API keys, webhooks, sync history days, scheduled reports), features[], visibility (active, featured, visible on pricing). Card preview on the right. |
 | 2 | S: validation (slug unique `PLAN_SLUG_TAKEN`; yearly ≥ 0; ≥ 1 limit > 0; one featured plan) ⇒ `Plan(version=1)`; audited `plan.create`; pricing page shows it when visible. |
-| 3 | U: edit an existing plan ⇒ form shows "Plan.version n → n+1" and the impact line (subscribers; limits lowered below usage ⇒ n workspaces `PLAN_LIMIT_GRANDFATHERED`; prices apply at next renewal — the first one concerned is shown — and the subscribers are told on save). |
+| 3 | U: edit an existing plan ⇒ form shows « Modifier « {plan} » (version n → n+1) » (`Plan.version`, never written as a field name on the screen — 22/12) and the impact line (subscribers; limits lowered below usage ⇒ n workspaces `PLAN_LIMIT_GRANDFATHERED`; prices apply at next renewal — the first one concerned is shown — and the subscribers are told on save). |
 | 4 | S: `Plan.version+1`; subscriptions keep `planVersion` until renewal; audit row with before/after diff (ADM-09). |
 | 5 | U: delete ⇒ blocked when subscribers (`PLAN_IN_USE n`) ⇒ "Migrer les abonnés vers … (à la prochaine période)" then archive, or archive only (hidden, subscribers kept). |
 

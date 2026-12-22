@@ -79,6 +79,8 @@ export type WorkspaceDto = {
   systemMessages: SystemMessages;
   status: 'active' | 'suspended' | 'deletion_scheduled';
   suspendReason: 'fraud' | 'unpaid' | 'content' | 'owner_request' | 'other' | null;
+  /** the detail typed by the platform admin at suspension (04 §16: visible to the merchant); null when not suspended */
+  suspendNote?: string | null;
   deletionScheduledAt: string | null;
   trustLevel: 'new' | 'standard' | 'trusted' | 'watch';
   plan: { slug: string; name: string; limits: PlanLimits; usage: PlanUsage; periodEnd: string; status: string; trialEndsAt?: string | null } | null;

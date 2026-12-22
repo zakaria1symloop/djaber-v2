@@ -21,6 +21,7 @@ import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { CryptoService } from '../../core/crypto/crypto.service';
 import { AppException, conflict, notFound } from '../../core/errors/app.exception';
+import { planLimitError } from '../../core/errors/plan-limit';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { act, auditActor, iso, planAllowance, withinLimit } from './integrations.util';
 import { WebhookDispatchService, deliverySummary, maxAttemptsOf } from './webhook-dispatch.service';
@@ -141,7 +142,7 @@ export class WebhooksService {
       const plan = await planAllowance(t.workspaceId);
       if (!plan.features.includes('webhooks')) throw new AppException('PLAN_FEATURE_REQUIRED', { feature: 'webhooks' });
       const used = await tx.webhookEndpoint.count();
-      if (!withinLimit(plan.maxWebhooks, used)) throw new AppException('PLAN_LIMIT', { resource: 'webhooks', limit: plan.maxWebhooks, current: used });
+      if (!withinLimit(plan.maxWebhooks, used)) throw planLimitError('webhooks', plan.maxWebhooks, used);
       return tx.webhookEndpoint.create({
         data: { workspaceId: t.workspaceId, url: input.url, events: input.events, secret: Buffer.from(this.crypto.encrypt(secret), 'utf8'), createdById: t.userId ?? (await this.creatorFallback(t.workspaceId)) },
       });

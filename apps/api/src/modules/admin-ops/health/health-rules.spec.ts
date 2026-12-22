@@ -5,7 +5,7 @@ import { p95FromBuckets } from '../../../core/metrics/metrics.service';
 import { deferJob, takeSlot, throttleJob } from '../../../core/queue/throttle';
 import { isPrivateIp } from './health.controllers';
 import { maskJobData, p95, queueState } from './jobs-health.service';
-import { coveredMs, uptime90d } from './status-page.service';
+import { coveredMs, publicPostMortem, uptime90d } from './status-page.service';
 
 const fakeRedis = () => {
   const store = new Map<string, number>();
@@ -113,4 +113,15 @@ describe('/metrics network check', () => {
     ['8.8.8.8', false],
     [undefined, false],
   ])('%s ⇒ %s', (ip, ok) => expect(isPrivateIp(ip as string | undefined)).toBe(ok));
+});
+
+describe('public post-mortem of an incident (OPS-05, fix 22/12)', () => {
+  it('published with the resolved incident, as typed', () => {
+    expect(publicPostMortem({ status: 'resolved', postMortem: ' Quota fournisseur dépassé. ' })).toBe('Quota fournisseur dépassé.');
+  });
+  it('never before the resolution, never an empty text', () => {
+    expect(publicPostMortem({ status: 'identified', postMortem: 'brouillon' })).toBeNull();
+    expect(publicPostMortem({ status: 'resolved', postMortem: null })).toBeNull();
+    expect(publicPostMortem({ status: 'resolved', postMortem: '   ' })).toBeNull();
+  });
 });

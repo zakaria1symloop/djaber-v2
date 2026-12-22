@@ -1,7 +1,7 @@
 'use client';
 // Shared pieces of the ADM-12/13/14 screens: localized text fields (FR / AR / EN, admin resources edit every locale at
 // once — api-contract §1.1), duration label, offline / write-disabled reason and the localized pick of an `{fr, ar, en}`.
-import type { OpsLocalizedText } from '@djaber/shared';
+import { ADMIN_TEXT_MAX, type OpsLocalizedText } from '@djaber/shared';
 import { Field, Input, Textarea } from '@djaber/ui';
 import { useOffline } from '@/features/orders/offline';
 import { usePlatform } from '@/features/admin/platform';
@@ -37,6 +37,11 @@ export function useWrite(permission: PlatformPermission) {
   return { allowed, offline, disabledReason: offline ? t('banner.offline') : undefined };
 }
 
+/**
+ * One text in the three languages. Every use is checked by `OpsLocalizedTextSchema`, so every field stops at the same
+ * maximum as the server (`ADMIN_TEXT_MAX.localized`, 2 000) and the long ones show the « n / max » counter of the other
+ * long fields (22/12: maintenance text, incident banner and update message took any length, then the save was refused).
+ */
 export function LocalizedFields({
   label,
   value,
@@ -63,13 +68,20 @@ export function LocalizedFields({
         const v = value[l] ?? '';
         const set = (s: string) => onChange({ ...value, [l]: s });
         return (
-          <Field key={l} label={t(`adminOps.locale.${l}`)} htmlFor={id} required={required && l === 'fr'} error={l === 'fr' ? error : undefined}>
+          <div key={l} className="flex flex-col gap-1">
+            <Field label={t(`adminOps.locale.${l}`)} htmlFor={id} required={required && l === 'fr'} error={l === 'fr' ? error : undefined}>
+              {multiline ? (
+                <Textarea id={id} rows={2} dir={l === 'ar' ? 'rtl' : 'ltr'} maxLength={ADMIN_TEXT_MAX.localized} aria-describedby={`${id}-count`} value={v} onChange={(e) => set(e.target.value)} />
+              ) : (
+                <Input id={id} dir={l === 'ar' ? 'rtl' : 'ltr'} maxLength={ADMIN_TEXT_MAX.localized} value={v} onChange={(e) => set(e.target.value)} />
+              )}
+            </Field>
             {multiline ? (
-              <Textarea id={id} rows={2} dir={l === 'ar' ? 'rtl' : 'ltr'} value={v} onChange={(e) => set(e.target.value)} />
-            ) : (
-              <Input id={id} dir={l === 'ar' ? 'rtl' : 'ltr'} value={v} onChange={(e) => set(e.target.value)} />
-            )}
-          </Field>
+              <div id={`${id}-count`} className="text-end ts-label-meta tabular-nums text-text-muted" data-testid={`${id}-count`}>
+                <bdi dir="ltr">{`${v.length} / ${ADMIN_TEXT_MAX.localized}`}</bdi>
+              </div>
+            ) : null}
+          </div>
         );
       })}
     </fieldset>

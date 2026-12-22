@@ -3,7 +3,7 @@
 import { NO_LIMITS, TenantContext } from '@djaber/db';
 import { presentConversation, presentMessage, type ConversationRow, type MessageRow } from '../../modules/messaging/messaging.presenter';
 import { NotificationService } from '../../modules/notifications/notification.service';
-import { impersonating, maskIp, maskName, maskPhone, maskText, viewerUserId } from './mask';
+import { impersonating, impersonationAllows, jobFileReadable, maskIp, maskName, maskPhone, maskText, viewerUserId } from './mask';
 
 const conversation = {
   id: 'c1',
@@ -73,3 +73,26 @@ describe('viewerUserId / impersonation scope', () => {
     expect(maskIp(null)).toBeNull();
   });
 });
+
+// workflow test 22/12 (ADW-022, tester point 31): under « Se connecter en tant que » 5 exports of 5 downloaded, names and phones in clear
+describe('impersonationAllows (04 §17: reads only, no export)', () => {
+  it('lets the reads through', () => {
+    for (const path of ['/api/v1/clients', '/api/v1/orders/123', '/api/v1/workspace', '/api/v1/jobs/42', '/api/v1/me/data-export/42', '/api/v1/reports/exports']) expect([path, impersonationAllows('GET', path)]).toEqual([path, true]);
+    expect(impersonationAllows('HEAD', '/api/v1/products')).toBe(true);
+  });
+  it('refuses every write', () => {
+    for (const m of ['POST', 'PATCH', 'PUT', 'DELETE']) expect([m, impersonationAllows(m, '/api/v1/products')]).toEqual([m, false]);
+  });
+  it('gives no link to an export file the shop made earlier', () => {
+    const base = { workspaceId: 'w1', readOnly: true, locale: 'fr' as const, stockMode: 'simple' as const, suspended: false, limits: NO_LIMITS };
+    const asAdminSession = <T>(fn: () => T) => TenantContext.run({ ...base, userId: 'admin', impersonation: { sessionId: 's', adminId: 'admin', ownerUserId: 'owner' } }, fn);
+    expect(asAdminSession(() => jobFileReadable('export'))).toBe(false);
+    expect(asAdminSession(() => jobFileReadable('import'))).toBe(true);
+    expect(TenantContext.run({ ...base, userId: 'u1' }, () => jobFileReadable('export'))).toBe(true);
+  });
+  it('refuses the exports although they are GET requests', () => {
+    for (const path of ['/api/v1/clients/export', '/api/v1/orders/export', '/api/v1/products/export', '/api/v1/credits/ledger/export', '/api/v1/stock/movements/export', '/api/v1/delivery/export', '/api/v1/purchases/export', '/api/v1/me/data-export', '/api/v1/clients/export/'])
+      expect([path, impersonationAllows('GET', path)]).toEqual([path, false]);
+  });
+});
+

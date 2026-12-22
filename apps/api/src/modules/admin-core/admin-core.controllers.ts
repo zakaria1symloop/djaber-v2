@@ -501,9 +501,11 @@ export class AdminBillingCatalogController {
     return this.billing.subscriptionAction(id, action as 'cancel' | 'cancel-now' | 'resend-dunning', dto.reason, a);
   }
 
+  // 01-nest-module-map §3.2: the accounting export belongs to `admin.billing.write` (finance, super_admin) — super admin
+  // test 22/12 SUB-014: support and the read-only role got the file with `admin.billing.read`
   @Get('invoices/export')
   @HttpCode(202)
-  @RequirePlatformRole('admin.billing.read')
+  @RequirePlatformRole('admin.billing.write')
   invoicesExport(@Query() q: InvoicesExportQ, @Admin() a: AdminActor) {
     return this.audit.exportInvoices(q, a);
   }

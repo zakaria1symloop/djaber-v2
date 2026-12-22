@@ -1,0 +1,3 @@
+CUSTOMER: Bonjour, où est ma commande ?
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique 65007233 ! Comment puis-je vous aider ?
+SHOP (AI agent): Je ne trouve aucune commande à votre nom. Avec quel numéro de téléphone avez-vous commandé ?

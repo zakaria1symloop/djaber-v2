@@ -3,7 +3,7 @@
 // (role matrix), "DLG — Platform admin — dialogs catalogue" (provider key test states), "ADM-17 … read-only viewers"
 // (viewer messages, info blocks) and the D21-bis impersonation bar. One story per state.
 import type { Meta, StoryObj } from '@storybook/react';
-import { AdminAlertRow, AdminCard, Button, CodeDiff, diffLines, FrameNote, ImpersonationBar, InfoBlock, KeyTestRow, MonoChip, RoleMatrix, ViewerMessage } from './index';
+import { AdminAlertRow, AdminCard, Button, CodeDiff, diffLines, Field, FrameNote, ImpersonationBar, InfoBlock, Input, KeyTestRow, MonoChip, RoleMatrix, SubmitBlockedNote, ViewerMessage } from './index';
 
 const meta: Meta = { title: 'M10/Admin core' };
 export default meta;
@@ -79,9 +79,9 @@ export const KeyTestStates: Story = {
     <Frame>
       <KeyTestRow state="testing" pill="TEST…">appel modèle minimal</KeyTestRow>
       <KeyTestRow state="ok" pill="OK · 280 MS">organisation reconnue · quotas lus</KeyTestRow>
-      <KeyTestRow state="rejected" pill="REJETÉE">AI_PROVIDER_KEY_REJECTED (401)</KeyTestRow>
-      <KeyTestRow state="unreachable" pill="INJOIGNABLE">AI_PROVIDER_UNREACHABLE · enregistrer quand même ?</KeyTestRow>
-      <KeyTestRow state="no_key" pill="AUCUNE CLÉ">AI_PROVIDER_NO_KEY · fournisseur désactivé</KeyTestRow>
+      <KeyTestRow state="rejected" pill="REJETÉE">Clé refusée par le fournisseur (401)</KeyTestRow>
+      <KeyTestRow state="unreachable" pill="INJOIGNABLE">Fournisseur injoignable · enregistrer quand même ?</KeyTestRow>
+      <KeyTestRow state="no_key" pill="AUCUNE CLÉ">Aucune clé enregistrée · fournisseur désactivé</KeyTestRow>
     </Frame>
   ),
 };
@@ -104,6 +104,40 @@ export const UserInfoBlocks: Story = {
         <InfoBlock label="ESPACES (Membership)" lines={['Boutique Amel · opératrice', 'Dar El Oud · admin']} />
         <InfoBlock label="SESSIONS & APPAREILS" lines={['Djaber iOS · iPhone 14 · il y a 2 h']} action={<Button size="sm" variant="ghost">Déconnecter tout</Button>} />
         <InfoBlock label="ACTIVITÉ & AUDIT" lines={['2 tickets support · 1 signalement', 'demande de suppression : en grâce']} />
+      </div>
+    </Frame>
+  ),
+};
+
+/** Super admin test 22/12: a greyed primary action always says why — the reason too short, a field to fill, nothing changed. */
+export const DialogSubmitBlocked: Story = {
+  render: () => (
+    <Frame>
+      <div className="flex max-w-md flex-col gap-3 rounded-card border border-line-edge bg-ink-surface p-5">
+        <Field label="Crédits" required htmlFor="sb-credits">
+          <Input id="sb-credits" defaultValue="" />
+        </Field>
+        <Field label="Raison" required htmlFor="sb-reason" hint="Au moins 10 caractères · conservée dans le journal d'audit">
+          <Input id="sb-reason" defaultValue="court" />
+        </Field>
+        <SubmitBlockedNote id="sb-why">À remplir : Crédits. Raison : au moins 10 caractères.</SubmitBlockedNote>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost">Annuler</Button>
+          <Button variant="primary" disabled aria-describedby="sb-why">Ajouter</Button>
+        </div>
+      </div>
+    </Frame>
+  ),
+};
+export const DialogSubmitBlockedUnchanged: Story = {
+  render: () => (
+    <Frame>
+      <div className="flex max-w-md flex-col gap-3 rounded-card border border-line-edge bg-ink-surface p-5">
+        <SubmitBlockedNote>Rien à enregistrer : ce niveau est déjà celui de la boutique.</SubmitBlockedNote>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost">Annuler</Button>
+          <Button variant="primary" disabled>Enregistrer</Button>
+        </div>
       </div>
     </Frame>
   ),

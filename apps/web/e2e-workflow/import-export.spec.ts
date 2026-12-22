@@ -611,7 +611,8 @@ test.describe('Import / export', () => {
       expect(beyond).toContain('1 commande dépasse');
       expect({ created: report.created, skipped: report.skipped }).toEqual({ created: 2, skipped: 1 });
       expect({ stock: sa.stock, reserved: sa.stockDetail.reserved }).toEqual({ stock: 3, reserved: 2 });
-      expect({ stock: sb.stock, reserved: sb.stockDetail.reserved }).toEqual({ stock: 2, reserved: 5 });
+      // B is sold beyond its stock: nothing is held for a new order, the product page reads « RÉSERVÉ 0 » (rule of 21/12, ORD-004 / ORD-015)
+      expect({ stock: sb.stock, reserved: sb.stockDetail.reserved }).toEqual({ stock: 2, reserved: 0 });
     },
   );
 

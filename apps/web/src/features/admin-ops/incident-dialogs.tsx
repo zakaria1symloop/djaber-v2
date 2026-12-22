@@ -2,7 +2,7 @@
 // Incidents of ADM-14 (OPS-05): "Déclarer un incident" (title FR/AR/EN, severity, components of the public status page,
 // optional message, affected workspaces, incident banner) and the incident dialog (updates timeline, new update,
 // resolution with post-mortem). Not drawn in the DLG catalogue: built on its pattern (assumptions-log M10 web-b).
-import { formatDateTime, STATUS_COMPONENTS, type IncidentCreateInput, type IncidentDto, type OpsLocalizedText } from '@djaber/shared';
+import { ADMIN_TEXT_MAX, formatDateTime, STATUS_COMPONENTS, type IncidentCreateInput, type IncidentDto, type OpsLocalizedText } from '@djaber/shared';
 import { Button, Checkbox, Dialog, Field, FormAlert, NumberInput, OrderTimeline, Select, StatePill, Textarea, toast } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -230,8 +230,12 @@ export function IncidentDialog({ id, onClose }: { id: string | null; onClose: ()
           {write.allowed && open && mode === 'resolve' ? (
             <div className="flex flex-col gap-3 border-t border-line-hairline pt-4">
               <Field label={t('adminHealth.incident.field.postMortem')} htmlFor="incident-pm" hint={t('adminHealth.incident.postMortem.hint')}>
-                <Textarea id="incident-pm" rows={5} value={postMortem} onChange={(e) => setPostMortem(e.target.value)} />
+                <Textarea id="incident-pm" rows={5} maxLength={ADMIN_TEXT_MAX.postMortem} aria-describedby="incident-pm-count" value={postMortem} onChange={(e) => setPostMortem(e.target.value)} />
               </Field>
+              {/* the same maximum as the server (22/12), with the counter of the other long fields */}
+              <div id="incident-pm-count" className="-mt-2 text-end ts-label-meta tabular-nums text-text-muted" data-testid="incident-pm-count">
+                <bdi dir="ltr">{`${postMortem.length} / ${ADMIN_TEXT_MAX.postMortem}`}</bdi>
+              </div>
               {resolve.error ? <FormAlert>{resolve.error}</FormAlert> : null}
             </div>
           ) : null}

@@ -20,14 +20,38 @@ import {
 } from '@djaber/shared';
 import { Checkbox, Dialog, Field, FormAlert, Input, Ltr, NumberInput, Select, Switch, Textarea, toast, UrlInput } from '@djaber/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DialogFooter, RadioList, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
 import { useLocaleCode, useT } from '@/lib/i18n';
+import { relativeTime } from '@/lib/time';
 import { opsApi, opsKeys } from './api';
 import { cleanLocalized, EMPTY_LOCALIZED, LocalizedFields, userName } from './common';
-import { isForceUpdate, minAboveUnpublished } from './logic';
+import { badAppVersions, isForceUpdate, minAboveUnpublished, staleSaveParams, type AppVersionField } from './logic';
 
 const refresh = (qc: ReturnType<typeof useQueryClient>) => qc.invalidateQueries({ queryKey: opsKeys.settings });
+
+/**
+ * PFS-018 (fix 22/12 — two tabs: the second save undid the first without a word). What a dialog read when it opened (the
+ * `version` of a setting, the `updatedAt` of an app version) goes with its save. When another member saved meanwhile
+ * (`409 CONFLICT` with `details.current`), the dialog says who and when, keeps what was typed and takes the server's mark (`adopt`):
+ * a second « Enregistrer » then replaces their version knowingly (12 « Modifié par quelqu'un d'autre »). The page behind
+ * reads the values again.
+ */
+function useStaleSave<C>(s: { conflict: { current: unknown; changedBy: string; changedAt: string | null } | null; code: string | null; error: string | null }, adopt: (current: C) => void): string | null {
+  const t = useT();
+  const locale = useLocaleCode();
+  const qc = useQueryClient();
+  const adoptRef = useRef(adopt);
+  adoptRef.current = adopt;
+  const stale = s.conflict?.current ? s.conflict : null;
+  useEffect(() => {
+    if (!stale) return;
+    adoptRef.current(stale.current as C);
+    void refresh(qc);
+  }, [stale, qc]);
+  // the sentence of the stale save while it is the last answer; any other refusal keeps its own
+  return stale && s.code === 'CONFLICT' ? t('adminSettings.conflict.dialog', staleSaveParams(stale, t('adminSettings.conflict.someone'), (iso) => relativeTime(iso, locale))) : s.error;
+}
 
 /* ---------- App version (force update = 2FA code + impact) ---------- */
 export function AppVersionDialog({ version, onClose }: { version: AppVersionDto | null; onClose: () => void }) {
@@ -43,6 +67,7 @@ export function AppVersionDialog({ version, onClose }: { version: AppVersionDto 
   const [message, setMessage] = useState<OpsLocalizedText>(EMPTY_LOCALIZED);
   const [totpCode, setCode] = useState('');
   const [reason, setReason] = useState('');
+  const [readAt, setReadAt] = useState<string | undefined>(undefined);
   useOnOpen(!!version, () => {
     if (!version) return;
     setMin(version.minVersion);
@@ -55,8 +80,12 @@ export function AppVersionDialog({ version, onClose }: { version: AppVersionDto 
     setMessage({ fr: version.updateMessage.fr, ar: version.updateMessage.ar ?? '', en: version.updateMessage.en ?? '' });
     setCode('');
     setReason('');
-    s.setError(null);
+    setReadAt(version.updatedAt);
+    s.clearConflict();
   });
+  // PFS-01: the three numbers are written « x.y.z » — said under the field while typing, before « Enregistrer » (22/12)
+  const badVersions = badAppVersions({ minVersion, recommendedVersion, latestVersion });
+  const versionError = (k: AppVersionField) => (badVersions.includes(k) ? t('validation.appVersion') : s.fieldError(k));
   const force = !!version && isForceUpdate(version, minVersion.trim());
   const blocked = !!version && force && minAboveUnpublished({ ...version, storeStatus, latestVersion: latestVersion.trim() || version.latestVersion }, minVersion.trim());
   const s = useDialogSubmit(() =>
@@ -71,8 +100,10 @@ export function AppVersionDialog({ version, onClose }: { version: AppVersionDto 
       updateMessage: cleanLocalized(message),
       ...(force && totpCode ? { totpCode } : {}),
       ...(reason.trim() ? { reason: reason.trim() } : {}),
+      ...(readAt ? { updatedAt: readAt } : {}),
     }),
   );
+  const staleOrError = useStaleSave<AppVersionDto>(s, (c) => setReadAt(c.updatedAt));
   const submit = async () => {
     if (await s.submit()) {
       toast({ tone: 'success', message: t(force ? 'adminSettings.app.forced' : 'adminSettings.saved') });
@@ -96,20 +127,20 @@ export function AppVersionDialog({ version, onClose }: { version: AppVersionDto 
           onSubmit={() => void submit()}
           label={force ? t('adminSettings.app.force.submit') : t('action.save')}
           danger={force}
-          disabledReason={blocked ? t('adminSettings.app.force.blocked', { latest: latestVersion || version.latestVersion }) : force && totpCode.length !== 6 ? t('error.TWO_FA_CONFIRMATION_REQUIRED') : undefined}
+          disabledReason={badVersions.length ? t('validation.appVersion') : blocked ? t('adminSettings.app.force.blocked', { latest: latestVersion || version.latestVersion }) : force && totpCode.length !== 6 ? t('error.TWO_FA_CONFIRMATION_REQUIRED') : undefined}
         />
       }
     >
       <div className="flex flex-col gap-4" data-testid="app-version-form">
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label={t('adminSettings.app.col.min')} htmlFor="av-min" error={s.fieldError('minVersion')}>
-            <Input id="av-min" dir="ltr" value={minVersion} onChange={(e) => setMin(e.target.value)} />
+          <Field label={t('adminSettings.app.col.min')} htmlFor="av-min" error={versionError('minVersion')}>
+            <Input id="av-min" dir="ltr" value={minVersion} onChange={(e) => setMin(e.target.value)} aria-invalid={!!versionError('minVersion') || undefined} />
           </Field>
-          <Field label={t('adminSettings.app.col.recommended')} htmlFor="av-rec" error={s.fieldError('recommendedVersion')}>
-            <Input id="av-rec" dir="ltr" value={recommendedVersion} onChange={(e) => setRec(e.target.value)} />
+          <Field label={t('adminSettings.app.col.recommended')} htmlFor="av-rec" error={versionError('recommendedVersion')}>
+            <Input id="av-rec" dir="ltr" value={recommendedVersion} onChange={(e) => setRec(e.target.value)} aria-invalid={!!versionError('recommendedVersion') || undefined} />
           </Field>
-          <Field label={t('adminSettings.app.col.latest')} htmlFor="av-latest" error={s.fieldError('latestVersion')}>
-            <Input id="av-latest" dir="ltr" value={latestVersion} onChange={(e) => setLatest(e.target.value)} />
+          <Field label={t('adminSettings.app.col.latest')} htmlFor="av-latest" error={versionError('latestVersion')}>
+            <Input id="av-latest" dir="ltr" value={latestVersion} onChange={(e) => setLatest(e.target.value)} aria-invalid={!!versionError('latestVersion') || undefined} />
           </Field>
           <Field label={t('adminSettings.app.field.build')} htmlFor="av-build">
             <NumberInput id="av-build" value={latestBuild} onValueChange={setBuild} />
@@ -149,7 +180,7 @@ export function AppVersionDialog({ version, onClose }: { version: AppVersionDto 
             </Field>
           </div>
         ) : null}
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {staleOrError ? <FormAlert>{staleOrError}</FormAlert> : null}
       </div>
     </Dialog>
   );
@@ -207,7 +238,7 @@ export function FlagDialog({ open, flag, plans, onClose }: { open: boolean; flag
       <div className="flex flex-col gap-4" data-testid="flag-form">
         {!flag ? (
           <Field label={t('adminSettings.flag.field.key')} htmlFor="flag-key" required error={s.fieldError('key')} hint={t('adminSettings.flag.field.key.hint')}>
-            <Input id="flag-key" dir="ltr" className="font-mono" value={key} onChange={(e) => setKey(e.target.value)} />
+            <Input id="flag-key" dir="ltr" className="font-mono" maxLength={ADMIN_TEXT_MAX.flagKey} value={key} onChange={(e) => setKey(e.target.value)} />
           </Field>
         ) : null}
         <Field label={t('adminSettings.flag.field.description')} htmlFor="flag-desc" error={s.fieldError('description', { max: ADMIN_TEXT_MAX.flagDescription })}>
@@ -307,6 +338,7 @@ export function MaintenanceDialog({ open, current, enable, onClose }: { open: bo
   const [scope, setScope] = useState<MaintenanceDto['scope']>('all');
   const [text, setText] = useState<OpsLocalizedText>(EMPTY_LOCALIZED);
   const [reason, setReason] = useState('');
+  const [readVersion, setReadVersion] = useState<number | undefined>(undefined);
   useOnOpen(open, () => {
     setEnabled(enable ?? current.enabled);
     setMode(current.scheduledFrom ? 'scheduled' : 'now');
@@ -315,7 +347,8 @@ export function MaintenanceDialog({ open, current, enable, onClose }: { open: bo
     setScope(current.scope);
     setText(current.text ? { fr: current.text.fr, ar: current.text.ar ?? '', en: current.text.en ?? '' } : EMPTY_LOCALIZED);
     setReason('');
-    s.setError(null);
+    setReadVersion(current.version);
+    s.clearConflict();
   });
   const s = useDialogSubmit(() =>
     opsApi.putMaintenance({
@@ -325,8 +358,10 @@ export function MaintenanceDialog({ open, current, enable, onClose }: { open: bo
       scope,
       text: text.fr.trim() ? cleanLocalized(text) : null,
       ...(reason.trim() ? { reason: reason.trim() } : {}),
+      ...(readVersion === undefined ? {} : { version: readVersion }),
     }),
   );
+  const staleOrError = useStaleSave<MaintenanceDto>(s, (c) => setReadVersion(c.version));
   const submit = async () => {
     if (await s.submit()) {
       toast({ tone: 'success', message: t(enabled ? 'adminSettings.maintenance.savedOn' : 'adminSettings.maintenance.savedOff') });
@@ -385,7 +420,7 @@ export function MaintenanceDialog({ open, current, enable, onClose }: { open: bo
         <Field label={t('adminOps.reason')} htmlFor="mt-reason" hint={t('adminOps.reason.hint')} error={s.fieldError('reason', { max: ADMIN_TEXT_MAX.reason })}>
           <Input id="mt-reason" maxLength={ADMIN_TEXT_MAX.reason} value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {staleOrError ? <FormAlert>{staleOrError}</FormAlert> : null}
       </div>
     </Dialog>
   );
@@ -397,13 +432,16 @@ export function IncidentBannerDialog({ open, current, onClose }: { open: boolean
   const [visible, setVisible] = useState(false);
   const [text, setText] = useState<OpsLocalizedText>(EMPTY_LOCALIZED);
   const [textError, setTextError] = useState<string | undefined>();
+  const [readVersion, setReadVersion] = useState<number | undefined>(undefined);
   useOnOpen(open, () => {
     setVisible(current.visible);
     setText(current.text ? { fr: current.text.fr, ar: current.text.ar ?? '', en: current.text.en ?? '' } : EMPTY_LOCALIZED);
     setTextError(undefined);
-    s.setError(null);
+    setReadVersion(current.version);
+    s.clearConflict();
   });
-  const s = useDialogSubmit(() => opsApi.putIncidentBanner({ visible, text: text.fr.trim() ? cleanLocalized(text) : null }));
+  const s = useDialogSubmit(() => opsApi.putIncidentBanner({ visible, text: text.fr.trim() ? cleanLocalized(text) : null, ...(readVersion === undefined ? {} : { version: readVersion }) }));
+  const staleOrError = useStaleSave<IncidentBannerDto>(s, (c) => setReadVersion(c.version));
   const submit = async () => {
     if (visible && !text.fr.trim()) {
       setTextError(t('validation.required'));
@@ -430,7 +468,7 @@ export function IncidentBannerDialog({ open, current, onClose }: { open: boolean
           <Switch checked={visible} onCheckedChange={setVisible} label={t('adminSettings.banner.field.visible')} />
         </div>
         <LocalizedFields idPrefix="banner-text" label={t('adminSettings.banner.field.text')} value={text} onChange={setText} multiline required={visible} error={textError} />
-        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+        {staleOrError ? <FormAlert>{staleOrError}</FormAlert> : null}
       </div>
     </Dialog>
   );

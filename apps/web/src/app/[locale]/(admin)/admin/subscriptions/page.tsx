@@ -12,6 +12,7 @@ import { WorkspacePicker } from '@/features/admin/pickers';
 import { usePlatform } from '@/features/admin/platform';
 import { SUBSCRIPTIONS_LIST } from '@/features/admin/specs';
 import { AccountingExportDialog, ManualPaymentDialog, RecordPaymentDialog, SubscriptionActionDialog, SubscriptionDialog, type InvoiceRef, type SubAction } from '@/features/admin/subscriptions/dialogs';
+import { deskHeaderActions } from '@/features/admin/subscriptions/logic';
 import { AdminPill, Money, ShortDate, useFormats } from '@/features/admin/ui';
 import { ChangePlanDialog } from '@/features/admin/workspaces/dialogs';
 import { openPdf } from '@/features/billing/api';
@@ -39,6 +40,8 @@ export default function AdminSubscriptionsPage() {
   const f = useFormats();
   const { can } = usePlatform();
   const write = can('admin.billing.write');
+  // 22/12 SUB-014: « Exporter comptabilité » is a finance write, as the route (01 §3.2) — hidden from the other roles
+  const header = deskHeaderActions(can);
   const list = useListState(SUBSCRIPTIONS_LIST);
   const tab = (list.state.tab as Tab | null) ?? 'subscriptions';
   const base = pick(list.apiQuery(), TAB_KEYS[tab]);
@@ -232,9 +235,11 @@ export default function AdminSubscriptionsPage() {
       description={t('admin.subs.description')}
       actions={
         <>
-          <Button variant="ghost" onClick={() => setExporting(true)}>
-            {t('admin.subs.export.cta')}
-          </Button>
+          {header.includes('export') ? (
+            <Button variant="ghost" onClick={() => setExporting(true)} data-testid="accounting-export-cta">
+              {t('admin.subs.export.cta')}
+            </Button>
+          ) : null}
           {write ? (
             <Button onClick={() => setSubDlg({ editing: null })} data-testid="new-subscription">
               {t('admin.subs.edit.cta')}

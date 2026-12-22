@@ -3,7 +3,7 @@ import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logge
 import { ZodValidationException } from 'nestjs-zod';
 import { ZodError } from 'zod';
 import { Prisma } from '@djaber/db';
-import { formatDate, isAppLocale } from '@djaber/shared';
+import { formatDate, formatDateTime, formatNumber, isAppLocale } from '@djaber/shared';
 import { AppException } from './app.exception';
 import { I18nService } from '../i18n/i18n.service';
 
@@ -21,11 +21,27 @@ const fieldsOf = (err: ZodError) => {
  * full-test 15/11 SALES-CASH-10: a day in a message is written as the screens write it (« 01 nov. 2026 »), never
  * `2026-11-01`; `params` keep the ISO value for the clients that format it themselves.
  */
-const DATE_PARAMS = new Set(['date', 'deadline']);
+// workflow test 22/12 (ADW-013): « Suppression programmée le 2027-01-21T10:22:47.109Z » — the instants of a scheduled deletion too
+const DATE_PARAMS = new Set(['date', 'deadline', 'at', 'scheduledAt']);
+/** quantities a message may show on their own (never inside a plural block — `app-exception.filter.spec.ts` checks it) */
+export const NUMBER_PARAMS = new Set(['max', 'limit', 'current', 'available', 'balance', 'ordered', 'received']);
+// run of 22/12 (PFS-007, PFS-006): « Maintenance en cours jusqu'à 2026-12-22T14:11:00.000Z » — the end of a window is a day AND
+// an hour, written as the screens write them (Africa/Algiers, rule 11); `params.until` keeps the ISO instant for the clients
+export const INSTANT_PARAMS = new Set(['until']);
 export const readableDates = (params: Record<string, string | number>, locale: string): Record<string, string | number> =>
   Object.fromEntries(
-    Object.entries(params).map(([k, v]) => [k, DATE_PARAMS.has(k) && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? formatDate(v.length === 10 ? `${v}T12:00:00Z` : v, isAppLocale(locale) ? locale : 'fr') : v]),
+    Object.entries(params).map(([k, v]) => {
+      if (INSTANT_PARAMS.has(k) && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return [k, formatDateTime(v, isAppLocale(locale) ? locale : 'fr') || v];
+      return [k, DATE_PARAMS.has(k) && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? formatDate(v.length === 10 ? `${v}T12:00:00Z` : v, isAppLocale(locale) ? locale : 'fr') : v];
+    }),
   );
+/**
+ * What a message shows of its params: days as the screens write them, and quantities with their thousands separator
+ * (workflow test 22/12, ADW-009: « Geste limité à 1000 crédits » beside a field that reads « 1 000 »). `params` of the
+ * envelope keep the stored values.
+ */
+export const readableParams = (params: Record<string, string | number>, locale: string): Record<string, string | number> =>
+  Object.fromEntries(Object.entries(readableDates(params, locale)).map(([k, v]) => [k, NUMBER_PARAMS.has(k) && typeof v === 'number' && Number.isInteger(v) && Math.abs(v) >= 1000 ? formatNumber(v) : v]));
 
 /**
  * Two actions in the same instant that the database settles (04 §11): unique value taken meanwhile (P2002), deadlock / write conflict
@@ -57,7 +73,7 @@ export class AppExceptionFilter implements ExceptionFilter {
     ) => ({
       error: {
         code,
-        message: this.i18n.t(locale, `error.${code}`, { ...readableDates(params, locale), ref }),
+        message: this.i18n.t(locale, `error.${code}`, { ...readableParams(params, locale), ref }),
         params,
         fields,
         details: details ?? null,

@@ -31,7 +31,7 @@ import { EmailTokenService } from '../auth/email-token.service';
 import { ReauthService } from '../auth/reauth.service';
 import { SessionService } from '../auth/session.service';
 import { TwoFactorService } from '../auth/two-factor.service';
-import { DAY, STATE_REFUSED, assertUuid, iso, offered, requireReason, userRef, userSelect, type AdminActor } from './admin.util';
+import { DAY, STATE_REFUSED, assertUuid, iso, offered, requireReason, userRef, userSelect, type AdminActor, processNowBlocker } from './admin.util';
 
 const OPEN_DELETION = ['pending_confirmation', 'grace', 'blocked'] as const;
 type Blocked = 'ACCOUNT_OWNS_WORKSPACE' | 'WORKSPACE_HAS_DEBT';
@@ -466,6 +466,11 @@ export class AdminUsersService {
       }
     } else {
       if (r.status !== 'grace') throw new AppException('CONFLICT', {}, {}, { status: r.status });
+      // workflow test 22/12 (PRL-008): an account that still owns a shop is never anonymised (the job below puts its request
+      // back to « blocked ») — « Traiter maintenant » answered 200 « Compte anonymisé » and the request silently returned to
+      // BLOQUÉE. Refused with the reason, nothing changed: the request keeps its 30 days.
+      const blocker = processNowBlocker(await prisma.user.findUnique({ where: { id: r.userId }, select: { ownedWorkspaceId: true } }));
+      if (blocker) throw new AppException(blocker, {}, {}, { status: r.status, blockedReason: blocker });
       await prisma.$transaction(async (db) => {
         await this.lockDeletion(db as Tx, id, 'grace');
         await db.accountDeletionRequest.update({ where: { id }, data: { scheduledAt: new Date(), processedById: actor.userId } });

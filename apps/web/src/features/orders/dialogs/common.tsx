@@ -7,7 +7,7 @@ import { Button, cn, onRadioGroupKeyDown, radioTabIndex } from '@djaber/ui';
 import { useEffect, useRef, useState } from 'react';
 import { closedDayOf } from '@/components/closed-day-hint';
 import { ApiError } from '@/lib/api';
-import { conflictOf } from '@/lib/conflict';
+import { conflictFieldKeys, conflictOf } from '@/lib/conflict';
 import { errorMessage } from '@/lib/forms';
 import { useT, type TFunction } from '@/lib/i18n';
 import { docRef, iso, ltr } from '@/lib/format-message';
@@ -65,13 +65,15 @@ export function useDialogSubmit<T>(run: (key: string) => Promise<T>) {
     } catch (e) {
       const c = conflictOf<Order>(e);
       if (c) setConflict(c);
-      else {
-        setError(refusal(e, t));
-        setClosedDay(closedDayOf(e));
-        if (e instanceof ApiError) {
-          setCode(e.code);
-          setFields(e.body.fields ?? {});
-        }
+      // A 409 is said inside the dialog too (run of 22/12, SUP-010): only the order dialogs open the « Modifié par quelqu'un
+      // d'autre » window, every other dialog built on this hook stayed silent and open — a canned reply saved with a key
+      // already used showed nothing. A conflict that names its field says that field's sentence (« Déjà utilisé… »).
+      const taken = conflictFieldKeys(e);
+      setError(taken.length ? taken.map((k) => (t.has(k) ? t(k) : k)).join(' ') : refusal(e, t));
+      setClosedDay(closedDayOf(e));
+      if (e instanceof ApiError) {
+        setCode(e.code);
+        setFields(e.body.fields ?? {});
       }
       return undefined;
     } finally {
@@ -79,7 +81,12 @@ export function useDialogSubmit<T>(run: (key: string) => Promise<T>) {
     }
   };
   const fieldError = (name: string, limits?: Record<string, string | number>) => (fields[name] ? (t.has(fields[name]!) ? t(fields[name]!, { max: '', min: '', ...limits }) : fields[name]) : undefined);
-  return { submit, busy, error, code, setError, closedDay, fieldError, conflict, clearConflict: () => setConflict(null) };
+  // closing the conflict window takes its inline sentence away with it (the dialog is reloaded or left as it was)
+  const clearConflict = () => {
+    setConflict(null);
+    setError(null);
+  };
+  return { submit, busy, error, code, setError, closedDay, fieldError, conflict, clearConflict };
 }
 
 /** Resets a dialog's local state each time it opens on an order. */

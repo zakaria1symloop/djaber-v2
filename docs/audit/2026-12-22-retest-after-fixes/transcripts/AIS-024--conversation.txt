@@ -1,0 +1,53 @@
+CUSTOMER: Bonjour, je commande la robe satin bordeaux. Amine Benali, 0555123456, Alger, Bab Ezzouar, Cité des 200 logements Bt 4
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique 9d870d6f ! Comment puis-je vous aider ?
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 1 × Robe satin bordeaux : 4 500 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Total : 4 900 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123456
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+🎁 Pack : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA. Écrivez « pack » pour l’ajouter.
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.
+CUSTOMER: pack
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 1 × Robe satin bordeaux : 4 500 DA
+- 1 × Ceinture dorée : 1 500 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Remise pack : -300 DA
+Total : 6 100 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123456
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.
+CUSTOMER: oui
+SHOP (AI agent): Votre commande CMD-1001 est bien enregistrée ✅
+- 1 × Robe satin bordeaux : 4 500 DA
+- 1 × Ceinture dorée : 1 500 DA
+Livraison : 400 DA
+Remise pack : -300 DA
+Total : 6 100 DA, à payer à la livraison.
+Délai de livraison : 2 à 5 jours.
+Merci pour votre confiance !
+CUSTOMER: je veux une nouvelle commande : 1 robe satin bordeaux
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 1 × Robe satin bordeaux : 4 500 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Total : 4 900 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123456
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.
+CUSTOMER: non, annulez
+SHOP (AI agent): D’accord, rien n’a été commandé. Que souhaitez-vous à la place ?
+      (… 2.08 h pass, the customer writes nothing …)
+CUSTOMER: je veux une nouvelle commande : 1 robe satin bordeaux
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 1 × Robe satin bordeaux : 4 500 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Total : 4 900 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123456
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+🎁 Pack : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA. Écrivez « pack » pour l’ajouter.
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.

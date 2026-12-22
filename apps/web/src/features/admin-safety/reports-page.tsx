@@ -8,7 +8,7 @@ import { formatNumber, ReporterKindValues, ReportTypeValues, SeverityValues, typ
 import { ActionsMenu, ActiveFilters, Button, Card, cn, DataTable, Dialog, FilterChips, FilterDropdown, IconButton, ListSkeleton, OpsKpiStrip, OpsKpiTile, Pill, PillTabs, SearchInput, Skeleton, toast, type Column, type MenuAction } from '@djaber/ui';
 import { Eye } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ListEmpty, ListFilteredEmpty, OfflineBanner } from '@/components/global-states';
 import { AdminPage, AdminQueryError } from '@/features/admin/admin-page';
 import { usePlatform } from '@/features/admin/platform';
@@ -21,8 +21,9 @@ import { relativeTime } from '@/lib/time';
 import { useListState } from '@/lib/use-list-state';
 import { safetyApi, useMerchantBlocks, useReports, useReportStats, useSafetyEvents, useSafetyRefresh } from './api';
 import { PERIODS, REPORT_TABS, reportsApiQuery, REPORTS_SPEC, reportTabCount, reportTabOf } from './logic';
+import { revealPanel } from './reveal';
 import { AutoRulesSheet, BlockedWordsSheet } from './sheets';
-import { reporterName, TreatmentPanel } from './treatment-panel';
+import { reportDetails, reporterName, TreatmentPanel } from './treatment-panel';
 
 /** Grey sub-line of "Objet": "14 messages · 3 commandes jamais récupérées" from `target.meta` counts (contract-b). */
 const targetLine = (t: TFunction, r: ReportAdminDto) =>
@@ -153,6 +154,25 @@ function Reports({ canWrite }: { canWrite: boolean }) {
   const total = q.data?.total ?? null;
   const activeId = s.sheet ?? rows[0]?.id ?? null;
   const activeRow = rows.find((r) => r.id === activeId);
+  // Houssem open point 16 (UX-114): « Traiter » — eye, row, row menu, card — visibly opens the handling panel: it is
+  // brought into view under the list and takes the focus, also when the report is already the open one (the address does
+  // not change then, so the click itself asks for it); a link that arrives with `?sheet=` is shown the same way, once the
+  // list above it has its height
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [asked, setAsked] = useState(0);
+  const listed = q.data !== undefined;
+  // one reveal per request: a list that loads again (search, filter, refresh) never takes the focus back from the admin
+  const revealed = useRef('');
+  useEffect(() => {
+    const request = `${s.sheet ?? ''}:${asked}`;
+    if (!s.sheet || !listed || revealed.current === request) return;
+    revealed.current = request;
+    revealPanel(panelRef.current);
+  }, [s.sheet, asked, listed]);
+  const openReport = (id: string) => {
+    list.openSheet(id);
+    setAsked((n) => n + 1);
+  };
 
   const assignMe = async (r: ReportAdminDto) => {
     try {
@@ -164,7 +184,7 @@ function Reports({ canWrite }: { canWrite: boolean }) {
     }
   };
   const menu = (r: ReportAdminDto): MenuAction[] => [
-    { key: 'open', label: t('adminSafety.action.open'), onSelect: () => list.openSheet(r.id), primary: true },
+    { key: 'open', label: t('adminSafety.action.open'), onSelect: () => openReport(r.id), primary: true },
     ...(canWrite && r.status !== 'actioned' && r.status !== 'dismissed'
       ? [
           r.assignee?.id === userId
@@ -215,7 +235,7 @@ function Reports({ canWrite }: { canWrite: boolean }) {
       cell: (r) => (
         <div className="max-w-64">
           <div className="line-clamp-2">{t(`adminSafety.reason.${r.reason}`)}</div>
-          {r.details ? <div className="line-clamp-1 ts-label-micro text-text-muted">{r.details}</div> : null}
+          {reportDetails(t, r) ? <div className="line-clamp-1 ts-label-micro text-text-muted">{reportDetails(t, r)}</div> : null}
         </div>
       ),
     },
@@ -271,18 +291,25 @@ function Reports({ canWrite }: { canWrite: boolean }) {
           rowKey={(r) => r.id}
           density={list.density}
           activeRowKey={activeId}
-          onRowClick={(r) => list.openSheet(r.id)}
+          onRowClick={(r) => openReport(r.id)}
           actionsLabel={t('action.actions')}
           rowActions={(r) => (
             <div className="flex items-center justify-end gap-1.5">
-              <IconButton size="sm" label={t('adminSafety.action.open')} onClick={(e) => (e.stopPropagation(), list.openSheet(r.id))} data-testid="report-open">
+              <IconButton
+                size="sm"
+                label={t('adminSafety.action.open')}
+                aria-pressed={activeId === r.id}
+                className={cn(activeId === r.id && 'border-line-lit text-accent-inbound')}
+                onClick={(e) => (e.stopPropagation(), openReport(r.id))}
+                data-testid="report-open"
+              >
                 <Eye className="size-4" aria-hidden />
               </IconButton>
               <ActionsMenu iconOnly label={t('action.actions')} heading={r.target.label} actions={menu(r)} />
             </div>
           )}
           card={(r) => (
-            <button type="button" className="flex w-full flex-col items-start gap-1 px-3 py-3 text-start" onClick={() => list.openSheet(r.id)}>
+            <button type="button" className="flex w-full flex-col items-start gap-1 px-3 py-3 text-start" aria-current={activeId === r.id ? 'true' : undefined} onClick={() => openReport(r.id)}>
               <div className="flex w-full items-center gap-2">
                 <span className="min-w-0 flex-1 truncate text-[14px]">{r.target.label}</span>
                 <Pill tone={SEVERITY_TONE[r.severity]}>{t(`adminSafety.severity.${r.severity}`)}</Pill>
@@ -293,7 +320,11 @@ function Reports({ canWrite }: { canWrite: boolean }) {
           footer={<ListPagination page={s.page} pageSize={s.pageSize} total={total ?? rows.length} onChange={(p) => list.set(p)} />}
         />
       )}
-      {activeId ? <TreatmentPanel id={activeId} fallback={activeRow} canWrite={canWrite} /> : null}
+      {activeId ? (
+        <div ref={panelRef} tabIndex={-1} role="region" aria-label={t('adminSafety.panel.region')} data-testid="report-panel-region" data-report-open={activeId} className="scroll-mt-4 rounded-card focus:outline-none focus:ring-2 focus:ring-accent-inbound">
+          <TreatmentPanel id={activeId} fallback={activeRow} canWrite={canWrite} />
+        </div>
+      ) : null}
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { QueueHealthDto } from '@djaber/shared';
-import { backlogQueue, cannedQuery, compareVersions, durationParams, durationParts, flagOn, flagTarget, insertCanned, isForceUpdate, minAboveUnpublished, p95, queueState, replayDone, replayIsCapped, settingRefusal, ticketSla, ticketTabQuery } from './logic';
+import { backlogQueue, badAppVersions, cannedQuery, compareVersions, durationParams, durationParts, flagOn, flagTarget, insertCanned, isForceUpdate, minAboveUnpublished, p95, queueState, replayDone, replayIsCapped, settingRefusal, ticketSla, ticketTabQuery } from './logic';
 
 const queue = (o: Partial<QueueHealthDto>): QueueHealthDto => ({ name: 'q', waiting: 0, active: 0, failed: 0, delayed: 0, completedLastHour: 10, p95Ms: 400, state: 'ok', note: null, pausable: true, ...o });
 
@@ -104,8 +104,18 @@ describe('app versions & flags (PFS-01/02, AT-PFS-02)', () => {
     expect(isForceUpdate({ minVersion: '2.1.0' }, '2.2.0')).toBe(true);
     expect(isForceUpdate({ minVersion: '2.1.0' }, '2.1.0')).toBe(false);
     expect(isForceUpdate({ minVersion: '2.1.0' }, '2.x')).toBe(false);
+    // 22/12: a version is « x.y.z » — a two-number one is not a version, so it never opens the force-update block
+    expect(isForceUpdate({ minVersion: '2.1.0' }, '2.2')).toBe(false);
     expect(minAboveUnpublished({ storeStatus: 'in_review', latestVersion: '2.3.1' }, '2.4.0')).toBe(true);
     expect(minAboveUnpublished({ storeStatus: 'published', latestVersion: '2.3.1' }, '2.4.0')).toBe(false);
+  });
+  it('the version fields that are not written « x.y.z » are named before « Enregistrer » (22/12)', () => {
+    const v = { minVersion: '2.1.0', recommendedVersion: '2.3.0', latestVersion: '2.3.1' };
+    expect(badAppVersions(v)).toEqual([]);
+    expect(badAppVersions({ ...v, minVersion: ' 2.1.0 ' })).toEqual([]);
+    expect(badAppVersions({ ...v, latestVersion: 'abc' })).toEqual(['latestVersion']);
+    expect(badAppVersions({ minVersion: '1.2', recommendedVersion: '1.2.3.4', latestVersion: '' })).toEqual(['minVersion', 'recommendedVersion', 'latestVersion']);
+    expect(badAppVersions({ ...v, recommendedVersion: 'v2.3.0' })).toEqual(['recommendedVersion']);
   });
   it('flag target and switches', () => {
     expect(flagTarget({ webPct: 20, mobilePct: 0, targeting: { planSlugs: ['pro'] } })).toEqual({ pct: 20, plans: ['pro'], workspaces: 0, abTest: false });

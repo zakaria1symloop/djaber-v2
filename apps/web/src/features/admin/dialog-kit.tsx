@@ -2,11 +2,12 @@
 // Building blocks of the "DLG — Platform admin — dialogs catalogue": one dialog frame (title, grey context line, fields,
 // mono rule note, inline server error, Annuler + primary / destructive action), the mandatory reason field (≥ 10 chars →
 // AuditLog.reason, `ADMIN_REASON_REQUIRED`) and the mapping of the error envelope onto the fields (content preserved).
-import { Button, Dialog, Field, FormAlert, FrameNote, Input, Textarea } from '@djaber/ui';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Button, Dialog, Field, FormAlert, FrameNote, Input, SubmitBlockedNote, Textarea } from '@djaber/ui';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { ApiError } from '@/lib/api';
 import { errorMessage, fieldError } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
+import { blockingFields, whyDisabled, type FieldProbe } from './dialog-why';
 
 export const REASON_MIN = 10;
 export const reasonOk = (r: string) => r.trim().length >= REASON_MIN;
@@ -35,10 +36,27 @@ export function toServerErrors(e: unknown, t: ReturnType<typeof useT>, known: re
     else unknown = true;
   }
   const direct = codeToField[e.code];
-  if (direct) return { form: null, fields: { ...fields, [direct]: errorMessage(e, t) } };
+  // a `409 CONFLICT` that names its field (a key already used: `fields.key = validation.taken`) keeps that field's own
+  // sentence — « Déjà utilisé : choisissez une autre valeur. », not « Modifié entre-temps, rechargez. » (run of 22/12, PRS-001)
+  if (direct) return { form: null, fields: { ...fields, [direct]: (e.code === 'CONFLICT' && fields[direct]) || errorMessage(e, t) } };
   if (Object.keys(fields).length && !unknown) return { form: null, fields };
   return { form: errorMessage(e, t), fields };
 }
+
+/** The controls of a dialog's form as `dialog-why` judges them (radios, boxes, hidden and disabled controls are never « to fill »). */
+const probeForm = (form: HTMLFormElement): FieldProbe[] =>
+  [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, textarea, select')]
+    .filter((el) => !el.disabled && !['hidden', 'radio', 'checkbox', 'file', 'submit', 'button'].includes(el.type))
+    .map((el) => {
+      const label = el.id ? [...form.querySelectorAll('label')].find((l) => l.htmlFor === el.id) : null;
+      const min = Number(el.dataset.reasonMin);
+      return {
+        label: (label?.textContent ?? el.getAttribute('aria-label') ?? '').replace(/\s*\*\s*$/, '').trim(),
+        required: el.required || el.getAttribute('aria-required') === 'true',
+        value: el.value,
+        ...(Number.isFinite(min) && min > 0 ? { reasonMin: min } : {}),
+      };
+    });
 
 export function AdminDialog({
   open,
@@ -53,6 +71,7 @@ export function AdminDialog({
   onSubmit,
   destructive,
   disabled,
+  disabledReason,
   pending,
   extra,
   testId,
@@ -70,12 +89,33 @@ export function AdminDialog({
   onSubmit: () => void;
   destructive?: boolean;
   disabled?: boolean;
+  /**
+   * Why the primary action is greyed, when the dialog knows better than its fields (« rien n'a changé », « déjà ce niveau »).
+   * Without it the dialog reads its own form: a reason too short, a required field left empty (`dialog-why.ts`).
+   */
+  disabledReason?: string | null;
   pending?: boolean;
   /** extra footer button(s) before the primary ("Aperçu carte", "Tester") */
   extra?: ReactNode;
   testId?: string;
 }) {
   const t = useT();
+  // the form node as state: the dialog's content is mounted by a portal, after this component's first effects
+  const [form, setForm] = useState<HTMLFormElement | null>(null);
+  const whyId = useId();
+  const [why, setWhy] = useState<string | null>(null);
+  // the line follows what is typed (the fields are the caller's: read from the form itself) and what the caller says
+  useEffect(() => {
+    const read = () => setWhy(open && !pending ? whyDisabled(t, { disabled: !!disabled, explicit: disabledReason, blocking: form ? blockingFields(probeForm(form)) : [] }) : null);
+    read();
+    if (!form) return;
+    form.addEventListener('input', read);
+    form.addEventListener('change', read);
+    return () => {
+      form.removeEventListener('input', read);
+      form.removeEventListener('change', read);
+    };
+  }, [open, pending, disabled, disabledReason, t, form]);
   return (
     <Dialog
       open={open}
@@ -90,13 +130,14 @@ export function AdminDialog({
             {t('action.cancel')}
           </Button>
           {extra}
-          <Button variant={destructive ? 'danger' : 'primary'} onClick={onSubmit} loading={pending} disabled={disabled} data-testid={testId ? `${testId}-submit` : undefined}>
+          <Button variant={destructive ? 'danger' : 'primary'} onClick={onSubmit} loading={pending} disabled={disabled} aria-describedby={why ? whyId : undefined} data-testid={testId ? `${testId}-submit` : undefined}>
             {submitLabel}
           </Button>
         </>
       }
     >
       <form
+        ref={setForm}
         data-testid={testId}
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -107,6 +148,11 @@ export function AdminDialog({
         {children}
         {note ? <FrameNote>{note}</FrameNote> : null}
         {error ? <FormAlert>{error}</FormAlert> : null}
+        {why ? (
+          <SubmitBlockedNote id={whyId}>
+            <span data-testid={testId ? `${testId}-why` : undefined}>{why}</span>
+          </SubmitBlockedNote>
+        ) : null}
         <button type="submit" hidden aria-hidden tabIndex={-1} />
       </form>
     </Dialog>
@@ -121,9 +167,9 @@ export function ReasonField({ value, onChange, error, label, placeholder, multil
   return (
     <Field label={label ?? t('admin.common.reason')} required htmlFor={`f-${name}`} hint={error || short ? undefined : t('admin.common.reasonHint')} error={error ?? (short ? t('admin.common.reasonShort') : undefined)}>
       {multiline ? (
-        <Textarea id={`f-${name}`} name={name} rows={3} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onBlur={() => setTouched(true)} />
+        <Textarea id={`f-${name}`} name={name} rows={3} value={value} placeholder={placeholder} data-reason-min={REASON_MIN} onChange={(e) => onChange(e.target.value)} onBlur={() => setTouched(true)} />
       ) : (
-        <Input id={`f-${name}`} name={name} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onBlur={() => setTouched(true)} />
+        <Input id={`f-${name}`} name={name} value={value} placeholder={placeholder} data-reason-min={REASON_MIN} onChange={(e) => onChange(e.target.value)} onBlur={() => setTouched(true)} />
       )}
     </Field>
   );

@@ -9,6 +9,7 @@ import { AdminOverviewService } from '../../src/modules/admin-core/overview.serv
 import { CmsAdminService } from '../../src/modules/admin-core/cms.service';
 import { asOwner, asPlatform } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
+import { mailsTo } from '../support/m1';
 import { forbidNetwork } from '../support/m3';
 import { drainAll } from '../support/m10-ops';
 import { pub } from '../support/m11';
@@ -261,7 +262,7 @@ describe('ADM-06 AI providers, models, routes, pricing', () => {
 });
 
 describe('ADM-07 presets', () => {
-  it('create ⇒ draft v1, locale completeness, publish (PRESET_LOCALE_INCOMPLETE without FR), published immutable, new version ⇒ merchant agent shows the update + sched-preset-updates notification; archive / delete rules', async () => {
+  it('create ⇒ draft v1, locale completeness, publish (PRESET_LOCALE_INCOMPLETE without FR or AR — AT-AGV-09), published immutable, new version ⇒ merchant agent shows the update + sched-preset-updates notification; archive / delete rules', async () => {
     const sa = await asPlatform(app);
     const key = `preset-${randomUUID().slice(0, 6)}`;
     createdPresets.push(key, `${key}-tmp`);
@@ -269,10 +270,15 @@ describe('ADM-07 presets', () => {
     const p = (await sa.post('/admin/agent-presets', { key, name: { fr: 'Vendeur test', ar: 'بائع', en: 'Test seller' }, tagline: { fr: 'Transforme les conversations' }, badge: 'recommended' }).expect(201)).body.data;
     expect(p).toMatchObject({ key, status: 'draft', currentVersion: 0, draftVersion: 1, versions: [{ version: 1, status: 'draft', missingLocales: ['fr', 'ar', 'en'] }] });
     expect((await sa.post('/admin/agent-presets', { key, name: { fr: 'dup' } }).expect(409)).body.error.code).toBe('CONFLICT');
-    expect((await sa.post(`/admin/agent-presets/${p.id}/versions/1/publish`, {}).expect(422)).body.error).toMatchObject({ code: 'PRESET_LOCALE_INCOMPLETE', params: { locales: 'fr' } });
+    expect((await sa.post(`/admin/agent-presets/${p.id}/versions/1/publish`, {}).expect(422)).body.error).toMatchObject({ code: 'PRESET_LOCALE_INCOMPLETE', params: { locales: 'fr, ar' } });
+    // 04 §18, AT-AGV-09 (22/12): French alone is not enough — Arabic is required too, English may stay empty
+    await sa.patch(`/admin/agent-presets/${p.id}/versions/1`, { locales: { fr: { systemPrompt: 'Tu es le vendeur de {{shop_name}}.' } } }).expect(200);
+    expect((await sa.post(`/admin/agent-presets/${p.id}/versions/1/test`, {}).expect(200)).body.data.testResults.checks.find((c: any) => c.key === 'locales')).toMatchObject({ ok: false, params: { missing: 'ar,en', required: 'ar' } });
+    expect((await sa.post(`/admin/agent-presets/${p.id}/versions/1/publish`, {}).expect(422)).body.error).toMatchObject({ code: 'PRESET_LOCALE_INCOMPLETE', params: { locales: 'ar' } });
+    expect((await sa.get(`/admin/agent-presets/${p.id}`).expect(200)).body.data).toMatchObject({ status: 'draft', currentVersion: 0 });
     await sa.patch(`/admin/agent-presets/${p.id}/versions/1`, { locales: { fr: { systemPrompt: 'Tu es le vendeur de {{shop_name}}. Prix depuis {{catalog}}.' }, ar: { systemPrompt: 'أنت بائع {{shop_name}}' } }, config: { tone: 'friendly', temperature: 0.5 } }).expect(200);
     const tested = (await sa.post(`/admin/agent-presets/${p.id}/versions/1/test`, {}).expect(200)).body.data;
-    expect(tested.testResults.checks.find((c: any) => c.key === 'locales')).toMatchObject({ ok: true, params: { missing: 'en' } });
+    expect(tested.testResults.checks.find((c: any) => c.key === 'locales')).toMatchObject({ ok: true, params: { missing: 'en', required: '' } });
     expect(tested.missingLocales).toEqual(['en']);
     await sa.patch(`/admin/agent-presets/${p.id}/versions/1`, { locales: { fr: { systemPrompt: 'Bonjour {{unknown_var}}' } } }).expect(200);
     expect((await sa.post(`/admin/agent-presets/${p.id}/versions/1/test`, {}).expect(200)).body.data.testResults.checks.find((c: any) => c.key === 'variables')).toMatchObject({ ok: false, params: { unknown: 'unknown_var' } });
@@ -311,12 +317,23 @@ describe('ADM-07 presets', () => {
     expect(detail.versions.map((v: any) => [v.version, v.status])).toEqual([[2, 'published'], [1, 'archived']]);
     expect(detail.agents).toBe(1);
     // archive ⇒ hidden from merchants, existing agents intact
+    // fix 22/12 (PRS-004): the reason of the dialog is a rule of the server — under 10 characters or absent ⇒ 422, nothing archived
+    for (const body of [{ reason: 'court' }, { reason: '         ' }, {}]) {
+      const refused = (await sa.post(`/admin/agent-presets/${p.id}/archive`, body).expect(422)).body.error;
+      expect(refused.code).toBe('ADMIN_REASON_REQUIRED');
+      expect(refused.fields).toEqual({ reason: 'validation.length' });
+    }
+    expect((await sa.get(`/admin/agent-presets/${p.id}`).expect(200)).body.data.status).toBe('published');
+    expect(await lastAudit('preset.archive', p.id)).toBeFalsy();
     expect((await sa.post(`/admin/agent-presets/${p.id}/archive`, { reason: REASON }).expect(200)).body.data.status).toBe('archived');
     expect((await lastAudit('preset.archive', p.id))!.reason).toBe(REASON); // J13-4: the reason sent is kept
     expect((await owner.get('/agents/presets').expect(200)).body.data.map((x: any) => x.key)).not.toContain(key);
-    expect((await sa.post(`/admin/agent-presets/${p.id}/archive`, {}).expect(409)).body.error.code).toBe('PRESET_ARCHIVED');
+    expect((await sa.post(`/admin/agent-presets/${p.id}/archive`, { reason: REASON }).expect(409)).body.error.code).toBe('PRESET_ARCHIVED');
     expect((await sa.patch(`/admin/agent-presets/${p.id}`, { sortOrder: 2 }).expect(409)).body.error.code).toBe('PRESET_ARCHIVED');
-    await sa.post(`/admin/agent-presets/${p.id}/restore`, {}).expect(200);
+    expect((await sa.post(`/admin/agent-presets/${p.id}/restore`, { reason: 'court' }).expect(422)).body.error.code).toBe('ADMIN_REASON_REQUIRED');
+    expect((await sa.get(`/admin/agent-presets/${p.id}`).expect(200)).body.data.status).toBe('archived');
+    await sa.post(`/admin/agent-presets/${p.id}/restore`, { reason: REASON }).expect(200);
+    expect((await lastAudit('preset.restore', p.id))!.reason).toBe(REASON);
     await sa.post(`/admin/agent-presets/${p.id}/explode`, {}).expect(404);
     expect(await lastAudit('preset.publish', p.id)).toBeTruthy();
     // a never-published preset can be deleted
@@ -416,6 +433,31 @@ describe('ADM-08 CMS — a draft never takes the published text offline', () => 
 });
 
 describe('ADM-08 CMS', () => {
+  // fix 22/12 (workflow case CMS-006): an announcement published for « in-app + bandeau » still sent an e-mail
+  it('channels of an announcement are a ceiling: e-mail not ticked ⇒ no e-mail whatever the owner accepts; ticked ⇒ the owner’s preference still decides', async () => {
+    const sa = await asPlatform(app);
+    const [accepts, refuses] = [await asOwner(app), await asOwner(app)];
+    const emailOf = async (userId: string) => (await db.user.findUniqueOrThrow({ where: { id: userId } })).email;
+    // `refuses` turned the e-mail of platform announcements off; `accepts` has no stored preference (default on)
+    await refuses.put('/notification-preferences', { preferences: [{ type: 'platform_announcement', email: false }] }).expect(200);
+    const publish = async (channels: string[]) => {
+      const key = `chan-${randomUUID().slice(0, 8)}`;
+      createdCms.push(key);
+      const e = (await sa.post('/admin/cms', { key, type: 'announcement', target: { workspaceIds: [accepts.workspaceId, refuses.workspaceId] }, channels, locales: { fr: { title: `Annonce ${key}`, body: 'b' } } }).expect(201)).body.data;
+      await sa.post(`/admin/cms/${e.id}/publish`, { fallbackToFr: true, reason: REASON }).expect(200);
+      await drainAll(app, ['notification']);
+      const mails = async (a: typeof accepts) => (await mailsTo(app, await emailOf(a.userId), 'notification')).filter((m) => m.subject.includes(key) || m.html.includes(key)).length;
+      const bell = async (a: typeof accepts) => ((await a.get('/notifications').expect(200)).body.data as any[]).filter((x) => x.type === 'platform_announcement' && x.deepLink?.web?.includes(e.id)).length;
+      return { accepts: { mails: await mails(accepts), bell: await bell(accepts) }, refuses: { mails: await mails(refuses), bell: await bell(refuses) } };
+    };
+    // e-mail NOT ticked: the bell notification is there, no e-mail for anyone
+    expect(await publish(['in_app', 'banner'])).toEqual({ accepts: { mails: 0, bell: 1 }, refuses: { mails: 0, bell: 1 } });
+    // e-mail ticked: sent to the owner who accepts it, never to the one who turned it off
+    expect(await publish(['in_app', 'banner', 'email'])).toEqual({ accepts: { mails: 1, bell: 1 }, refuses: { mails: 0, bell: 1 } });
+    // no channel stored at all (entries older than the boxes): as before, the preference alone decides
+    expect(await publish([])).toEqual({ accepts: { mails: 1, bell: 1 }, refuses: { mails: 0, bell: 1 } });
+  });
+
   it('create (slug rules), locales, publish blocked CMS_LOCALE_MISSING unless fallback, versions, schedule ⇒ sched-cms-publish, unpublish, preview link, AI translation job; counts per type', async () => {
     const sa = await asPlatform(app);
     expect((await sa.post('/admin/cms', { key: 'Bad slug!', type: 'announcement' }).expect(422)).body.error.code).toBe('CMS_SLUG_INVALID');
@@ -581,7 +623,7 @@ describe('ADM-09 audit · ADM-17 viewers · ADM-01 overview', () => {
     expect(listed.meta.total).toBeGreaterThan(0);
     // the « Type de cible » slug (product) matches the stored model name (Product); J13-6: a readable target with its shop
     expect(listed.data.every((r: any) => r.action === 'viewer.open' && r.target.entity === 'Product')).toBe(true);
-    expect(listed.data.find((r: any) => r.target.id === prod.id).target.label).toMatch(/^Product · Parfum Oud — /);
+    expect(listed.data.find((r: any) => r.target.id === prod.id).target.label).toMatch(/^Produit · Parfum Oud — /);
     const filtered = (await fin.post('/admin/audit-logs/export', { format: 'json', from: '2026-01-01', to: '2030-12-31', workspaceId: owner.workspaceId, action: ['viewer.open'], entity: ['product'], q: 'viewer' }).expect(202)).body.data;
     await drainAll(app, ['job']);
     const fj = await db.job.findUniqueOrThrow({ where: { id: filtered.jobId }, include: { resultUpload: true } });
@@ -604,6 +646,12 @@ describe('ADM-09 audit · ADM-17 viewers · ADM-01 overview', () => {
     // tester report 22/10 UX-007: the shops of the period and how many connected a page (activation rate)
     expect(o.cohort.created).toBeGreaterThan(0);
     expect(o.cohort.activated).toBeLessThanOrEqual(o.cohort.created);
+    // workflow test 22/12 (admin-core): ADM-01 « users » = the chart's sign-ups, the trials of a plan said apart, the trials total, « Suspension proposée »
+    expect(o.kpis.users.total).toBeGreaterThan(0);
+    expect(o.kpis.users.newInPeriod).toBe(o.series.reduce((s: number, d: { signups: number }) => s + d.signups, 0));
+    for (const p of o.kpis.mrr.byPlan) expect(p.trial).toBeLessThanOrEqual(p.count);
+    expect(o.trialsExpiringTotal).toBeGreaterThanOrEqual(o.trialsExpiring.length);
+    expect(Array.isArray(o.suspensionProposed)).toBe(true);
     await sa.get('/admin/analytics?period=1y').expect(422);
     const route = await db.aiRoute.findUniqueOrThrow({ where: { capability: 'text' } });
     if (route.fallbackModelId) {

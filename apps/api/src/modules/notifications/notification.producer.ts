@@ -39,7 +39,15 @@ export type NotificationInput = {
    * title said « 1 » after three products were validated the same day — the later events were dropped as duplicates).
    */
   group?: string;
+  /**
+   * Channels beyond the in-app row this event never uses (`'email'`, `'push'`), whatever the member's preference: the sender's
+   * choice is a ceiling (fix 22/12, CMS-006 — an announcement whose « E-mail » box is not ticked). It never forces a channel:
+   * one that is not muted still follows the matrix and the member's preference.
+   */
+  mute?: string[];
 };
+/** Whether the event closed this delivery channel (pure — notification.catalog.spec). */
+export const channelMuted = (n: Pick<NotificationInput, 'mute'>, channel: string): boolean => Array.isArray(n.mute) && n.mute.includes(channel);
 /** The product ids of two events of one group, without duplicates (pure — notification.catalog.spec). */
 export const mergeGroupIds = (a: unknown, b: unknown): string[] => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].filter((x): x is string => typeof x === 'string'))];
 /** The products of a group, named (UX-128): the first 10, then « … ». Ids without a known name (older rows) are left out. */
@@ -168,6 +176,7 @@ export class NotificationProducer implements OnModuleInit {
         });
         if (!user || rows.regrouped) continue;
         for (const channel of this.channels) {
+          if (channelMuted(n, channel.name)) continue;
           await channel.deliver(r, { id: user.id, email: user.email, locale }, { ...rendered, path: deepLink.web }).catch((e) => this.log.error({ channel: channel.name, type: r.type, err: String(e) }, 'notification fan-out failed'));
         }
       }

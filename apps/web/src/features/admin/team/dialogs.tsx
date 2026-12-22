@@ -49,6 +49,7 @@ export function ChangeRoleDialog({ user, open, onClose }: { user: { id: string; 
       context={`${user.name} · ${from} → ${to}`}
       submitLabel={t('action.apply')}
       disabled={code.trim().length < 6 || role === user.platformRole}
+      disabledReason={role === user.platformRole ? t('admin.team.role.why.same') : code.trim().length < 6 ? t('admin.team.role.why.code') : undefined}
       pending={m.isPending}
       error={errors.form}
       onSubmit={() => void submit()}

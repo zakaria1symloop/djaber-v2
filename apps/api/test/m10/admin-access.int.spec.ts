@@ -287,4 +287,27 @@ describe('read-only impersonation (D21-bis, AT-IMP-01, AT-IMP-02)', () => {
     const res = await request(app.http()).patch('/api/v1/workspace').set('Authorization', `Bearer ${started.token}`).send({ name: 'Hacked', version: ws.version });
     expect(res.body.error.code).toBe('ADMIN_IMPERSONATION_FORBIDDEN_ACTION');
   });
+
+  // workflow test 22/12 (ADW-022, tester point 31; 04 §17): an export is a GET that starts a job whose file holds the customers'
+  // names and phones in clear — refused like `GET /me/data-export`, no job created, the request audited as refused
+  it('AT-IMP-02 (exports) a read-only session starts no export: 403 ADMIN_IMPERSONATION_FORBIDDEN_ACTION, no job, audited allowed=false; the owner still exports', async () => {
+    const owner = await asOwner(app);
+    const sa = await asPlatform(app);
+    const started = (await sa.post('/admin/impersonation/sessions', { workspaceId: owner.workspaceId, reason: REASON }).expect(201)).body.data;
+    const imp = (url: string) => request(app.http()).get(`/api/v1${url}`).set('Authorization', `Bearer ${started.token}`).set('X-Impersonation-Session', started.sessionId);
+    const exportsOf = ['/clients/export', '/clients/export?format=csv', '/products/export', '/orders/export?format=csv', '/credits/ledger/export', '/stock/movements/export', '/me/data-export'];
+    for (const url of exportsOf) {
+      const res = await imp(url);
+      expect([url, res.status, res.body.error?.code]).toEqual([url, 403, 'ADMIN_IMPERSONATION_FORBIDDEN_ACTION']);
+    }
+    expect(await db.job.count({ where: { workspaceId: owner.workspaceId, kind: 'export' } })).toBe(0);
+    const audited = await db.auditLog.findMany({ where: { action: 'impersonation.action', impersonationSessionId: started.sessionId } });
+    expect(audited).toHaveLength(exportsOf.length);
+    expect(audited.every((a) => (a.after as { allowed: boolean }).allowed === false)).toBe(true);
+    // the lists themselves are still read
+    await imp('/clients').expect(200);
+    // the shop's own export is untouched
+    const own = await owner.get('/clients/export?format=csv').expect(202);
+    expect(typeof own.body.data.jobId).toBe('string');
+  });
 });

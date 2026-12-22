@@ -24,6 +24,8 @@ import {
   type TicketsQuery,
 } from '@djaber/shared';
 import { AuditService } from '../../../core/audit/audit.service';
+import { ConfigService } from '../../../core/config/config.service';
+import { MailOutbox } from '../../../core/mail/mail.outbox';
 import { AppException, forbidden, notFound, validationError } from '../../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../../core/http/pagination';
 import { OutboxService } from '../../../core/outbox/outbox.service';
@@ -47,6 +49,27 @@ export const ticketSlaDueAt = (from: Date, hours: number) => moderationSlaDueAt(
 export const slaHoursOf = (planSlug: string | null | undefined) => TICKET_SLA_HOURS[planSlug ?? 'free'] ?? TICKET_SLA_HOURS.free!;
 /** Support owes an answer while the ticket is `open` (new ticket or merchant reply): past `slaDueAt` = breached. */
 export const isSlaBreached = (t: Pick<SupportTicket, 'status' | 'slaDueAt'>, now = Date.now()) => t.status === 'open' && t.slaDueAt.getTime() < now;
+/** 10 FL-18 F-5: a shop opens at most 10 tickets an hour from its contact form (web or mobile); the 11th ⇒ `429 RATE_LIMITED`. */
+export const TICKETS_PER_HOUR_MAX = 10;
+const HOUR_MS = 3_600_000;
+/**
+ * Seconds to wait before the shop may open a ticket again, or null when it may now: `opened` = when its tickets of the last
+ * hour were opened. The wait ends when the 10th most recent one is an hour old (run of 22/12, SUP-014: no limit was applied).
+ */
+export const ticketRetryAfter = (opened: readonly Date[], now: Date): number | null => {
+  const recent = opened.map((d) => d.getTime()).filter((ms) => ms > now.getTime() - HOUR_MS).sort((a, b) => b - a);
+  if (recent.length < TICKETS_PER_HOUR_MAX) return null;
+  return Math.max(1, Math.ceil((recent[TICKETS_PER_HOUR_MAX - 1]! + HOUR_MS - now.getTime()) / 1000));
+};
+/**
+ * Fix 22/12 (04 §11, 12 « Modifié par quelqu'un d'autre »): a public answer reopens a resolved ticket. Written on a sheet that
+ * does not show the ticket resolved (a colleague resolved it meanwhile) it is stale — refused, nothing posted, ticket not
+ * reopened. A member who sees the ticket resolved may answer it. Any other change of status (the merchant answered, a
+ * colleague answered first) refuses nothing: two answers sent at once are both kept. Internal notes change nothing for the
+ * merchant and are never stale; an answer sent without `expectedStatus` is not checked.
+ */
+export const isStaleAnswer = (input: { isInternal?: boolean; expectedStatus?: TicketStatus }, current: TicketStatus) =>
+  !input.isInternal && current === 'resolved' && !!input.expectedStatus && input.expectedStatus !== 'resolved';
 
 type Attachment = { uploadId: string; name: string; url: string; size: number; mime?: string };
 const ticketInclude = {
@@ -59,9 +82,21 @@ const ticketInclude = {
 type TicketRow = Prisma.SupportTicketGetPayload<{ include: typeof ticketInclude }>;
 type MessageRow = TicketRow['messages'][number];
 
-const contextText = (ctx: Record<string, string>) =>
+/**
+ * Houssem open point 50 (22/12): the context a ticket is stored with — what the contact form sent, plus `locale`, the
+ * language support answers in: the shop owner's (`User.locale`), French when unknown. Canned replies are inserted in it
+ * (ADM-12 composer). The language is the server's, never the form's.
+ */
+export const TICKET_LOCALES = ['fr', 'ar', 'en'] as const;
+export const ticketContext = (sent: Record<string, string> | null | undefined, ownerLocale: string | null | undefined): Record<string, string> => ({
+  ...(sent ?? {}),
+  locale: (TICKET_LOCALES as readonly string[]).includes(ownerLocale ?? '') ? ownerLocale! : 'fr',
+});
+
+/** The context message of the thread: what the merchant attached (the language of the answers is not a line of it). */
+export const contextText = (ctx: Record<string, string>) =>
   Object.entries(ctx)
-    .filter(([, v]) => v !== '')
+    .filter(([k, v]) => k !== 'locale' && v !== '')
     .map(([k, v]) => `${k}: ${v}`)
     .join('\n');
 
@@ -86,6 +121,8 @@ export class SupportTicketService implements OnModuleInit {
     private readonly registry: ProcessorRegistry,
     private readonly admins: AdminNotifier,
     private readonly storage: StorageService,
+    private readonly mail: MailOutbox,
+    private readonly config: ConfigService,
   ) {}
 
   /** full-test 15/11 HELP-05: an attachment is shown through a signed link valid 1 hour, never its stored public URL. */
@@ -106,6 +143,12 @@ export class SupportTicketService implements OnModuleInit {
     if (!workspaceId) return 'free';
     const sub = await db.subscription.findFirst({ where: { workspaceId, status: { in: ['trial', 'active', 'dunning'] } }, include: { plan: { select: { slug: true } } }, orderBy: { createdAt: 'desc' } });
     return sub?.plan.slug ?? 'free';
+  }
+
+  /** Point 50 (22/12): the language of the shop owner, written into the ticket's context at its creation. */
+  private async ownerLocale(db: Tx | typeof prisma, workspaceId: string): Promise<string | null> {
+    const owner = await db.membership.findFirst({ where: { workspaceId, role: 'owner' }, select: { user: { select: { locale: true } } } });
+    return owner?.user.locale ?? null;
   }
 
   /** `T-<year>-<seq>` (one sequence per year for the whole platform, serialised by an advisory lock). */
@@ -198,8 +241,14 @@ export class SupportTicketService implements OnModuleInit {
     const t = TenantContext.get();
     // HELP-03: Operators cannot pick the billing category
     if (input.category === 'billing' && !can(t.role, 'billing.read')) throw forbidden();
-    const atts = await this.attachments(prisma, input.attachments, { workspaceId: t.workspaceId });
     const now = new Date();
+    // 10 FL-18 F-5: the tickets the shop opened itself in the last hour (the ones support opened for it do not count)
+    const lastHour = await TenantContext.runSystem(() =>
+      prisma.supportTicket.findMany({ where: { workspaceId: t.workspaceId, channel: { in: ['web', 'mobile'] }, createdAt: { gt: new Date(now.getTime() - HOUR_MS) } }, orderBy: { createdAt: 'desc' }, take: TICKETS_PER_HOUR_MAX, select: { createdAt: true } }),
+    );
+    const retryAfter = ticketRetryAfter(lastHour.map((x) => x.createdAt), now);
+    if (retryAfter !== null) throw new AppException('RATE_LIMITED', { retryAfter });
+    const atts = await this.attachments(prisma, input.attachments, { workspaceId: t.workspaceId });
     const slaHours = slaHoursOf(await this.planSlug(prisma, t.workspaceId));
     const subject = input.subject ?? ticketSubject(input.message);
     const ticket = await sysTx(async (tx) => {
@@ -213,7 +262,7 @@ export class SupportTicketService implements OnModuleInit {
           priority: input.priority,
           channel: input.channel ?? channelHint,
           subject,
-          context: input.context as Prisma.InputJsonValue,
+          context: ticketContext(input.context, await this.ownerLocale(tx, t.workspaceId)) as Prisma.InputJsonValue,
           slaHours,
           slaDueAt: ticketSlaDueAt(now, slaHours),
         },
@@ -226,6 +275,22 @@ export class SupportTicketService implements OnModuleInit {
       // owner request 09/11: the support team is told of every new ticket
       const shop = await tx.workspace.findUnique({ where: { id: t.workspaceId }, select: { name: true } });
       await this.admins.notify(tx, { kind: 'ticket_opened', key: `ticket_opened:${created.id}`, params: { workspace: shop?.name ?? '—', number: created.number, subject }, ids: { workspaceId: t.workspaceId, ticketId: created.id } });
+      // 10 FL-18 step 2 « e-mail "#T-n reçu" » (fix 22/12): the member who opened the ticket is told at once, in the language
+      // of the ticket — the shop owner's (point 50), the one the support answers in
+      const author = await tx.user.findUnique({ where: { id: t.userId! }, select: { email: true } });
+      if (author?.email) {
+        await this.mail.send(
+          {
+            to: author.email,
+            template: 'support/ticket-received',
+            locale: (created.context as { locale?: string } | null)?.locale ?? 'fr',
+            params: { number: created.number, subject, dueAt: created.slaDueAt.toISOString(), url: `${this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '')}/help/tickets/${created.id}` },
+            key: `ticket-received:${created.id}`,
+            workspaceId: t.workspaceId,
+          },
+          tx,
+        );
+      }
       return created;
     });
     await this.audit.write({ workspaceId: t.workspaceId, actorType: 'user', actorId: t.userId, actorRole: t.role, action: 'support.ticket_create', entity: 'SupportTicket', entityId: ticket.id, after: { number: ticket.number, category: ticket.category, priority: ticket.priority } });
@@ -397,6 +462,14 @@ export class SupportTicketService implements OnModuleInit {
     return row;
   }
 
+  /** The ticket as it is NOW, held until the end of the transaction: two members acting at once are served one after the other (04 §11). */
+  private async lockedRow(tx: Tx, id: string) {
+    await tx.$queryRaw`SELECT 1 FROM "SupportTicket" WHERE "id" = ${id}::uuid FOR UPDATE`;
+    const row = await tx.supportTicket.findUnique({ where: { id }, include: ticketInclude });
+    if (!row) throw notFound();
+    return row;
+  }
+
   async adminGet(id: string, canWrite: boolean): Promise<AdminTicketDto> {
     return sys(async () => {
       const row = await this.adminRow(id);
@@ -412,7 +485,7 @@ export class SupportTicketService implements OnModuleInit {
       const slaHours = slaHoursOf(await this.planSlug(prisma, input.workspaceId));
       return sysTx(async (tx) => {
         const created = await tx.supportTicket.create({
-          data: { number: await this.nextNumber(tx), workspaceId: input.workspaceId, userId: input.userId, category: input.category, priority: input.priority, channel: input.channel, subject: input.subject, slaHours, slaDueAt: ticketSlaDueAt(now, slaHours), assigneeId: actor.userId },
+          data: { number: await this.nextNumber(tx), workspaceId: input.workspaceId, userId: input.userId, category: input.category, priority: input.priority, channel: input.channel, subject: input.subject, context: ticketContext({}, await this.ownerLocale(tx, input.workspaceId)) as Prisma.InputJsonValue, slaHours, slaDueAt: ticketSlaDueAt(now, slaHours), assigneeId: actor.userId },
         });
         if (input.message) await tx.supportMessage.create({ data: { ticketId: created.id, authorKind: 'user', authorId: input.userId, body: input.message, at: now } });
         await this.emit(tx, created, now);
@@ -429,12 +502,15 @@ export class SupportTicketService implements OnModuleInit {
    */
   async adminMessage(id: string, input: AdminTicketMessageInput, actor: PlatformActor) {
     const ticket = await sys(async () => {
-      const row = await this.adminRow(id);
-      if (row.status === 'closed') throw new AppException('TICKET_CLOSED');
+      if ((await this.adminRow(id)).status === 'closed') throw new AppException('TICKET_CLOSED');
       if (input.cannedReplyKey && !(await prisma.cannedReply.findUnique({ where: { key: input.cannedReplyKey } }))) throw validationError({ cannedReplyKey: 'validation.invalid' });
       const atts = await this.attachments(prisma, input.attachments, { userId: actor.userId });
       const now = new Date();
       return sysTx(async (tx) => {
+        const row = await this.lockedRow(tx, id);
+        if (row.status === 'closed') throw new AppException('TICKET_CLOSED');
+        // this member's sheet does not show the ticket resolved (a colleague resolved it meanwhile): nothing is posted
+        if (isStaleAnswer(input, row.status)) throw new AppException('CONFLICT', {}, {}, { status: row.status });
         const msg = await tx.supportMessage.create({ data: { ticketId: id, authorKind: 'support', authorId: actor.userId, body: input.body, isInternal: input.isInternal, cannedReplyKey: input.cannedReplyKey ?? null, attachments: atts as unknown as Prisma.InputJsonValue, at: now } });
         if (input.isInternal) return row;
         const status: TicketStatus = input.waitCustomer === false ? row.status : 'pending_customer';
@@ -449,17 +525,16 @@ export class SupportTicketService implements OnModuleInit {
   }
 
   private async transition(id: string, actor: PlatformActor, action: string, apply: (row: TicketRow, now: Date) => Prisma.SupportTicketUpdateInput | null, o: { notify?: boolean; reason?: string | null } = {}) {
-    const ticket = await sys(async () => {
-      const row = await this.adminRow(id);
+    // the rule is checked on the ticket as it is under the lock: of two members resolving at once, one wins and the other gets CONFLICT (04 §11)
+    const ticket = await sysTx(async (tx) => {
+      const row = await this.lockedRow(tx, id);
       const now = new Date();
       const data = apply(row, now);
       if (!data) return row;
-      return sysTx(async (tx) => {
-        const updated = await tx.supportTicket.update({ where: { id }, data });
-        if (o.notify && updated.status !== row.status) await this.notifyReply(tx, updated, `${updated.status}:${now.getTime()}`, updated.status);
-        await this.emit(tx, updated, now);
-        return updated;
-      });
+      const updated = await tx.supportTicket.update({ where: { id }, data });
+      if (o.notify && updated.status !== row.status) await this.notifyReply(tx, updated, `${updated.status}:${now.getTime()}`, updated.status);
+      await this.emit(tx, updated, now);
+      return updated;
     });
     await auditAdmin(this.audit, actor, { action: `support.${action}`, entity: 'SupportTicket', entityId: id, workspaceId: ticket.workspaceId, after: { status: ticket.status, assigneeId: ticket.assigneeId, incidentId: ticket.incidentId }, reason: o.reason ?? null });
     return this.adminGet(id, true);

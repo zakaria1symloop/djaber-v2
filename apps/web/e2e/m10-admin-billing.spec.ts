@@ -74,7 +74,7 @@ test('AT-DLG-68 / AT-BIL-09 Créer un plan: card preview follows the inputs, all
 test('ADM-04 editor: impact preview while editing, "Enregistrer la version 2", leave guard', async () => {
   await page.getByTestId(`edit-business-${tag}`).click();
   const editor = page.getByTestId('plan-editor');
-  await expect(editor).toContainText(`Modifier « Business ${tag} » (Plan.version 1 → 2)`);
+  await expect(editor).toContainText(`Modifier « Business ${tag} » (version 1 → 2)`);
   await editor.getByLabel('Pages max').fill('8');
   await expect(page.getByTestId('plan-impact')).toContainText('Impact : 0 abonné.');
   // leave guard on an in-app link
@@ -140,7 +140,7 @@ test('12 §26 subscriptions: dunning row RELANCE J0, manual payment partial (INV
   await dlg.getByLabel('Montant reçu (DA)').fill(String(Math.floor(remaining / 2)));
   await expect(page.getByTestId('dlg-manual-payment-submit')).toHaveText('Enregistrer le paiement partiel');
   await page.getByTestId('dlg-manual-payment-submit').click();
-  await expect(page.getByText(/Paiement partiel enregistré : reste/)).toBeVisible();
+  await expect(page.getByText(/Paiement partiel enregistré, reste/)).toBeVisible();
   await expect(row.locator('[data-pill]')).toHaveText('RELANCE J0');
 
   // the rest through « + Paiement manuel » (UX-007): workspace → its open invoice → the same payment dialog
@@ -168,7 +168,7 @@ test('AT-DLG-69 Abonnement — créer: an active subscription exists ⇒ SUBSCRI
   await dlg.locator('#s-plan').selectOption({ label: 'Pro' });
   await dlg.getByLabel('Raison').fill('Contrat signé salon Expo (offre privée)');
   await page.getByTestId('dlg-subscription-submit').click();
-  await expect(dlg).toContainText('SUBSCRIPTION_ALREADY_ACTIVE');
+  await expect(dlg).toContainText('Cet espace a déjà un abonnement actif'); // in words since 22/12 (no code in a static text)
   await dlg.getByRole('button', { name: "Modifier l'abonnement existant" }).click();
   await expect(page.getByRole('dialog')).toContainText(wsName);
   await expect(dlg.locator('#s-plan')).toBeDisabled();

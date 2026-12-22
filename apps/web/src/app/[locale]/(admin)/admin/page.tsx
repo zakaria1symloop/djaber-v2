@@ -1,19 +1,22 @@
 'use client';
 // /admin — Figma "ADM-01 — Platform admin — overview": period picker (`?period=7d|30d|90d`), 5 KPI tiles with sub-lines,
 // signups / activations / churn per day, platform alerts (code → `admin.alert.<code>`), top workspaces (credits),
-// AI cost per provider / model, trials expiring within 7 days.
+// AI cost per provider / model, trials expiring within 7 days, « Suspension proposée » (04 §12: ≥ 5 counterfeit rejections in 90 d).
 import { ADMIN_PERIODS, type AdminAlertDto, type AdminOverviewDto, type AdminPeriod } from '@djaber/shared';
 import { AdminAlertRow, BarChart, Card, ChartPanel, LegendChip, ListSkeleton, Menu, MenuItem, OpsKpiStrip, OpsKpiTile, RankPanel, Button, Skeleton } from '@djaber/ui';
 import { ChevronDown } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AdminPage, AdminQueryError } from '@/features/admin/admin-page';
 import { useAdminGet } from '@/features/admin/api';
+import { accountsTile } from '@/features/admin/overview-logic';
 import { courierLabel, useFormats } from '@/features/admin/ui';
 import { Link } from '@/i18n/navigation';
 import { compactAmount } from '@/lib/money';
 import { useT } from '@/lib/i18n';
 
 const linkCls = 'ts-label-micro text-accent-inbound hover:underline';
+/** « 319 Pro (302 en essai) »: the subscriptions of a plan, and those of them that pay nothing yet (tester 02/12 point 24). */
+const planCount = (t: ReturnType<typeof useT>, p: { name: string; count: number; trial?: number }) => (p.trial ? t('admin.overview.kpi.planTrial', { count: p.count, plan: p.name, trial: p.trial }) : `${p.count} ${p.name}`);
 
 export default function AdminOverviewPage() {
   const t = useT();
@@ -28,6 +31,7 @@ export default function AdminOverviewPage() {
   const setPeriod = (p: AdminPeriod) => router.replace(p === '30d' ? pathname : `${pathname}?period=${p}`, { scroll: false });
   const d = data.data;
   const k = d?.kpis;
+  const accounts = accountsTile(k, f.num);
   const days = { '7d': 7, '30d': 30, '90d': 90 }[period];
   const renderLink = (href: string, children: React.ReactNode, className: string) => (
     <Link href={href} className={className}>
@@ -60,11 +64,13 @@ export default function AdminOverviewPage() {
         <AdminQueryError error={data.error} onRetry={() => void data.refetch()} />
       ) : (
         <>
-          <OpsKpiStrip label={t('admin.overview.kpis')}>
+          <OpsKpiStrip label={t('admin.overview.kpis')} className="xl:grid-cols-6">
             <OpsKpiTile data-kpi="workspaces" context={k ? t('admin.overview.kpi.workspacesCtx', { count: k.workspaces.newInPeriod, suspended: k.workspaces.suspended }) : undefined} value={k ? f.num(k.workspaces.active) : '—'} unit={t('admin.overview.kpi.workspaces')} />
+            {/* ADM-01 « users » (03 §19): merchant accounts — the same population as the chart's sign-ups (an invited member is one) */}
+            <OpsKpiTile data-kpi="users" context={accounts.newInPeriod !== null ? t('admin.overview.kpi.usersCtx', { count: accounts.newInPeriod }) : undefined} value={accounts.value} unit={t('admin.overview.kpi.users')} />
             <OpsKpiTile
               data-kpi="mrr"
-              context={k ? [k.mrr.deltaPct !== null ? `${k.mrr.deltaPct > 0 ? '+' : ''}${k.mrr.deltaPct} %` : null, ...k.mrr.byPlan.map((p) => `${p.count} ${p.name}`), t('admin.overview.kpi.free', { count: k.mrr.free })].filter(Boolean).join(' · ') : undefined}
+              context={k ? [k.mrr.deltaPct !== null ? `${k.mrr.deltaPct > 0 ? '+' : ''}${k.mrr.deltaPct} %` : null, ...k.mrr.byPlan.map((p) => planCount(t, p)), t('admin.overview.kpi.free', { count: k.mrr.free })].filter(Boolean).join(' · ') : undefined}
               value={k ? f.num(k.mrr.amount) : '—'}
               unit={t('admin.overview.kpi.mrr')}
             />
@@ -187,8 +193,34 @@ export default function AdminOverviewPage() {
               ) : (
                 <p className="px-4 py-6 text-center ts-label-meta text-text-muted">{d ? t('admin.overview.trials.empty') : t('common.loading')}</p>
               )}
+              {/* tester 30/11 point 23: 10 lines and no word of the others */}
+              {d && (d.trialsExpiringTotal ?? 0) > d.trialsExpiring.length ? (
+                <p className="border-t border-line-hairline px-4 py-2 ts-label-micro text-text-muted" data-testid="trials-more">
+                  {t('admin.overview.trials.more', { shown: d.trialsExpiring.length, total: d.trialsExpiringTotal })}
+                </p>
+              ) : null}
             </Card>
           </div>
+          {/* ADM-01 « Suspension proposée » (02-route-map `/admin`, 04 §12, AT-MOD-07): the admin decides, nothing is automatic */}
+          <Card className="flex min-w-0 flex-col p-0" data-testid="suspension-proposed">
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line-hairline px-4 py-3">
+              <h2 className="ts-title">{t('admin.overview.suspension.title')}</h2>
+              <span className="ts-label-micro text-text-muted">{t('admin.overview.suspension.rule')}</span>
+            </header>
+            {(d?.suspensionProposed ?? []).length ? (
+              <ul className="divide-y divide-line-hairline">
+                {d!.suspensionProposed.map((w) => (
+                  <li key={w.id} className="flex items-center gap-3 px-4 py-2.5 text-[13px]" data-shop={w.id}>
+                    <Link href={`/admin/workspaces?sheet=${w.id}`} className="min-w-0 flex-1 truncate hover:underline">{w.name}</Link>
+                    <span className="whitespace-nowrap ts-label-micro text-accent-alert">{t('admin.overview.suspension.count', { count: w.counterfeit90d })}</span>
+                    <Link href={`/admin/workspaces?sheet=${w.id}`} className={linkCls}>{t('admin.overview.suspension.open')}</Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-4 py-6 text-center ts-label-meta text-text-muted">{d ? t('admin.overview.suspension.empty') : t('common.loading')}</p>
+            )}
+          </Card>
         </>
       )}
     </AdminPage>

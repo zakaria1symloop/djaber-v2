@@ -30,11 +30,13 @@ import { ADMIN_KEY } from '@/features/admin/platform';
 import { billingApi } from '@/features/billing/api';
 import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
+import { conflictOf } from '@/lib/conflict';
 import { errorMessage, fieldError, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
+import { relativeTime } from '@/lib/time';
 import { opsApi, opsKeys, useAdminSettings, useMetaApp } from './api';
 import { useLocalized, useWrite } from './common';
-import { flagOn, flagTarget, settingRefusal } from './logic';
+import { flagOn, flagTarget, rebaseDraft, sameValues, settingRefusal, staleSaveParams } from './logic';
 import { AppVersionDialog, FlagDialog, FlagEvaluateDialog, IncidentBannerDialog, MaintenanceDialog, MetaAppDialog, MetaPermissionDialog, ProviderDialog, SettingsHistoryDialog } from './settings-dialogs';
 
 // 21/12: `maxDevices` (devices one account may register, 1–100, default 20) was in the schema but not on the form
@@ -43,6 +45,8 @@ type LimitsForm = Record<(typeof LIMIT_FIELDS)[number], string>;
 type ContactsForm = { accountDeletionUrl: string; dpoEmail: string };
 
 const settingValue = <T,>(data: AdminSettingsDto, key: string): T | null => (data.settings.find((s) => s.key === key)?.value as T | undefined) ?? null;
+/** The version of a setting as this tab read it (0 = never saved) — sent with the save (optimistic check, PFS-018). */
+const settingVersion = (data: AdminSettingsDto, key: string): number => data.settings.find((s) => s.key === key)?.version ?? 0;
 
 export function SettingsPage() {
   const t = useT();
@@ -53,6 +57,10 @@ export function SettingsPage() {
   const [history, setHistory] = useState(false);
   const [limits, setLimits] = useState<LimitsForm | null>(null);
   const [contacts, setContacts] = useState<ContactsForm | null>(null);
+  // PFS-018 (fix 22/12): the values each draft started from — when the server values move under it, the fields the admin
+  // did not touch follow them and the touched ones stay
+  const [limitsRead, setLimitsRead] = useState<LimitsForm | null>(null);
+  const [contactsRead, setContactsRead] = useState<ContactsForm | null>(null);
   const [manualReview, setManualReview] = useState<boolean | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -72,6 +80,25 @@ export function SettingsPage() {
       manualReview: settingValue<Partial<ModerationPolicy>>(settings.data, 'moderation_policy')?.manualReviewAll !== false,
     };
   }, [settings.data]);
+  useEffect(() => {
+    if (!base) return;
+    if (limits && limitsRead && !sameValues(limitsRead, base.limits)) {
+      setLimits(rebaseDraft(limits, limitsRead, base.limits));
+      setLimitsRead(base.limits);
+    }
+    if (contacts && contactsRead && !sameValues(contactsRead, base.contacts)) {
+      setContacts(rebaseDraft(contacts, contactsRead, base.contacts));
+      setContactsRead(base.contacts);
+    }
+  }, [base, limits, limitsRead, contacts, contactsRead]);
+  const editLimits = (l: LimitsForm) => {
+    if (!limits && base) setLimitsRead(base.limits);
+    setLimits(l);
+  };
+  const editContacts = (c: ContactsForm) => {
+    if (!contacts && base) setContactsRead(base.contacts);
+    setContacts(c);
+  };
   const formLimits = limits ?? base?.limits ?? null;
   const formContacts = contacts ?? base?.contacts ?? null;
   const limitsDirty = !!limits && !!base && LIMIT_FIELDS.some((f) => limits[f] !== base.limits[f]);
@@ -82,10 +109,21 @@ export function SettingsPage() {
   const { guard } = useLeaveGuard(dirty, t('nav.admin.settings'));
 
   const save = async (why: string) => {
-    if (!base || !formLimits || !formContacts) return;
+    if (!base || !formLimits || !formContacts || !settings.data) return;
+    const read = settings.data;
     setSaving(true);
     setErrors({});
     const next: Record<string, string> = {};
+    // PFS-018 (fix 22/12): another member saved this setting since the tab read it (`409 CONFLICT`) — said under its panel
+    // with the name and the age; the draft stays, the page reads the values again (see the effect above)
+    let stale = false;
+    const staleRefused = (e: unknown, panel: string): boolean => {
+      const c = conflictOf(e);
+      if (!c) return false;
+      stale = true;
+      next[panel] = t('adminSettings.conflict.form', staleSaveParams(c, t('adminSettings.conflict.someone'), (iso) => relativeTime(iso, locale)));
+      return true;
+    };
     // each section is its own setting: a saved one leaves the dirty state even when the other one is refused
     const ok = { limits: false, contacts: false, policy: false };
     // 21/12: a refusal of the motive is written under the « Motif » field (the dialog stays open); `true` when it was one
@@ -102,18 +140,18 @@ export function SettingsPage() {
         if (outside.length) for (const f of outside) next[`limit.${f}`] = rangeText(t, f, 'adminSettings.limits.outOfRange');
         else
           try {
-            await opsApi.putSetting('limits', value, why);
+            await opsApi.putSetting('limits', value, why, settingVersion(read, 'limits'));
             ok.limits = true;
           } catch (e) {
             const fields = e instanceof ApiError ? (e.body.fields ?? {}) : {};
             const named = LIMIT_FIELDS.filter((f) => fields[`value.${f}`]);
             for (const f of named) next[`limit.${f}`] = rangeText(t, f, 'adminSettings.limits.outOfRange');
-            if (!named.length && !reasonRefused(e)) next.limits = errorMessage(e, t);
+            if (!named.length && !staleRefused(e, 'limits') && !reasonRefused(e)) next.limits = errorMessage(e, t);
           }
       }
       if (contactsDirty) {
         try {
-          await opsApi.putSetting('legal_contacts', { accountDeletionUrl: formContacts.accountDeletionUrl.trim(), dpoEmail: formContacts.dpoEmail.trim().toLowerCase() }, why);
+          await opsApi.putSetting('legal_contacts', { accountDeletionUrl: formContacts.accountDeletionUrl.trim(), dpoEmail: formContacts.dpoEmail.trim().toLowerCase() }, why, settingVersion(read, 'legal_contacts'));
           ok.contacts = true;
         } catch (e) {
           // 21/12: the refused contact is named under its own field (URL / e-mail), not only under the panel
@@ -122,21 +160,27 @@ export function SettingsPage() {
           const mail = fieldError(t, refused.dpoEmail, { max: ADMIN_TEXT_MAX.email });
           if (url) next['contact.accountDeletionUrl'] = url;
           if (mail) next['contact.dpoEmail'] = mail;
-          if (!url && !mail && !reasonRefused(e)) next.contacts = errorMessage(e, t);
+          if (!url && !mail && !staleRefused(e, 'contacts') && !reasonRefused(e)) next.contacts = errorMessage(e, t);
         }
       }
       if (policyDirty) {
         try {
-          await opsApi.putSetting('moderation_policy', { manualReviewAll: formManualReview }, why);
+          await opsApi.putSetting('moderation_policy', { manualReviewAll: formManualReview }, why, settingVersion(read, 'moderation_policy'));
           ok.policy = true;
         } catch (e) {
-          if (!reasonRefused(e)) next.policy = errorMessage(e, t);
+          if (!staleRefused(e, 'policy') && !reasonRefused(e)) next.policy = errorMessage(e, t);
         }
       }
       setErrors(next);
-      if (ok.limits || ok.contacts || ok.policy) await qc.invalidateQueries({ queryKey: opsKeys.settings });
-      if (ok.limits) setLimits(null);
-      if (ok.contacts) setContacts(null);
+      if (ok.limits || ok.contacts || ok.policy || stale) await qc.invalidateQueries({ queryKey: opsKeys.settings });
+      if (ok.limits) {
+        setLimits(null);
+        setLimitsRead(null);
+      }
+      if (ok.contacts) {
+        setContacts(null);
+        setContactsRead(null);
+      }
       if (ok.policy) setManualReview(null);
       if (!Object.keys(next).length) toast({ tone: 'success', message: t('adminSettings.saved') });
     } finally {
@@ -184,10 +228,10 @@ export function SettingsPage() {
           </div>
           <div className="flex min-w-0 flex-col gap-5">
             <ModerationPolicyPanel value={formManualReview} onChange={setManualReview} error={errors.policy} />
-            <LegalPanel docs={settings.data.legal} contacts={formContacts} onContacts={(c) => setContacts(c)} error={errors.contacts} fieldErrors={errors} />
+            <LegalPanel docs={settings.data.legal} contacts={formContacts} onContacts={editContacts} error={errors.contacts} fieldErrors={errors} />
             <MetaPanel permissions={settings.data.metaPermissions} />
             <ProvidersPanel providers={settings.data.providers} />
-            <LimitsPanel value={formLimits} onChange={(l) => setLimits(l)} error={errors.limits} fieldErrors={errors} />
+            <LimitsPanel value={formLimits} onChange={editLimits} error={errors.limits} fieldErrors={errors} />
           </div>
         </div>
       ) : null}

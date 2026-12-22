@@ -49,7 +49,7 @@ it('analysis import creates unknown categories and reports refused rows with a t
     .expect((r) => expect([200, 201]).toContain(r.status));
   expect(refused.body.data.failed).toHaveLength(1);
   const f = refused.body.data.failed[0];
-  expect(f.code).toBe('PLAN_LIMIT');
+  expect(f.code).toBe('PLAN_LIMIT_GRANDFATHERED'); // 61 products for a limit of 50: above it (04 §14, 22/12) — at the limit it is PLAN_LIMIT
   expect(f.message).not.toBe(f.code);
   expect(f.message).not.toMatch(/\{\w+\}/);
 });

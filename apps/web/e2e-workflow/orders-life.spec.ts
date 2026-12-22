@@ -1147,7 +1147,7 @@ test.describe('Orders — order life', () => {
           .eq('status', o.status, 'returned')
           .eq('delivery status', o.deliveryStatus, 'returned')
           .eq('stock on hand', st.stock, combo.restock ? 10 : 8)
-          .eq('movements', mv.map((m) => `${m.type} ${m.quantity} ${m.reason}`), combo.restock ? ['out -2 order_created', 'return 2 order_returned'] : ['out -2 order_created', 'adjustment_out 0 loss'])
+          .eq('movements', mv.map((m) => `${m.type} ${m.quantity} ${m.reason}`), combo.restock ? ['out -2 order_created', 'return 2 order_returned'] : ['out -2 order_created']) // no movement since 21/12 (DLV-048): the order history and the parcel say « marchandise non remise en stock »
           .eq('paid', o.amountPaid, 0)
           .eq('payment lines', o.payments.length, 0)
           .eq('left to collect', o.remaining, 0)

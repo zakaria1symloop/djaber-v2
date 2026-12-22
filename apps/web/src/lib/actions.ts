@@ -36,6 +36,8 @@ export const reasonValue = (t: TFunction, name: string, value: ReasonValue, o: P
   }
   if (DATE_PARAMS.has(name) && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) return formatDate(value, (t.locale ?? 'fr') as AppLocale);
   if (MONEY_PARAMS.has(name) && typeof value === 'number') return formatMoney(value);
+  // what a plan counts (PLAN_LIMIT {resource}) is named in the reader's language — « produits », never « products » (22/12)
+  if (name === 'resource' && t.has(`plan.resource.${value}`)) return t(`plan.resource.${value}`);
   return String(value);
 };
 

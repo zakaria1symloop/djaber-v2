@@ -19,6 +19,7 @@ import type {
 import { prisma, Prisma, TenantContext, type Channel, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { planLimitError } from '../../core/errors/plan-limit';
 import type { CursorPage } from '../../core/http/pagination';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { RedisService } from '../../core/redis/redis.provider';
@@ -316,7 +317,7 @@ export class ChannelService {
         const slots = await pageSlots(tx);
         if (slots.free < 1) {
           const other = swapWithChannelId && swapWithChannelId !== id ? await tx.channel.findFirst({ where: { id: swapWithChannelId } }) : null;
-          if (!other || !occupiesSlot(other)) throw new AppException('PLAN_LIMIT', { resource: 'pages', limit: slots.limit, current: slots.current });
+          if (!other || !occupiesSlot(other)) throw planLimitError('pages', slots.limit, slots.current);
           const paused = await tx.channel.update({ where: { id: other.id }, data: { status: 'paused', pausedReason: 'plan' } });
           await this.events.changed(tx, paused, { kind: 'disabled', description: 'swapped', ...this.actor() });
         }

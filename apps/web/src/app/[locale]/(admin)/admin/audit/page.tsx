@@ -43,6 +43,7 @@ export default function AdminAuditPage() {
   const [wsName, setWsName] = useState<string | undefined>(undefined);
   const period = filterText(s, 'period') || (hasRange ? '' : '7d');
   const wsId = filterText(s, 'workspaceId');
+  const sessionId = filterText(s, 'impersonationSessionId');
   // J13-6: a filter loaded from the URL (?workspaceId=) is named after the shop of its rows, not « 01A1E51E »
   const wsLabel = wsName ?? query.data?.rows.find((r) => r.target.workspace?.id === wsId)?.target.workspace?.name;
   const quick: AdminFilter[] = useMemo(
@@ -61,9 +62,24 @@ export default function AdminAuditPage() {
       },
       { kind: 'single', key: 'period', label: t('admin.audit.filter.period', { period: period ? t(`admin.audit.period.${period}`) : '…' }), chipLabel: t('admin.subs.filter.period'), options: Object.keys(PERIOD_DAYS).map((p) => ({ value: p, label: t(`admin.audit.period.${p}`) })) },
       { kind: 'single', key: 'impersonation', label: t('admin.audit.filter.impersonation'), options: (['only', 'exclude'] as const).map((v) => ({ value: v, label: t(`admin.audit.impersonation.${v}`) })) },
+      // tester 15/12 point 59: the list narrowed to one session (« Voir toutes les actions de cette session ») showed no chip —
+      // nothing said why rows were missing, nothing removed the filter. Shown only while it applies.
+      ...(sessionId
+        ? [
+            {
+              kind: 'custom' as const,
+              key: 'impersonationSessionId',
+              label: t('admin.audit.filter.session'),
+              active: 1,
+              chip: sessionId.slice(0, 8),
+              clear: () => list.setFilter('impersonationSessionId', null),
+              render: () => <p className="max-w-xs p-3 ts-label-meta text-text-secondary">{t('admin.audit.filter.sessionHint')}</p>,
+            },
+          ]
+        : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, team.data, wsId, wsLabel, period, actionOptions],
+    [t, team.data, wsId, wsLabel, period, actionOptions, sessionId],
   );
   const context = (r: AuditLogDto) => [r.context.ip, r.context.userAgent ? (/mobile|android|iphone/i.test(r.context.userAgent) ? 'mobile' : 'web') : r.actor.type === 'system' ? 'auto' : null].filter(Boolean).join(' · ') || '—';
   const columns: Column<AuditLogDto>[] = [

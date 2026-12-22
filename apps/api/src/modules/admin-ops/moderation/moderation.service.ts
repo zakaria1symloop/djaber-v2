@@ -29,6 +29,29 @@ import { NotificationProducer } from '../../notifications/notification.producer'
 import { auditAdmin, iso, sys, sysTx, toUserRef, userRefSelect, type PlatformActor } from '../admin-ops.util';
 import { TrustLevelService } from './trust-level.service';
 import { AdminNotifier } from '../../notifications/admin-notifier.service';
+import { merchantInstructions } from '../../agents/agent.presenter';
+
+/**
+ * What the moderator reads of an agent prompt: the merchant's own instructions. The stored text starts with the block the
+ * platform generates from the agent settings (« [STYLE — generated… ] … [/STYLE] »): the 400 characters shown were that block,
+ * and the sentence carrying the flagged word was never on screen (run of 22/12, MOD-109).
+ */
+/**
+ * What refuses a bulk (or row) « Rejeter » before any item is read. A refusal without its reason or its message to the
+ * merchant is `MODERATION_REASON_REQUIRED` — « Motif et message au marchand obligatoires. » (04 §12 Decisions, 11, AT-MOD-04),
+ * as on the single-item route; the dialog read « Vérifiez les champs. » (run of 22/12, MOD-103 / MOD-105). Only a missing
+ * `reasonTemplateKey`, which no user types, stays a plain validation error. Null when the refusal may go on.
+ */
+export const bulkRejectRefusal = (input: { decision?: string | null; reasonTemplateKey?: string | null; merchantMessage?: string | null }): { code: 'MODERATION_REASON_REQUIRED' | 'VALIDATION_ERROR'; fields: Record<string, string> } | null => {
+  const fields: Record<string, string> = {};
+  if (!input.decision) fields.decision = 'validation.required';
+  if (!input.reasonTemplateKey) fields.reasonTemplateKey = 'validation.required';
+  if (!input.merchantMessage?.trim()) fields.merchantMessage = 'validation.required';
+  if (!Object.keys(fields).length) return null;
+  return { code: fields.decision || fields.merchantMessage ? 'MODERATION_REASON_REQUIRED' : 'VALIDATION_ERROR', fields };
+};
+export const PROMPT_EXCERPT_MAX = 400;
+export const promptExcerpt = (stored: string | null | undefined): string => merchantInstructions(stored ?? '').slice(0, PROMPT_EXCERPT_MAX);
 
 export type DecisionKind = 'approve' | 'reject' | 'request_changes';
 const OPEN: ModerationItem['status'][] = ['pending'];
@@ -133,7 +156,7 @@ export class ModerationService {
         ? r.type === 'agent_name'
           ? // owner request 11/11: the names to approve, and the ones customers read today
             { id: r.agent.id, name: typeof snap.name === 'string' ? snap.name : r.agent.name, excerpt: '', displayName: typeof snap.displayName === 'string' ? snap.displayName : null, approvedName: typeof snap.approvedName === 'string' ? snap.approvedName : null, approvedDisplayName: typeof snap.approvedDisplayName === 'string' ? snap.approvedDisplayName : null }
-          : { id: r.agent.id, name: r.agent.name, excerpt: (typeof snap.excerpt === 'string' ? snap.excerpt : r.agent.customInstructions).slice(0, 400) }
+          : { id: r.agent.id, name: r.agent.name, excerpt: promptExcerpt(typeof snap.excerpt === 'string' ? snap.excerpt : r.agent.customInstructions) }
         : null,
       category: r.category ? { id: r.category.id, name: r.category.name } : null,
       aiScore: r.aiScore === null ? null : Number(r.aiScore),
@@ -312,11 +335,9 @@ export class ModerationService {
 
   async bulk(kind: 'approve' | 'reject' | 'assign', input: ModerationBulkInput, actor: PlatformActor, ctx: BulkCtx) {
     if (kind === 'reject') {
-      const fields: Record<string, string> = {};
-      if (!input.decision) fields.decision = 'validation.required';
-      if (!input.reasonTemplateKey) fields.reasonTemplateKey = 'validation.required';
-      if (!input.merchantMessage?.trim()) fields.merchantMessage = 'validation.required';
-      if (Object.keys(fields).length) throw validationError(fields);
+      const refusal = bulkRejectRefusal(input);
+      if (refusal?.code === 'MODERATION_REASON_REQUIRED') throw new AppException('MODERATION_REASON_REQUIRED', {}, refusal.fields);
+      if (refusal) throw validationError(refusal.fields);
     }
     if (kind === 'assign' && input.assigneeId === undefined) throw validationError({ assigneeId: 'validation.required' });
     return runBulk(

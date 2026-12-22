@@ -10,12 +10,15 @@ import { adminWrite, useAdminGet, useAdminInvalidate, useAdminList } from '../ap
 import { AdminDialog, NO_ERRORS, toServerErrors, useOnOpen, type ServerErrors } from '../dialog-kit';
 import { WorkspacePicker } from '../pickers';
 import { fullName, useFormats } from '../ui';
+import { packNamesOf, toPackName } from './pack-draft';
 
 export function PackDialog({ pack, open, onClose }: { pack: CreditPackAdminDto | null; open: boolean; onClose: () => void }) {
   const t = useT();
   const invalidate = useAdminInvalidate();
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
+  const [nameAr, setNameAr] = useState('');
+  const [nameEn, setNameEn] = useState('');
   const [credits, setCredits] = useState('');
   const [price, setPrice] = useState('');
   const [google, setGoogle] = useState('');
@@ -28,7 +31,11 @@ export function PackDialog({ pack, open, onClose }: { pack: CreditPackAdminDto |
   const m = useMutation({ mutationFn: (fn: () => Promise<unknown>) => fn() });
   useOnOpen(open, () => {
     setSlug(pack?.slug ?? '');
-    setName(pack?.nameI18n?.fr ?? pack?.name ?? '');
+    // fix 22/12 (tester point 48): the three names the pack holds, so that saving keeps (or fills in) Arabic and English
+    const names = packNamesOf(pack);
+    setName(names.fr);
+    setNameAr(names.ar);
+    setNameEn(names.en);
     setCredits(pack ? String(pack.credits) : '');
     setPrice(pack ? String(pack.priceWebDzd) : '');
     setGoogle(pack?.googleProductId ?? '');
@@ -43,7 +50,7 @@ export function PackDialog({ pack, open, onClose }: { pack: CreditPackAdminDto |
   const creditsError = credits !== '' && !(Number(credits) > 0) ? t('admin.validation.positive') : undefined;
   const submit = async () => {
     setErrors(NO_ERRORS);
-    const common = { name: { fr: name.trim() }, credits: Number(credits), priceWebDzd: Number(price), isActive: active, visibleWeb: web, visibleMobile: mobile, isFeatured: featured };
+    const common = { name: toPackName({ fr: name, ar: nameAr, en: nameEn }), credits: Number(credits), priceWebDzd: Number(price), isActive: active, visibleWeb: web, visibleMobile: mobile, isFeatured: featured };
     try {
       if (pack) await m.mutateAsync(() => adminWrite(`/admin/credit-packs/${pack.id}`, 'PATCH', common));
       else await m.mutateAsync(() => adminWrite('/admin/credit-packs', 'POST', { slug: slug.trim(), ...common, googleProductId: google.trim() || null, appleProductId: apple.trim() || null }, true));
@@ -51,7 +58,7 @@ export function PackDialog({ pack, open, onClose }: { pack: CreditPackAdminDto |
       toast(t('admin.credits.pack.saved'));
       onClose();
     } catch (e) {
-      setErrors(toServerErrors(e, t, ['slug', 'name', 'credits', 'priceWebDzd', 'googleProductId', 'appleProductId']));
+      setErrors(toServerErrors(e, t, ['slug', 'name', 'name.fr', 'name.ar', 'name.en', 'credits', 'priceWebDzd', 'googleProductId', 'appleProductId']));
     }
   };
   return (
@@ -71,8 +78,14 @@ export function PackDialog({ pack, open, onClose }: { pack: CreditPackAdminDto |
         <Field label={t('admin.credits.pack.slug')} required htmlFor="pk-slug" error={errors.fields.slug}>
           <Input id="pk-slug" dir="ltr" value={slug} disabled={!!pack} onChange={(e) => setSlug(e.target.value.toLowerCase())} />
         </Field>
-        <Field label={t('admin.credits.col.pack')} required htmlFor="pk-name" error={errors.fields.name}>
-          <Input id="pk-name" value={name} onChange={(e) => setName(e.target.value)} />
+        <Field label={t('admin.credits.pack.nameFr')} required htmlFor="pk-name" error={errors.fields.name ?? errors.fields['name.fr']}>
+          <Input id="pk-name" lang="fr" value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label={t('admin.credits.pack.nameAr')} htmlFor="pk-name-ar" hint={t('admin.credits.pack.nameHint')} error={errors.fields['name.ar']}>
+          <Input id="pk-name-ar" dir="rtl" lang="ar" value={nameAr} onChange={(e) => setNameAr(e.target.value)} />
+        </Field>
+        <Field label={t('admin.credits.pack.nameEn')} htmlFor="pk-name-en" hint={t('admin.credits.pack.nameHint')} error={errors.fields['name.en']}>
+          <Input id="pk-name-en" dir="ltr" lang="en" value={nameEn} onChange={(e) => setNameEn(e.target.value)} />
         </Field>
         <Field label={t('admin.credits.col.credits')} required htmlFor="pk-credits" error={errors.fields.credits ?? creditsError}>
           <NumberInput id="pk-credits" value={credits} onValueChange={setCredits} />

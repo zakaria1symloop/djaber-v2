@@ -8,6 +8,7 @@ import { ConfigService } from '../../core/config/config.service';
 import { CryptoService } from '../../core/crypto/crypto.service';
 import { dbOf } from '../../core/db';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { planLimitError } from '../../core/errors/plan-limit';
 import { lockRowById } from '../../core/lock';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
@@ -90,7 +91,7 @@ export class InvitationService {
       const max = t.limits.maxMembers;
       if (max !== -1) {
         const open = await tx.invitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } });
-        if (members + open >= max) throw new AppException('PLAN_LIMIT', { resource: 'members', limit: max, current: members + open });
+        if (members + open >= max) throw planLimitError('members', max, members + open);
       }
       const row = await tx.invitation.create({
         data: {
@@ -149,7 +150,7 @@ export class InvitationService {
       const max = t.limits.maxMembers;
       if (max !== -1 && current.expiresAt <= now) {
         const [members, open] = await Promise.all([tx.membership.count({ where: { workspaceId: t.workspaceId } }), tx.invitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } })]);
-        if (members + open >= max) throw new AppException('PLAN_LIMIT', { resource: 'members', limit: max, current: members + open });
+        if (members + open >= max) throw planLimitError('members', max, members + open);
       }
       const row = await tx.invitation.update({
         where: { id },

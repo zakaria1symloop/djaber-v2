@@ -253,8 +253,8 @@ test.describe('Stock', () => {
       expected: 'Order « Retournée »; the stock goes 10 → 8 at the confirmation and back to 10 at the return; movement RETOUR +2 (8 → 10), reason « Retour de commande », reference = the order.',
     },
     {
-      id: 'STK-007', restore: false, title: 'Simple product: order returned WITHOUT « remettre en stock » leaves the stock and writes a loss line',
-      expected: 'Order « Retournée »; the stock stays 8 (the 2 units do not come back); no RETOUR movement; one journal line AJUST. − with quantity 0, reason « Perte », referencing the order (trace of the units not put back).',
+      id: 'STK-007', restore: false, title: 'Simple product: order returned WITHOUT « remettre en stock » leaves the stock and writes no movement',
+      expected: 'Order « Retournée »; the stock stays 8 (the 2 units do not come back); no RETOUR movement and no other journal line (rule of 21/12, DLV-048: the loss is told in the order history — « marchandise non remise en stock » — and on the parcel, not by a quantity-0 line).',
     },
   ]) {
     wfCase(
@@ -279,12 +279,13 @@ test.describe('Stock', () => {
         rec.seen(`movements page: ${rows.join(' ║ ')}`);
         await rec.shot(page, 'movements');
         if (!c.restore) {
-          // where does a person read HOW MANY units were lost? the journal line has quantity 0, the figure is in its note
-          await page.goto('/fr/stock');
-          const recent = page.getByTestId('recent-movements').locator(`li[data-movement="${moves[0]!.id}"]`);
-          const onDashboard = await recent.waitFor({ state: 'visible', timeout: 30_000 }).then(() => textOf(recent), () => '');
-          rec.seen(`stock dashboard › DERNIERS MOUVEMENTS, the loss line: « ${onDashboard || 'not found'} »`);
-          if (!rows.some((r) => r.includes('non remis en stock'))) rec.note(`The movements page has no note column: the loss line of a return without restock reads quantity 0 and « Perte » — the number of units not put back (note « ${moves[0]!.note} ») is not shown on that page${onDashboard.includes('non remis en stock') ? '; the stock dashboard shows it' : ''}.`);
+          // where does a person read that the units were not put back? in the order history (rule of 21/12, DLV-048)
+          await page.goto(`/fr/orders/${o.id}`);
+          const main = page.locator('main').first();
+          const told = await main.getByText('marchandise non remise en stock').first().waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
+          rec.seen(`order page of ${o.number}: « marchandise non remise en stock » ${told ? 'shown' : 'NOT shown'}`);
+          await rec.shot(page, 'order-history');
+          expect(told, 'the order page says the goods were not put back in stock').toBe(true);
         }
         expect(taken).toMatchObject({ stock: 8, reserved: 0 });
         expect(moves.find((m) => m.type === 'out')).toMatchObject({ quantity: -2, before: 10, after: 8, reason: 'order_created', ref: `order ${o.number}` });
@@ -296,8 +297,7 @@ test.describe('Stock', () => {
         } else {
           expect(s.stock).toBe(8);
           expect(moves.filter((m) => m.type === 'return')).toHaveLength(0);
-          expect(moves[0]).toMatchObject({ type: 'adjustment_out', quantity: 0, before: 8, after: 8, reason: 'loss', ref: `order ${o.number}` });
-          expect(rowWith(rows, 'AJUST. −', '8 → 8', 'Perte', o.number), 'movements page loss line of the return').toBeTruthy();
+          expect(moves.map((m) => m.type), 'newest first: the exit of the confirmation, then the entry of the 10 units at creation — nothing for the return').toEqual(['out', 'in']);
         }
       },
     );

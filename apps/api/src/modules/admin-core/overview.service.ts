@@ -11,6 +11,7 @@ import { DAY, freePlanName, pickLocal } from './admin.util';
 import { RoutingService } from '../ai/routing.service';
 import { modelUsable, routeHealth } from './ai-route-health';
 import { CONSUMPTION_ACTIONS } from '../credits/consumption';
+import { suspensionProposedShops } from '../admin-ops/moderation/trust-level.service';
 
 export type PlatformMetrics = {
   signups: number;
@@ -32,6 +33,8 @@ export type PlatformMetrics = {
   v?: number;
 };
 const PERIOD_DAYS: Record<AdminPeriod, number> = { '7d': 7, '30d': 30, '90d': 90 };
+/** Lines of « Essais qui expirent sous 7 j »; the total is sent beside them (`trialsExpiringTotal`). */
+export const TRIALS_LISTED = 10;
 /** `sched-daily-stats` recomputes yesterday and the 7 days before it (late rows), like the merchant rollup. */
 const RECOMPUTE_DAYS = 8;
 /**
@@ -178,11 +181,20 @@ export class AdminOverviewService implements OnModuleInit {
     const [cohortRow] = await prisma.$queryRaw<{ created: bigint; activated: bigint }[]>`
       SELECT count(*) AS created, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM "Channel" c WHERE c."workspaceId" = w.id)) AS activated
       FROM "Workspace" w WHERE w."createdAt" >= ${gte} AND w."deletedAt" IS NULL`;
-    const [byPlan, top, trials, incidents] = await Promise.all([
+    const trialsDue = { status: 'trial' as const, trialEndsAt: { gte: now, lt: new Date(now.getTime() + 7 * DAY) } };
+    const [byPlan, top, trials, incidents, trialByPlan, trialsTotal, usersTotal, suspensionProposed] = await Promise.all([
       prisma.subscription.groupBy({ by: ['planId'], where: { status: { in: [...CURRENT_STATUSES] } }, _count: { _all: true } }),
       prisma.$queryRaw<{ workspaceId: string; credits: bigint }[]>`SELECT "workspaceId", -sum("credits") AS credits FROM "CreditLedger" WHERE "kind" = 'debit' AND "action" IN ('text_reply', 'image_recognition', 'voice_transcription') AND "createdAt" >= ${gte} GROUP BY "workspaceId" ORDER BY credits DESC LIMIT 5`,
-      prisma.subscription.findMany({ where: { status: 'trial', trialEndsAt: { gte: now, lt: new Date(now.getTime() + 7 * DAY) } }, include: { workspace: { select: { id: true, name: true } } }, orderBy: { trialEndsAt: 'asc' }, take: 10 }),
+      prisma.subscription.findMany({ where: trialsDue, include: { workspace: { select: { id: true, name: true } } }, orderBy: { trialEndsAt: 'asc' }, take: TRIALS_LISTED }),
       prisma.incident.findMany({ where: { OR: [{ resolvedAt: null }, { resolvedAt: { gte } }], startedAt: { lt: now } }, select: { startedAt: true, resolvedAt: true, severity: true, components: true } }),
+      // tester 02/12 point 24: the plan counts beside the MRR held the trials, which pay nothing — said apart
+      prisma.subscription.groupBy({ by: ['planId'], where: { status: 'trial' }, _count: { _all: true } }),
+      // tester 30/11 point 23: 10 trials listed, the others not even counted
+      prisma.subscription.count({ where: trialsDue }),
+      // ADM-01 « users » (03 §19): merchant accounts, the same population as the chart's sign-ups
+      prisma.user.count({ where: { platformRole: 'none', deletedAt: null } }),
+      // ADM-01 « Suspension proposée » (04 §12, AT-MOD-07)
+      suspensionProposedShops(),
     ]);
     const plans = await prisma.plan.findMany({ where: { id: { in: [...byPlan.map((b) => b.planId)] } } });
     const topWs = top.length ? await prisma.workspace.findMany({ where: { id: { in: top.map((t) => t.workspaceId) } }, select: { id: true, name: true, subscriptions: { where: { status: { in: [...CURRENT_STATUSES] } }, include: { plan: true }, take: 1 } } }) : [];
@@ -218,10 +230,11 @@ export class AdminOverviewService implements OnModuleInit {
       to: today,
       kpis: {
         workspaces: { active: live.activeWorkspaces, newInPeriod: ms.reduce((s, m) => s + m.workspacesCreated, 0), suspended: live.suspended },
+        users: { total: usersTotal, newInPeriod: ms.reduce((s, m) => s + m.signups, 0) },
         mrr: {
           amount: live.mrr,
           deltaPct: prevMrr ? Math.round(((live.mrr - prevMrr) / prevMrr) * 100) : null,
-          byPlan: plans.filter((p) => p.slug !== 'free').map((p) => ({ slug: p.slug, name: pickLocal(p.name), count: byPlan.find((b) => b.planId === p.id)?._count._all ?? 0 })),
+          byPlan: plans.filter((p) => p.slug !== 'free').map((p) => ({ slug: p.slug, name: pickLocal(p.name), count: byPlan.find((b) => b.planId === p.id)?._count._all ?? 0, trial: trialByPlan.find((b) => b.planId === p.id)?._count._all ?? 0 })),
           free: byPlan.find((b) => plans.find((p) => p.id === b.planId)?.slug === 'free')?._count._all ?? 0,
         },
         credits: { consumed, aiCostUsd: aiCost, unchargedCostUsd: Math.max(0, Math.round((allCost - aiCost) * 100) / 100), marginPct: revenueDzd > 0 ? Math.round(((revenueDzd - costDzd) / revenueDzd) * 100) : null },
@@ -237,6 +250,8 @@ export class AdminOverviewService implements OnModuleInit {
       }),
       aiCostByModel: [...aiByModel.values()].sort((a, b) => b.costUsd - a.costUsd),
       trialsExpiring: trials.map((t) => ({ id: t.workspace.id, name: t.workspace.name, trialEndsAt: t.trialEndsAt!.toISOString(), orders: tOrders.find((o) => o.workspaceId === t.workspaceId)?._count._all ?? 0, pagesConnected: tPages.find((o) => o.workspaceId === t.workspaceId)?._count._all ?? 0, conversations: tConvs.find((o) => o.workspaceId === t.workspaceId)?._count._all ?? 0 })),
+      trialsExpiringTotal: trialsTotal,
+      suspensionProposed,
     };
   }
 

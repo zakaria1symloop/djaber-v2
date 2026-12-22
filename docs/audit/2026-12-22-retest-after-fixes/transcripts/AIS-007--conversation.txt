@@ -1,0 +1,10 @@
+CUSTOMER: salam khouya, nheb ncommandi 1 Veste en jean. smiti Amine Benali, 0555123456, Alger, Bab Ezzouar, cité 200 logements bt 4
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique 19918c79 ! Comment puis-je vous aider ?
+SHOP (AI agent): Hada récap ta3 la commande:
+- 1 × Veste en jean : 3 000 DA
+- Tawsil l dar (Bab Ezzouar, Alger): 400 DA
+Total: 3 400 DA, tkhalles ki tewsel.
+Smitek: Amine Benali
+Numéro: 0555123456
+Adresse: cité 200 logements bt 4, Bab Ezzouar, Alger
+Ktebli « ih » bach nconfirmi la commande, wela goulli wach nbeddlou.

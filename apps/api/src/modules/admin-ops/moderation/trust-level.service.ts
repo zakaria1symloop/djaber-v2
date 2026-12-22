@@ -93,14 +93,8 @@ export class TrustLevelService implements OnModuleInit {
   }
 
   /** ADM-01 "Suspension proposée": ≥ 5 counterfeit rejections in 90 days. */
-  async suspensionProposed() {
-    const rows = await sys(() =>
-      prisma.$queryRaw<{ id: string; name: string; n: bigint }[]>`
-        SELECT w."id", w."name", count(*) AS n FROM "ModerationItem" m JOIN "Workspace" w ON w."id" = m."workspaceId"
-        WHERE m."decision" = 'counterfeit' AND m."status" IN ('rejected','appealed','appeal_rejected') AND m."decidedAt" >= now() - interval '90 days' AND w."status" <> 'suspended'
-        GROUP BY w."id", w."name" HAVING count(*) >= ${SUSPENSION_COUNTERFEIT} ORDER BY n DESC LIMIT 50`,
-    );
-    return rows.map((r) => ({ id: r.id, name: r.name, counterfeit90d: Number(r.n) }));
+  suspensionProposed() {
+    return suspensionProposedShops();
   }
 
   /** `POST /admin/workspaces/:id/trust-level { trustLevel, reason }` — manual change by a moderator (audited with reason). */
@@ -127,4 +121,15 @@ export class TrustLevelService implements OnModuleInit {
       return { promoted, watched };
     });
   }
+}
+
+/** ADM-01 « Suspension proposée » for the overview too (`AdminOverviewService`, another module): one query, one definition (04 §12). */
+export async function suspensionProposedShops(): Promise<{ id: string; name: string; counterfeit90d: number }[]> {
+  const rows = await sys(() =>
+    prisma.$queryRaw<{ id: string; name: string; n: bigint }[]>`
+      SELECT w."id", w."name", count(*) AS n FROM "ModerationItem" m JOIN "Workspace" w ON w."id" = m."workspaceId"
+      WHERE m."decision" = 'counterfeit' AND m."status" IN ('rejected','appealed','appeal_rejected') AND m."decidedAt" >= now() - interval '90 days' AND w."status" <> 'suspended'
+      GROUP BY w."id", w."name" HAVING count(*) >= ${SUSPENSION_COUNTERFEIT} ORDER BY n DESC LIMIT 50`,
+  );
+  return rows.map((r) => ({ id: r.id, name: r.name, counterfeit90d: Number(r.n) }));
 }

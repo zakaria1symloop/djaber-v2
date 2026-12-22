@@ -44,17 +44,19 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const cached = await client.get(rkey);
     if (cached === 'inflight') throw new AppException('CONFLICT');
     if (cached) {
-      const c = JSON.parse(cached) as { hash: string; status: number; body: unknown };
+      const c = JSON.parse(cached) as { hash: string; status: number; body: unknown; warnings?: unknown[] };
       if (c.hash !== hash) throw new AppException('IDEMPOTENCY_MISMATCH');
       res.setHeader('Idempotent-Replayed', 'true');
       res.status(c.status);
+      // the stored answer is the whole answer: its `meta.warnings` too (a partial manual payment — SUB-006, 22/12)
+      if (c.warnings?.length) req.warnings = c.warnings;
       return c.body;
     }
     const ok = await client.set(rkey, 'inflight', 'EX', 60, 'NX');
     if (!ok) throw new AppException('CONFLICT');
     try {
       const body = await lastValueFrom(next.handle(), { defaultValue: undefined });
-      await client.set(rkey, JSON.stringify({ hash, status: res.statusCode, body: body ?? null }), 'EX', TTL_S);
+      await client.set(rkey, JSON.stringify({ hash, status: res.statusCode, body: body ?? null, ...(req.warnings?.length ? { warnings: req.warnings } : {}) }), 'EX', TTL_S);
       if (t.workspaceId) {
         await prisma.idempotencyKey
           .create({

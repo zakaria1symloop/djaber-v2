@@ -89,7 +89,7 @@ export function connectOutcome(report: ConnectReport): ConnectOutcome {
 /** Row of "Rapport de connexion": CONNECTÉE · EN ATTENTE META · IGNORÉE (code) · LIMITE (PLAN_LIMIT) · AVERTISSEMENT. */
 export type ReportRowKind = 'connected' | 'pending' | 'ignored' | 'limit' | 'warning';
 export const reportRowKind = (p: Pick<ConnectReportPage, 'status' | 'code'>): ReportRowKind => {
-  if (p.code === 'PLAN_LIMIT') return 'limit';
+  if (p.code === 'PLAN_LIMIT' || p.code === 'PLAN_LIMIT_GRANDFATHERED') return 'limit';
   if (p.status === 'pending_review' || p.code === 'PAGE_INSTAGRAM_PENDING_APPROVAL') return 'pending';
   if (p.status === 'warning') return 'warning';
   if (p.status === 'connected') return 'connected';

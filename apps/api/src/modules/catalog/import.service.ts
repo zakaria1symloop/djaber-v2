@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { prisma, TenantContext, type Job, type Prisma, type Product, type Tx } from '@djaber/db';
 import { IMPORT_FIELDS, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, systemUnitText, type ImportField, type ImportMappingInput, type ImportPreviewResult, type ImportPreviewRow } from '@djaber/shared';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
+import { planLimitError } from '../../core/errors/plan-limit';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { StorageService } from '../../core/storage/storage.service';
@@ -310,7 +311,7 @@ export class ImportService implements OnModuleInit {
       else if (holder) throw skuTaken();
       else creates.push(r);
     }
-    if (creates.length > ctx.slots.free) throw new AppException('PLAN_LIMIT', { resource: 'products', limit: ctx.slots.limit, current: ctx.slots.current });
+    if (creates.length > ctx.slots.free) throw planLimitError('products', ctx.slots.limit, ctx.slots.current);
     const skus = creates.map((r) => str(r.values.sku) ?? this.skus.generate());
     if ((await this.skus.taken(tx, skus)).size) throw skuTaken();
 

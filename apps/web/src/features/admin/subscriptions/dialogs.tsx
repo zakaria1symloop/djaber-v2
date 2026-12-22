@@ -15,6 +15,7 @@ import { adminWrite, adminWriteRaw, useAdminGet, useAdminInvalidate, useAdminJob
 import { AdminDialog, NO_ERRORS, ReasonField, reasonOk, toServerErrors, useOnOpen, without, type ServerErrors } from '../dialog-kit';
 import { WorkspacePicker } from '../pickers';
 import { useFormats } from '../ui';
+import { discountValueIssue } from './logic';
 
 export type InvoiceRef = { id: string; number: string; amount: number; remaining: number; workspace: { id: string; name: string } };
 const METHODS = ['manual_transfer', 'manual_ccp', 'manual_cash'] as const;
@@ -294,6 +295,8 @@ export function SubscriptionActionDialog({ sub, action, onClose }: { sub: AdminS
     }
   };
   const destructive = action === 'cancel' || action === 'cancel_now';
+  // fix 22/12 (tester point 38): a value above its limit is said under the field, with the limit, before anything is sent
+  const valueIssue = action === 'discount' ? discountValueIssue(kind, value) : undefined;
   return (
     <AdminDialog
       open
@@ -305,7 +308,7 @@ export function SubscriptionActionDialog({ sub, action, onClose }: { sub: AdminS
       note={t(`admin.subs.${action}.note`, { date: f.date(sub.currentPeriodEnd) })}
       destructive={destructive}
       submitLabel={t(`admin.subs.${action}.submit`)}
-      disabled={!reasonOk(reason) || (action === 'discount' && !Number(value))}
+      disabled={!reasonOk(reason) || (action === 'discount' && (!Number(value) || !!valueIssue))}
       pending={m.isPending}
       error={errors.form}
       onSubmit={() => void submit()}
@@ -328,7 +331,7 @@ export function SubscriptionActionDialog({ sub, action, onClose }: { sub: AdminS
               <option value="fixed">DA</option>
             </Select>
           </Field>
-          <Field label={t('admin.subs.discount.value')} required htmlFor="d-value" error={errors.fields.value}>
+          <Field label={t('admin.subs.discount.value')} required htmlFor="d-value" error={valueIssue ? t(valueIssue.key, valueIssue.params) : errors.fields.value}>
             <NumberInput id="d-value" value={value} onValueChange={edit('value', setValue)} />
           </Field>
           <Field label={t('admin.subs.discount.periods')} htmlFor="d-periods" error={errors.fields.periods}>

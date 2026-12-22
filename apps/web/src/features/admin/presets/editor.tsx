@@ -3,7 +3,7 @@
 // system prompt per locale with the 5 variables, tone · capabilities · handoff rules · max reply, publication checks
 // (from `POST …/versions/:v/test`), Historique des versions, Tester (bac à essai), Publier v{n}
 // (PRESET_LOCALE_INCOMPLETE). Published versions are immutable (PRESET_PUBLISHED_IMMUTABLE): a draft is created first.
-import { PRESET_PROMPT_VARIABLES, unknownPresetVariables, type AgentPresetAdminDto, type AgentPresetVersionDto } from '@djaber/shared';
+import { PRESET_PROMPT_VARIABLES, PRESET_REQUIRED_LOCALES, unknownPresetVariables, type AgentPresetAdminDto, type AgentPresetVersionDto } from '@djaber/shared';
 import { Button, Card, Dialog, Field, FormAlert, Input, ReadinessRow, Select, Textarea, toast } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
@@ -89,6 +89,8 @@ export function PresetEditor({ preset, locale, onLocale, canWrite }: { preset: A
     }
   };
   const missing = current?.missingLocales ?? [];
+  // French and Arabic are required to publish (04 §18): on a draft only the other languages « fall back to French »
+  const fallback = editable ? missing.filter((l) => !(PRESET_REQUIRED_LOCALES as readonly string[]).includes(l)) : missing;
   const checks = current?.testResults?.checks ?? [];
   const title = draftV ? t('admin.presets.editor.draftTitle', { name: preset.name.fr, version: draftV.version }) : t('admin.presets.editor.publishedTitle', { name: preset.name.fr, version: preset.currentVersion });
   const L = d.locales[locale];
@@ -125,7 +127,7 @@ export function PresetEditor({ preset, locale, onLocale, canWrite }: { preset: A
           );
         })}
       </div>
-      {missing.length && !missing.includes('fr') ? <p className="ts-label-micro !normal-case text-text-muted" data-testid="preset-fallback-note">{t('admin.presets.missingFallback', { locales: missing.map((l) => l.toUpperCase()).join(', ') })}</p> : null}
+      {fallback.length && !missing.includes('fr') ? <p className="ts-label-micro !normal-case text-text-muted" data-testid="preset-fallback-note">{t('admin.presets.missingFallback', { locales: fallback.map((l) => l.toUpperCase()).join(', ') })}</p> : null}
       <fieldset disabled={!editable || run.isPending} className="flex flex-col gap-4">
         <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
           <Field label={t('admin.presets.field.name', { locale: locale.toUpperCase() })} htmlFor="ps-name">

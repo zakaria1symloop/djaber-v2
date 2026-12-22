@@ -763,5 +763,8 @@
  "notification.channel.needs_reconnect.released.title": "{page}: page removed from your workspace by Djaber",
  "notification.channel.needs_reconnect.released.body": "The AI no longer replies on this page. Write to support if this was not expected.",
  "notification.payment.received.surplus.title": "Extra payment #{number}: {surplus} to refund",
- "notification.payment.received.surplus.body": "This online payment arrived when the order no longer owed that amount (old payment link, order already paid or closed). Refund {surplus} to the customer, then record the refund on the order."
+ "notification.payment.received.surplus.body": "This online payment arrived when the order no longer owed that amount (old payment link, order already paid or closed). Refund {surplus} to the customer, then record the refund on the order.",
+ "state.page.suspended.descriptionNote": "Reason: {reason}. Note from Djaber: “{note}”. Your data is kept. Contact support to lift the suspension.",
+ "notification.workspace.suspended.detail.title": "Workspace suspended by Djaber: {reason}",
+ "notification.workspace.suspended.detail.body": "Note: {note}. Your data is kept; contact support to lift the suspension."
 }

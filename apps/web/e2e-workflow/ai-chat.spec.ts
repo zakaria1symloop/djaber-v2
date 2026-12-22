@@ -935,11 +935,13 @@ test.describe('AI chat', () => {
       spec: 'known point 1.12 (row 55, PV-03 D2) ; docs/specs/04-business-rules.md §5',
     },
     async (ctx) => {
+      // an open order of another customer takes the whole stock on hand (3). Since 21/12 (ORD-004 / ORD-015, 04 §1) a product
+      // sold beyond its stock holds nothing for a new order: its page reads « RÉSERVÉ 0 », and the AI must keep offering it
       const before = await productNow(ctx.request, a, shop.mocassin.id);
-      if ((before.stockDetail?.availableForAi ?? 1) > 0) await placeOrder(ctx.request, a, { productId: shop.mocassin.id, quantity: before.stockDetail?.availableForAi ?? 3, phone: uniquePhone(), name: 'Autre Client' });
-      const now = await until(() => productNow(ctx.request, a, shop.mocassin.id), (p) => (p.stockDetail?.availableForAi ?? 1) <= 0, { timeoutMs: 10_000 });
-      ctx.rec.seen(`Mocassin daim after the reserving order: ${JSON.stringify(now.stockDetail)}`);
-      expect(now.stockDetail?.availableForAi ?? 1, 'the whole stock is reserved').toBeLessThanOrEqual(0);
+      await placeOrder(ctx.request, a, { productId: shop.mocassin.id, quantity: before.stock ?? 3, phone: uniquePhone(), name: 'Autre Client' });
+      const now = await productNow(ctx.request, a, shop.mocassin.id);
+      ctx.rec.seen(`Mocassin daim after the other customer's order of its whole stock: ${JSON.stringify(now.stockDetail)}`);
+      expect(now.stockDetail?.reserved ?? 0, 'a product sold beyond its stock shows no reserved unit').toBe(0);
       await d2(ctx, { p: shop.mocassin, control: shop.basket, family: 'chaussures', other: 'bijoux', orderable: true });
     },
   );

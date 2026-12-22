@@ -1,6 +1,6 @@
 // Pure rules of the support / settings / health admin screens (ADM-12/13/14). No business rule is computed here: the
 // API gives statuses, SLA minutes and states; these helpers only map them to labels, tabs and query strings.
-import { QUEUE_REPLAY_ALL_MAX, type AdminTicketDto, type AppVersionDto, type FeatureFlagDto, type QueueHealthDto } from '@djaber/shared';
+import { isAppVersion, QUEUE_REPLAY_ALL_MAX, type AdminTicketDto, type AppVersionDto, type FeatureFlagDto, type QueueHealthDto } from '@djaber/shared';
 import type { OpsState } from '@djaber/ui';
 import type { ApiQuery } from '@/lib/list-state';
 
@@ -124,7 +124,15 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 /** Raising `minVersion` is a "force update": the dialog asks for the 2FA code and shows the impact (PFS-01, AT-PFS-02). */
-export const isForceUpdate = (current: Pick<AppVersionDto, 'minVersion'>, nextMin: string) => /^\d+(\.\d+){1,3}$/.test(nextMin) && compareVersions(nextMin, current.minVersion) > 0;
+export const isForceUpdate = (current: Pick<AppVersionDto, 'minVersion'>, nextMin: string) => isAppVersion(nextMin) && compareVersions(nextMin, current.minVersion) > 0;
+/**
+ * The three version fields of « Versions de l'app » that are not written « x.y.z » (PFS-01; the same rule as the server,
+ * `isAppVersion`): the dialog names them under the field before « Enregistrer » (22/12: « abc » was only refused on save,
+ * « 1.2 » and « 1.2.3.4 » were stored).
+ */
+export const APP_VERSION_FIELDS = ['minVersion', 'recommendedVersion', 'latestVersion'] as const;
+export type AppVersionField = (typeof APP_VERSION_FIELDS)[number];
+export const badAppVersions = (v: Record<AppVersionField, string>): AppVersionField[] => APP_VERSION_FIELDS.filter((k) => !isAppVersion(v[k]));
 /** `minVersion` cannot exceed the published version while the store has not published it (AT-PFS-02 warning). */
 export const minAboveUnpublished = (v: Pick<AppVersionDto, 'storeStatus' | 'latestVersion'>, nextMin: string) => v.storeStatus !== 'published' && v.storeStatus !== 'rollout' && compareVersions(nextMin, v.latestVersion) > 0;
 
@@ -135,3 +143,19 @@ export function flagTarget(f: Pick<FeatureFlagDto, 'webPct' | 'mobilePct' | 'tar
 }
 /** Switch of the WEB / MOBILE column: on = the flag is active and its percentage is above 0. */
 export const flagOn = (f: Pick<FeatureFlagDto, 'isActive'>, pct: number) => f.isActive && pct > 0;
+
+/**
+ * A draft whose base moved (PFS-018, fix 22/12 — another member saved while this tab was open): the fields the admin did
+ * not touch follow the server, the touched ones stay as typed (12 « Modifié par quelqu'un d'autre »: draft kept).
+ * `read` = the values the draft started from; `current` = the values the server holds now.
+ */
+export const rebaseDraft = <T extends Record<string, string>>(draft: T, read: T, current: T): T =>
+  Object.fromEntries(Object.keys(draft).map((k) => [k, draft[k] === read[k] ? current[k] : draft[k]])) as T;
+/** Whether two readings of a form hold the same values. */
+export const sameValues = <T extends Record<string, string>>(a: T, b: T): boolean => Object.keys(a).every((k) => a[k] === b[k]);
+/** The parameters of « Modifié par {name} {ago} » from the `409 CONFLICT` of a stale save; `someone` when the author is unknown. */
+export const staleSaveParams = (c: { changedBy: string; changedAt: string | null }, someone: string, ago: (iso: string | null) => string): { name: string; ago: string } => ({
+  name: c.changedBy.trim() || someone,
+  ago: c.changedAt ? ago(c.changedAt) : '',
+});
+

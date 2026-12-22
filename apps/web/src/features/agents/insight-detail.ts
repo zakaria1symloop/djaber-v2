@@ -10,6 +10,8 @@ export const insightDetail = (t: TFunction, detail: string | null | undefined): 
   const raw = detail?.trim();
   if (!raw) return null;
   if (raw === 'faq_candidate') return t('agents.insights.detail.faqCandidate');
+  // 03 §24 SAFE-03 (fix 22/12): the insight left by an AI answer a member reported to Djaber (`reported_by_team:<reason>`)
+  if (/^reported_by_team\b/.test(raw)) return t.has('agents.insights.detail.reported') ? t('agents.insights.detail.reported') : null;
   // full-test 15/11 AGENTS-14: the error causes of an « Erreur IA » insight (`malformed_output:no_json`, `provider_error:503 …`)
   if (/^malformed_output\b/.test(raw)) return t('agents.insights.detail.malformed');
   if (/^(provider_error|provider_unavailable|provider|timeout|rate_limited|reaped|internal_error|aborted)\b/.test(raw)) return t('agents.insights.detail.providerError');

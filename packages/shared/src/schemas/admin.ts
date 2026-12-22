@@ -42,6 +42,13 @@ export const ADMIN_PERIODS = ['7d', '30d', '90d'] as const;
 export type AdminPeriod = (typeof ADMIN_PERIODS)[number];
 /** Preset prompt variables (ADM-07 "variables : {{shop_name}} {{catalog}} {{delivery_grid}} {{policies}} {{language}}"). */
 export const PRESET_PROMPT_VARIABLES = ['shop_name', 'catalog', 'delivery_grid', 'policies', 'language'] as const;
+/**
+ * Languages a preset version must carry to be published (03 AGV-08, 04 §18, AT-AGV-09): French AND Arabic. English may
+ * stay empty — agents in English then get the French texts. 22/12: the code asked French only.
+ */
+export const PRESET_REQUIRED_LOCALES = ['fr', 'ar'] as const;
+/** The required languages among the missing ones (order FR, AR); none ⇒ the languages do not block the publication. */
+export const presetBlockingLocales = (missing: readonly string[]): ('fr' | 'ar')[] => PRESET_REQUIRED_LOCALES.filter((l) => missing.includes(l));
 /** The `{{…}}` of a preset prompt that Djaber does not know, as typed (UX-159: « {{prix}} », « {{Prénom}} »). */
 export const unknownPresetVariables = (prompt: string): string[] =>
   [...new Set([...prompt.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)].map((m) => m[1]!))].filter((v) => !(PRESET_PROMPT_VARIABLES as readonly string[]).includes(v));
@@ -82,7 +89,13 @@ export type AdminOverviewDto = {
   to: string;
   kpis: {
     workspaces: { active: number; newInPeriod: number; suspended: number };
-    mrr: { amount: number; deltaPct: number | null; byPlan: { slug: string; name: string; count: number }[]; free: number };
+    /**
+     * ADM-01 « users » (03 §19; workflow test 22/12 ADW-001): merchant accounts (no platform role, not deleted), a member invited
+     * into a shop included — `newInPeriod` is the sum of the chart's sign-ups, so the tile and the chart agree.
+     */
+    users: { total: number; newInPeriod: number };
+    /** `byPlan[].count` = every current subscription of the plan, `trial` = those of them still on trial (they pay nothing: tester 02/12 point 24) */
+    mrr: { amount: number; deltaPct: number | null; byPlan: { slug: string; name: string; count: number; trial: number }[]; free: number };
     /**
      * journey J13v-2 — one margin basis: `aiCostUsd` = AI cost of the CHARGED runs (`AiRun.creditsCharged > 0`), revenue =
      * the consumed (charged) credits × credit price, `marginPct` compares the two. Runs nobody pays for (playground tests,
@@ -99,6 +112,10 @@ export type AdminOverviewDto = {
   topWorkspaces: { id: string; name: string; planSlug: string; planName: string; credits: number }[];
   aiCostByModel: { provider: string; model: string; capability: string; costUsd: number; units: number; unit: 'credits' | 'notes' | 'photos' }[];
   trialsExpiring: { id: string; name: string; trialEndsAt: string; orders: number; pagesConnected: number; conversations: number }[];
+  /** how many trials end within 7 days in all — the list above holds the first 10 (tester 30/11 point 23) */
+  trialsExpiringTotal: number;
+  /** ADM-01 « Suspension proposée » (04 §12, AT-MOD-07): shops not suspended with ≥ 5 counterfeit rejections in 90 days; the admin decides */
+  suspensionProposed: { id: string; name: string; counterfeit90d: number }[];
 };
 /** `GET /admin/alerts` — the ADM-01 "Alertes plateforme" list. `code` = i18n key suffix `admin.alert.<code>` (params interpolated). */
 export type AdminAlertCode = 'ai_error_rate' | 'ai_route_degraded' | 'ai_request_too_large' | 'ig_review_backlog' | 'credits_exhausted' | 'queue_delay' | 'courier_key_expired' | 'moderation_sla' | 'ticket_sla' | 'dunning_overdue';
@@ -212,6 +229,11 @@ export type AdminPlanPreviewDto = {
   after: { plan: string; cycle: 'monthly' | 'yearly' | 'none'; price: number; startsAt: string; endsAt: string | null; credits: number };
   packs: number;
   lostPaidUntil: string | null;
+  /**
+   * What the limits of the new plan put on hold when it applies (pages and agents paused, members read-only) — the same rule
+   * as the merchant's own window (`LimitService.preview`); empty while a trial goes on (workflow test 22/12, ADW-023).
+   */
+  paused: { type: 'channel' | 'agent' | 'member'; id: string; name: string }[];
 };
 /** `POST /admin/workspaces/:id/extend` — trial (or current period) extension: `days` 3 | 7 | 30, or `until` (date). */
 export const AdminExtendSchema = z
@@ -341,7 +363,7 @@ export type PlanAdminDto = PlanPublicDto & {
   /** keys: edit, duplicate, archive, migrate, delete */
   actions: ActionDescriptor[];
 };
-export type PlanImpactDto = { subscribers: number; overLimit: { limit: string; count: number }[]; priceChangeAt: string | null; emailDueBy: string | null };
+export type PlanImpactDto = { subscribers: number; overLimit: { limit: 'pages' | 'agents' | 'products' | 'members'; count: number }[]; priceChangeAt: string | null; emailDueBy: string | null };
 /** `PATCH /admin/plans/:id` → `{ plan, impact }` (or `{ plan: null, impact }` with `dryRun`). */
 export type PlanUpdateResultDto = { plan: PlanAdminDto | null; impact: PlanImpactDto };
 export type PlanVersionDto = { version: number; snapshot: Record<string, unknown>; changedBy: AdminUserRef | null; impactCount: number; createdAt: string };

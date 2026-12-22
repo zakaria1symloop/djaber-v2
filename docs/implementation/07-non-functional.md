@@ -6,7 +6,7 @@
 
 ### 1.1 RBAC matrix per endpoint group (authoritative with `01-nest-module-map.md` §3.2 `permission-matrix.ts`; generated test `AT-RBAC` iterates it)
 
-Legend: O Owner · A Admin · P Operator · K API key (scope) · — none. `R` = GET only. Every row names the permission key of `permission-matrix.ts`. Members with `readOnly=true` (plan limit) get `403 READ_ONLY_MEMBER` on every non-GET. `Workspace.status='suspended'` ⇒ `403 WORKSPACE_SUSPENDED` on every route except `GET /workspace`, `/me*`, `/support/*`; `Workspace.status='deletion_scheduled'` ⇒ `409 WORKSPACE_DELETION_SCHEDULED {at}` on every mutation except `POST /workspace/deletion/cancel`.
+Legend: O Owner · A Admin · P Operator · K API key (scope) · — none. `R` = GET only. Every row names the permission key of `permission-matrix.ts`. Members with `readOnly=true` (plan limit) get `403 READ_ONLY_MEMBER` on every non-GET. `Workspace.status='suspended'` ⇒ `403 WORKSPACE_SUSPENDED` on every route except `GET /workspace`, `/me*`, `/support/*`, `/billing/*`, `GET /credits`, `/help/*`; `Workspace.status='deletion_scheduled'` ⇒ `409 WORKSPACE_DELETION_SCHEDULED {at}` on every mutation except `POST /workspace/deletion/cancel`.
 
 **Merchant routes**
 

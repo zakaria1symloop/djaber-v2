@@ -1,6 +1,7 @@
 // 03 §24 SAFE / 04 §13 / D37 — merchant side of trust & safety: block / unblock a customer, report to Djaber, workspace
 // auto-rule settings and blocked words. The admin handling of reports and the platform blacklist arrive with M10.
 import { Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   completeSafetyRules,
   normalizePhoneDz,
@@ -24,6 +25,8 @@ import { OutboxService } from '../../core/outbox/outbox.service';
 import { algiersDay, algiersDayStart } from '../../core/time/algiers';
 import { containsWord, foldText } from '../catalog/moderation-prescreen.service';
 import { conversationHead, userRef } from './messaging.presenter';
+import { EXCERPT_AFTER_MAX, EXCERPT_MAX, excerptWindow, REPORTED_INSIGHT_DETAIL } from './report-excerpt';
+import { InsightService } from '../ai/insight.service';
 import { AdminNotifier } from '../notifications/admin-notifier.service';
 import { viewerUserId } from '../../core/privacy/mask';
 
@@ -85,6 +88,8 @@ export class SafetyService {
     private readonly audit: AuditService,
     private readonly mail: MailOutbox,
     private readonly admins: AdminNotifier,
+    /** the AI module imports this one: its insight service is looked up when a report needs it, not injected */
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   /**
@@ -307,13 +312,13 @@ export class SafetyService {
     if (conversationId) {
       const pivot = message?.sentAt ?? new Date();
       const [before, after] = await Promise.all([
-        prisma.message.findMany({ where: { conversationId, sentAt: { lte: pivot } }, orderBy: { sentAt: 'desc' }, take: 6 }),
-        prisma.message.findMany({ where: { conversationId, sentAt: { gt: pivot } }, orderBy: { sentAt: 'asc' }, take: 4 }),
+        prisma.message.findMany({ where: { conversationId, sentAt: { lte: pivot } }, orderBy: { sentAt: 'desc' }, take: EXCERPT_MAX }),
+        prisma.message.findMany({ where: { conversationId, sentAt: { gt: pivot } }, orderBy: { sentAt: 'asc' }, take: EXCERPT_AFTER_MAX }),
       ]);
       const phone = conversation?.client?.phone ?? client?.phone ?? null;
       excerpt = {
         customerPhone: maskPhone(phone),
-        messages: [...before.reverse(), ...after].map((m) => ({ id: m.id, author: m.author, direction: m.direction, type: m.type, text: phone && m.text ? m.text.split(phone).join(maskPhone(phone) ?? '') : m.text, sentAt: m.sentAt.toISOString(), reported: m.id === message?.id })),
+        messages: excerptWindow(before, after).map((m) => ({ id: m.id, author: m.author, direction: m.direction, type: m.type, text: phone && m.text ? m.text.split(phone).join(maskPhone(phone) ?? '') : m.text, sentAt: m.sentAt.toISOString(), reported: m.id === message?.id })),
       };
     }
     const created = await prisma.$transaction(async (db) => {
@@ -341,6 +346,25 @@ export class SafetyService {
         if (c) await this.createBlock(tx, { clientId: c.clientId, phone: c.client?.phone ?? null, channelId: c.channelId, externalSenderId: c.externalSenderId }, { reason: input.reason === 'inappropriate_content' ? 'inappropriate' : input.reason === 'ai_incorrect' ? 'other' : (input.reason as BlockReason), reportId: r.id });
       } else if (input.blockAlso && clientId) {
         await this.createBlock(tx, { clientId, phone: client?.phone ?? null }, { reason: 'other', reportId: r.id });
+      }
+      // 03 §24 SAFE-03: a reported AI message is also an insight of type `error` for its agent — the merchant finds it in
+      // « Insights » with the customer's question and the answer reported (run of 22/12, SAF-012: none was written)
+      if (input.type === 'ai_message' && message?.aiRunId) {
+        const run = await tx.aiRun.findFirst({ where: { id: message.aiRunId }, select: { agentId: true } });
+        const agent = run?.agentId ? await tx.agent.findFirst({ where: { id: run.agentId } }) : null;
+        if (agent) {
+          const asked = await tx.message.findFirst({ where: { conversationId: message.conversationId, direction: 'in', sentAt: { lte: message.sentAt } }, orderBy: { sentAt: 'desc' }, select: { text: true } });
+          await this.moduleRef.get(InsightService, { strict: false }).create(tx, {
+            agent,
+            conversationId: message.conversationId,
+            messageId: message.id,
+            aiRunId: message.aiRunId,
+            type: 'error',
+            customerMessage: asked?.text || '[image]',
+            aiResponse: message.text,
+            detail: `${REPORTED_INSIGHT_DETAIL}:${input.reason}`,
+          });
+        }
       }
       // 04 §13: acknowledged at once (toast + e-mail); the admin queue counter moves (ADM-11)
       const reporter = t.userId ? await tx.user.findUnique({ where: { id: t.userId }, select: { email: true, locale: true } }) : null;

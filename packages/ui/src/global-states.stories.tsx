@@ -16,8 +16,10 @@ import {
   NotFoundState,
   OfflineNotice,
   Pill,
+  ReadinessRow,
   SessionExpiredState,
   SuspendedState,
+  Switch,
   SystemPage,
   toast,
   ToastRegion,
@@ -119,9 +121,34 @@ export const Banners: Story = {
         Vérifiez votre e-mail pour connecter une page.
       </Banner>
       <Banner tone="neutral">Lecture seule — votre accès est limité.</Banner>
+      {/* platform incident banner (PFS-03, D58): right after "suspendu" in the priority, with the link to the status page */}
+      <Banner tone="warning" action={{ label: 'Page de statut publique', href: '#' }}>
+        Incident en cours — Retards sur l'envoi des notifications.
+      </Banner>
     </Frame>
   ),
 };
+
+/** A switch next to a long sentence keeps its size (40 × 24); a failing check line is red as a whole (ADM-07 / ADM-13, 22/12). */
+function RowsDemo() {
+  const [on, setOn] = useState(true);
+  return (
+    <div className="mx-auto flex w-[320px] flex-col gap-4 p-6">
+      <div className="flex items-start justify-between gap-4">
+        <p className="text-[13px] text-text-secondary">
+          Les produits des boutiques de confiance sont publiés sans attendre la validation de Djaber, sauf dans les catégories sensibles ou lorsqu'un mot interdit est détecté.
+        </p>
+        <Switch checked={on} onCheckedChange={setOn} label="Validation des produits" />
+      </div>
+      <ul className="divide-y divide-line-hairline">
+        <ReadinessRow state="ok">Toutes les variables utilisées existent</ReadinessRow>
+        <ReadinessRow state="warning">Canal en attente d'approbation Meta</ReadinessRow>
+        <ReadinessRow state="missing">Langues incomplètes : AR, EN · le français et l'arabe sont obligatoires pour publier</ReadinessRow>
+      </ul>
+    </div>
+  );
+}
+export const SwitchRowAndFailingCheck: Story = { render: () => <RowsDemo /> };
 
 export const Toasts: Story = {
   render: () => (

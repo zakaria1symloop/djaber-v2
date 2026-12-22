@@ -3,7 +3,7 @@ import type { TFunction } from '@/lib/i18n';
 import { insightDetail } from './insight-detail';
 
 // the key and its params, so the mapping is checked without the catalogue
-const t = Object.assign((key: string) => `<${key}>`, { has: (key: string) => key === 'error.AI_PROVIDER_TIMEOUT' }) as unknown as TFunction;
+const t = Object.assign((key: string) => `<${key}>`, { has: (key: string) => key === 'error.AI_PROVIDER_TIMEOUT' || key === 'agents.insights.detail.reported' }) as unknown as TFunction;
 
 describe('insight detail in words', () => {
   it('handoff codes of the pipeline get the inbox reason label', () => {
@@ -24,6 +24,10 @@ describe('insight detail in words', () => {
     expect(insightDetail(t, 'other')).toBe('<inbox.handoff.reason.transfer>');
     expect(insightDetail(t, 'AI_PROVIDER_TIMEOUT')).toBe('<error.AI_PROVIDER_TIMEOUT>');
     expect(insightDetail(t, 'SOME_UNKNOWN_CODE')).toBeNull();
+  });
+  it('fix 22/12 (SAFE-03): the insight of an AI answer reported by the team says so, never its code', () => {
+    expect(insightDetail(t, 'reported_by_team:ai_incorrect')).toBe('<agents.insights.detail.reported>');
+    expect(insightDetail(t, 'reported_by_team:inappropriate_content')).toBe('<agents.insights.detail.reported>');
   });
   it('full-test 15/11 AGENTS-14: AI error causes are said in words', () => {
     expect(insightDetail(t, 'malformed_output:no_json')).toBe('<agents.insights.detail.malformed>');

@@ -1,0 +1,17 @@
+CUSTOMER: Hello, I would like to order 1 Veste en jean please. My name is Amine Benali, my phone is 0555123456, Alger, Bab Ezzouar, cité 200 logements Bt 4
+SHOP (automatic message « welcome »): Hello 👋 Welcome to Boutique cbcd5c8e! How can I help you?
+SHOP (AI agent): Here is your order summary:
+- 1 × Veste en jean : 3 000 DA
+- Home delivery (Bab Ezzouar, Alger): 400 DA
+Total: 3 400 DA, cash on delivery.
+Name: Amine Benali
+Phone: 0555123456
+Address: cité 200 logements Bt 4, Bab Ezzouar, Alger
+Reply « yes » to confirm the order, or tell me what to change.
+CUSTOMER: yes
+SHOP (AI agent): Your order CMD-1001 is confirmed ✅
+- 1 × Veste en jean : 3 000 DA
+Delivery: 400 DA
+Total: 3 400 DA, cash on delivery.
+Delivery in 2 to 5 days.
+Thank you for your trust!

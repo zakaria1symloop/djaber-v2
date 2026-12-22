@@ -9,6 +9,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
+import { jobFileReadable } from '../../core/privacy/mask';
 import { StorageService } from '../../core/storage/storage.service';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { WsEmitter } from '../../core/ws/ws.emitter';
@@ -248,7 +249,8 @@ export class JobService {
   async toDto(job: Job, locale: string = viewerLocale()): Promise<JobDto> {
     const err = this.parseError(job.error);
     let resultUrl: string | null = null;
-    if (job.resultUploadId && (!job.expiresAt || job.expiresAt > new Date())) {
+    // 04 §17: a file the shop exported earlier holds names and phones in clear — no link to it under a read-only admin session
+    if (job.resultUploadId && (!job.expiresAt || job.expiresAt > new Date()) && jobFileReadable(job.kind)) {
       const upload = await prisma.upload.findFirst({ where: { id: job.resultUploadId, workspaceId: job.workspaceId } });
       if (upload) resultUrl = this.storage.signedUrl(upload.storageKey, RESULT_URL_TTL_S);
     }

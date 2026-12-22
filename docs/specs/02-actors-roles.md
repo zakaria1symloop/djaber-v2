@@ -86,7 +86,10 @@ Statuses: `trial, active, dunning, expired, cancelled`. Renewal = new Chargily c
 | `maxAgents` | agent activation (drafts never count; counted = agents with `status ∈ active|paused`) | `403 PLAN_LIMIT {resource: agents}` |
 | `maxProducts` | product create, import commit, analysis import, variant create | `403 PLAN_LIMIT`; import preview shows "n rows exceed your plan" |
 | `maxMembers` | invite | `403 PLAN_LIMIT` |
+| `maxApiKeys` · `maxWebhooks` | key / webhook creation (feature of the plan first: `PLAN_FEATURE_REQUIRED`) | `403 PLAN_LIMIT {resource: api_keys \| webhooks}` |
 | `maxConversationsPerMonth` | first inbound message of a conversation in the monthly period | AI stops for new conversations (workspace unavailable message once per conversation), inbox and manual replies continue; Owner notified at 80 % / 100 % (NTF `quota.80` / `quota.100`) |
+
+**At the limit or above it (22/12, 04 §14 « Plan versions »).** The table gives the answer when the use is **at** the limit. When the workspace already holds **more** than its limit — the limit of its plan was lowered, or it kept resources after a change of plan (members stay read-only) — the same checks answer `403 PLAN_LIMIT_GRANDFATHERED {resource, limit, current}` (in the connect report: the page is skipped with that code): what exists is kept, nothing can be added. In both sentences the resource is named in the reader's language (« 3/2 produits »).
 
 ### Expiry / downgrade (daily job) — single rule
 

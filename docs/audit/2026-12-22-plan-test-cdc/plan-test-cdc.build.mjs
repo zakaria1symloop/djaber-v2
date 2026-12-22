@@ -212,7 +212,7 @@ const modules = [
       `The wait message reads minutes, not « 599 ».`,
     ],
     hand: [
-      `OPEN, found by Houssem on 22/12 (row 55, PV-03 D2): the real AI does not suggest a SERVICE tied by a rule (0 of 2), while it suggests products (4 of 4). Correction in progress; retest tests 5 and 5b after the next upload.`,
+      `OPEN, found by Houssem on 22/12 (row 55, PV-03 D2): the real AI does not suggest a SERVICE tied by a rule (0 of 2), while it suggests products (4 of 4). Corrected and online since 22/12 11:45 (the AI is now told to suggest the service right after the choice); checked with the test model only — retest tests 5 and 5b online with the real AI.`,
       `Does the real AI offer the related product right after the choice, every time?`,
     ],
   },
@@ -243,7 +243,7 @@ const modules = [
       `The merchant never chooses the AI model: the platform routes it (module 17).`,
     ],
     fixed: [`The agent screen explains pages and categories (rows 60 / 61 / 69).`],
-    hand: [`The hint under « Proposer des produits complémentaires » still says « max 1 suggestion par conversation »: the platform allows 3 (text correction in progress).`],
+    hand: [`The hint under « Proposer des produits complémentaires » still says « max 1 suggestion par conversation »: the platform allows 3. Corrected and online since 22/12 11:45: the hint now reads « au plus 3 suggestions par commande, par jour ou par conversation, selon Paramètres › Options ».`],
   },
   {
     ref: `CDC §7.1 · §7.5 · §2.3`, name: `Tableau de bord, rapports et indicateurs`, min: 60,

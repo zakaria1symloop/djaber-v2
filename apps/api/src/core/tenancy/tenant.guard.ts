@@ -3,6 +3,7 @@ import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { TenantContext, type TenantInfo } from '@djaber/db';
 import { AppException } from '../errors/app.exception';
+import { impersonationAllows } from '../privacy/mask';
 import { IS_AUTHENTICATED_ONLY, IS_PLATFORM, IS_PUBLIC } from '../auth/decorators';
 import { TenantResolver } from './tenant.resolver';
 
@@ -30,7 +31,8 @@ export class TenantGuard implements CanActivate {
     if (imp && req.user && !isPlatform) {
       // D21-bis: read-only impersonation — audited, then every non-GET request is refused before the handler
       info = await this.resolver.forImpersonation(req.user, String(imp), req.claims, { method: req.method, path: req.path, ip: req.ip ?? null, userAgent: req.headers['user-agent'] ?? null });
-      if (req.method !== 'GET' && req.method !== 'HEAD') throw new AppException('ADMIN_IMPERSONATION_FORBIDDEN_ACTION');
+      // + no export (04 §17): the file of an export job holds names and phones in clear
+      if (!impersonationAllows(req.method, req.path)) throw new AppException('ADMIN_IMPERSONATION_FORBIDDEN_ACTION');
       const s = TenantContext.get();
       const requestLocale = s.requestLocale;
       for (const k of Object.keys(s)) delete (s as Record<string, unknown>)[k];

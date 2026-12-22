@@ -11,8 +11,10 @@ import { bullConnection } from '../../src/core/queue/queue.service';
 import { acquireSemaphore, releaseSemaphore } from '../../src/core/queue/throttle';
 import { RedisService } from '../../src/core/redis/redis.provider';
 import { JobsHealthService } from '../../src/modules/admin-ops/health/jobs-health.service';
+import { unsubscribeToken } from '../../src/modules/admin-ops/health/status-page.service';
 import { asOwner } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
+import { mailsTo } from '../support/m1';
 import { auditRows, PLATFORM_ROLES, platformUser, roomEvents, type PlatformActorT } from '../support/m10-ops';
 
 let app: TestApp;
@@ -186,6 +188,14 @@ describe('incidents and the public status page (AT-OPS-03)', () => {
     expect(inc).toMatchObject({ status: 'open', severity: 'critical', bannerVisible: true, durationMinutes: null, updates: [{ status: 'open', body: { fr: 'Nous enquêtons.' } }] });
     expect((await roomEvents('admin:platform', 'platform.alert')).some((e) => e.payload.kind === 'incident' && e.payload.payload.id === inc.id)).toBe(true);
     expect((await db.outbox.findMany({ where: { topic: 'mail', key: { startsWith: `status-incident:${inc.id}:created:${sub.id}` } } })).length).toBe(1);
+    // fix 22/12 (OPS-006): the e-mail the subscriber receives carries the unsubscribe link, in its text and in its HTML (06 §8)
+    type Delivered = { html: string; text: string; subject: string };
+    const unsubscribePath = `/fr/status/unsubscribe/${unsubscribeToken(sub)}`;
+    const declared = (await mailsTo(app, sub.email, 'status/incident'))[0] as unknown as Delivered;
+    expect(declared.subject).toContain('Réponses IA retardées');
+    expect(declared.text).toContain(unsubscribePath);
+    expect(declared.text).toMatch(/se désabonner/i);
+    expect(declared.html).toContain(unsubscribePath);
 
     const page = (await request(app.http()).get('/api/v1/status').set('Accept-Language', 'fr').expect(200)).body.data;
     expect(page.overall).toBe('incident');
@@ -193,6 +203,7 @@ describe('incidents and the public status page (AT-OPS-03)', () => {
     expect(page.components.find((c: any) => c.key === 'payment').status).toBe('operational');
     expect(page.banner).toBe('Réponses IA retardées');
     expect(page.incidents[0]).toMatchObject({ id: inc.id, title: 'Réponses IA retardées', updates: [{ body: 'Nous enquêtons.' }] });
+    expect(page.incidents[0].postMortem).toBeNull(); // nothing public before the resolution
     const en = (await request(app.http()).get('/api/v1/status?lang=en').expect(200)).body.data;
     expect(en.incidents.find((i: any) => i.id === inc.id).title).toBe('Réponses IA retardées (en)');
     // the queue listed by the incident shows INCIDENT on ADM-14
@@ -208,11 +219,22 @@ describe('incidents and the public status page (AT-OPS-03)', () => {
     const after = (await request(app.http()).get('/api/v1/status').expect(200)).body.data;
     expect(after.banner).toBeNull();
     expect(after.incidents.find((i: any) => i.id === inc.id)).toMatchObject({ status: 'resolved', resolvedAt: expect.any(String), durationMinutes: expect.any(Number) });
+    // fix 22/12 (OPS-005): « publié avec l'incident résolu » — the post-mortem is in the public history, the same text in every language
+    for (const lang of ['fr', 'ar', 'en']) {
+      const pub = (await request(app.http()).get(`/api/v1/status?lang=${lang}`).expect(200)).body.data;
+      expect(pub.incidents.find((i: any) => i.id === inc.id).postMortem).toBe('Quota fournisseur dépassé.');
+    }
     expect(after.components.find((c: any) => c.key === 'ai_agent').uptime90d).toBeLessThanOrEqual(100);
     const versions = await db.platformSettingVersion.findMany({ where: { setting: { key: 'incident_banner' } }, orderBy: { version: 'desc' }, take: 2 });
     expect((versions[0]!.value as any).visible).toBe(false);
     expect((await auditRows('incident.create', inc.id))[0]).toMatchObject({ actorId: sa.userId });
     expect((await auditRows('incident.resolve', inc.id)).length).toBe(1);
+    // the e-mail of the resolution has the link too, and the link of the e-mail unsubscribes
+    const resolvedMails = (await mailsTo(app, sub.email, 'status/incident')) as unknown as Delivered[];
+    expect(resolvedMails.length).toBeGreaterThanOrEqual(2);
+    for (const m of resolvedMails) expect(m.html).toContain(unsubscribePath);
+    await request(app.http()).get(`/api/v1/status/unsubscribe/${unsubscribeToken(sub)}`).expect(200);
+    expect((await db.statusSubscriber.findUniqueOrThrow({ where: { id: sub.id } })).unsubscribedAt).not.toBeNull();
 
     expect((await sa.get('/admin/incidents?status=resolved').expect(200)).body.data.some((i: any) => i.id === inc.id)).toBe(true);
     await sa.get(`/admin/incidents/${randomUUID()}`).expect(404);

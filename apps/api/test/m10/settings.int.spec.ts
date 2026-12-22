@@ -113,8 +113,40 @@ describe('PFS-07 limits & versioned settings', () => {
     }
   });
 
+  // fix 22/12 (workflow case PFS-018): tab A saved « Appareils par compte » 21; tab B, not reloaded, saved the impersonation
+  // window and put 20 back without a word
+  it('PFS-018 two tabs on the limits: the save carries the version the tab read; an older reading ⇒ 409 CONFLICT with who saved, when and the stored value, nothing written', async () => {
+    const before = await db.platformSetting.findUnique({ where: { key: 'limits' } });
+    const other = await platformUser(app, 'super_admin');
+    try {
+      const read = ((await sa.get('/admin/settings').expect(200)).body.data.settings as { key: string; value: Record<string, number>; version: number }[]).find((s) => s.key === 'limits');
+      const base = { apiRatePerMin: 600, webhookRetries: 6, trialDays: 14, trialCredits: 300, deletionGraceDays: 30, impersonationMinutes: 30, ...(read?.value ?? {}), maxDevices: 20 };
+      const v0 = read?.version ?? 0;
+      // tab A (another member) saves 21 devices on the version both tabs read
+      const a = (await other.put('/admin/settings/limits', { value: { ...base, maxDevices: 21 }, reason: REASON, version: v0 }).expect(200)).body.data;
+      expect(a.version).toBe(v0 + 1);
+      // tab B, not reloaded, saves the impersonation window with what it read
+      const stale = (await sa.put('/admin/settings/limits', { value: { ...base, impersonationMinutes: 45 }, reason: REASON, version: v0 }).expect(409)).body.error;
+      expect(stale.code).toBe('CONFLICT');
+      expect(stale.details).toMatchObject({ changedBy: { id: other.userId, firstName: expect.any(String) }, changedAt: a.updatedAt, current: { key: 'limits', version: v0 + 1, value: expect.objectContaining({ maxDevices: 21 }) } });
+      // nothing written: no value, no version row, no audit row for tab B
+      const stored = await db.platformSetting.findUniqueOrThrow({ where: { key: 'limits' } });
+      expect(stored).toMatchObject({ version: v0 + 1, updatedById: other.userId, value: expect.objectContaining({ maxDevices: 21, impersonationMinutes: base.impersonationMinutes }) });
+      expect(await db.platformSettingVersion.count({ where: { settingId: stored.id, version: { gt: v0 + 1 } } })).toBe(0);
+      expect((await auditRows('setting.update', 'limits'))[0]).toMatchObject({ actorId: other.userId });
+      // tab B keeps its field over the version now stored and saves again: both changes are there
+      const merged = (await sa.put('/admin/settings/limits', { value: { ...stale.details.current.value, impersonationMinutes: 45 }, reason: REASON, version: stale.details.current.version }).expect(200)).body.data;
+      expect(merged).toMatchObject({ version: v0 + 2, updatedBy: { id: sa.userId }, value: expect.objectContaining({ maxDevices: 21, impersonationMinutes: 45 }) });
+      // a version that is not a whole number ≥ 0 is a form error; no version (scripts, older clients) ⇒ no check
+      expect((await sa.put('/admin/settings/limits', { value: base, reason: REASON, version: -1 }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+      expect((await sa.put('/admin/settings/limits', { value: base, reason: REASON }).expect(200)).body.data.version).toBe(v0 + 3);
+    } finally {
+      if (before) await db.platformSetting.update({ where: { key: 'limits' }, data: { value: before.value as object } });
+    }
+  });
+
   it('21/12 the texts of the settings have the maximum the fields show: a motive, a flag description, Meta notes or a legal contact too long is refused under its own field name, nothing is saved', async () => {
-    expect(ADMIN_TEXT_MAX).toEqual({ reason: 500, flagDescription: 500, metaNotes: 1000, legalUrl: 2048, email: 254 });
+    expect(ADMIN_TEXT_MAX).toEqual({ reason: 500, flagDescription: 500, flagKey: 60, metaNotes: 1000, legalUrl: 2048, email: 254, localized: 2000, postMortem: 10000 });
     const contactsBefore = await db.platformSetting.findUnique({ where: { key: 'legal_contacts' } });
     const contacts = { accountDeletionUrl: 'https://djaber.ai/suppression-compte', dpoEmail: 'dpo@djaber.ai' };
     // the motive: 500 characters at most
@@ -174,6 +206,11 @@ describe('PFS-01 / PFS-02 app versions', () => {
       // the plain fixture admin has 2FA on but no secret: refused too
       await sa.put('/admin/app-versions/ios', { ...body, totpCode: admin.code() }).expect(403);
       expect((await admin.put('/admin/app-versions/ios', { ...body, recommendedVersion: '9.0.0', totpCode: admin.code() }).expect(422)).body.error.fields).toEqual({ recommendedVersion: 'validation.range' });
+      // PFS-01 (22/12): a version is « x.y.z » — two numbers, four numbers, a prefix or letters are refused, nothing is stored
+      for (const bad of ['9.1', '9.1.0.0', 'v9.1.0', 'abc', '9.1.x'])
+        expect((await admin.put('/admin/app-versions/ios', { ...body, minVersion: bad, totpCode: admin.code() }).expect(422)).body.error.fields).toEqual({ minVersion: 'validation.appVersion' });
+      expect((await admin.put('/admin/app-versions/ios', { ...body, latestVersion: '9.2', totpCode: admin.code() }).expect(422)).body.error.fields).toEqual({ latestVersion: 'validation.appVersion' });
+      expect((await admin.get('/admin/app-versions/ios').expect(200)).body.data.minVersion).toBe(before.minVersion);
       await admin.put('/admin/app-versions/web', body).expect(404);
       // a store version still in review cannot be forced beyond the published one
       const blocked = await admin.put('/admin/app-versions/ios', { ...body, storeStatus: 'in_review', totpCode: admin.code() }).expect(422);
@@ -200,6 +237,34 @@ describe('PFS-01 / PFS-02 app versions', () => {
     } finally {
       await db.appVersion.update({ where: { platform: 'ios' }, data: { minVersion: before.minVersion, recommendedVersion: before.recommendedVersion, latestVersion: before.latestVersion, storeStatus: before.storeStatus, forceUpdateAt: before.forceUpdateAt, updateMessage: before.updateMessage as object } });
       await db.deviceToken.deleteMany({ where: { token } });
+      resetAppVersionCache();
+    }
+  });
+});
+
+describe('PFS-01 app versions — optimistic check (fix 22/12, PFS-018)', () => {
+  it('the save carries the updatedAt the dialog read: another member saved since ⇒ 409 CONFLICT (before any 2FA code is asked), nothing written; the fresh reading passes', async () => {
+    const before = await db.appVersion.findUniqueOrThrow({ where: { platform: 'android' } });
+    const other = await platformUser(app, 'super_admin');
+    try {
+      const read = (await sa.get('/admin/app-versions/android').expect(200)).body.data;
+      const body = { minVersion: read.minVersion, recommendedVersion: read.recommendedVersion, latestVersion: read.latestVersion, storeUrl: read.storeUrl, updateMessage: { fr: 'Mettez à jour Djaber.' }, reason: REASON };
+      // the other member changes the build number (no rising minimum ⇒ no 2FA)
+      const a = (await other.put('/admin/app-versions/android', { ...body, latestBuild: 4242, updatedAt: read.updatedAt }).expect(200)).body.data;
+      expect(a.updatedAt).not.toBe(read.updatedAt);
+      const stale = (await sa.put('/admin/app-versions/android', { ...body, rolloutPct: 50, updatedAt: read.updatedAt }).expect(409)).body.error;
+      expect(stale).toMatchObject({ code: 'CONFLICT', details: { changedBy: { id: other.userId }, changedAt: a.updatedAt, current: { platform: 'android', latestBuild: 4242, updatedAt: a.updatedAt } } });
+      expect(await db.appVersion.findUniqueOrThrow({ where: { platform: 'android' } })).toMatchObject({ latestBuild: 4242, rolloutPct: before.rolloutPct, updatedById: other.userId });
+      // a force update typed on the older reading is refused as stale — not with a 2FA prompt, and no push leaves
+      expect((await sa.put('/admin/app-versions/android', { ...body, minVersion: '99.0.0', recommendedVersion: '99.0.0', latestVersion: '99.0.0', updatedAt: read.updatedAt }).expect(409)).body.error.code).toBe('CONFLICT');
+      expect((await db.appVersion.findUniqueOrThrow({ where: { platform: 'android' } })).minVersion).toBe(before.minVersion);
+      // on the reading now stored the save passes; without `updatedAt` (scripts, older clients) there is no check
+      const ok = (await sa.put('/admin/app-versions/android', { ...body, latestBuild: 4243, updatedAt: a.updatedAt }).expect(200)).body.data;
+      expect(ok).toMatchObject({ latestBuild: 4243 });
+      await sa.put('/admin/app-versions/android', { ...body, latestBuild: 4244 }).expect(200);
+      expect((await sa.put('/admin/app-versions/android', { ...body, updatedAt: 'hier' }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    } finally {
+      await db.appVersion.update({ where: { platform: 'android' }, data: { latestBuild: before.latestBuild, rolloutPct: before.rolloutPct, updateMessage: before.updateMessage as object, forceUpdateAt: before.forceUpdateAt, updatedById: before.updatedById } });
       resetAppVersionCache();
     }
   });
@@ -304,9 +369,39 @@ describe('PFS-03 maintenance & incident banner', () => {
   it('incident banner: visible needs a text (422); saved, versioned, audited, listed in GET /admin/settings', async () => {
     expect((await sa.put('/admin/incident-banner', { visible: true }).expect(422)).body.error.fields).toEqual({ text: 'validation.required' });
     const text = { fr: 'Retards Messenger en cours', ar: 'تأخيرات في ماسنجر', en: 'Messenger delays' };
-    expect((await sa.put('/admin/incident-banner', { visible: true, text }).expect(200)).body.data).toEqual({ visible: true, text });
-    expect((await sa.get('/admin/settings').expect(200)).body.data.incidentBanner).toEqual({ visible: true, text });
+    const shown = (await sa.put('/admin/incident-banner', { visible: true, text }).expect(200)).body.data;
+    expect(shown).toEqual({ visible: true, text, version: expect.any(Number) });
+    expect((await sa.get('/admin/settings').expect(200)).body.data.incidentBanner).toEqual({ visible: true, text, version: shown.version });
     expect((await auditRows('incident_banner.update', 'incident_banner'))[0]).toMatchObject({ actorId: sa.userId });
+    await sa.put('/admin/incident-banner', { visible: false, text: null }).expect(200);
+  });
+
+  // fix 22/12 (workflow case PFS-018): the same hole as the settings — the dialog of a second member, opened before the first one saved
+  it('PFS-018 maintenance and incident banner carry their version: a save on an older reading ⇒ 409 CONFLICT with who saved and the stored state, nothing written', async () => {
+    const other = await platformUser(app, 'super_admin');
+    const m0 = (await sa.get('/admin/maintenance').expect(200)).body.data;
+    expect(m0.version).toEqual(expect.any(Number));
+    expect((await sa.get('/admin/settings').expect(200)).body.data.maintenance.version).toBe(m0.version);
+    // a window in the future: scheduled, not active — nothing is blocked while the test runs
+    const from = new Date(Date.now() + 1800_000).toISOString();
+    const to = new Date(Date.now() + 3600_000).toISOString();
+    const a = (await other.put('/admin/maintenance', { enabled: true, scheduledFrom: from, scheduledTo: to, version: m0.version }).expect(200)).body.data;
+    expect(a).toMatchObject({ enabled: true, active: false, version: m0.version + 1 });
+    const stale = (await sa.put('/admin/maintenance', { enabled: false, version: m0.version }).expect(409)).body.error;
+    expect(stale).toMatchObject({ code: 'CONFLICT', details: { changedBy: { id: other.userId }, changedAt: expect.any(String), current: { enabled: true, scheduledFrom: from, scheduledTo: to, version: a.version } } });
+    expect((await sa.get('/admin/maintenance').expect(200)).body.data).toMatchObject({ enabled: true, scheduledTo: to, version: a.version });
+    // told who saved, the member saves again on the version now stored
+    expect((await sa.put('/admin/maintenance', { enabled: false, version: a.version }).expect(200)).body.data).toMatchObject({ enabled: false, version: a.version + 1 });
+    expect((await sa.put('/admin/maintenance', { enabled: false, version: -1 }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+
+    const b0 = (await sa.get('/admin/incident-banner').expect(200)).body.data;
+    const text = { fr: 'Retards de livraison des notifications' };
+    const shown = (await other.put('/admin/incident-banner', { visible: true, text, version: b0.version }).expect(200)).body.data;
+    expect(shown.version).toBe(b0.version + 1);
+    const staleBanner = (await sa.put('/admin/incident-banner', { visible: false, text: null, version: b0.version }).expect(409)).body.error;
+    expect(staleBanner).toMatchObject({ code: 'CONFLICT', details: { changedBy: { id: other.userId }, current: { visible: true, text, version: shown.version } } });
+    expect((await sa.get('/admin/incident-banner').expect(200)).body.data).toMatchObject({ visible: true, version: shown.version });
+    // no version sent (scripts, older clients) ⇒ no check
     await sa.put('/admin/incident-banner', { visible: false, text: null }).expect(200);
   });
 });

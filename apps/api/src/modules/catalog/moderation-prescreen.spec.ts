@@ -140,6 +140,72 @@ describe('moderation pre-screen', () => {
     for (const ok of ['Nazim', 'Assia', 'Hassiba', '3issa', 'Cocktail Bar', 'Unisex Store', 'Culture Shop', 'Sara 2026', 'Amine 16', 'Boutique Kelthoum', 'Agent technique', 'Salopette Store']) expect(await svc.bannedInName(ok, r)).toBeNull();
   });
 
+  it('Houssem open point 15 (22/12): a listed word typed with spaces or separators between its letters is rejected on a product as on a name', () => {
+    const r = { ...rules, words: ['drogue', 'arnaque', 'gas'], prohibited: ['arme'] };
+    const hit = (p: Record<string, unknown>) => svc.score({ ...base, ...p }, r, null);
+    // the three spellings of the tester, in each text a customer or the search reads
+    expect(hit({ name: 'Pack d r o g u e 16' }).banned).toEqual({ code: 'blocked_word', word: 'drogue', field: 'name' });
+    expect(hit({ description: 'Livraison rapide. d.r.o.g.u.e disponible' }).banned).toEqual({ code: 'blocked_word', word: 'drogue', field: 'description' });
+    expect(hit({ description: 'Promo D-R-O-G-U-E-S !' }).banned).toMatchObject({ word: 'drogues', field: 'description' });
+    expect(hit({ variantNames: ['Rouge', 'a_r_n_a_q_u_e'] }).banned).toMatchObject({ word: 'arnaque', field: 'variants' });
+    expect(hit({ keywords: ['sac', 'g a s'] }).banned).toMatchObject({ word: 'gas', field: 'keywords' });
+    // an apostrophe used as the separator hides nothing either
+    expect(hit({ name: 'Sac d’r’o’g’u’e' }).banned).toMatchObject({ word: 'drogue', field: 'name' });
+    expect(hit({ imageTexts: ['photo du produit', 'D R O G U E'] }).banned).toMatchObject({ word: 'drogue', field: 'images' });
+    // a prohibited category keeps its own code, in a text or in the category name
+    expect(hit({ name: 'Lot a r m e s anciennes' }).banned).toEqual({ code: 'prohibited_category', word: 'armes', field: 'name' });
+    expect(hit({ categoryName: 'A.R.M.E' }).banned).toEqual({ code: 'prohibited_category', word: 'arme', field: 'categoryId' });
+    // the moderator's row and the score carry the same cause as the refusal
+    const spaced = hit({ name: 'Pack d r o g u e 16' });
+    expect(spaced.aiFlags).toContainEqual({ code: 'blocked_word', message: 'drogue', field: 'name' });
+    expect(spaced.aiScore).toBe(0.5);
+    expect(ModerationPrescreenService.autoApprove(spaced, 'trusted')).toBe(false);
+    // Arabic letters typed one by one
+    expect(svc.score({ ...base, description: 'بيع م خ د ر ا ت هنا' }, { ...r, words: ['مخدرات'] }, null).banned).toMatchObject({ word: 'مخدرات', field: 'description' });
+  });
+
+  it('point 15, the guard: the one-letter words of a normal text never make a listed word, and a spaced word inside another is no hit', () => {
+    const r = { ...rules, words: ['drogue', 'arnaque', 'gas', 'sale'], prohibited: ['arme'] };
+    // short words nobody would list, listed here on purpose: the runs a normal sentence makes must not read as them (inside
+    // another word they still flag for a moderator, as any listed word does — only the refusal is looked at)
+    const absurd = { ...rules, words: ['ya', 'nya', 'ny', 'la', 'lat', 'sy', 'sa', 'sat', 'at', 'its', 'iam', 'xl', 'da', 'ko', 'hm', 'quil', 'dun'] };
+    const notRefused = (description: string) => expect(svc.score({ ...base, description }, absurd, null).banned).toBeUndefined();
+    const clean = (p: Record<string, unknown>) => {
+      const res = svc.score({ ...base, ...p }, r, null);
+      expect(res.banned).toBeUndefined();
+      expect(res.aiFlags.map((f) => f.code)).not.toContain('blocked_word');
+      expect(res.aiFlags.map((f) => f.code)).not.toContain('prohibited_category');
+    };
+    // French and English sentences made of one-letter words: elisions are one word, two letters in a row spell nothing
+    notRefused('Il n’y a qu’à demander : il y a tout ce qu\'il faut, on l’a testé, on s’y fie. L’a-t-on dit ? Prix d’un seul.');
+    notRefused("It's a T-shirt, that's a fact: men's S or M, I am sure.");
+    notRefused('Taille X L, paiement en D.A, anti K.O, style H&M, col V à 2 boutons');
+    // three letters typed one by one are a spelled word, whatever the word: the limit of the guard, stated
+    expect(svc.score({ ...base, description: 'I a m here' }, absurd, null).banned).toMatchObject({ word: 'iam' });
+    // sizes, abbreviations, dimensions, phone numbers typed digit by digit
+    clean({ name: 'T-shirt col V', description: 'Tailles : S, M, L et X L. En P.V.C. Dimensions L x l x h. Tél. 0 5 5 0 1 2 3 4 5 6. Prix 1 5 0 0 DA.' });
+    clean({ description: 'G. A. Sport — modèle A 4, série D R, lot de 3 x 2' });
+    // each text is read on its own: the letters of two variants, two keywords or two captions never join
+    clean({ variantNames: ['G', 'A', 'S'] });
+    clean({ keywords: ['s', 'a', 'l', 'e'] });
+    clean({ name: 'Robe taille G', description: 'A S de la mode' });
+    clean({ imageTexts: ['vue de face g', 'a', 's'] });
+    // the run must be the whole word: letters glued before or after it make another word (as « drugstore » typed plainly)
+    clean({ name: 'x d r o g u e y' });
+    clean({ description: 'd r o g u e r i e du centre' });
+    // only letters typed one by one are joined: two-letter pieces stay apart
+    clean({ description: 'dr og ue' });
+    clean({ name: 'ar me' });
+  });
+
+  it('point 15: a name customers read is refused for an Arabic or darija word typed letter by letter too', async () => {
+    const r = { ...rules, words: ['مخدرات'], prohibited: ['arme'] };
+    expect(await svc.bannedInName('ز ب ي', r)).toBe('زبي');
+    expect(await svc.bannedInName('متجر م.خ.د.ر.ا.ت', r)).toBe('مخدرات');
+    expect(await svc.bannedInName('9 a 7 b a shop', r)).toBe('9a7ba');
+    for (const ok of ['متجر د.ج', 'Boutique A B C', 'Sara S M L', 'ص ب 16']) expect(await svc.bannedInName(ok, r)).toBeNull();
+  });
+
   it('folds Arabic diacritics and tatweel', () => {
     expect(foldText('تَقْلِيـــد')).toBe('تقليد');
     expect(svc.isSensitive('مستحضرات التجميل', rules)).toBe(true);

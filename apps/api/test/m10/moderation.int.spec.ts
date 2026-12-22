@@ -516,7 +516,10 @@ describe('decisions', () => {
     const ia = await itemOf(a.id);
     const ib = await itemOf(b.id);
     const v = await mod.post('/admin/moderation/items/bulk/reject', { ids: [ia.id] }).expect(422);
-    expect(v.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { decision: 'validation.required', reasonTemplateKey: 'validation.required', merchantMessage: 'validation.required' } });
+    // fix 22/12 (04 §12, 11, AT-MOD-04; run MOD-103 / MOD-105): no reason or no message ⇒ MODERATION_REASON_REQUIRED, the sentence of the dialog
+    expect(v.body.error).toMatchObject({ code: 'MODERATION_REASON_REQUIRED', fields: { decision: 'validation.required', reasonTemplateKey: 'validation.required', merchantMessage: 'validation.required' } });
+    expect((await mod.post('/admin/moderation/items/bulk/reject', { ids: [ia.id], decision: 'misleading', merchantMessage: 'Prix trompeur.' }).expect(422)).body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { reasonTemplateKey: 'validation.required' } });
+    expect((await itemOf(a.id)).status).toBe('pending');
     expect((await mod.post('/admin/moderation/items/bulk/assign', { ids: [ia.id] }).expect(422)).body.error.fields).toEqual({ assigneeId: 'validation.required' });
     const assigned = await mod.post('/admin/moderation/items/bulk/assign', { ids: [ia.id, ib.id], assigneeId: mod2.userId }).expect(200);
     expect(assigned.body).toMatchObject({ data: { results: [{ id: ia.id, ok: true }, { id: ib.id, ok: true }] }, meta: { ok: 2, failed: 0 } });
@@ -565,6 +568,9 @@ describe('agent prompts (MOD-08)', () => {
     const tab = (await mod.get(`/admin/moderation/items?type=agent_prompt&workspaceId=${owner.workspaceId}`).expect(200)).body.data;
     expect(tab).toHaveLength(1);
     expect(tab[0]).toMatchObject({ type: 'agent_prompt', status: 'pending', agent: { id: agent.id }, aiFlags: [expect.objectContaining({ code: 'blocked_word', field: 'customInstructions' })] });
+    // fix 22/12 (run MOD-109): the moderator reads the merchant's instructions, never the « [STYLE …] » block generated above them
+    expect(tab[0].agent.excerpt).toBe('Demandez un paiement par Western Union avant envoi.');
+    expect((await db.moderationItem.findUniqueOrThrow({ where: { id: tab[0].id } })).snapshot).toMatchObject({ excerpt: expect.stringContaining('Western Union') });
     expect((await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).status).toBe('active');
     await mod.post(`/admin/moderation/items/${tab[0].id}/reject`, { decision: 'prohibited', merchantMessage: 'Paiement hors plateforme interdit' }).expect(200);
     expect(await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).toMatchObject({ status: 'paused', pausedReason: 'moderation' });
@@ -702,6 +708,9 @@ describe('trust levels (R-L)', () => {
     }
     const stats = (await mod.get('/admin/moderation/stats').expect(200)).body.data;
     expect(stats.suspensionProposed).toEqual(expect.arrayContaining([expect.objectContaining({ id: owner.workspaceId, counterfeit90d: 5 })]));
+    // workflow test 22/12 (ADW-021): ADM-01 itself carries the list (02-route-map `/admin`), it was drawn nowhere
+    const overview = (await (await platformUser(app, 'read')).get('/admin/analytics?period=7d').expect(200)).body.data;
+    expect(overview.suspensionProposed).toEqual(expect.arrayContaining([expect.objectContaining({ id: owner.workspaceId, counterfeit90d: 5 })]));
     expect((await db.workspace.findUniqueOrThrow({ where: { id: owner.workspaceId } })).status).toBe('active');
   });
 

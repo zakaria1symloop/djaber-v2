@@ -26,6 +26,7 @@ import {
 } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Agent, type AgentVersionSource, type Personality, type Tx } from '@djaber/db';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
+import { planLimitError } from '../../core/errors/plan-limit';
 import type { BulkResult } from '../../core/http/pagination';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { OutboxService } from '../../core/outbox/outbox.service';
@@ -547,7 +548,7 @@ export class AgentService implements OnModuleInit {
     if (limit < 0) return;
     // agents paused by the plan (02 §5 expiry / downgrade) do not hold a slot: they come back with LimitService.apply
     const current = await tx.agent.count({ where: { deletedAt: null, status: { in: ['active', 'paused'] }, id: { not: agentId }, OR: [{ pausedReason: null }, { pausedReason: { not: 'plan' } }] } });
-    if (current >= limit) throw new AppException('PLAN_LIMIT', { resource: 'agents', limit, current });
+    if (current >= limit) throw planLimitError('agents', limit, current);
   }
 
   /** `POST /agents/:id/activate { at? }`. */

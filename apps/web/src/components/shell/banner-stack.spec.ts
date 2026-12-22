@@ -14,4 +14,11 @@ describe('banner priority (02-next-route-map §2.1)', () => {
     expect(pickBanner([b('planExpiring'), b('credits80'), b('dunning')])?.id).toBe('dunning');
     expect(pickBanner([b('dunning'), b('planExpired')])?.id).toBe('planExpired');
   });
+
+  it('the platform incident banner comes right after « suspendu », above every other banner (12 GLOBAL, D58)', () => {
+    expect(pickBanner([b('incident'), b('suspended')])?.id).toBe('suspended');
+    expect(pickBanner([b('incident'), b('maintenance')])?.id).toBe('maintenance');
+    for (const other of ['deletionScheduled', 'reconnect', 'credits100', 'planExpired', 'dunning', 'credits80', 'planExpiring', 'approvalPending', 'emailUnverified', 'readOnly', 'offline', 'announcement'] as const)
+      expect(pickBanner([b(other), b('incident')])?.id).toBe('incident');
+  });
 });

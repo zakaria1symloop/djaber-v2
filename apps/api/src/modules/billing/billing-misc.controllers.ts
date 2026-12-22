@@ -14,7 +14,7 @@ import {
   DevSubscriptionSchema,
   OrderRefundSchema,
 } from '@djaber/shared';
-import { CurrentUser, Platform, Public, RequirePermission, RequirePlatformRole, type AuthUser } from '../../core/auth/decorators';
+import { CurrentUser, Idempotent, Platform, Public, RequirePermission, RequirePlatformRole, type AuthUser } from '../../core/auth/decorators';
 import { ConfigService } from '../../core/config/config.service';
 import { addWarning, RawResponse } from '../../core/http/envelope.interceptor';
 import { AdminBillingService } from './admin-billing.service';
@@ -101,6 +101,9 @@ export class AdminBillingController {
   @RequirePlatformRole('admin.billing.write')
   @Post('invoices/:id/mark-paid')
   @HttpCode(200)
+  // api-contract §1.7 (super admin test 22/12 SUB-006): the window sends a key per submit — the same key answers the
+  // stored payment again (`Idempotent-Replayed`, with its « partial » warning), never a second payment or a 422 « trop perçu »
+  @Idempotent()
   async markPaid(@Param('id') id: string, @Body() dto: AdminMarkPaidDto, @CurrentUser() user: AuthUser, @Req() req: any) {
     const r = await this.admin.markPaid(id, dto, { userId: user.id, platformRole: user.platformRole, ip: req.ip ?? null, userAgent: req.headers?.['user-agent'] ?? null });
     if (r.partial !== null) addWarning(req, 'INVOICE_PARTIAL_PAYMENT', { remaining: r.partial });
@@ -111,6 +114,7 @@ export class AdminBillingController {
   @RequirePlatformRole('admin.workspaces.credits')
   @Post('workspaces/:id/credits')
   @HttpCode(200)
+  @Idempotent()
   grant(@Param('id') id: string, @Body() dto: AdminGrantCreditsDto, @CurrentUser() user: AuthUser, @Req() req: any) {
     return this.admin.grantCredits(id, dto, { userId: user.id, platformRole: user.platformRole, ip: req.ip ?? null, userAgent: req.headers?.['user-agent'] ?? null });
   }
@@ -119,6 +123,7 @@ export class AdminBillingController {
   @RequirePlatformRole('admin.billing.write')
   @Post('workspaces/:id/credits/remove')
   @HttpCode(200)
+  @Idempotent()
   remove(@Param('id') id: string, @Body() dto: AdminRemoveCreditsDto, @CurrentUser() user: AuthUser, @Req() req: any) {
     return this.admin.removeCredits(id, dto, { userId: user.id, platformRole: user.platformRole, ip: req.ip ?? null, userAgent: req.headers?.['user-agent'] ?? null });
   }

@@ -25,6 +25,13 @@ const PREVIEWABLE: readonly string[] = ['legal', 'help', 'page'];
 const LOCALES: Locale[] = ['fr', 'ar', 'en'];
 const SLUG = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
 const TYPES = ['announcement', 'legal', 'help', 'email', 'plan_text', 'system_message_default', 'page'] as const;
+
+/**
+ * ADM-08 channels of an announcement (fix 22/12, CMS-006): the delivery channels of its notification the admin did NOT tick.
+ * An entry saved with no channel at all (older entries, API callers) keeps every channel, as before.
+ */
+export const announcementMutedChannels = (channels: readonly string[]): ('email' | 'push')[] =>
+  channels.length === 0 ? [] : (['email', 'push'] as const).filter((c) => !channels.includes(c));
 type Full = CmsEntry & { locales: (CmsEntryLocale & { updatedBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null })[]; versions: { version: number; snapshot: unknown; at: Date; createdBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null }[]; createdBy: { id: string; firstName: string; lastName: string; email: string; avatarUrl: string | null } | null };
 
 @Injectable()
@@ -240,8 +247,11 @@ export class CmsAdminService implements OnModuleInit {
       });
       const titleOf = (loc: Locale) => e.locales.find((l) => l.locale === loc && this.filled(l))?.title ?? e.locales.find((l) => l.locale === 'fr')?.title ?? '';
       const titles = { title: titleOf('fr'), title_fr: titleOf('fr'), title_ar: titleOf('ar'), title_en: titleOf('en') };
+      // fix 22/12 (CMS-006): the boxes « E-mail » / « Push mobile » are a ceiling — not ticked ⇒ never sent; ticked ⇒ the
+      // owner's own preference still decides (03 §15 `platform.announcement`)
+      const mute = announcementMutedChannels(e.channels);
       for (const w of wss) {
-        await TenantContext.runAs(w.id, () => this.notifications.emit(tx, { type: 'platform_announcement', workspaceId: w.id, target: { owner: true }, key: `platform_announcement:${e.id}:${version}:${w.id}`, data: { cmsEntryId: e.id, ...titles } }));
+        await TenantContext.runAs(w.id, () => this.notifications.emit(tx, { type: 'platform_announcement', workspaceId: w.id, target: { owner: true }, key: `platform_announcement:${e.id}:${version}:${w.id}`, data: { cmsEntryId: e.id, ...titles }, ...(mute.length ? { mute } : {}) }));
       }
     }
     return version;

@@ -77,7 +77,8 @@ export type Credits = { plan: { used: number; limit: number; remaining: number }
 export const creditsOf = (request: APIRequestContext, a: Account) => get<Credits>(request, a, '/credits');
 export const credText = (c: Credits) => `plan allowance ${c.plan.remaining} left of ${c.plan.limit} (${c.plan.used} used), packs ${c.packs.remaining}, total ${c.total}${c.exhausted ? ', EXHAUSTED' : ''}${c.negative ? ', NEGATIVE' : ''}`;
 export const setCredits = (request: APIRequestContext, a: Account, balance: number) => post<Credits>(request, a, '/dev/ai/credits', { balance });
-export type Ledger = { id: string; action: string; bucket: string; kind: string; credits: number; balanceAfter?: number; createdAt: string };
+/** A row of `GET /credits/ledger` (`CreditLedgerRowDto`): its instant is `at` — the type said `createdAt`, a field the API never sends (22/12). */
+export type Ledger = { id: string; action: string; bucket: string; kind: string; credits: number; balanceAfter?: number; at: string };
 export const ledgerOf = (request: APIRequestContext, a: Account) => get<Ledger[]>(request, a, '/credits/ledger?pageSize=100');
 export const ledText = (rows: Ledger[]) => (rows.length ? rows.map((r) => `${r.action} ${r.credits > 0 ? '+' : ''}${r.credits} (${r.bucket})`).join(' ; ') : 'no line');
 

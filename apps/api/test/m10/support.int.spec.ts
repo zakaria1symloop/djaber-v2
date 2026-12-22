@@ -5,6 +5,7 @@ import { rawPrisma as db } from '@djaber/db';
 import { SupportTicketService } from '../../src/modules/admin-ops/support/support-ticket.service';
 import { asAdmin, asOperator, asOwner, anonymous, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
+import { mailsTo } from '../support/m1';
 import { drain } from '../support/m2';
 import { platformUser } from '../support/m10-ops';
 import { TokenService } from '../../src/core/auth/token.service';
@@ -139,9 +140,10 @@ describe('merchant tickets (HELP-03 / HELP-04)', () => {
     expect(stats.tabs.open).toBeGreaterThanOrEqual(2);
     const sweep = await app.app.get(SupportTicketService).slaSweep();
     expect(sweep.breached).toBeGreaterThanOrEqual(1);
-    const queue = await db.outbox.findMany({ where: { topic: 'ws' }, orderBy: { createdAt: 'desc' }, take: 50 });
-    expect(queue.some((r) => (r.payload as any).event === 'tickets.queue')).toBe(true);
-    expect(queue.some((r) => (r.payload as any).event === 'platform.alert' && (r.payload as any).payload.kind === 'sla_breach')).toBe(true);
+    // read by event, not « the 50 latest »: other files of the same run queue live events too (the row may also be an older one, kept by its key)
+    const queued = (event: string) => db.outbox.findMany({ where: { topic: 'ws', payload: { path: ['event'], equals: event } }, orderBy: { createdAt: 'desc' }, take: 200 });
+    expect((await queued('tickets.queue')).length).toBeGreaterThanOrEqual(1);
+    expect((await queued('platform.alert')).some((r) => (r.payload as any).payload.kind === 'sla_breach')).toBe(true);
   });
 });
 
@@ -199,6 +201,134 @@ describe('admin tickets (ADM-12)', () => {
     const q = (await support.get(`/admin/support/tickets?q=${created.number}`).expect(200)).body;
     expect(q.data[0].id).toBe(created.id);
     await support.get('/admin/support/tickets?status=nope').expect(422);
+  });
+
+  it('Houssem open point 50 (22/12): a ticket carries the language of the shop owner — contact form (owner or member) and ticket opened by support; French by default; never a line of the context message', async () => {
+    const owner = await asOwner(app);
+    const support = await platform('support');
+    // default: the owner's language is French
+    const fr = await ticket(owner);
+    expect((await support.get(`/admin/support/tickets/${fr.id}`).expect(200)).body.data.context).toMatchObject({ locale: 'fr', page: '/channels' });
+
+    await db.user.update({ where: { id: owner.userId }, data: { locale: 'en' } });
+    // the language is the server's: what the form sends is replaced
+    const en = await ticket(owner, { context: { page: '/channels', locale: 'ar' } });
+    const row = await db.supportTicket.findUniqueOrThrow({ where: { id: en.id }, include: { messages: { orderBy: { at: 'asc' } } } });
+    expect(row.context).toMatchObject({ locale: 'en', page: '/channels' });
+    expect(row.messages[0]).toMatchObject({ authorKind: 'system', body: 'page: /channels' });
+    expect((await support.get(`/admin/support/tickets/${en.id}`).expect(200)).body.data.context.locale).toBe('en');
+    // a member who reads the app in another language: the ticket still carries the owner's
+    const op = await asOperator(app, owner.workspaceId);
+    await db.user.update({ where: { id: op.userId }, data: { locale: 'ar' } });
+    const byMember = await ticket(op, { category: 'stock' });
+    expect((await support.get(`/admin/support/tickets/${byMember.id}`).expect(200)).body.data.context.locale).toBe('en');
+    // « Nouveau ticket » of support: no form context, the owner's language all the same, and no context message
+    const bySupport = (await support.post('/admin/support/tickets', { workspaceId: owner.workspaceId, userId: owner.userId, subject: 'Phone call', category: 'credits', channel: 'email', message: 'The customer asks how credits are counted.' }).expect(201)).body.data;
+    expect(bySupport.context).toEqual({ locale: 'en' });
+    expect(bySupport.messages.map((m: any) => m.authorKind)).toEqual(['user']);
+  });
+
+  it('fix 22/12 (10 FL-18 step 2): opening a ticket sends « #T-n reçu » to its author, once, in the language of the shop owner (fr / ar / en); a ticket opened by support sends none', async () => {
+    const owner = await asOwner(app);
+    const ownerMail = (await db.user.findUniqueOrThrow({ where: { id: owner.userId } })).email;
+    const t = await ticket(owner, { subject: 'Page Facebook muette' });
+    const fr = await mailsTo(app, ownerMail, 'support/ticket-received');
+    expect(fr).toHaveLength(1);
+    expect(fr[0]).toMatchObject({ locale: 'fr', subject: `#${t.number} reçu — Page Facebook muette`, params: { number: t.number, subject: 'Page Facebook muette', dueAt: t.slaDueAt } });
+    expect(String(fr[0]!.params!.url)).toMatch(new RegExp(`/help/tickets/${t.id}$`));
+    expect(fr[0]!.html).toContain('Première réponse prévue avant le');
+    expect(fr[0]!.html).toContain('Suivre ma demande');
+
+    // a member receives it at their own address, in the language of the ticket (the owner's: Arabic here, right to left),
+    // whatever language the member reads the app in; the owner receives nothing for it
+    await db.user.update({ where: { id: owner.userId }, data: { locale: 'ar' } });
+    const op = await asOperator(app, owner.workspaceId);
+    const opMail = (await db.user.update({ where: { id: op.userId }, data: { locale: 'en' } })).email;
+    const byMember = await ticket(op, { category: 'stock' });
+    const ar = await mailsTo(app, opMail, 'support/ticket-received');
+    expect(ar).toHaveLength(1);
+    expect(ar[0]).toMatchObject({ locale: 'ar', params: { number: byMember.number } });
+    expect(ar[0]!.subject).toContain(`#${byMember.number}`);
+    expect(ar[0]!.html).toContain('dir="rtl"');
+    expect(await mailsTo(app, ownerMail, 'support/ticket-received')).toHaveLength(1);
+
+    await db.user.update({ where: { id: owner.userId }, data: { locale: 'en' } });
+    const en = await ticket(owner);
+    const all = await mailsTo(app, ownerMail, 'support/ticket-received');
+    expect(all).toHaveLength(2);
+    expect(all.map((m) => m.subject)).toContain(`#${en.number} received — Ma page Facebook ne reçoit plus les messages depuis ce matin.`);
+
+    // « Nouveau ticket » of the support team is not the merchant opening a ticket: no acknowledgement
+    const support = await platform('support');
+    await support.post('/admin/support/tickets', { workspaceId: owner.workspaceId, userId: owner.userId, subject: 'Phone call', category: 'credits', channel: 'email', message: 'The customer asks how credits are counted.' }).expect(201);
+    expect(await mailsTo(app, ownerMail, 'support/ticket-received')).toHaveLength(2);
+    // one outbox row per ticket (deterministic key): nothing is sent twice
+    expect(await db.outbox.count({ where: { topic: 'mail', key: `ticket-received:${t.id}` } })).toBe(1);
+  });
+
+  it('fix 22/12 (04 §11, run of 22/12 SUP-013): an answer written on a stale sheet is refused with CONFLICT and posts nothing; a ticket resolved by a colleague stays resolved; the owner is told once', async () => {
+    const owner = await asOwner(app);
+    const t = await ticket(owner);
+    const sa = await platform('super_admin');
+    const support = await platform('support');
+    const url = `/admin/support/tickets/${t.id}`;
+    // both sheets show « open » and both answer: the two answers are kept (the status moved to « en attente client », nothing is refused)
+    await sa.post(`${url}/messages`, { body: 'Réponse du super admin.', expectedStatus: 'open' }).expect(201);
+    await support.post(`${url}/messages`, { body: 'Réponse du support.', expectedStatus: 'open' }).expect(201);
+    // the super admin resolves
+    await sa.post(`${url}/resolve`, {}).expect(200);
+    // the sheet of the support member still shows « open »: the draft, then « Résoudre »
+    const stale = await support.post(`${url}/messages`, { body: 'Brouillon écrit sur une fiche périmée.', expectedStatus: 'open' }).expect(409);
+    expect(stale.body.error).toMatchObject({ code: 'CONFLICT', details: { status: 'resolved' } });
+    const again = await support.post(`${url}/resolve`, {}).expect(409);
+    expect(again.body.error).toMatchObject({ code: 'CONFLICT', details: { status: 'resolved' } });
+    const row = await db.supportTicket.findUniqueOrThrow({ where: { id: t.id }, include: { messages: { orderBy: { at: 'asc' } } } });
+    expect(row.status).toBe('resolved');
+    expect(row.messages.filter((m) => m.authorKind === 'support').map((m) => m.body)).toEqual(['Réponse du super admin.', 'Réponse du support.']);
+    expect(await db.auditLog.count({ where: { entity: 'SupportTicket', entityId: t.id, action: 'support.resolve' } })).toBe(1);
+    await drain(app, owner.workspaceId, ['notification']);
+    const told = await db.notification.findMany({ where: { workspaceId: owner.workspaceId, type: 'support_reply', userId: owner.userId } });
+    expect(told.filter((n) => JSON.stringify(n.data).includes('"resolved"'))).toHaveLength(1);
+
+    // an internal note is never stale; a member who SEES the ticket resolved may still answer (the ticket waits for the customer again)
+    await support.post(`${url}/messages`, { body: 'Note interne après coup.', isInternal: true, expectedStatus: 'open' }).expect(201);
+    expect((await db.supportTicket.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('resolved');
+    const aware = (await support.post(`${url}/messages`, { body: 'Complément après résolution.', expectedStatus: 'resolved' }).expect(201)).body.data;
+    expect(aware.status).toBe('pending_customer');
+    // an answer sent without the status seen is accepted as before (older clients); an unknown status is a validation error
+    await support.post(`${url}/messages`, { body: 'Sans statut attendu.' }).expect(201);
+    expect((await support.post(`${url}/messages`, { body: 'x', expectedStatus: 'done' }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+
+    // two members resolving at the same moment: one wins, the other is told (one audit line)
+    const t2 = await ticket(owner, { category: 'stock' });
+    const both = await Promise.all([sa.post(`/admin/support/tickets/${t2.id}/resolve`, {}), support.post(`/admin/support/tickets/${t2.id}/resolve`, {})]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await db.auditLog.count({ where: { entity: 'SupportTicket', entityId: t2.id, action: 'support.resolve' } })).toBe(1);
+  });
+
+  it('fix 22/12 (10 FL-18 F-5, run SUP-014): a shop opens ten tickets an hour; the eleventh ⇒ 429 RATE_LIMITED with the seconds to wait, nothing created; tickets opened by support do not count; an hour later it may again', async () => {
+    const owner = await asOwner(app);
+    const support = await platform('support');
+    // a ticket opened by support for the member does not use the shop's allowance
+    await support.post('/admin/support/tickets', { workspaceId: owner.workspaceId, userId: owner.userId, subject: 'Appel', category: 'credits', channel: 'email', message: 'Le client demande comment sont comptés les crédits.' }).expect(201);
+    for (let i = 0; i < 10; i++) await ticket(owner, { category: 'other' });
+    const refused = await owner.post('/support/tickets', { category: 'other', message: MSG }).expect(429);
+    expect(refused.body.error.code).toBe('RATE_LIMITED');
+    expect(refused.body.error.params.retryAfter).toBeGreaterThan(3500);
+    expect(refused.body.error.params.retryAfter).toBeLessThanOrEqual(3600);
+    expect(refused.body.error.message).toMatch(/\d+/); // « Trop de tentatives, réessayez dans 3600s. »: the seconds are written in the sentence
+    expect(refused.body.error.message).not.toContain('{retryAfter}');
+    expect(refused.headers['retry-after']).toBeDefined();
+    // a member of the same shop shares the allowance; another shop has its own
+    const op = await asOperator(app, owner.workspaceId);
+    expect((await op.post('/support/tickets', { category: 'stock', message: MSG }).expect(429)).body.error.code).toBe('RATE_LIMITED');
+    await ticket(await asOwner(app));
+    expect(await db.supportTicket.count({ where: { workspaceId: owner.workspaceId } })).toBe(11);
+    expect(await db.outbox.count({ where: { topic: 'mail', workspaceId: owner.workspaceId, key: { startsWith: 'ticket-received:' } } })).toBe(10);
+    // the oldest of the ten is now an hour old: one more is accepted
+    const oldest = await db.supportTicket.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, channel: 'web' }, orderBy: { createdAt: 'asc' } });
+    await db.supportTicket.update({ where: { id: oldest.id }, data: { createdAt: new Date(Date.now() - 61 * 60_000) } });
+    await ticket(owner, { category: 'other' });
   });
 
   it('canned replies CRUD (409 duplicate key, 422 invalid key) and use in an answer', async () => {
