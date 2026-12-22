@@ -71,7 +71,9 @@ export function AdminNotificationBell() {
   // live: count, list, toast with « Voir », chime (at most once every 1.5 s)
   useWsEvent<AdminNotificationEvent>('admin.notification', (e) => {
     if (!e?.notification) return;
+    // the event carries no count (22/12, ADM-PERF-01): the bell asks the server for this user's own
     if (typeof e.unreadCount === 'number') qc.setQueryData(keys.unread, e.unreadCount);
+    else void qc.invalidateQueries({ queryKey: keys.unread });
     void qc.invalidateQueries({ queryKey: ['admin', 'notifications', 'list'] });
     const n = e.notification;
     toast({ tone: 'info', message: n.body ? `${n.title} — ${n.body}` : n.title, durationMs: 8000, action: { label: t('action.open'), onClick: () => open_(n) } });

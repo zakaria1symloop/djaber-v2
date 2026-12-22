@@ -596,6 +596,32 @@ describe('INB-09 delete, bulk actions, roles, tenancy', () => {
 });
 
 describe('D37 block / report a customer (merchant side)', () => {
+  it('D-1 (22/12): a block with a phone number hides the blocked customer only — a customer without phone and a thread without customer sheet stay in the inbox and in its counts', async () => {
+    const { owner, channel } = await setup();
+    const blockedThread = (await receive(app, channel, newSender(), { text: 'insultes' })).conversation;
+    await db.client.update({ where: { id: blockedThread.clientId! }, data: { phone: '0770998877', isPlaceholder: false } });
+    // a customer who never gave a phone, and a thread whose customer sheet is gone
+    const noPhone = (await receive(app, channel, newSender(), { text: 'bonjour' })).conversation;
+    expect((await db.client.findUniqueOrThrow({ where: { id: noPhone.clientId! } })).phone).toBeNull();
+    const noSheet = (await receive(app, channel, newSender(), { text: 'salam' })).conversation;
+    await db.conversation.update({ where: { id: noSheet.id }, data: { clientId: null } });
+    // another customer with another phone stays too
+    const otherPhone = (await receive(app, channel, newSender(), { text: 'prix ?' })).conversation;
+    await db.client.update({ where: { id: otherPhone.clientId! }, data: { phone: '0550112233', isPlaceholder: false } });
+
+    const block = await owner.post(`/conversations/${blockedThread.id}/block`, { reason: 'harassment' }).expect(200);
+    expect(block.body.data.phone).toBe('0770998877');
+    const ids = async (query = '') => ((await owner.get(`/conversations${query}`).expect(200)).body.data as { id: string }[]).map((c) => c.id).sort();
+    expect(await ids()).toEqual([noPhone.id, noSheet.id, otherPhone.id].sort());
+    expect(await ids('?blocked=1')).toEqual([blockedThread.id]);
+    expect((await owner.get('/conversations/counts').expect(200)).body.data).toMatchObject({ all: 3, blocked: 1 });
+    // a block by phone alone (Settings › Sécurité, no customer sheet named) behaves the same
+    await owner.post(`/conversations/${blockedThread.id}/unblock`).expect(200);
+    await db.customerBlock.create({ data: { workspaceId: owner.workspaceId, phone: '0770998877', reason: 'spam', source: 'manual' } });
+    expect(await ids()).toEqual([noPhone.id, noSheet.id, otherPhone.id].sort());
+    expect(await ids('?blocked=1')).toEqual([blockedThread.id]);
+  });
+
   it('block moves the thread to the "Bloqués" tab, stops notifications, keeps storing messages; unblock is Admin+', async () => {
     const { owner, channel } = await setup();
     const agent = await testAgent(owner.workspaceId);

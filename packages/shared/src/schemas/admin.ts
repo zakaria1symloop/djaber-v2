@@ -912,7 +912,8 @@ export const adminNotificationFamily = (k: string): 'shops' | 'billing' | 'moder
   k.startsWith('workspace') || k.startsWith('account') ? 'shops' : k.startsWith('payment') || k.startsWith('subscription') ? 'billing' : k.startsWith('moderation') ? 'moderation' : k.startsWith('report') ? 'safety' : k.startsWith('ticket') ? 'support' : 'alerts';
 export type AdminNotificationView = { id: string; kind: AdminNotificationKind; title: string; body: string; link: string; readAt: string | null; createdAt: string };
 /** WS `admin.notification` on `user:<id>` (and the unread count after it). */
-export type AdminNotificationEvent = { notification: AdminNotificationView; unreadCount: number };
+/** `unreadCount` is no longer sent with a new notification (22/12, ADM-PERF-01): the bell reads `GET /admin/notifications/unread-count`. */
+export type AdminNotificationEvent = { notification: AdminNotificationView; unreadCount?: number };
 /** `GET /admin/notifications?cursor&limit&unread` — newest first; `cursor` = the last row's id. */
 export const AdminNotificationsQuerySchema = z.object({ cursor: id.optional(), limit: z.coerce.number().int().min(1).max(50).default(20), unread: bool.optional() }).strict();
 export type AdminNotificationsQuery = z.infer<typeof AdminNotificationsQuerySchema>;

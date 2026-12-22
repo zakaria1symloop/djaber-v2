@@ -113,8 +113,9 @@ export class ConversationService implements OnModuleInit {
     if (channel) and.push(channel);
     // blocked customers live in their own tab (04 §13)
     const blockedWhere = index.where();
+    const notBlocked = index.whereNot();
     if (q.blocked) and.push(blockedWhere ?? { id: { in: [] } });
-    else if (blockedWhere) and.push({ NOT: blockedWhere });
+    else if (notBlocked) and.push(notBlocked);
     if (q.status) and.push({ status: q.status });
     if (q.ai === 'active') and.push({ aiPaused: false, agentId: { not: null }, status: { not: 'needs_human' } });
     if (q.ai === 'paused') and.push({ OR: [{ aiPaused: true }, { status: 'needs_human' }] });
@@ -195,7 +196,8 @@ export class ConversationService implements OnModuleInit {
     const channel = this.channelFilter(q);
     if (channel) base.push(channel);
     const blockedWhere = index.where();
-    const visible = blockedWhere ? [...base, { NOT: blockedWhere }] : base;
+    const notBlocked = index.whereNot();
+    const visible = notBlocked ? [...base, notBlocked] : base;
     const [byStatus, unread, blocked] = await Promise.all([
       prisma.conversation.groupBy({ by: ['status'], where: { AND: visible }, _count: { _all: true } }),
       prisma.conversation.count({ where: { AND: [...visible, { unreadCount: { gt: 0 } }] } }),
