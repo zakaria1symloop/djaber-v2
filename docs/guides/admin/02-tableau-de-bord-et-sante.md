@@ -46,7 +46,7 @@ Le tableau « Files (BullMQ) » montre chaque file de travail en arrière-plan (
 Actions d'une file (Super admin), dans son menu :
 
 1. « Pause » arrête le traitement : les tâches attendent dans la file. « Reprendre » relance le traitement.
-2. « Rejouer les … » remet en file toutes les tâches échouées, avec les mêmes données.
+2. « Rejouer les … » remet en file les tâches échouées, avec les mêmes données : 1 000 au plus par action. Le message de fin donne le nombre réellement remis en file et, s'il en reste, combien sont encore en échec : relancez l'action pour les suivantes.
 3. « Vider les échecs » supprime définitivement les tâches échouées : elles ne pourront plus être rejouées.
 4. Sur la file des tâches planifiées, « Lancer maintenant… » liste les tâches périodiques et leur prochaine exécution, et permet d'en lancer une tout de suite.
 

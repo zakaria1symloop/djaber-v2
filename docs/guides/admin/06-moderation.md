@@ -28,7 +28,7 @@ La liste « Mots bloqués » de la page « Signalements » (insultes, arnaques) 
 
 La page « Modération du contenu » affiche en haut le nombre d'éléments en attente (dont ceux au-delà du délai et les urgents), les éléments validés automatiquement et rejetés sur 7 jours, le taux de rejet et le délai médian de décision.
 
-Les onglets sont « À vérifier », « Urgents », « Appels du marchand », « Auto-approuvés », « Rejetés » et « Agents IA (noms & prompts) ». Le filtre « Type » distingue produits, images, catégories, noms et prompts d'agents. La file est triée par urgence, puis par ancienneté.
+Les onglets sont « À vérifier », « Urgents », « Appels du marchand », « Auto-approuvés », « Rejetés » et « Agents IA (noms & prompts) ». Le filtre « Type » distingue produits, images, catégories, noms et prompts d'agents. La file est triée par urgence, puis par ancienneté ; la liste « Tri », au bout de la ligne des filtres, permet aussi « plus récents d’abord » ou « plus anciens d’abord » (dans « Rejetés », seulement ces deux choix). Le nombre affiché sur un onglet est le nombre de lignes de sa liste : « Rejetés » compte tous les éléments refusés, quelle que soit leur date (le chiffre « sur 7 jours » est celui de la tuile du haut). Dans « Rejetés », chaque ligne indique le motif du refus et le début du message envoyé au marchand. Le résultat du contrôle automatique est affiché sous « Analyse automatique » et « Score » : aucun modèle d’IA n’intervient dans ce contrôle.
 
 1. Cliquez une ligne : le panneau de revue montre la boutique (plan, confiance, refus passés), toutes les images, le titre, la description, le prix, la catégorie, les autres textes signalés et l'historique.
 2. Pour refuser une partie précise, cochez « Refuser ce champ » sur le champ ou l'image concernée.
@@ -54,7 +54,7 @@ Les onglets de « Signalements & sécurité » sont « À traiter », « Clients
 
 1. Ouvrez un signalement (« Traiter »), ou prenez-le avec « M'assigner ».
 2. Lisez l'extrait des messages joints. Les données du client y sont partiellement masquées.
-3. Choisissez la décision : « Confirmer le blocage pour ce marchand », mettre le numéro sur la « Liste noire plateforme », « Signaler à Meta (outil de signalement Messenger) », « Rejeter le signalement (pas de violation) » ou « Demander plus d'infos ».
+3. Choisissez la décision : « Confirmer le blocage pour ce marchand », mettre le numéro sur la « Liste noire plateforme », « À signaler à Meta à la main (outil de signalement Messenger) », « Rejeter le signalement (pas de violation) » ou « Demander plus d'infos ». Une décision impossible est grisée et sa raison est écrite sous son libellé : « Confirmer le blocage » ne s'applique pas à un signalement qui vise une boutique, et la « Liste noire plateforme » demande un numéro de téléphone. « À signaler à Meta à la main » ne fait que noter la décision : Djaber n'envoie rien à Meta, le signalement reste à faire dans l'outil de Meta, et l'auteur lit « à signaler à Meta par nos soins ».
 4. Écrivez la note (10 caractères au moins), puis « Clore & notifier » l'auteur, ou « Clore ».
 
 « Règles automatiques » montre les règles qui créent des signalements tout seuls, la « Liste noire plateforme » (« Ajouter un numéro », « Retirer de la liste noire ») et l'export mensuel des signalements. « Mots bloqués » gère la liste plateforme : toute modification demande une raison.
@@ -75,7 +75,7 @@ Les onglets de « Signalements & sécurité » sont « À traiter », « Clients
 - « Demander une modification » laisse le produit dans son état précédent. Le marchand voit « MODIFICATION DEMANDÉE » avec votre message.
 - Un appel doit être décidé par un autre modérateur que celui qui a refusé, sous 24 heures. La décision est définitive.
 - Un nom d'agent contenant un mot interdit ou une insulte est refusé dès la saisie. Les autres noms attendent un modérateur : en attendant, l'agent se présente sans prénom, ou avec son dernier nom validé. Un prompt rejeté met l'agent en pause.
-- Niveaux de confiance : une nouvelle boutique est « NOUVEAU ». Elle passe « STANDARD » automatiquement après 10 validations sans refus en 30 jours. « DE CONFIANCE » se donne à la main. 3 refus pour contrefaçon en 90 jours font passer la boutique en « SURVEILLANCE » : tout est alors revu par un modérateur. Tout changement manuel demande une raison.
+- Niveaux de confiance : une nouvelle boutique est « NOUVEAU ». Elle passe « STANDARD » automatiquement après 10 validations sans refus en 30 jours. « DE CONFIANCE » se donne à la main. 3 refus pour contrefaçon en 90 jours font passer la boutique en « SURVEILLANCE » : tout est alors revu par un modérateur. Tout changement manuel demande une raison. Un niveau fixé à la main est conservé : une boutique remise en « STANDARD » ne repasse en « SURVEILLANCE » que si un nouveau refus pour contrefaçon est décidé après ce changement.
 - Signalements : décision sous 24 heures. L'auteur est informé si vous choisissez de notifier. « Demander plus d'infos » garde le signalement en cours, sans envoyer de message.
 - Un numéro sur la liste noire ne peut plus commander dans aucune boutique. Si vous le retirez, le blocage que la boutique avait posé elle-même s'applique de nouveau.
 - Une réponse IA qui contient un mot bloqué n'est jamais envoyée : un membre de la boutique prend le relais. Les messages entrants qui en contiennent sont marqués.
