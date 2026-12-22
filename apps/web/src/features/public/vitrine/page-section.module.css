@@ -1,19 +1,29 @@
-/* Vitrine section 2 (15-vitrine §3): a line reads the post from top to bottom; the product card is uncovered above it. */
-.card { clip-path: inset(0 0 100% 0); }
-.cardOn { clip-path: inset(0); transition: clip-path 0.85s linear; }
-.line { animation: line 0.85s linear both; }
-@keyframes line {
-  from { top: 0; opacity: 1; }
-  96% { opacity: 1; }
-  to { top: 100%; opacity: 0; }
+/* Vitrine section 2 (15-vitrine §3). The same strip of cards is laid twice, as posts on the black half and as products on
+   the white half, and both move together: a post becomes its product exactly where it crosses the line. Transform only. */
+.stage { --w: 176px; --gap: 16px; --loop: calc((var(--w) + var(--gap)) * 6); }
+.track { position: relative; overflow: hidden; height: calc(var(--w) * 1.25 + 180px); }
+.strip {
+  position: absolute;
+  top: 26px;
+  display: flex;
+  gap: var(--gap);
+  margin: 0;
+  /* at rest, the first card of the last copy stands across the line */
+  inset-inline-start: calc(var(--line) - var(--w) / 2 - var(--loop) * 2);
+  animation: pass 46s linear infinite;
+  animation-play-state: paused;
 }
-.pop { animation: pop 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-@keyframes pop {
-  from { opacity: 0; transform: scale(0.7); }
+.moving .strip { animation-play-state: running; }
+.page { --line: 100%; }
+.shop { --line: 0%; }
+.card { width: var(--w); flex: none; }
+@keyframes pass { to { transform: translateX(var(--loop)); } }
+[dir='rtl'] .strip { animation-name: pass-rtl; }
+@keyframes pass-rtl { to { transform: translateX(calc(var(--loop) * -1)); } }
+@media (min-width: 768px) {
+  .stage { --w: 240px; --gap: 24px; }
+  .track { height: calc(var(--w) * 1.25 + 172px); }
+  .strip { top: 30px; }
 }
-.bar { transition: width 0.85s linear; }
-@media (prefers-reduced-motion: reduce) {
-  .cardOn, .bar { transition: none; }
-  .line { display: none; }
-  .pop { animation: none; }
-}
+@media (min-width: 1280px) { .stage { --w: 288px; --gap: 28px; } }
+@media (prefers-reduced-motion: reduce) { .strip { animation: none; } }

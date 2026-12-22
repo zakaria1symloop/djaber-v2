@@ -54,12 +54,12 @@ Test: AT-PUB-06; logic in `features/public/vitrine/scenes.spec.ts`.
 
 Features shown: connecting Facebook pages and Instagram accounts (CHN-01, CHN-02), page analysis (CHN-08), agent prepared from past conversations (AGT-03), page figures from Meta (CHN-07).
 
-**The scene**: a wall of 8 posts of a fictional shop, under the name and figures of its page (followers, impressions, engagements). A line reads each post from top to bottom; the post becomes the product card found in it, under the same photo (name, category, price). Below, a white bar counts the posts, then gives the summary and the import.
+**The scene** (second version, 22/12/2026; the first one, a grid of 8 drawn posts, was refused by Houssem as not professional): one frame cut in two, the page on black, the shop on white, the Djaber mark on the line. A strip of posts moves slowly from the page to the shop; where a post crosses the line it becomes the product found in it: same photo, then category, name and price instead of the network and the caption. In the caption, what the AI takes (name, price) is white, the rest grey. A post without a price gives a product « Prix à compléter ». In Arabic the page is on the right and the strip moves to the left.
 
-Same rules as the real analysis: a post without product is skipped (« Pas un produit »); a product without a price is « Prix manquant »; a product already in the catalogue is « Existe déjà »; only the complete new ones are ticked. 8 posts → 7 products found → 5 imported. The posts are written as shops write them (French, Arabic), the same in the three interface languages.
+It is two copies of the same strip with the same movement, one per half (transform only). It moves only while it is on screen; button pause / play; with « reduced motion » it stands still with one photo across the line. Screen readers get one sentence.
 
-It plays once when it reaches the middle of the screen (button: pause, play, play again). With « reduced motion » the end is shown. Screen readers get one sentence. 4 posts per row from 768 px, 2 below.
+**The photos**: 6 products of the fictional shop (bag, watch, face cream, bangle, sunglasses, perfume) in `features/public/vitrine/photos`, black and white, 640 × 800, 10 to 27 KB each. They are original images computed for Djaber (no photo bank, no licence, no real brand). No cartoon drawing of a product in the next sections: this kind of photo.
 
-**Facts**: the last 30 posts of each page are read, free of charge · nothing is created without the merchant's OK · past conversations give the tone and the frequent questions of the agent · figures of each page.
+**Three facts with details**: you approve everything (30 last posts read for free; name, photo, category can be changed; missing price pointed out; product already there spotted) · your pages in figures (followers, impressions, engagements) · your agent already prepared (languages, tone, frequent questions, from past conversations).
 
-Test: AT-PUB-07; logic in `features/public/vitrine/posts.spec.ts`.
+Test: AT-PUB-07; captions and prices in `features/public/vitrine/posts.spec.ts`.
