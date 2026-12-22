@@ -54,12 +54,19 @@ Test: AT-PUB-06; logic in `features/public/vitrine/scenes.spec.ts`.
 
 Features shown: connecting Facebook pages and Instagram accounts (CHN-01, CHN-02), page analysis (CHN-08), agent prepared from past conversations (AGT-03), page figures from Meta (CHN-07).
 
-**The scene** (second version, 22/12/2026; the first one, a grid of 8 drawn posts, was refused by Houssem as not professional): one frame cut in two, the page on black, the shop on white, the Djaber mark on the line. A strip of posts moves slowly from the page to the shop; where a post crosses the line it becomes the product found in it: same photo, then category, name and price instead of the network and the caption. In the caption, what the AI takes (name, price) is white, the rest grey. A post without a price gives a product « Prix à compléter ». In Arabic the page is on the right and the strip moves to the left.
+Third version, 22/12/2026. Refused by Houssem: a grid of 8 drawn posts (not professional), then a strip of photos crossing a black / white line (a carousel: no social network, no AI at work). **Each scene must show the three at a glance: social network, AI, commerce.**
 
-It is two copies of the same strip with the same movement, one per half (transform only). It moves only while it is on screen; button pause / play; with « reduced motion » it stands still with one photo across the line. Screen readers get one sentence.
+**The scene**, from left to right (from right to left in Arabic):
+1. a phone with the Instagram page of a fictional shop: name, posts, followers, grid of 9 photos;
+2. the AI: the photo of the post leaves the phone and grows in a viewfinder; a line reads it; in the merchant's own caption the words taken (name, price) are marked; name, category and price are written below;
+3. the catalogue, in white: the photo lands in its place with name and price; the count goes up; at the end the import button.
 
-**The photos**: 6 products of the fictional shop (bag, watch, face cream, bangle, sunglasses, perfume) in `features/public/vitrine/photos`, black and white, 640 × 800, 10 to 27 KB each. They are original images computed for Djaber (no photo bank, no licence, no real brand). No cartoon drawing of a product in the next sections: this kind of photo.
+Same rules as the real analysis: the « −20 % ce week-end » post is « Pas un produit » and goes back to the phone; the bangle without a price is « À compléter » and is not imported with the others. 9 posts → 8 products → 7 imported. The captions are written as shops write them (French, Arabic), the same in the three interface languages.
 
-**Three facts with details**: you approve everything (30 last posts read for free; name, photo, category can be changed; missing price pointed out; product already there spotted) · your pages in figures (followers, impressions, engagements) · your agent already prepared (languages, tone, frequent questions, from past conversations).
+About 19 s, faster and faster, then 7 s on the result, in a loop. It plays only on screen; button pause / play; with « reduced motion » the full catalogue is shown at once. Screen readers get one sentence. The travelling photo is one element that changes place and size (translate and scale only). Under 768 px there is no viewfinder: the photo grows over the grid and the caption is under the phone.
 
-Test: AT-PUB-07; captions and prices in `features/public/vitrine/posts.spec.ts`.
+**The photos**: 8 products in `features/public/vitrine/photos`, black and white, 640 × 800, 16 to 59 KB each. Original images computed for Djaber (no photo bank, no licence, no real brand). No cartoon drawing of a product in the next sections: this kind of photo.
+
+**Two panels under the scene**: the figures of the page (impressions over 30 days with their curve, followers, engagements) · the agent prepared from past conversations (real questions, then the suggested instructions: languages, tone, frequent questions).
+
+Test: AT-PUB-07; posts, prices, timeline and curve in `features/public/vitrine/posts.spec.ts`.

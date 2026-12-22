@@ -118,35 +118,31 @@ test('AT-PUB-06 — vitrine hero: the order of the chat fills the order sheet of
   await calm.close();
 });
 
-test('AT-PUB-07 — vitrine section 2: posts pass from the page to the shop and become products, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+test('AT-PUB-07 — vitrine section 2: the AI reads the page post by post and fills the catalogue, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
   const ctx = await visitor(browser);
   const page = await ctx.newPage();
   await page.goto('/fr');
   await settled(page);
   const stage = page.getByTestId('page-stage');
-  // first card of each strip: the posts, then the products
-  const strips = () => stage.evaluate((el) => [...el.querySelectorAll('ul')].map((ul) => Math.round(ul.getBoundingClientRect().left)));
-  // waits for the visitor: nothing moves while it is below the screen
-  await expect(stage).toHaveAttribute('data-moving', 'false');
+  // waits for the visitor: nothing plays while it is below the screen
+  await page.waitForTimeout(1200);
+  await expect(stage).toHaveAttribute('data-step', '0');
   await stage.evaluate((e) => e.scrollIntoView({ block: 'center' }));
-  await expect(stage).toHaveAttribute('data-moving', 'true');
-  const [start] = await strips();
-  await expect.poll(async () => (await strips())[0]! - start!).toBeGreaterThan(20);
+  await expect(stage).toContainText('L’IA lit la publication 2 sur 9', { timeout: 10_000 });
+  await expect(stage).toContainText('1 produit');
   await page.getByTestId('page-play').click();
-  await expect(stage).toHaveAttribute('data-moving', 'false');
-  const held = await strips();
-  // the post and its product are at the same place, so the photo goes through the line in one piece
-  expect(Math.abs(held[0]! - held[1]!)).toBeLessThanOrEqual(1);
-  await page.waitForTimeout(700);
-  expect(await strips()).toEqual(held);
+  await expect(stage).toHaveAttribute('data-playing', 'false');
+  const held = await stage.getAttribute('data-step');
+  await page.waitForTimeout(2800);
+  await expect(stage).toHaveAttribute('data-step', held!);
   await page.getByTestId('page-play').click();
-  await expect(stage).toHaveAttribute('data-moving', 'true');
-  for (const text of ['Votre catalogue', '6 200 DA', 'Prix à compléter']) await expect(stage).toContainText(text.replace(/(\d) (\d)/, '$1\u00a0$2'));
-  await expect(page.getByTestId('page-facts').getByRole('listitem')).toHaveCount(3);
+  await expect(stage).toHaveAttribute('data-step', '11', { timeout: 30_000 });
+  for (const text of ['produits trouvés', '8 produits', '7 produits importés', 'À compléter']) await expect(stage).toContainText(text);
+  await expect(page.getByTestId('page-panels').getByRole('heading', { level: 3 })).toHaveCount(2);
   await expectNoA11yViolations(page);
   await ctx.close();
 
-  // reduced motion: stands still, no button, and one photo is across the line at every width
+  // reduced motion: the full catalogue at once, each photo in its place, no button
   const calm = await browser.newContext({ locale: 'fr-DZ', reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
   const still = await calm.newPage();
   for (const locale of ['fr', 'ar'])
@@ -154,13 +150,20 @@ test('AT-PUB-07 — vitrine section 2: posts pass from the page to the shop and 
       await still.setViewportSize({ width, height: 800 });
       await still.goto(`/${locale}`);
       await settled(still);
+      await expect(still.getByTestId('page-stage')).toHaveAttribute('data-step', '11');
       await expect(still.getByTestId('page-play')).toBeHidden();
-      const offset = await still.getByTestId('page-stage').evaluate((el) => {
-        const box = el.getBoundingClientRect();
-        const line = box.left + box.width / 2;
-        return Math.min(...[...el.querySelectorAll('li')].map((li) => li.getBoundingClientRect()).map((r) => Math.abs(r.left + r.width / 2 - line)));
-      });
-      expect(offset, `${locale} ${width}`).toBeLessThanOrEqual(2);
+      await expect
+        .poll(
+          () =>
+            still.getByTestId('page-stage').evaluate((el) => {
+              const at = (q: string) => [...el.querySelectorAll(q)].map((x) => x.getBoundingClientRect());
+              const photos = at('[data-flyer]:not([data-flyer=sale])');
+              const slots = at('[data-slot]');
+              return photos.length === 8 && photos.every((r, i) => Math.abs(r.left - slots[i]!.left) < 1.5 && Math.abs(r.top - slots[i]!.top) < 1.5 && Math.abs(r.width - slots[i]!.width) < 1.5);
+            }),
+          { message: `${locale} ${width}` },
+        )
+        .toBe(true);
       await noHorizontalScroll(still);
     }
   await calm.close();

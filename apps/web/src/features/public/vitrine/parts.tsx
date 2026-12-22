@@ -36,31 +36,6 @@ export function Facts({ prefix, keys, className, testid }: { prefix: string; key
   );
 }
 
-/** A fact with its details: title and sentence, then rows « label … value ». Three side by side from 1024 px. */
-export function DetailedFacts({ prefix, facts, testid }: { prefix: string; facts: readonly { key: string; rows: readonly { key: string; value: ReactNode }[] }[]; testid: string }) {
-  const t = useT();
-  return (
-    <ul className="grid gap-x-12 gap-y-12 lg:grid-cols-3" data-testid={testid}>
-      {facts.map((f) => (
-        <li key={f.key} className="grid content-start gap-x-12 gap-y-4 md:max-lg:grid-cols-2">
-          <div className="flex flex-col gap-1.5 lg:min-h-[84px]">
-            <h3 className="text-[20px] font-semibold leading-tight tracking-[-0.01em] rtl:tracking-normal">{t(`${prefix}.${f.key}`)}</h3>
-            <p className="text-pretty text-[14.5px] leading-relaxed text-text-secondary">{t(`${prefix}.${f.key}.text`)}</p>
-          </div>
-          <dl className="m-0 border-t border-line-edge text-[15px]">
-            {f.rows.map((r) => (
-              <div key={r.key} className="flex min-h-12 items-center justify-between gap-4 border-b border-line-hairline py-2.5">
-                <dt className="text-text-secondary">{t(`${prefix}.${f.key}.${r.key}`)}</dt>
-                <dd className="m-0 text-end font-medium">{r.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 export function SceneButton({ playing, onClick, testid, className }: { playing: boolean; onClick: () => void; testid: string; className?: string }) {
   const t = useT();
   const label = t(playing ? 'public.hero.stage.pause' : 'public.hero.stage.play');

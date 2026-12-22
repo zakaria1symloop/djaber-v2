@@ -50,11 +50,11 @@ export function LandingSkeleton() {
           <Skeleton className="h-[1290px] w-full !rounded-[20px] md:h-[880px] lg:h-[540px] xl:h-[clamp(476px,calc(100dvh-430px),560px)]" />
         </div>
       </div>
-      {/* vitrine section 2: title, scene (vitrine/page-section.tsx) */}
+      {/* vitrine section 2: title, scene (vitrine/page-stage.tsx) */}
       <div className="w-full border-b border-line-hairline">
         <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-8 px-4 py-16 md:px-12 md:py-24">
           <Skeleton className="h-[104px] w-[min(520px,90%)]" />
-          <Skeleton className="h-[470px] w-full !rounded-[20px] md:h-[542px] xl:h-[602px]" />
+          <Skeleton className="h-[926px] w-full !rounded-[24px] md:h-[961px] lg:h-[1036px] xl:h-[640px]" />
         </div>
       </div>
       <Band>

@@ -1,29 +1,33 @@
-/* Vitrine section 2 (15-vitrine §3). The same strip of cards is laid twice, as posts on the black half and as products on
-   the white half, and both move together: a post becomes its product exactly where it crosses the line. Transform only. */
-.stage { --w: 176px; --gap: 16px; --loop: calc((var(--w) + var(--gap)) * 6); }
-.track { position: relative; overflow: hidden; height: calc(var(--w) * 1.25 + 180px); }
-.strip {
-  position: absolute;
-  top: 26px;
-  display: flex;
-  gap: var(--gap);
-  margin: 0;
-  /* at rest, the first card of the last copy stands across the line */
-  inset-inline-start: calc(var(--line) - var(--w) / 2 - var(--loop) * 2);
-  animation: pass 46s linear infinite;
-  animation-play-state: paused;
+/* Vitrine section 2 (15-vitrine §3). A photo leaves the phone, grows in front of the AI, lands in the catalogue: one
+   element that changes place and size (translate + scale only). Everything stops with « reduced motion ». */
+.flyer { position: absolute; top: 0; inset-inline: 0 auto; width: 304px; height: 380px; transform-origin: 0 0; overflow: hidden; border-radius: 14px; pointer-events: none; }
+[dir='rtl'] .flyer { transform-origin: 100% 0; }
+.grid { opacity: 0; }
+.read { z-index: 11; opacity: 1; transition: translate 0.8s cubic-bezier(0.45, 0, 0.1, 1), scale 0.8s cubic-bezier(0.25, 0.4, 0.1, 1); }
+.done { z-index: 10; opacity: 1; transition: translate 0.7s cubic-bezier(0.4, 0, 0.1, 1), scale 0.7s cubic-bezier(0.5, 0, 0.2, 1); }
+.back { z-index: 10; opacity: 0; transition: translate 0.7s cubic-bezier(0.4, 0, 0.1, 1), scale 0.7s cubic-bezier(0.5, 0, 0.2, 1), opacity 0.1s 0.65s; }
+/* the AI reads the photo from top to bottom */
+.scan { position: absolute; inset-inline: -14px; height: 2px; background: var(--text-primary); animation: scan 0.9s 0.65s cubic-bezier(0.4, 0, 0.6, 1) both; }
+@keyframes scan {
+  from { top: 0; opacity: 0; }
+  12%, 88% { opacity: 1; }
+  to { top: 100%; opacity: 0; }
 }
-.moving .strip { animation-play-state: running; }
-.page { --line: 100%; }
-.shop { --line: 0%; }
-.card { width: var(--w); flex: none; }
-@keyframes pass { to { transform: translateX(var(--loop)); } }
-[dir='rtl'] .strip { animation-name: pass-rtl; }
-@keyframes pass-rtl { to { transform: translateX(calc(var(--loop) * -1)); } }
-@media (min-width: 768px) {
-  .stage { --w: 240px; --gap: 24px; }
-  .track { height: calc(var(--w) * 1.25 + 172px); }
-  .strip { top: 30px; }
+/* the words it takes are marked, like with a highlighter */
+.mark { border-radius: 3px; padding: 0.08em 0.22em; margin: 0 0.02em; color: var(--ink-base); background: var(--text-primary); -webkit-box-decoration-break: clone; box-decoration-break: clone; animation: mark 0.35s 0.85s linear both; }
+@keyframes mark {
+  from { color: var(--text-secondary); background: transparent; }
 }
-@media (min-width: 1280px) { .stage { --w: 288px; --gap: 28px; } }
-@media (prefers-reduced-motion: reduce) { .strip { animation: none; } }
+.write { animation: write 0.45s var(--wait, 0s) cubic-bezier(0.3, 0.7, 0.2, 1) both; }
+@keyframes write {
+  from { opacity: 0; transform: translateY(6px); }
+}
+.pop { animation: pop 0.4s var(--wait, 0s) cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+@keyframes pop {
+  from { opacity: 0; transform: scale(0.5); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .read, .done, .back { transition: none; }
+  .scan { display: none; }
+  .mark, .write, .pop { animation: none; }
+}
