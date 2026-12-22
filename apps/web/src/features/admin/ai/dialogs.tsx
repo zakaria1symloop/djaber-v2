@@ -13,6 +13,7 @@ import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { adminWrite, useAdminInvalidate } from '../api';
 import { AdminDialog, NO_ERRORS, ReasonField, reasonOk, toServerErrors, useOnOpen, type ServerErrors } from '../dialog-kit';
+import { failoverToast } from './failover';
 
 /** `reason` / `status`: why it failed (`details` of AI_PROVIDER_UNREACHABLE); `missing`: models the provider does not list (UX-013). */
 type TestResult = { state: KeyTestState; latency?: number; reason?: string; status?: number; missing?: string[] };
@@ -290,7 +291,9 @@ export function RouteDialog({ route, models, open, onClose }: { route: AiRouteDt
     setCredits(String(route?.credits ?? 1));
     setTimeoutSec(String(route?.timeoutSec ?? 20));
     setThreshold(String(route?.errorThresholdPct ?? 2));
-    setFailover(route?.state === 'failover');
+    // QA 21/12 (point 11): the stored forced flag only — prefilled from the computed state, saving the dialog during an
+    // automatic bascule (primary off / too many errors) turned it into a forced one
+    setFailover(route?.failoverForced ?? false);
     setReason('');
     setErrors(NO_ERRORS);
   });
@@ -373,7 +376,7 @@ export function FailoverDialog({ req, models, onClose }: { req: { route: AiRoute
   const invalidate = useAdminInvalidate();
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
-  const m = useMutation({ mutationFn: (b: { cap: string; body: unknown }) => adminWrite(`/admin/ai-routes/${b.cap}`, 'PUT', b.body) });
+  const m = useMutation({ mutationFn: (b: { cap: string; body: unknown }) => adminWrite<AiRouteDto>(`/admin/ai-routes/${b.cap}`, 'PUT', b.body) });
   useOnOpen(!!req, () => {
     setReason('');
     setErrors(NO_ERRORS);
@@ -387,9 +390,10 @@ export function FailoverDialog({ req, models, onClose }: { req: { route: AiRoute
     setErrors(NO_ERRORS);
     if (!primaryModelId) return setErrors({ ...NO_ERRORS, form: t('admin.ai.route.noPrimary') });
     try {
-      await m.mutateAsync({ cap: route.capability, body: { primaryModelId, fallbackModelId, timeoutSec: route.timeoutSec, errorThresholdPct: route.errorThresholdPct, failoverActive: on, reason: reason.trim() } });
+      const saved = await m.mutateAsync({ cap: route.capability, body: { primaryModelId, fallbackModelId, timeoutSec: route.timeoutSec, errorThresholdPct: route.errorThresholdPct, failoverActive: on, reason: reason.trim() } });
       void invalidate('/admin/ai-routes', '/admin/ai-providers', '/admin/ai-pricing');
-      toast(on ? t('admin.ai.route.failoverOn') : t('admin.ai.route.failoverOff'));
+      // QA 21/12 (point 11): read from the saved route — never « Bascule levée. » while the fallback still answers
+      toast(failoverToast(t, on, saved));
       onClose();
     } catch (e) {
       setErrors(toServerErrors(e, t, ['reason'], { ADMIN_REASON_REQUIRED: 'reason' }));
@@ -405,7 +409,11 @@ export function FailoverDialog({ req, models, onClose }: { req: { route: AiRoute
       context={
         on
           ? t('admin.ai.route.forceEffect', { primary: `${route.primary.provider} · ${route.primary.label}`, fallback: route.fallback ? `${route.fallback.provider} · ${route.fallback.label}` : '—' })
-          : t('admin.ai.route.clearEffect', { primary: `${route.primary.provider} · ${route.primary.label}` })
+          : route.primaryIssue === 'model_off' || route.primaryIssue === 'provider_off'
+            ? // the primary is switched off: lifting the forced flag leaves the bascule automatic (an open breaker is reset by
+              // the save itself — `putRoute` —, so the primary is asked again at once)
+              t('admin.ai.route.clearEffectStill', { primary: `${route.primary.provider} · ${route.primary.label}`, cause: t(`admin.ai.route.cause.${route.primaryIssue}`) })
+            : t('admin.ai.route.clearEffect', { primary: `${route.primary.provider} · ${route.primary.label}` })
       }
       submitLabel={on ? t('admin.ai.route.force') : t('admin.ai.route.clear')}
       destructive={on}

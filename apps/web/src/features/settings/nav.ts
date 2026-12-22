@@ -8,6 +8,8 @@ export const SETTINGS_NAV: SettingsNavItem[] = [
   { key: 'nav.settings.workspace', href: '/settings/workspace', permission: 'workspace.settings' },
   { key: 'nav.settings.members', href: '/settings/members', permission: 'members.read' },
   { key: 'nav.settings.stockMode', href: '/settings/stock-mode', permission: 'workspace.settings' },
+  // owner decision 21/12/2026: « Options de la boutique » — each shop chooses its behaviour (03 §20 SET)
+  { key: 'nav.settings.options', href: '/settings/options', permission: 'workspace.settings' },
   { key: 'nav.settings.quickReplies', href: '/settings/quick-replies', permission: 'workspace.settings' },
   { key: 'nav.settings.systemMessages', href: '/settings/system-messages', permission: 'workspace.settings' },
   { key: 'nav.settings.notifications', href: '/settings/notifications', permission: 'notifications.own' },

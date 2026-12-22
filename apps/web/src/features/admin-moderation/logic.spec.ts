@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { toAssignees } from './api';
-import { decisionState, flaggedFields, formatDelay, formatScore, formatWaiting, normaliseField, priceGapPct, queueQuery, refusableFields, rejectReady, scoreBucketOf, scoreTone, tabCount, tabOf, tabQuery, typeOptions } from './logic';
+import { decisionState, flaggedFields, formatDelay, formatScore, formatWaiting, isRefusal, MOD_SPEC, normaliseField, priceGapPct, queueQuery, refusableFields, refusalSummary, rejectReady, scoreBucketOf, scoreTone, shortMessage, SORT_LABEL, sortOf, sortOptions, tabCount, tabOf, tabQuery, typeOptions } from './logic';
 import { ruleKey } from './rules-logic';
+import { listApiQuery, parseListState, serializeListState } from '@/lib/list-state';
 
-const stats = { pending: 23, overSla: 6, urgent: 2, appealsPending: 3, autoApproved7d: 412, rejected7d: 31, rejectedByReason: [], rejectionRatePct: 4.2, medianDelayMinutes: 38, agentPrompts: 1, suspensionProposed: [] };
+const stats = { pending: 23, overSla: 6, urgent: 2, appealsPending: 3, autoApproved7d: 412, rejected7d: 31, rejectedTotal: 57, rejectedByReason: [], rejectionRatePct: 4.2, medianDelayMinutes: 38, agentPrompts: 1, suspensionProposed: [] };
 
 describe('ADM-10 tabs', () => {
   it('maps the URL tab, todo being the default', () => {
@@ -14,24 +15,86 @@ describe('ADM-10 tabs', () => {
   it('gives each tab its API preset', () => {
     expect(tabQuery('todo')).toEqual({ status: ['pending'] });
     expect(tabQuery('urgent')).toMatchObject({ status: ['pending'], priority: 'urgent' });
-    expect(tabQuery('prompts')).toEqual({ type: ['agent_prompt', 'agent_name'] }); // owner request 11/11: agent names too
+    // owner request 11/11: agent names too; fix 21/12 (family of MOD-030): the agent items still waiting, which is what the tab counts
+    expect(tabQuery('prompts')).toEqual({ status: ['pending'], type: ['agent_prompt', 'agent_name'] });
     expect(tabQuery('rejected')).toMatchObject({ status: ['rejected', 'appeal_rejected'], sort: '-submittedAt' });
+  });
+  it('point 21/12: the sort is a choice kept in the URL — urgency (default), newest first, oldest first', () => {
+    const urlOf = (qs: string) => parseListState(MOD_SPEC, new URLSearchParams(qs));
+    const sortParam = (qs: string) => serializeListState(MOD_SPEC, urlOf(qs)).find(([k]) => k === 'sort')?.[1];
+    expect(sortOptions('todo')).toEqual(['urgency', '-submittedAt', 'submittedAt']);
+    expect(SORT_LABEL).toEqual({ urgency: 'urgency', '-submittedAt': 'newest', submittedAt: 'oldest' });
+    // the URL carries the API values; the default leaves it clean, an unknown value falls back on the default
+    expect(urlOf('').sort).toBe('urgency');
+    expect(sortParam('')).toBeUndefined();
+    expect(sortParam('sort=-submittedAt')).toBe('-submittedAt');
+    expect(sortParam('sort=submittedAt')).toBe('submittedAt');
+    expect(urlOf('sort=name').sort).toBe('urgency');
+    // the request of the queue follows the choice
+    expect(queueQuery('todo', listApiQuery(urlOf(''))).sort).toBe('urgency');
+    expect(queueQuery('todo', listApiQuery(urlOf('sort=-submittedAt'))).sort).toBe('-submittedAt');
+    expect(queueQuery('urgent', listApiQuery(urlOf('sort=submittedAt')))).toMatchObject({ status: ['pending'], priority: 'urgent', sort: 'submittedAt' });
+    expect(queueQuery('prompts', listApiQuery(urlOf('sort=-submittedAt')))).toMatchObject({ status: ['pending'], type: ['agent_prompt', 'agent_name'], sort: '-submittedAt' });
+    expect(queueQuery('todo', listApiQuery(urlOf('sort=-urgency'))).sort).toBe('urgency');
+  });
+  it('« Rejetés » offers the two dates only: newest first unless « oldest first » is chosen (the tab preset no longer overrides the choice)', () => {
+    const urlOf = (qs: string) => parseListState(MOD_SPEC, new URLSearchParams(qs));
+    expect(sortOptions('rejected')).toEqual(['-submittedAt', 'submittedAt']);
+    expect(sortOf('rejected', 'urgency')).toBe('-submittedAt');
+    expect(sortOf('rejected', 'submittedAt')).toBe('submittedAt');
+    expect(sortOf('todo', null)).toBe('urgency');
+    expect(queueQuery('rejected', listApiQuery(urlOf('tab=rejected'))).sort).toBe('-submittedAt');
+    expect(queueQuery('rejected', listApiQuery(urlOf('tab=rejected&sort=-submittedAt'))).sort).toBe('-submittedAt');
+    expect(queueQuery('rejected', listApiQuery(urlOf('tab=rejected&sort=submittedAt')))).toMatchObject({ status: ['rejected', 'appeal_rejected'], sort: 'submittedAt' });
   });
   it('retest 12/11: the « Type » filter tells products from agent names; « Agents IA » narrows to the agent types', () => {
     expect(typeOptions('todo')).toEqual(['product', 'product_image', 'category', 'agent_name', 'agent_prompt']);
     expect(typeOptions('prompts')).toEqual(['agent_name', 'agent_prompt']);
     expect(queueQuery('todo', { q: 'robe', type: ['agent_name'] })).toEqual({ q: 'robe', type: ['agent_name'], status: ['pending'] });
     expect(queueQuery('urgent', { type: ['product'] })).toMatchObject({ type: ['product'], status: ['pending'], priority: 'urgent' });
-    expect(queueQuery('prompts', { type: ['agent_name'] })).toEqual({ type: ['agent_name'] });
-    expect(queueQuery('prompts', { type: ['product'] })).toEqual({ type: ['agent_prompt', 'agent_name'] });
-    expect(queueQuery('prompts', {})).toEqual({ type: ['agent_prompt', 'agent_name'] });
+    expect(queueQuery('prompts', { type: ['agent_name'] })).toEqual({ status: ['pending'], type: ['agent_name'] });
+    expect(queueQuery('prompts', { type: ['product'] })).toEqual({ status: ['pending'], type: ['agent_prompt', 'agent_name'] });
+    expect(queueQuery('prompts', {})).toEqual({ status: ['pending'], type: ['agent_prompt', 'agent_name'] });
   });
   it('reads the tab counts from the KPIs (« Auto-approuvés » = the 7-day KPI, PV 09/11)', () => {
     expect(tabCount('todo', stats)).toBe(23);
     expect(tabCount('appeals', stats)).toBe(3);
-    expect(tabCount('rejected', stats)).toBe(31);
     expect(tabCount('sample', stats)).toBe(stats.autoApproved7d);
+    expect(tabCount('prompts', stats)).toBe(1);
     expect(tabCount('todo', undefined)).toBeNull();
+  });
+  it('MOD-030: « Rejetés » counts every refused item it lists, never the 7-day figure of the KPI tile', () => {
+    expect(tabCount('rejected', stats)).toBe(57);
+    expect(tabCount('rejected', stats)).not.toBe(stats.rejected7d);
+    // an API that does not send the figure yet: no number rather than a wrong one
+    const { rejectedTotal: _omitted, ...older } = stats;
+    expect(tabCount('rejected', older as never)).toBeNull();
+  });
+});
+
+describe('ADM-10 refused rows (MOD-029)', () => {
+  it('tells a refusal from the other statuses', () => {
+    expect(['rejected', 'appealed', 'appeal_rejected'].map(isRefusal)).toEqual([true, true, true]);
+    expect(['pending', 'approved', 'auto_approved', 'changes_requested'].map(isRefusal)).toEqual([false, false, false, false]);
+  });
+  it('gives the row the status, the motif and a short form of the message sent to the merchant', () => {
+    expect(refusalSummary({ status: 'rejected', decision: 'misleading', merchantMessage: 'Le prix annoncé ne correspond pas au produit.' })).toEqual({ status: 'rejected', decision: 'misleading', message: 'Le prix annoncé ne correspond pas au produit.' });
+    expect(refusalSummary({ status: 'appeal_rejected', decision: 'counterfeit', merchantMessage: null })).toEqual({ status: 'appeal_rejected', decision: 'counterfeit', message: null });
+    expect(refusalSummary({ status: 'pending', decision: null, merchantMessage: null })).toBeNull();
+    expect(refusalSummary({ status: 'approved', decision: null, merchantMessage: 'ok' })).toBeNull();
+  });
+  it('shortens a long message at a word, on one line', () => {
+    expect(shortMessage('  Marque protégée :\n retirez   le logo.  ')).toBe('Marque protégée : retirez le logo.');
+    expect(shortMessage('')).toBeNull();
+    expect(shortMessage(null)).toBeNull();
+    const long = 'Le prix annoncé ne correspond pas au produit montré sur les photos, merci de corriger la fiche avant de la resoumettre à la validation.';
+    const short = shortMessage(long)!;
+    expect(short.length).toBeLessThanOrEqual(90);
+    expect(short.endsWith('…')).toBe(true);
+    expect(long.startsWith(short.slice(0, -1))).toBe(true);
+    expect(short.slice(0, -1).endsWith(' ')).toBe(false);
+    // one long word is cut where the room ends
+    expect(shortMessage('x'.repeat(200), 20)).toBe(`${'x'.repeat(19)}…`);
   });
 });
 

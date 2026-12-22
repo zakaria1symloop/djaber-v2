@@ -5,7 +5,7 @@ import { confirmationShown, formatDate, formatPhoneDz, orderRiskPill, type AppLo
 import { Ltr, SourceTag, StatusPill } from '@djaber/ui';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import type { CallResult, ClientRef, OrderListItem, OrderStatus, PaymentStatus, SourceBadge } from './contracts';
-import { confirmationPillParams, courierShort, deliveryPill, shortName, sourceDetail } from './logic';
+import { confirmationPillParams, deliveryPill, shortName, sourceDetail } from './logic';
 
 const PILL = '!rounded-[4px] whitespace-nowrap';
 
@@ -45,7 +45,7 @@ export function DeliveryPill({ row }: { row: Pick<OrderListItem, 'deliveryStatus
   const label = t.has(p.labelKey) ? t(p.labelKey) : p.value;
   return (
     <StatusPill enumKey={p.enumKey} value={p.value} className={PILL}>
-      {p.provider ? `${label} · ${courierShort(p.provider)}` : label}
+      {label}
     </StatusPill>
   );
 }

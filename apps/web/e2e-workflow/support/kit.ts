@@ -21,9 +21,10 @@ import { expect as pwExpect, test, type APIRequestContext, type Browser, type Br
 export { expect } from '@playwright/test';
 
 const ROOT = resolve(__dirname, '../../../..');
-export const REPORT_DIR = resolve(ROOT, 'docs/audit/2026-12-20-workflow-test');
+// another campaign keeps its own report and rows: WF_REPORT_DIR / WF_RESULT_DIR (paths from the repo root), read the same way by tools/qa/workflow-*.mjs
+export const REPORT_DIR = resolve(ROOT, process.env.WF_REPORT_DIR || 'docs/audit/2026-12-20-workflow-test');
 export const SHOT_DIR = resolve(REPORT_DIR, 'screenshots');
-export const RESULT_DIR = resolve(ROOT, '.local/qa/workflow-results');
+export const RESULT_DIR = resolve(ROOT, process.env.WF_RESULT_DIR || '.local/qa/workflow-results');
 mkdirSync(SHOT_DIR, { recursive: true });
 mkdirSync(RESULT_DIR, { recursive: true });
 

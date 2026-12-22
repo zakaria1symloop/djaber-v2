@@ -996,7 +996,7 @@ test.describe('Moderation', () => {
       const read = async () => {
         await openQueue(admin, { tab: 'rejected' });
         await expect(admin.getByTestId('mod-list')).toBeVisible({ timeout: 45_000 });
-        await expect.poll(async () => (await statsOf(request, s.first)).rejected7d === ((await tabNumber(admin, 'rejected')) ?? 0), { timeout: 20_000 }).toBe(true);
+        await expect.poll(async () => (await statsOf(request, s.first)).rejectedTotal === ((await tabNumber(admin, 'rejected')) ?? 0), { timeout: 20_000 }).toBe(true);
         const footer = /\d+\s*–\s*\d+ sur (\d{1,3}(?:[   ]\d{3})*)/.exec(oneLine(await admin.getByTestId('mod-list').innerText(), 20_000));
         return { tab: (await tabNumber(admin, 'rejected')) ?? 0, rows: footer ? Number(footer[1]!.replace(/\D/g, '')) : await admin.getByTestId('mod-row').count() };
       };

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseListState, serializeListState } from '@/lib/list-state';
 import type { BulkResponse, OrderListItem } from './contracts';
 import { activeChips, ORDERS_LIST, ordersQuery, periodOf, tabCountsQuery } from './list/spec';
-import { historyParams, algiersTime, isIsoInstant, draftChanged, orderAnchor, actorKind, addressMissing, algiersInstant, callbackPresets, confirmationPillParams, confirmChecks, courierShort, deliveryPill, effectiveDateError, historyReason, historyValue, isoToLocalInput, isReadOnly, itemsSummary, localInputToIso, mergeRetry, paymentError, shortName, sourceDetail, sourceSplit, unansweredCalls, shortStockNames, linesWithoutVariant, pageLabel, stockFigures, withVariant } from './logic';
+import { historyParams, algiersTime, isIsoInstant, draftChanged, orderAnchor, actorKind, addressMissing, algiersInstant, callbackPresets, confirmationPillParams, confirmChecks, deliveryPill, effectiveDateError, historyReason, historyValue, isoToLocalInput, isReadOnly, itemsSummary, localInputToIso, mergeRetry, paymentError, shortName, sourceDetail, sourceSplit, unansweredCalls, shortStockNames, linesWithoutVariant, pageLabel, stockFigures, withVariant } from './logic';
 import { statusTargets } from './use-order-actions';
 
 const params = (qs: string) => new URLSearchParams(qs);
@@ -67,11 +67,14 @@ describe('pills', () => {
     expect(confirmationPillParams({ confirmationStatus: 'no_answer', callAttempts: 2, callbackAt: null }, now)).toEqual({ key: 'enum.Order.confirmationStatus.no_answer', params: { attempts: 2 } });
     expect(confirmationPillParams({ confirmationStatus: 'wrong_number', callAttempts: 0, callbackAt: null }, now).key).toBe('enum.Order.confirmationStatus.wrong_number');
   });
-  it('delivery pill: parcel status first (stale wins), courier suffix in transit, order delivery status otherwise', () => {
-    expect(deliveryPill({ status: 'shipped', deliveryStatus: 'in_transit', shipment: { provider: 'zrexpress', trackingNumber: null, status: 'in_transit', stale: false } })).toMatchObject({ value: 'in_transit', provider: 'zrexpress', enumKey: 'Shipment.status' });
+  it('delivery pill: parcel status first (stale wins), order delivery status otherwise; DLV-005: the status alone at every step, no provider name', () => {
+    expect(deliveryPill({ status: 'shipped', deliveryStatus: 'in_transit', shipment: { provider: 'zrexpress', trackingNumber: null, status: 'in_transit', stale: false } })).toEqual({ value: 'in_transit', enumKey: 'Shipment.status', labelKey: 'enum.Shipment.status.in_transit' });
     expect(deliveryPill({ status: 'shipped', deliveryStatus: 'in_transit', shipment: { provider: 'zrexpress', trackingNumber: null, status: 'in_transit', stale: true } }).value).toBe('stale');
-    expect(deliveryPill({ status: 'confirmed', deliveryStatus: 'pending', shipment: null })).toMatchObject({ labelKey: 'enum.Order.deliveryStatus.pending', provider: null });
-    expect(courierShort('zrexpress')).toBe('ZR');
+    expect(deliveryPill({ status: 'confirmed', deliveryStatus: 'pending', shipment: null })).toEqual({ enumKey: 'Order.deliveryStatus', value: 'pending', labelKey: 'enum.Order.deliveryStatus.pending' });
+    // the same shape for every parcel status of a courier parcel (it was « · ECOTRACK » in transit / out for delivery only)
+    for (const status of ['sent', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'failed', 'returned'] as const) {
+      expect(Object.keys(deliveryPill({ status: 'shipped', deliveryStatus: 'sent', shipment: { provider: 'ecotrack', trackingNumber: 'E-1', status, stale: false } })).sort()).toEqual(['enumKey', 'labelKey', 'value']);
+    }
   });
   it('source detail per source (AT-ORD-23)', () => {
     const o = { member: shortName, platform: (p: string) => (p === 'facebook' ? 'FB' : 'IG'), date: () => '04 oct.' };

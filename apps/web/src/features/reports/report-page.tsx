@@ -49,7 +49,8 @@ import { ListPagination } from '@/features/catalog/ui';
 import { catalogApi, useCategories } from '@/features/catalog/api';
 import { flattenCategories } from '@/features/catalog/contracts';
 import { useChannels } from '@/features/channels/api';
-import { useSuppliers } from '@/features/gds/api';
+import { useClient } from '@/features/clients/api';
+import { useSupplier, useSuppliers } from '@/features/gds/api';
 import { ProductPicker } from '@/features/gds/product-picker';
 import { ClientPicker } from '@/features/gds/sale-dialogs';
 import { refusal } from '@/features/orders/dialogs/common';
@@ -64,7 +65,7 @@ import { useSession, useWorkspaceId } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 import { reportsApi, useReport, useReportsHub, type ReportApiQuery } from './api';
 import { useToggleFavorite } from './hub';
-import { cellText, chartForm, columnHeader, rowHref, visibleColumns } from './logic';
+import { cellText, chartForm, columnHeader, cutListOptions, filterEntityName, rowHref, visibleColumns } from './logic';
 import { ScheduleDialog } from './schedule-dialog';
 import { AdvancedOnly } from '@/features/gds/ui';
 import { rangeArrow } from '@/lib/format-message';
@@ -134,7 +135,13 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
     enabled: !!ws && !!urlProductId && pickedProduct?.id !== urlProductId,
     staleTime: 60_000,
   });
-  const productName = pickedProduct?.id === urlProductId ? pickedProduct.name : (urlProduct.data?.rows.find((p) => p.id === urlProductId)?.name ?? null);
+  const productName = filterEntityName(urlProductId, pickedProduct, urlProduct.data?.rows.find((p) => p.id === urlProductId)?.name);
+  // client row 87 (NUM-024): the Client filter read « 1 sélectionné », right after the choice and after a reload — the
+  // client just picked is named, and the client of the URL is read back for its name (as the product above)
+  const [pickedClient, setPickedClient] = useState<{ id: string; name: string } | null>(null);
+  const urlClientId = filterText(s, 'clientId');
+  const urlClient = useClient(urlClientId && pickedClient?.id !== urlClientId ? urlClientId : null);
+  const clientName = filterEntityName(urlClientId, pickedClient, urlClient.data?.name);
   const [jobId, setJobId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const simple = workspace?.stockMode === 'simple';
@@ -275,9 +282,16 @@ function ReportView({ reportKey }: { reportKey: ReportKey }) {
           </FilterDropdown>
         ) : null}
         {def?.filters.includes('clientId') ? (
-          <FilterDropdown label={t('reports.filter.client', { value: filterText(s, 'clientId') ? t('reports.filter.one') : t('reports.filter.all') })} count={filterText(s, 'clientId') ? 1 : 0}>
+          <FilterDropdown label={t('reports.filter.client', { value: urlClientId ? (clientName ?? t('reports.filter.one')) : t('reports.filter.all') })} count={urlClientId ? 1 : 0}>
             <div className="flex flex-col gap-2">
-              <ClientPicker id="report-client" value={null} onPick={(c) => list.setFilter('clientId', c?.id ?? null)} />
+              <ClientPicker
+                id="report-client"
+                value={null}
+                onPick={(c) => {
+                  setPickedClient(c ? { id: c.id, name: c.name } : null);
+                  list.setFilter('clientId', c?.id ?? null);
+                }}
+              />
               {filterText(s, 'clientId') ? (
                 <Button size="sm" variant="ghost" onClick={() => list.setFilter('clientId', null)}>
                   {t('action.clearFilters')}
@@ -422,21 +436,40 @@ function CategoryFilter({ value, onChange }: { value: string; onChange: (v: stri
   );
 }
 
+/**
+ * "Fournisseur : tous ⌄". Client row 85 (NUM-026): the list stopped at the first 100 suppliers with no hint and no search —
+ * a search by name runs on the server (`GET /suppliers?q`), the end of a cut list says how many are shown and how to find
+ * the others, and the supplier of the URL keeps its name and its option when it is outside the page shown (row 87).
+ */
 function SupplierFilter({ value, onChange }: { value: string; onChange: (v: string | null) => void }) {
   const t = useT();
-  const sup = useSuppliers({ pageSize: 100, sort: 'name' });
+  const [q, setQ] = useState('');
+  const term = q.trim();
+  const sup = useSuppliers({ pageSize: 100, sort: 'name', ...(term.length >= 2 ? { q: term } : {}) });
   const rows = sup.data?.rows ?? [];
-  const name = rows.find((r) => r.id === value)?.name;
+  const listed = rows.find((r) => r.id === value);
+  const outside = useSupplier(value && sup.data && !listed ? value : null);
+  const name = listed?.name ?? outside.data?.name;
+  const { options, more } = cutListOptions(rows, sup.data?.total ?? rows.length, value && name ? { id: value, name } : null);
   return (
     <FilterDropdown label={t('reports.filter.supplier', { value: value ? (name ?? '…') : t('reports.filter.all') })} count={value ? 1 : 0}>
-      <Select aria-label={t('reports.filter.supplierTitle')} value={value} onChange={(e) => onChange(e.target.value || null)}>
-        <option value="">{t('reports.filter.all')}</option>
-        {rows.map((r) => (
-          <option key={r.id} value={r.id}>
-            {r.name}
-          </option>
-        ))}
-      </Select>
+      <div className="flex flex-col gap-2" data-testid="report-supplier-filter">
+        <SearchInput value={q} onChange={setQ} label={t('purchases.filter.supplierSearch')} placeholder={t('purchases.filter.supplierSearch')} clearLabel={t('list.clearSearch')} className="flex-none" />
+        <Select aria-label={t('reports.filter.supplierTitle')} value={value} onChange={(e) => onChange(e.target.value || null)}>
+          <option value="">{t('reports.filter.all')}</option>
+          {options.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </Select>
+        {term.length >= 2 && sup.data && !sup.isPlaceholderData && rows.length === 0 ? <p className="ts-label-micro !normal-case text-text-muted">{t('reports.filter.supplierNone')}</p> : null}
+        {more ? (
+          <p className="ts-label-micro !normal-case text-text-muted" data-testid="report-supplier-more">
+            {t('reports.filter.supplierMore', { shown: formatNumber(rows.length), total: formatNumber(more) })}
+          </p>
+        ) : null}
+      </div>
     </FilterDropdown>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decisionOffered, excerptTime, isOpenReport, periodRange, previousMonth, reportsApiQuery, reportTabCount, reportTabOf, reportTabQuery } from './logic';
+import { decisionOffered, decisionOffKey, excerptTime, isOpenReport, periodRange, previousMonth, reportsApiQuery, reportTabCount, reportTabOf, reportTabQuery } from './logic';
 
 const stats = { open: 4, over24h: 1, handled30d: 38, merchantBlocks7d: 12, merchantsReported30d: 3, blockedWords: 41, autoFiltered7d: 9, tabs: { todo: 4, customers: 2, merchants: 1, aiContent: 1, done: 38 } };
 
@@ -39,6 +39,23 @@ describe('ADM-11 treatment panel', () => {
   });
   it('follows the server descriptors', () => {
     expect(decisionOffered({ type: 'customer', actions: [{ key: 'platform_blacklist', enabled: false, reasonCode: 'FORBIDDEN' }] as never }, 'platform_blacklist')).toEqual({ offered: true, enabled: false, reasonCode: 'FORBIDDEN' });
+  });
+  it('21/12 a greyed decision carries the cause the server gives, shown as its own sentence', () => {
+    const merchant = {
+      type: 'merchant',
+      actions: [
+        { key: 'block_confirmed', enabled: false, reasonCode: 'VALIDATION_ERROR', reasonParams: { cause: 'report_about_merchant' } },
+        { key: 'platform_blacklist', enabled: false, reasonCode: 'VALIDATION_ERROR', reasonParams: { cause: 'report_without_phone' } },
+        { key: 'reported_to_meta', enabled: true },
+      ],
+    } as never;
+    const block = decisionOffered(merchant, 'block_confirmed');
+    expect(block).toEqual({ offered: true, enabled: false, reasonCode: 'VALIDATION_ERROR', cause: 'report_about_merchant' });
+    expect(decisionOffKey(block)).toBe('adminSafety.decisionOff.report_about_merchant');
+    expect(decisionOffKey(decisionOffered(merchant, 'platform_blacklist'))).toBe('adminSafety.decisionOff.report_without_phone');
+    // an enabled decision, or one greyed for the role alone, has no sentence of its own
+    expect(decisionOffKey(decisionOffered(merchant, 'reported_to_meta'))).toBeNull();
+    expect(decisionOffKey(decisionOffered({ type: 'customer', actions: [{ key: 'dismissed', enabled: false, reasonCode: 'FORBIDDEN' }] } as never, 'dismissed'))).toBeNull();
   });
   it('knows open reports, excerpt times and the default export month', () => {
     expect(isOpenReport({ status: 'reviewing' })).toBe(true);

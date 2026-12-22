@@ -3,7 +3,7 @@
 // expenses + the TanStack Query hooks, cache keys, the after-write refresh and the WS bridge (`cash.updated`,
 // `inventory.updated`, `product.updated`).
 import type { ProductExpenseView } from '@djaber/shared';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { api, apiRaw, type Meta } from '@/lib/api';
 import type { JobRef } from '@/lib/jobs';
@@ -197,6 +197,20 @@ export const useSuppliers = (q: ApiQuery, enabled = true) => {
 export const useSupplier = (id: string | null | undefined) => {
   const ws = useWorkspaceId();
   return useQuery({ queryKey: gdsKeys.supplier(ws, id ?? ''), queryFn: () => gdsApi.supplier(id!), enabled: !!ws && !!id, retry: notFoundNoRetry });
+};
+/**
+ * Client rows 85 / 87: names of the suppliers a filter holds (URL) that are outside the page of the list shown — past the
+ * first 100, or left out by the search. Read one by one, with the cache entry of the supplier sheet.
+ */
+export const useSupplierNames = (ids: readonly string[]): Map<string, string> => {
+  const ws = useWorkspaceId();
+  const results = useQueries({ queries: ids.map((id) => ({ queryKey: gdsKeys.supplier(ws, id), queryFn: () => gdsApi.supplier(id), enabled: !!ws, staleTime: 60_000, retry: notFoundNoRetry })) });
+  const names = new Map<string, string>();
+  ids.forEach((id, i) => {
+    const s = results[i]?.data;
+    if (s) names.set(id, s.name);
+  });
+  return names;
 };
 export const usePurchases = (q: ApiQuery, enabled = true) => {
   const ws = useWorkspaceId();

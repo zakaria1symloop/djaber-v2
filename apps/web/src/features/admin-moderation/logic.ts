@@ -32,6 +32,22 @@ export const MOD_SPEC: ListSpec = {
 
 export const tabOf = (tab: string | null): ModTab => (tab && (MOD_TABS as readonly string[]).includes(tab) ? (tab as ModTab) : 'todo');
 
+/**
+ * Sort of the queue, kept in the URL (`?sort=`, the values of `AdminModerationQuery.sort`): urgency then age (default),
+ * newest first, oldest first. « Rejetés » lists decided items — nothing is urgent there: newest first unless « oldest first »
+ * is chosen. Labels `adminMod.sort.<SORT_LABEL>`.
+ */
+export const MOD_SORTS = ['urgency', '-submittedAt', 'submittedAt'] as const;
+export type ModSort = (typeof MOD_SORTS)[number];
+export const SORT_LABEL: Record<ModSort, 'urgency' | 'newest' | 'oldest'> = { urgency: 'urgency', '-submittedAt': 'newest', submittedAt: 'oldest' };
+const DECIDED_SORTS: readonly ModSort[] = ['-submittedAt', 'submittedAt'];
+export const sortOptions = (tab: ModTab): readonly ModSort[] => (tab === 'rejected' ? DECIDED_SORTS : MOD_SORTS);
+/** The sort a tab applies for the sort of the URL: that one when the tab offers it, else the tab's first choice. */
+export const sortOf = (tab: ModTab, sort: string | null | undefined): ModSort => {
+  const offered = sortOptions(tab);
+  return offered.includes(sort as ModSort) ? (sort as ModSort) : offered[0]!;
+};
+
 /** Query preset of a tab (contract-b ADM-10, merged over the URL filters). The appeals and sample tabs read their own endpoints. */
 export function tabQuery(tab: ModTab): ApiQuery {
   switch (tab) {
@@ -40,8 +56,9 @@ export function tabQuery(tab: ModTab): ApiQuery {
     case 'rejected':
       return { status: ['rejected', 'appeal_rejected'], sort: '-submittedAt' };
     case 'prompts':
-      // owner request 11/11: agent names wait in the same tab as the agent prompts
-      return { type: ['agent_prompt', 'agent_name'] };
+      // owner request 11/11: agent names wait in the same tab as the agent prompts. Fix 21/12 (family of MOD-030): the tab
+      // lists what its number counts — the agent items still waiting (`agentPrompts`); it listed the decided ones too, oldest first
+      return { status: ['pending'], type: ['agent_prompt', 'agent_name'] };
     case 'appeals':
       return { status: 'pending' };
     case 'sample':
@@ -53,16 +70,22 @@ export function tabQuery(tab: ModTab): ApiQuery {
 
 /**
  * Request of the queue: the URL filters with the tab preset over them. On « Agents IA » the chosen types narrow the
- * preset (agent names only, prompts only); a choice with no agent type there keeps both.
+ * preset (agent names only, prompts only); a choice with no agent type there keeps both. The sort of the URL is the one
+ * the tab offers (`sortOf`): « oldest first » holds on « Rejetés », whose own default is newest first.
  */
 export function queueQuery(tab: ModTab, base: ApiQuery): ApiQuery {
   const preset = tabQuery(tab);
-  if (tab !== 'prompts') return { ...base, ...preset };
+  const sort: ApiQuery = typeof base.sort === 'string' ? { sort: sortOf(tab, base.sort) } : {};
+  if (tab !== 'prompts') return { ...base, ...preset, ...sort };
   const chosen = (Array.isArray(base.type) ? base.type : typeof base.type === 'string' ? [base.type] : []).filter((x) => AGENT_TYPES.includes(x as ModType));
-  return { ...base, ...preset, type: chosen.length ? chosen : (preset.type as string[]) };
+  return { ...base, ...preset, ...sort, type: chosen.length ? chosen : (preset.type as string[]) };
 }
 
-/** Tab counts from the KPIs. */
+/**
+ * Tab counts from the KPIs: each number is the number of rows its tab lists. MOD-030: « Rejetés » lists every refused item,
+ * so it counts them all (`rejectedTotal`) — the 7-day figure stays on its KPI tile only. An API that does not send the
+ * figure yet shows no number, never the 7-day one.
+ */
 export function tabCount(tab: ModTab, s: ModerationStatsDto | undefined): number | null {
   if (!s) return null;
   switch (tab) {
@@ -73,7 +96,7 @@ export function tabCount(tab: ModTab, s: ModerationStatsDto | undefined): number
     case 'appeals':
       return s.appealsPending;
     case 'rejected':
-      return s.rejected7d;
+      return s.rejectedTotal ?? null;
     case 'prompts':
       return s.agentPrompts;
     case 'sample':
@@ -81,6 +104,26 @@ export function tabCount(tab: ModTab, s: ModerationStatsDto | undefined): number
     default:
       return null;
   }
+}
+
+/** A refusal: decided against the merchant, contested or not. */
+export const isRefusal = (status: string): boolean => status === 'rejected' || status === 'appealed' || status === 'appeal_rejected';
+/** Short form of the message sent to the merchant, for a row of the list (one line of spaces, cut at a word with « … »). */
+export function shortMessage(message: string | null | undefined, max = 90): string | null {
+  const m = (message ?? '').replace(/\s+/g, ' ').trim();
+  if (!m) return null;
+  if (m.length <= max) return m;
+  const cut = m.slice(0, max - 1);
+  const atWord = cut.lastIndexOf(' ');
+  return `${(atWord > max * 0.6 ? cut.slice(0, atWord) : cut).trimEnd()}…`;
+}
+/**
+ * MOD-029: what the row of a refused item says about the refusal — the status and the motif (the parts joined by the caller's
+ * labels), and the short message. Null for an item that was not refused.
+ */
+export function refusalSummary(item: Pick<ModerationItemDto, 'status' | 'decision' | 'merchantMessage'>): { status: string; decision: string | null; message: string | null } | null {
+  if (!isRefusal(item.status)) return null;
+  return { status: item.status, decision: item.decision, message: shortMessage(item.merchantMessage) };
 }
 
 /** Score buckets of the "Score ⌄" filter (scoreMin / scoreMax, 0–1). */

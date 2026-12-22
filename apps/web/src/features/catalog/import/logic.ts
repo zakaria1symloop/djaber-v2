@@ -1,6 +1,6 @@
 // Pure helpers of the import wizard (CAT-06, FL-12): file checks, header auto-mapping, required fields, the wizard
 // phase derived from the job, row windowing and the client-side error report.
-import { IMPORT_FIELDS, IMPORT_MAX_BYTES, IMPORT_REQUIRED_FIELDS, type ImportField, type ImportPreviewResult, type ImportPreviewRow } from '@djaber/shared';
+import { IMPORT_FIELDS, IMPORT_MAX_BYTES, IMPORT_REQUIRED_FIELDS, startsSpreadsheetFormula, type ImportField, type ImportPreviewResult, type ImportPreviewRow } from '@djaber/shared';
 
 export const IMPORT_EXTENSIONS = ['csv', 'xlsx', 'xls'] as const;
 export const IMPORT_ACCEPT = '.csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -169,8 +169,8 @@ export const importCountText = (where: 'commit' | 'done', products: number, vari
 export const BOM = String.fromCharCode(0xfeff);
 export const csvCell = (v: unknown): string => {
   let s = v === null || v === undefined ? '' : String(v);
-  // a cell starting with = + - @ would be run as a formula by spreadsheet software
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  // a cell starting with = + - (or @ before anything but a plain account name) would be run as a formula by spreadsheet software
+  if (startsSpreadsheetFormula(s)) s = `'${s}`;
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 

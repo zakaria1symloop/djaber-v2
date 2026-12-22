@@ -1,6 +1,6 @@
 // Pure rules of the support / settings / health admin screens (ADM-12/13/14). No business rule is computed here: the
 // API gives statuses, SLA minutes and states; these helpers only map them to labels, tabs and query strings.
-import type { AdminTicketDto, AppVersionDto, FeatureFlagDto, QueueHealthDto } from '@djaber/shared';
+import { QUEUE_REPLAY_ALL_MAX, type AdminTicketDto, type AppVersionDto, type FeatureFlagDto, type QueueHealthDto } from '@djaber/shared';
 import type { OpsState } from '@djaber/ui';
 import type { ApiQuery } from '@/lib/list-state';
 
@@ -15,6 +15,38 @@ export function durationParts(minutes: number): DurationParts {
 }
 export const durationKey = (p: DurationParts) => `adminOps.duration.${p.kind}`;
 export const durationParams = (p: DurationParts) => (p.kind === 'min' ? { m: p.m } : p.kind === 'h' ? { h: p.h } : { h: p.h, m: String(p.m).padStart(2, '0') });
+
+/* ---------- ADM-14 « Rejouer les N » ---------- */
+/**
+ * Toast of `POST /admin/queues/:name/replay-failed` (21/12: it said « Échecs remis en file » whatever was done): how many
+ * jobs were really put back, and — when the action stopped at its maximum (1 000 per call) — how many are still failed.
+ * `null` for an answer without the count (older API): the screen keeps the plain sentence.
+ */
+export function replayDone(result: unknown): { key: string; params: { count: number; remaining: number; max: number } } | null {
+  const r = (result ?? {}) as { replayed?: unknown; remaining?: unknown; max?: unknown };
+  if (typeof r.replayed !== 'number') return null;
+  const remaining = typeof r.remaining === 'number' ? r.remaining : 0;
+  const max = typeof r.max === 'number' ? r.max : QUEUE_REPLAY_ALL_MAX;
+  const capped = remaining > 0 && r.replayed >= max;
+  return { key: `adminHealth.queue.done.replay-failed.${capped ? 'capped' : 'count'}`, params: { count: r.replayed, remaining, max } };
+}
+/** More failed jobs than one action replays: the confirmation says so before the click. */
+export const replayIsCapped = (failed: number): boolean => failed > QUEUE_REPLAY_ALL_MAX;
+
+/* ---------- ADM-13 « Enregistrer »: the field a refusal belongs to ---------- */
+export type SettingRefusal = { reason?: 'short' | 'long'; fields: Record<string, string> };
+/**
+ * `PUT /admin/settings/:key` refused (21/12: the motive and the two legal contacts had no place for it — the sentence
+ * went under the whole panel, or nowhere once the « Motif » dialog had closed). `reason`: the motive is too short
+ * (`ADMIN_REASON_REQUIRED`) or too long; `fields`: the message key of each named field of the value (`value.dpoEmail` ⇒ `dpoEmail`).
+ */
+export function settingRefusal(code: string | null, fields: Record<string, string> | undefined): SettingRefusal {
+  const out: SettingRefusal = { fields: {} };
+  if (code === 'ADMIN_REASON_REQUIRED') out.reason = 'short';
+  else if (fields?.reason) out.reason = 'long';
+  for (const [k, v] of Object.entries(fields ?? {})) if (k.startsWith('value.')) out.fields[k.slice('value.'.length)] = v;
+  return out;
+}
 
 /* ---------- ADM-12 tabs and SLA pill ---------- */
 export const TICKET_TABS = ['open', 'mine', 'pending', 'resolved', 'all'] as const;

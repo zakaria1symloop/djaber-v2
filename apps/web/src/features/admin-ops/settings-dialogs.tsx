@@ -4,6 +4,7 @@
 // secret, technical provider configuration, settings history. Built on the "DLG — Platform admin" pattern: title,
 // mono sub-line, inline server errors, form kept on error.
 import {
+  ADMIN_TEXT_MAX,
   formatDateTime,
   StoreStatusValues,
   type AppVersionDto,
@@ -143,8 +144,8 @@ export function AppVersionDialog({ version, onClose }: { version: AppVersionDto 
             <Field label={t('adminSettings.app.force.code')} htmlFor="av-code" required error={s.fieldError('totpCode')}>
               <Input id="av-code" dir="ltr" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={totpCode} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
             </Field>
-            <Field label={t('adminOps.reason')} htmlFor="av-reason" hint={t('adminOps.reason.hint')}>
-              <Input id="av-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Field label={t('adminOps.reason')} htmlFor="av-reason" hint={t('adminOps.reason.hint')} error={s.fieldError('reason', { max: ADMIN_TEXT_MAX.reason })}>
+              <Input id="av-reason" maxLength={ADMIN_TEXT_MAX.reason} value={reason} onChange={(e) => setReason(e.target.value)} />
             </Field>
           </div>
         ) : null}
@@ -209,8 +210,8 @@ export function FlagDialog({ open, flag, plans, onClose }: { open: boolean; flag
             <Input id="flag-key" dir="ltr" className="font-mono" value={key} onChange={(e) => setKey(e.target.value)} />
           </Field>
         ) : null}
-        <Field label={t('adminSettings.flag.field.description')} htmlFor="flag-desc">
-          <Input id="flag-desc" value={description} onChange={(e) => setDescription(e.target.value)} />
+        <Field label={t('adminSettings.flag.field.description')} htmlFor="flag-desc" error={s.fieldError('description', { max: ADMIN_TEXT_MAX.flagDescription })}>
+          <Input id="flag-desc" maxLength={ADMIN_TEXT_MAX.flagDescription} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label={t('adminSettings.flags.col.web')} htmlFor="flag-web" error={s.fieldError('webPct')}>
@@ -381,8 +382,8 @@ export function MaintenanceDialog({ open, current, enable, onClose }: { open: bo
           </Select>
         </Field>
         <LocalizedFields idPrefix="mt-text" label={t('adminSettings.maintenance.field.text')} value={text} onChange={setText} multiline />
-        <Field label={t('adminOps.reason')} htmlFor="mt-reason" hint={t('adminOps.reason.hint')}>
-          <Input id="mt-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+        <Field label={t('adminOps.reason')} htmlFor="mt-reason" hint={t('adminOps.reason.hint')} error={s.fieldError('reason', { max: ADMIN_TEXT_MAX.reason })}>
+          <Input id="mt-reason" maxLength={ADMIN_TEXT_MAX.reason} value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
         {s.error ? <FormAlert>{s.error}</FormAlert> : null}
       </div>
@@ -475,8 +476,8 @@ export function MetaPermissionDialog({ permission, onClose }: { permission: Meta
     >
       <div className="flex flex-col gap-4" data-testid="meta-permission-form">
         <RadioList label={t('adminSettings.meta.col.status')} value={status} onChange={setStatus} options={META_STATUSES.map((v) => ({ value: v, label: t(`adminSettings.meta.status.${v}`, { days: permission.daysInReview ?? 0, date: '' }) }))} />
-        <Field label={t('adminSettings.meta.field.notes')} htmlFor="meta-notes">
-          <Textarea id="meta-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <Field label={t('adminSettings.meta.field.notes')} htmlFor="meta-notes" error={s.fieldError('notes', { max: ADMIN_TEXT_MAX.metaNotes })}>
+          <Textarea id="meta-notes" rows={2} maxLength={ADMIN_TEXT_MAX.metaNotes} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Field>
         {s.error ? <FormAlert>{s.error}</FormAlert> : null}
       </div>
@@ -573,8 +574,8 @@ export function ProviderDialog({ provider, onClose }: { provider: PlatformProvid
         <Field label={provider.secretSet ? t('adminSettings.provider.secret.replace') : t('adminSettings.provider.secret.set')} htmlFor="prov-secret" hint={t('adminSettings.secret.hint')}>
           <Input id="prov-secret" dir="ltr" type="password" autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
         </Field>
-        <Field label={t('adminOps.reason')} htmlFor="prov-reason" hint={t('adminOps.reason.hint')}>
-          <Input id="prov-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+        <Field label={t('adminOps.reason')} htmlFor="prov-reason" hint={t('adminOps.reason.hint')} error={s.fieldError('reason', { max: ADMIN_TEXT_MAX.reason })}>
+          <Input id="prov-reason" maxLength={ADMIN_TEXT_MAX.reason} value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
         {s.error ? <FormAlert>{s.error}</FormAlert> : null}
       </div>

@@ -4,7 +4,7 @@
 // default / active, test: en cours ≤ 10 s / OK latency + wilayas / refusé COURIER_CREDENTIALS_INVALID / injoignable
 // COURIER_UNAVAILABLE — save allowed) and "Supprimer le transporteur" (blocked COURIER_HAS_ACTIVE_SHIPMENTS → Désactiver).
 // States: skeleton · [E] no account (provider cards with "+ Ajouter") · cards · 403 without `delivery.manage`.
-import { formatNumber, formatPhoneDz, type AppLocale, type CourierPlatform, type YalidinePlatform } from '@djaber/shared';
+import { completeShopOptions, formatNumber, formatPhoneDz, type AppLocale, type CourierPlatform, type YalidinePlatform } from '@djaber/shared';
 import { Button, Card, Checkbox, ConfirmDialog, CourierCard, CourierTestResult, Dialog, EmptyState, Field, FormAlert, Input, Ltr, PhoneInput, SegmentedControl, Skeleton, Switch, toast, type CourierTestState, type Tone } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Truck } from 'lucide-react';
@@ -17,7 +17,7 @@ import { useCloseGuard, useTypedFlag } from '@/components/close-guard';
 import { AppPage } from '@/components/app-page';
 import { QueryError } from '@/components/global-states';
 import { DialogFooter, refusal, useOnOpen } from '@/features/orders/dialogs/common';
-import { usePathname, useRouter } from '@/i18n/navigation';
+import { Link, usePathname, useRouter } from '@/i18n/navigation';
 import { actionState } from '@/lib/actions';
 import { ApiError } from '@/lib/api';
 import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
@@ -27,7 +27,7 @@ import { COURIER_ACTION } from './action-keys';
 import { deliveryApi, deliveryKeys, useCourierProviders, useCouriers, useGeoWilayas } from './api';
 import type { CourierAccount, CourierInput, CourierPatch, CourierProvider, CourierProviderInfo, CourierTestResult as TestResult } from './contracts';
 import { WilayaCombobox, wilayaLabel } from './geo';
-import { courierName, credentialErrors, otherHostHint } from './logic';
+import { courierName, credentialErrors, isDuplicateCourier, otherHostHint } from './logic';
 import { formatPhoneOnBlur, phonePreviewLine } from '@/lib/phone';
 
 type ProviderKey = CourierProvider | 'manual';
@@ -372,7 +372,8 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
       onSaved(saved);
       return saved;
     } catch (e) {
-      setError(refusal(e, t));
+      // a courier account that already exists is not « Modifié entre-temps, rechargez. »
+      setError(e instanceof ApiError && isDuplicateCourier({ code: e.code, details: e.body.details }) ? t('couriers.duplicate') : refusal(e, t));
       if (e instanceof ApiError) {
         const map: Record<string, string> = {};
         for (const [k, v] of Object.entries(e.body.fields ?? {})) map[k.replace(/^credentials\./, '').replace(/^sender\./, 'sender_')] = v;
@@ -636,6 +637,9 @@ function AutoSendCard({ hasCourier, loading }: { hasCourier: boolean; loading: b
   if (!workspace) return null;
   // journey J08-11: no active courier ⇒ nothing to send to — the switch is greyed with its reason (it can still be turned off)
   const noCourier = !loading && !hasCourier;
+  // shop options `autoSendScope` / `shippedWhen` (owner decision 21/12/2026): which orders the switch sends and when a sent
+  // order reads « Expédiée » — said here with the shop's current choices; they are changed in Paramètres › Options
+  const options = completeShopOptions(workspace.options);
   const set = async (v: boolean, version = workspace.version) => {
     setError(null);
     try {
@@ -657,6 +661,17 @@ function AutoSendCard({ hasCourier, loading }: { hasCourier: boolean; loading: b
         <span className="text-[14px] font-medium">{t('couriers.autoSend.label')}</span>
         <span className="ts-label-meta text-text-muted">{t('couriers.autoSend.hint')}</span>
       </div>
+      <p className="ts-label-meta text-text-muted" data-testid="auto-send-options">
+        {t('couriers.autoSend.options', { scope: t(`settings.options.autoSendScope.${options.autoSendScope}.label`), when: t(`settings.options.shippedWhen.${options.shippedWhen}.label`) })}
+        {can('workspace.settings') ? (
+          <>
+            {' '}
+            <Link href="/settings/options" className="text-accent-inbound hover:underline" data-testid="auto-send-options-link">
+              {t('couriers.autoSend.optionsLink')}
+            </Link>
+          </>
+        ) : null}
+      </p>
       {noCourier ? (
         <p className="ts-label-meta text-accent-starred" data-testid="auto-send-no-courier">
           {t('couriers.autoSend.noCourier')}

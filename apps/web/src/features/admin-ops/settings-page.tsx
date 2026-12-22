@@ -6,6 +6,7 @@
 // contacts form). Reads `admin.settings.read`; edits `admin.settings.write`; maintenance / incident banner
 // `admin.health.write` (both super_admin only, 01 §3.2).
 import {
+  ADMIN_TEXT_MAX,
   formatDate,
   formatNumber,
   PLATFORM_LIMITS_DEFAULTS,
@@ -29,14 +30,15 @@ import { ADMIN_KEY } from '@/features/admin/platform';
 import { billingApi } from '@/features/billing/api';
 import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
-import { errorMessage, useLeaveGuard } from '@/lib/forms';
+import { errorMessage, fieldError, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { opsApi, opsKeys, useAdminSettings, useMetaApp } from './api';
 import { useLocalized, useWrite } from './common';
-import { flagOn, flagTarget } from './logic';
+import { flagOn, flagTarget, settingRefusal } from './logic';
 import { AppVersionDialog, FlagDialog, FlagEvaluateDialog, IncidentBannerDialog, MaintenanceDialog, MetaAppDialog, MetaPermissionDialog, ProviderDialog, SettingsHistoryDialog } from './settings-dialogs';
 
-const LIMIT_FIELDS = ['apiRatePerMin', 'webhookRetries', 'trialDays', 'trialCredits', 'deletionGraceDays', 'impersonationMinutes'] as const;
+// 21/12: `maxDevices` (devices one account may register, 1–100, default 20) was in the schema but not on the form
+const LIMIT_FIELDS = ['apiRatePerMin', 'webhookRetries', 'trialDays', 'trialCredits', 'deletionGraceDays', 'impersonationMinutes', 'maxDevices'] as const;
 type LimitsForm = Record<(typeof LIMIT_FIELDS)[number], string>;
 type ContactsForm = { accountDeletionUrl: string; dpoEmail: string };
 
@@ -86,6 +88,12 @@ export function SettingsPage() {
     const next: Record<string, string> = {};
     // each section is its own setting: a saved one leaves the dirty state even when the other one is refused
     const ok = { limits: false, contacts: false, policy: false };
+    // 21/12: a refusal of the motive is written under the « Motif » field (the dialog stays open); `true` when it was one
+    const reasonRefused = (e: unknown): boolean => {
+      const r = e instanceof ApiError ? settingRefusal(e.code, e.body.fields).reason : undefined;
+      if (r) next.reason = r === 'short' ? t('error.ADMIN_REASON_REQUIRED') : (fieldError(t, 'validation.length', { max: ADMIN_TEXT_MAX.reason }) ?? '');
+      return !!r;
+    };
     try {
       if (limitsDirty) {
         const value = { ...base.limitsValue, ...Object.fromEntries(LIMIT_FIELDS.map((f) => [f, Number(formLimits[f] || 0)])) };
@@ -97,10 +105,10 @@ export function SettingsPage() {
             await opsApi.putSetting('limits', value, why);
             ok.limits = true;
           } catch (e) {
-            const fields = e instanceof ApiError ? e.body.fields : {};
+            const fields = e instanceof ApiError ? (e.body.fields ?? {}) : {};
             const named = LIMIT_FIELDS.filter((f) => fields[`value.${f}`]);
             for (const f of named) next[`limit.${f}`] = rangeText(t, f, 'adminSettings.limits.outOfRange');
-            if (!named.length) next.limits = errorMessage(e, t);
+            if (!named.length && !reasonRefused(e)) next.limits = errorMessage(e, t);
           }
       }
       if (contactsDirty) {
@@ -108,7 +116,13 @@ export function SettingsPage() {
           await opsApi.putSetting('legal_contacts', { accountDeletionUrl: formContacts.accountDeletionUrl.trim(), dpoEmail: formContacts.dpoEmail.trim().toLowerCase() }, why);
           ok.contacts = true;
         } catch (e) {
-          next.contacts = errorMessage(e, t);
+          // 21/12: the refused contact is named under its own field (URL / e-mail), not only under the panel
+          const refused = e instanceof ApiError ? settingRefusal(e.code, e.body.fields).fields : {};
+          const url = fieldError(t, refused.accountDeletionUrl, { max: ADMIN_TEXT_MAX.legalUrl });
+          const mail = fieldError(t, refused.dpoEmail, { max: ADMIN_TEXT_MAX.email });
+          if (url) next['contact.accountDeletionUrl'] = url;
+          if (mail) next['contact.dpoEmail'] = mail;
+          if (!url && !mail && !reasonRefused(e)) next.contacts = errorMessage(e, t);
         }
       }
       if (policyDirty) {
@@ -116,7 +130,7 @@ export function SettingsPage() {
           await opsApi.putSetting('moderation_policy', { manualReviewAll: formManualReview }, why);
           ok.policy = true;
         } catch (e) {
-          next.policy = errorMessage(e, t);
+          if (!reasonRefused(e)) next.policy = errorMessage(e, t);
         }
       }
       setErrors(next);
@@ -128,6 +142,8 @@ export function SettingsPage() {
     } finally {
       setSaving(false);
     }
+    // the « Motif » dialog closes unless the motive itself was refused
+    return !next.reason;
   };
 
   return (
@@ -141,7 +157,7 @@ export function SettingsPage() {
             {t('adminSettings.history')}
           </Button>
           {write.allowed ? (
-            <Button variant="primary" onClick={() => (setReason(''), setReasonOpen(true))} loading={saving} disabledReason={write.disabledReason ?? (dirty ? undefined : t('adminSettings.noChanges'))} data-testid="settings-save">
+            <Button variant="primary" onClick={() => (setReason(''), setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'reason'))), setReasonOpen(true))} loading={saving} disabledReason={write.disabledReason ?? (dirty ? undefined : t('adminSettings.noChanges'))} data-testid="settings-save">
               {t('action.save')}
             </Button>
           ) : null}
@@ -168,7 +184,7 @@ export function SettingsPage() {
           </div>
           <div className="flex min-w-0 flex-col gap-5">
             <ModerationPolicyPanel value={formManualReview} onChange={setManualReview} error={errors.policy} />
-            <LegalPanel docs={settings.data.legal} contacts={formContacts} onContacts={(c) => setContacts(c)} error={errors.contacts} />
+            <LegalPanel docs={settings.data.legal} contacts={formContacts} onContacts={(c) => setContacts(c)} error={errors.contacts} fieldErrors={errors} />
             <MetaPanel permissions={settings.data.metaPermissions} />
             <ProvidersPanel providers={settings.data.providers} />
             <LimitsPanel value={formLimits} onChange={(l) => setLimits(l)} error={errors.limits} fieldErrors={errors} />
@@ -192,7 +208,7 @@ export function SettingsPage() {
               variant="primary"
               loading={saving}
               disabledReason={reason.trim().length < 10 ? t('error.ADMIN_REASON_REQUIRED') : undefined}
-              onClick={() => void save(reason.trim()).then(() => setReasonOpen(false))}
+              onClick={() => void save(reason.trim()).then((close) => close !== false && setReasonOpen(false))}
               data-testid="settings-save-confirm"
             >
               {t('action.save')}
@@ -200,8 +216,8 @@ export function SettingsPage() {
           </>
         }
       >
-        <Field label={t('adminOps.reason')} htmlFor="settings-reason" required hint={t('adminOps.reason.min')}>
-          <Input id="settings-reason" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+        <Field label={t('adminOps.reason')} htmlFor="settings-reason" required hint={t('adminOps.reason.min')} error={errors.reason}>
+          <Input id="settings-reason" maxLength={ADMIN_TEXT_MAX.reason} value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={!!errors.reason || undefined} autoFocus />
         </Field>
       </Dialog>
       {guard}
@@ -449,7 +465,7 @@ function MaintenancePanel({ data }: { data: AdminSettingsDto }) {
 }
 
 /* ---------- Legal documents ---------- */
-function LegalPanel({ docs, contacts, onContacts, error }: { docs: LegalDocumentDto[]; contacts: ContactsForm; onContacts: (c: ContactsForm) => void; error?: string }) {
+function LegalPanel({ docs, contacts, onContacts, error, fieldErrors }: { docs: LegalDocumentDto[]; contacts: ContactsForm; onContacts: (c: ContactsForm) => void; error?: string; fieldErrors: Record<string, string> }) {
   const t = useT();
   const locale = useLocaleCode() as 'fr' | 'ar' | 'en';
   const router = useRouter();
@@ -487,11 +503,11 @@ function LegalPanel({ docs, contacts, onContacts, error }: { docs: LegalDocument
         <p className="text-[13px] text-text-muted">{t('adminSettings.legal.empty')}</p>
       )}
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <Field label={t('adminSettings.legal.deletionUrl')} htmlFor="legal-url">
-          <UrlInput id="legal-url" autoComplete="off" value={contacts.accountDeletionUrl} readOnly={!write.allowed} onChange={(e) => onContacts({ ...contacts, accountDeletionUrl: e.target.value })} />
+        <Field label={t('adminSettings.legal.deletionUrl')} htmlFor="legal-url" error={fieldErrors['contact.accountDeletionUrl']}>
+          <UrlInput id="legal-url" autoComplete="off" maxLength={ADMIN_TEXT_MAX.legalUrl} value={contacts.accountDeletionUrl} readOnly={!write.allowed} onChange={(e) => onContacts({ ...contacts, accountDeletionUrl: e.target.value })} aria-invalid={!!fieldErrors['contact.accountDeletionUrl'] || undefined} />
         </Field>
-        <Field label={t('adminSettings.legal.dpo')} htmlFor="legal-dpo">
-          <EmailInput id="legal-dpo" autoComplete="off" value={contacts.dpoEmail} readOnly={!write.allowed} onChange={(e) => onContacts({ ...contacts, dpoEmail: e.target.value })} />
+        <Field label={t('adminSettings.legal.dpo')} htmlFor="legal-dpo" error={fieldErrors['contact.dpoEmail']}>
+          <EmailInput id="legal-dpo" autoComplete="off" maxLength={ADMIN_TEXT_MAX.email} value={contacts.dpoEmail} readOnly={!write.allowed} onChange={(e) => onContacts({ ...contacts, dpoEmail: e.target.value })} aria-invalid={!!fieldErrors['contact.dpoEmail'] || undefined} />
         </Field>
       </div>
       {error ? (

@@ -4,14 +4,14 @@
 // DLG GDS II "Ventes — verrous & confirmations" (modifier le paiement · mode, Supprimer: brouillon ou non payée
 // uniquement `SALE_DELETE_PAID` → Annuler la vente) and "Lier à un client" (GDS-07 fix). Menu items come from the
 // server descriptors (`actions`), greyed with their code.
-import { formatMoney, formatPhoneDz, storedText } from '@djaber/shared';
+import { formatMoney, formatNumber, formatPhoneDz, storedText } from '@djaber/shared';
 import { Checkbox, ConfirmDialog, Dialog, Field, focusSoon, FormAlert, Input, Ltr, MoneyInput, Pill, PickerSearch, Select, Textarea, toast, useComboboxList, type MenuAction } from '@djaber/ui';
 import { useState } from 'react';
 import { ClosedDayHint } from '@/components/closed-day-hint';
 import { ApiError } from '@/lib/api';
 import type { ClientListItem } from '@/features/clients/contracts';
 import { DialogFooter, refusal, useDialogSubmit, useOnOpen } from '@/features/orders/dialogs/common';
-import { useClientSearch } from '@/features/orders/form/api';
+import { useClientSearchPage } from '@/features/orders/form/api';
 import { useRouter } from '@/i18n/navigation';
 import { offlineMenu, toMenuActions } from '@/lib/actions';
 import { useOffline } from '@/features/orders/offline';
@@ -340,8 +340,10 @@ export function CancelSaleDialog({ saleId, onClose }: { saleId: string | null; o
 export function ClientPicker({ value, onPick, id = 'client-picker' }: { value: ClientListItem | null; onPick: (c: ClientListItem | null) => void; id?: string }) {
   const t = useT();
   const [q, setQ] = useState('');
-  const search = useClientSearch(q);
-  const rows = search.data ?? [];
+  const search = useClientSearchPage(q);
+  const rows = search.data?.rows ?? [];
+  // client row 85 (NUM-026 family): the list stops at 25 clients — say so, and that a longer name or the phone finds the others
+  const more = (search.data?.total ?? 0) > rows.length ? (search.data?.total ?? 0) : 0;
   const open = !value && q.trim().length >= 2;
   // journeys J14-2 / J14-3: ↓ ↑ Enter in the search, Esc closes the list only; the focus follows search ⇄ picked card
   const pick = (c: ClientListItem | null) => {
@@ -383,6 +385,11 @@ export function ClientPicker({ value, onPick, id = 'client-picker' }: { value: C
               </button>
             </li>
           ))}
+          {more ? (
+            <li role="none" className="px-3 py-2 ts-label-micro !normal-case text-text-muted" data-testid="client-more">
+              {t('sales.client.more', { shown: formatNumber(rows.length), total: formatNumber(more) })}
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </div>

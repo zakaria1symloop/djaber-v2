@@ -1,5 +1,5 @@
 // Workspace, members, settings, onboarding and home calls (06 §2 "Workspace & team", §8.1) + TanStack Query hooks.
-import type { CreateQuickReply, SystemMessageKey, SystemMessagesInput, UpdateQuickReply } from '@djaber/shared';
+import type { CreateQuickReply, ShopOptionsPatch, SystemMessageKey, SystemMessagesInput, UpdateQuickReply } from '@djaber/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { InvitationDto, MemberDto, OnboardingDto, QuickReplyView, SystemMessages, UploadDto, Wilaya, WorkspaceDto } from '@/lib/contracts';
@@ -24,6 +24,8 @@ export type WorkspacePatch = Partial<{
   logoUploadId: string | null;
   /** J07-4: Settings › Stock mode, advanced only — target margin of the PRIX recommendation (0–100, default 35) */
   targetMarginPct: number;
+  /** Settings › « Options de la boutique » (owner decision 21/12/2026): only the keys given are saved, the others stay */
+  options: ShopOptionsPatch;
 }>;
 
 export const workspaceApi = {

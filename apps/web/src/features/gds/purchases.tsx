@@ -5,7 +5,7 @@
 // duplicate, print, cancel, delete) and the receive dialog.
 import { formatDate, formatMoney, formatNumber, type AppLocale } from '@djaber/shared';
 import { ActionsMenu, ActiveFilters, Button, buttonClass, Card, cn, DataTable, FilterCheckList, FilterChips, FilterDropdown, FilterToggle, KpiTile, Ltr, SearchInput, type Column } from '@djaber/ui';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { SavedViews } from '@/features/saved-views/saved-views';
 import { AppPage } from '@/components/app-page';
 import { ListEmpty, ListFilteredEmpty, ListLoading, OfflineBanner, QueryError } from '@/components/global-states';
@@ -16,7 +16,7 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { filterBool, filterList, filterText, type ListSpec } from '@/lib/list-state';
 import { useSession } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
-import { usePurchases, usePurchaseStats, useSuppliers } from './api';
+import { usePurchases, usePurchaseStats, useSupplierNames, useSuppliers } from './api';
 import { supplierLabel } from './suppliers';
 import { GDS_PAYMENT_STATUSES, PURCHASE_STATUSES, type PurchaseRow } from './contracts';
 import { usePurchaseActions } from './purchase-dialogs';
@@ -48,7 +48,10 @@ function PurchasesList() {
   const s = list.state;
   const q = usePurchases(list.apiQuery());
   const stats = usePurchaseStats(list.filterQuery());
-  const suppliers = useSuppliers({ pageSize: 100, sort: 'name' });
+  // client row 85 (NUM-026 family): the filter listed the first 100 suppliers and searched among those only — the search
+  // runs on the server, the end of a cut list says so, and a chosen supplier outside the page shown keeps its name and its box
+  const [supplierQ, setSupplierQ] = useState('');
+  const suppliers = useSuppliers({ pageSize: 100, sort: 'name', ...(supplierQ.trim().length >= 2 ? { q: supplierQ.trim() } : {}) });
   const offline = useOffline();
   const actions = usePurchaseActions();
   const day = useDayLabel();
@@ -60,7 +63,13 @@ function PurchasesList() {
   const statuses = filterList(s, 'status');
   const supplierIds = filterList(s, 'supplierId');
   const payments = filterList(s, 'paymentStatus');
-  const supplierName = (id: string) => suppliers.data?.rows.find((x) => x.id === id)?.name ?? '…';
+  const supplierRows = suppliers.data?.rows ?? [];
+  const outside = useSupplierNames(suppliers.data ? supplierIds.filter((id) => !supplierRows.some((x) => x.id === id)) : []);
+  const supplierName = (id: string) => supplierRows.find((x) => x.id === id)?.name ?? outside.get(id) ?? '…';
+  // one letter typed: the server searches from 2 characters, the suppliers shown are filtered here as before
+  const oneLetter = supplierQ.trim().length === 1 ? supplierQ.trim().toLowerCase() : '';
+  const supplierOptions = [...supplierIds.filter((id) => outside.has(id)).map((id) => ({ value: id, label: outside.get(id)! })), ...supplierRows.map((x) => ({ value: x.id, label: supplierLabel(x) }))].filter((o) => !oneLetter || o.label.toLowerCase().includes(oneLetter));
+  const suppliersTotal = suppliers.data?.total ?? supplierRows.length;
   const chips = [
     ...(statuses.length ? [{ key: 'status', label: `${t('common.status')} : ${statuses.map((v) => t(`enum.Purchase.status.${v}`)).join(', ')}`, onRemove: () => list.setFilter('status', null) }] : []),
     ...(supplierIds.length ? [{ key: 'supplierId', label: `${t('purchases.filter.supplier')} : ${supplierIds.map(supplierName).join(', ')}`, onRemove: () => list.setFilter('supplierId', null) }] : []),
@@ -148,7 +157,12 @@ function PurchasesList() {
           <FilterChips label={t('purchases.filter.status')} multiple options={PURCHASE_STATUSES.map((v) => ({ value: v, label: t(`enum.Purchase.status.${v}`) }))} value={statuses} onChange={(v) => list.setFilter('status', v)} />
         </FilterDropdown>
         <FilterDropdown label={t('purchases.filter.supplier')} count={supplierIds.length}>
-          <FilterCheckList options={(suppliers.data?.rows ?? []).map((x) => ({ value: x.id, label: supplierLabel(x) }))} value={supplierIds} onChange={(v) => list.setFilter('supplierId', v)} searchPlaceholder={t('purchases.filter.supplierSearch')} emptyLabel={t('suppliers.empty.title')} />
+          <FilterCheckList options={supplierOptions} value={supplierIds} onChange={(v) => list.setFilter('supplierId', v)} searchPlaceholder={t('purchases.filter.supplierSearch')} onSearch={setSupplierQ} emptyLabel={t('suppliers.empty.title')} />
+          {suppliersTotal > supplierRows.length ? (
+            <p className="mt-2 ts-label-micro !normal-case text-text-muted" data-testid="purchases-supplier-more">
+              {t('reports.filter.supplierMore', { shown: formatNumber(supplierRows.length), total: formatNumber(suppliersTotal) })}
+            </p>
+          ) : null}
         </FilterDropdown>
         <FilterDropdown label={t('purchases.filter.payment')} count={payments.length}>
           <FilterChips label={t('purchases.filter.payment')} multiple options={GDS_PAYMENT_STATUSES.map((v) => ({ value: v, label: t(`enum.Purchase.paymentStatus.${v}`) }))} value={payments} onChange={(v) => list.setFilter('paymentStatus', v)} />

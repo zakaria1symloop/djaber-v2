@@ -123,3 +123,20 @@ export function chartForm(def: ReportDefinition): 'time' | 'donut' | 'ranking' |
 
 /** Header of a column: `report.col.<key>` + the currency for money columns ("REVENUS (DA)"). */
 export const columnHeader = (col: ReportColumnDef, t: T) => `${t(`report.col.${col.key}`)}${col.type === 'money' ? ' (DA)' : ''}`;
+
+/**
+ * Client row 87 (NUM-024): the name a report filter shows for the entity kept in the URL — the one just picked in the filter,
+ * else the one read back by its id (after a reload, a shared link); null while it is read or when it no longer exists
+ * (the filter then says « 1 sélectionné »).
+ */
+export const filterEntityName = (urlId: string, picked: { id: string; name: string } | null, loaded: string | null | undefined): string | null => (!urlId ? null : picked?.id === urlId ? picked.name : (loaded ?? null));
+
+/**
+ * Client row 85 (NUM-026): the options of a filter whose list comes from the server one page at a time. The chosen entity is
+ * always an option (it may be past the page shown, or left out by the search); `more` = the size of the whole list when the
+ * page is cut (the hint « n affichés sur m »), else 0.
+ */
+export function cutListOptions<R extends { id: string; name: string }>(rows: readonly R[], total: number, chosen: { id: string; name: string } | null): { options: { id: string; name: string }[]; more: number } {
+  const options = rows.map((r) => ({ id: r.id, name: r.name }));
+  return { options: chosen && !rows.some((r) => r.id === chosen.id) ? [chosen, ...options] : options, more: total > rows.length ? total : 0 };
+}

@@ -1,11 +1,11 @@
 'use client';
-// Small shared pieces of ADM-10: labels of trust levels / AI flags / decisions, the queue row of an item.
+// Small shared pieces of ADM-10: labels of trust levels / pre-screen flags / decisions, the queue row of an item.
 import type { ModerationAiFlagView, ModerationItemDto } from '@djaber/shared';
 import { ActionsMenu, IconButton, ModerationRow, type MenuAction } from '@djaber/ui';
 import { Check, X } from 'lucide-react';
 import { reasonText } from '@/lib/actions';
 import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
-import { decisionState, formatScore, formatWaiting, scoreTone } from './logic';
+import { decisionState, formatScore, formatWaiting, refusalSummary, scoreTone } from './logic';
 
 export const trustLabel = (t: TFunction, level: string | null | undefined) => (level && t.has(`adminMod.trust.${level}`) ? t(`adminMod.trust.${level}`) : (level ?? '—'));
 
@@ -18,8 +18,12 @@ export function flagText(t: TFunction, f: ModerationAiFlagView): string {
   // the pre-screen puts the matched value in `message` (brand, word): "Marque protégée (dior)"
   return f.message && f.message !== f.code ? `${label} (${f.message})` : label;
 }
-/** "IA : Marque protégée dans le titre · prix 1 800 DA (−80 % vs référence)"; failed pre-screen ⇒ "pré-filtrage indisponible". */
-// journeys 16/11 J13-11: agent names are never pre-screened by the AI (human decision only) — no « pré-filtrage indisponible »
+/**
+ * "Analyse automatique : Marque protégée dans le titre · prix 1 800 DA (−80 % vs référence)"; failed pre-screen ⇒
+ * "pré-filtrage indisponible". MOD-032: the pre-screen is a local scorer (platform lists, keywords, price reference) — no AI
+ * model takes part, so no label says « IA ».
+ */
+// journeys 16/11 J13-11: agent names are never pre-screened (human decision only) — no « pré-filtrage indisponible »
 export function aiReason(t: TFunction, item: Pick<ModerationItemDto, 'aiFlags' | 'aiScore'> & { type?: ModerationItemDto['type'] }): string | null {
   const flags = item.aiFlags.map((f) => flagText(t, f));
   if (item.aiScore === null && item.type !== 'agent_name' && !item.aiFlags.some((f) => f.code === 'prescreen_unavailable')) flags.unshift(t('adminMod.flag.prescreen_unavailable'));
@@ -31,6 +35,16 @@ export const itemTitle = (t: TFunction, item: Pick<ModerationItemDto, 'product' 
 export const waitUnits = (t: TFunction) => ({ min: t('adminMod.unit.min'), h: t('adminMod.unit.h') });
 export const decisionLabel = (t: TFunction, d: string | null | undefined, type?: string) =>
   d && type === 'agent_name' && t.has(`adminMod.reasonName.${d}`) ? t(`adminMod.reasonName.${d}`) : d && t.has(`adminMod.decision.${d}`) ? t(`adminMod.decision.${d}`) : (d ?? '—');
+/**
+ * MOD-029: the row of a refused item says why, without the side panel — « REFUSÉ · Prix / description trompeuse — Le prix
+ * annoncé ne correspond pas… » (status, motif, short form of the message sent to the merchant). Null when not refused.
+ */
+export function rowVerdict(t: TFunction, item: Pick<ModerationItemDto, 'status' | 'decision' | 'merchantMessage' | 'type'>): string | null {
+  const r = refusalSummary(item);
+  if (!r) return null;
+  const verdict = [t(`adminMod.status.${r.status}`), r.decision ? decisionLabel(t, r.decision, item.type) : null].filter(Boolean).join(' · ');
+  return r.message ? t('adminMod.row.verdict', { verdict, message: r.message }) : verdict;
+}
 
 /** Row of the queue (À vérifier, Urgents, Rejetés, Auto-approuvés, Agents IA): ✓ approve · ✕ reject · ⋯ menu. */
 export function ItemRow({
@@ -72,6 +86,7 @@ export function ItemRow({
       urgentLabel={item.priority === 'urgent' || item.slaBreached ? t('enum.Admin.urgent') : undefined}
       // retest 12/11 (Badro): each row says what is reviewed — « Nom d'agent », « Produit », « Prompt d'agent »…
       meta={`${t(`adminMod.type.${item.type}`)} · ${item.workspace.name} · ${t('adminMod.row.trust', { level: trustLabel(t, item.workspace.trustLevel) })}`}
+      verdict={rowVerdict(t, item)}
       reason={aiReason(t, item)}
       score={formatScore(item.aiScore, locale)}
       scoreTone={scoreTone(item.aiScore)}
