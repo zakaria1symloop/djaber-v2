@@ -820,8 +820,14 @@ export type MovementStatsView = {
   unitsOut: number;
   net: number;
   byType: Record<'in' | 'out' | 'adjustment_in' | 'adjustment_out' | 'inventory' | 'return', { count: number; units: number }>;
-  /** cost value of the net change (Σ quantity × current cost, null in simple mode) */
+  /** cost value of the net change (Σ quantity × the unit cost kept on each movement — D11; movements without a cost count 0; null in simple mode) */
   netValue: number | null;
+  /**
+   * PV-DJABER-03 D11 — losses and breakage of the filtered journal: exits with the reason `loss` or `breakage` that were not
+   * counter-passed. `value` = Σ units × unit cost of the movements whose cost is known (DA, positive), `units` = all the
+   * units lost or broken, `unknownUnits` = the part of them without a purchase price (not in `value`). null in simple mode.
+   */
+  losses: { value: number; units: number; unknownUnits: number } | null;
 };
 /** `GET /products/stats` — same filters as `GET /products`. */
 export type ProductStatsView = {

@@ -36,6 +36,8 @@ Les onglets sont « À vérifier », « Urgents », « Appels du marchand », «
 4. Écrivez le « Message au marchand ».
 5. Cliquez « Rejeter », « Demander une modification » ou « Approuver ».
 
+Quand la lecture par l'IA est activée (chapitre 9), la ligne et le panneau d'un produit affichent l'« Avis de l'IA » : « Rien d'interdit », « Doute » ou « Interdit », une phrase d'explication, et ce que l'IA a trouvé (mot interdit, marque protégée, catégorie) avec l'endroit (titre, description, catégorie). C'est un avis : la décision vous revient, sauf si « Laisser l'IA décider seule » est activé.
+
 Raccourcis : ✓ sur une ligne approuve tout de suite, ✕ ouvre la fenêtre de rejet. Cochez plusieurs lignes pour « Approuver », « Rejeter (motif commun) » ou « Assigner » d'un coup : chaque élément a son propre résultat.
 
 Pour un **nom d'agent**, le panneau montre le nom demandé et le nom validé utilisé aujourd'hui. Pour un **prompt d'agent**, il montre les instructions écrites par le marchand, qui contiennent un mot interdit ou une marque protégée.
@@ -68,6 +70,7 @@ Les onglets de « Signalements & sécurité » sont « À traiter », « Clients
 ## Règles de fonctionnement
 
 - Par défaut, le réglage « Valider manuellement tous les produits » est activé (chapitre 9) : chaque nouveau produit attend un modérateur. S'il est désactivé, les produits sans aucune alerte des boutiques « STANDARD » ou « DE CONFIANCE », hors catégories sensibles, sont validés automatiquement et listés dans « Auto-approuvés ».
+- Avec « Laisser l'IA décider seule » (chapitre 9), l'IA valide les produits où elle ne trouve rien d'interdit et refuse ceux où elle trouve un contenu interdit ; les cas douteux, les produits déjà signalés par les règles de la plateforme et ceux des boutiques en « SURVEILLANCE » restent dans « À vérifier ». Une décision prise par l'IA est marquée « IA » dans le panneau, dans l'historique et dans le journal d'audit, jamais au nom d'une personne. Un produit validé par l'IA est listé dans « Auto-approuvés », où vous pouvez encore le retirer ; un produit refusé par l'IA est dans « Rejetés », et la boutique peut contester : n'importe quel modérateur décide alors de l'appel. Si l'IA ne répond pas, le produit attend simplement un modérateur.
 - Un produit est vérifié une seule fois, à sa création. Les modifications d'un produit déjà validé s'appliquent tout de suite et apparaissent dans « Auto-approuvés » pendant 7 jours. Repassent en revue : un produit jamais validé, refusé, ou renvoyé pour modification. Un mot interdit refuse toujours le produit automatiquement.
 - Délai cible : 2 heures ouvrées (du dimanche au jeudi, de 9 h à 18 h, heure d'Algérie). Au-delà, l'élément passe dans « Urgents » et une alerte apparaît.
 - Pendant l'attente, le marchand voit « En attente de validation ». L'IA ne propose pas un nouveau produit tant qu'il n'est pas validé. La vente au comptoir reste possible.

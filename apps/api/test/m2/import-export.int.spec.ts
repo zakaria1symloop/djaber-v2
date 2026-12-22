@@ -475,9 +475,10 @@ describe('exports and jobs', () => {
     const job = await jobOf(operator, jobId); // their own job
     expect(job).toMatchObject({ status: 'done', result: { kind: 'movements', rows: 1 } });
     const sheet = readXlsx((await download(job.resultUrl).expect(200)).body);
-    expect(sheet[0]).toEqual(['Date', 'Produit', 'SKU', 'Variante', 'Type', 'Quantité', 'Avant', 'Après', 'Motif', 'Note', 'Référence', 'Par']);
+    // PV-DJABER-03 D11: the purchase price kept on the movement and its value (empty here: « Miel » has no purchase price)
+    expect(sheet[0]).toEqual(['Date', 'Produit', 'SKU', 'Variante', 'Type', 'Quantité', 'Avant', 'Après', "Prix d'achat unitaire (DA)", 'Valeur (DA)', 'Motif', 'Note', 'Référence', 'Par']);
     expect(Number(sheet[1]![0])).toBeGreaterThan(46000); // UX-058: a real date cell (Excel serial), not ISO text
-    expect(sheet[1]!.slice(1)).toEqual(['Miel', 'MIEL', '', 'AJUST. −', '-4', '10', '6', 'Casse', 'Pot cassé', '', 'Test User']); // UX-058: screen labels
+    expect(sheet[1]!.slice(1)).toEqual(['Miel', 'MIEL', '', 'AJUST. −', '-4', '10', '6', '', '', 'Casse', 'Pot cassé', '', 'Test User']); // UX-058: screen labels
 
     // list: Admin+ (reports.read); filters kind / status; other workspaces never listed
     expect((await operator.get('/jobs').expect(403)).body.error.code).toBe('FORBIDDEN');

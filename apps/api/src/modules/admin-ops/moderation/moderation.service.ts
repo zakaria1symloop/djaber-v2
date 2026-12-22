@@ -24,6 +24,7 @@ import { page, toSkipTake, type Page } from '../../../core/http/pagination';
 import { I18nService } from '../../../core/i18n/i18n.service';
 import { OutboxService } from '../../../core/outbox/outbox.service';
 import { periodRange, type PeriodKey } from '../../../core/time/period';
+import { aiOpinionOf, localFlagsOf } from '../../catalog/moderation-ai';
 import { ModerationHookService } from '../../catalog/moderation-hook.service';
 import { NotificationProducer } from '../../notifications/notification.producer';
 import { auditAdmin, iso, sys, sysTx, toUserRef, userRefSelect, type PlatformActor } from '../admin-ops.util';
@@ -127,6 +128,14 @@ export class ModerationService {
     ];
   }
 
+  /** D16: the AI's opinion on the version of the product this item holds (an opinion on an older version is not shown). */
+  private opinion(r: Pick<Row, 'aiFlags' | 'contentVersion'>): ModerationItemDto['aiOpinion'] {
+    const o = aiOpinionOf(r.aiFlags);
+    if (!o || (o.contentVersion !== null && o.contentVersion !== r.contentVersion)) return null;
+    const { contentVersion: _v, ...opinion } = o;
+    return opinion;
+  }
+
   private present(r: Row, facts: Map<string, { plan: string; priorRejections: number; approvedProducts: number }>, canWrite: boolean): ModerationItemDto {
     const f = facts.get(r.workspaceId) ?? { plan: 'free', priorRejections: 0, approvedProducts: 0 };
     const snap = (r.snapshot ?? {}) as Record<string, unknown>;
@@ -160,7 +169,9 @@ export class ModerationService {
         : null,
       category: r.category ? { id: r.category.id, name: r.category.name } : null,
       aiScore: r.aiScore === null ? null : Number(r.aiScore),
-      aiFlags: Array.isArray(r.aiFlags) ? (r.aiFlags as ModerationItemDto['aiFlags']) : [],
+      // D16 (22/12): the alerts of the local rules, and beside them what the AI model answered (« Avis de l'IA »)
+      aiFlags: localFlagsOf(r.aiFlags),
+      aiOpinion: this.opinion(r),
       priority: r.priority,
       waitingMinutes: Math.max(0, Math.round((end - r.submittedAt.getTime()) / 60_000)),
       slaDueAt: r.slaDueAt.toISOString(),
@@ -232,7 +243,7 @@ export class ModerationService {
         ...this.present(r, facts, canWrite),
         snapshot: (r.snapshot ?? {}) as Record<string, unknown>,
         approvedSnapshot: (r.product?.approvedSnapshot ?? null) as Record<string, unknown> | null,
-        history: history.map((h) => ({ id: h.id, status: h.status, decision: h.decision, submittedAt: h.submittedAt.toISOString(), decidedAt: iso(h.decidedAt), reviewer: toUserRef(h.reviewer) })),
+        history: history.map((h) => ({ id: h.id, status: h.status, decision: h.decision, submittedAt: h.submittedAt.toISOString(), decidedAt: iso(h.decidedAt), reviewer: toUserRef(h.reviewer), ...(!h.reviewerId && aiOpinionOf(h.aiFlags)?.decided ? { byAi: true } : {}) })),
       };
     });
   }

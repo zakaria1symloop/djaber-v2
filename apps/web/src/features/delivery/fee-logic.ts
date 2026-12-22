@@ -52,3 +52,17 @@ export function seedCount(before: { missing: number; custom: number }, after: { 
   if (typeof after.written === 'number') return after.written;
   return overwrite ? before.custom + before.missing : Math.max(0, before.missing - after.missing);
 }
+
+/**
+ * PV-DJABER-03 D10 — how an amount « courier cost − price charged to the customer » (computed by the server) reads: above 0
+ * the shop `pays` it out of its pocket, below 0 it `keeps` the difference, 0 = `even`. The amount shown is always positive.
+ */
+export type PocketTone = 'pays' | 'keeps' | 'even';
+export const pocketTone = (amount: number): PocketTone => (amount > 0 ? 'pays' : amount < 0 ? 'keeps' : 'even');
+/** The lines of the « DE VOTRE POCHE » cell of a grid row: one per price whose courier cost is known (home, then office). */
+export const outOfPocketLines = (v: FeeRule['outOfPocket'] | undefined): { mode: 'home' | 'stopdesk'; tone: PocketTone; amount: number }[] =>
+  (['home', 'stopdesk'] as const).flatMap((mode) => {
+    // `undefined`: an API answer of before D10 (the web and the API are not deployed at the same second) — read as unknown
+    const amount = v?.[mode] ?? null;
+    return amount === null ? [] : [{ mode, tone: pocketTone(amount), amount: Math.abs(amount) }];
+  });

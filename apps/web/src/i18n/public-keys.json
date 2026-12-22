@@ -909,6 +909,7 @@
 "stock.adjust.in",
 "stock.adjust.inHint",
 "stock.adjust.insufficient",
+"stock.adjust.lossValue",
 "stock.adjust.movement.in",
 "stock.adjust.movement.out",
 "stock.adjust.out",

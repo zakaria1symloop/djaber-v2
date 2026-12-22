@@ -1,5 +1,5 @@
 // Workflow cases « shop options » (owner decision 21/12/2026): Settings › Options de la boutique.
-// Each shop chooses its own behaviour on 8 points; the first choice of each is the default (docs/specs/03-functional-modules.md §20).
+// Each shop chooses its own behaviour on 9 points (the 9th since 22/12: the delivery-company question, PV-DJABER-03 D6 / D9); the first choice of each is the default (docs/specs/03-functional-modules.md §20).
 import { test } from '@playwright/test';
 import type { Account } from '../e2e/support/m1';
 import { seedOrder, seedProduct, shopOwner } from '../e2e/support/m5-orders';
@@ -8,7 +8,7 @@ import { adjust, api, said } from './support/stock';
 
 const DEFAULTS: Record<string, string> = {
   reservedStockRemoval: 'warn', unfinishedOrderRows: 'per_request', shippedWhen: 'parcel_created', autoSendScope: 'confirm_action',
-  delayNotice: 'off', suggestionCount: 'per_order', packOffer: 'per_draft', outOfStockInList: 'hidden',
+  delayNotice: 'off', suggestionCount: 'per_order', packOffer: 'per_draft', outOfStockInList: 'hidden', courierQuestion: 'office',
 };
 
 test.describe('Shop options', () => {
@@ -21,10 +21,10 @@ test.describe('Shop options', () => {
 
   wfCase(
     {
-      id: 'OPT-001', area: 'screens', kind: 'workflow', title: 'Settings › Options: 8 options with their defaults; a change is saved, kept after a reload, and stays in this shop',
+      id: 'OPT-001', area: 'screens', kind: 'workflow', title: 'Settings › Options: 9 options with their defaults; a change is saved, kept after a reload, and stays in this shop',
       factors: { role: 'owner', screen: '/settings/options', change: 'delayNotice off → on, shippedWhen → picked_up', otherShop: 'untouched' },
-      steps: ['Open Paramètres › Options', 'Read the 8 options and the choice ticked in each', 'Choose « Prévenir le client » and « Au ramassage par le transporteur »', 'Save, reload', 'Read the options of another shop'],
-      expected: '8 options, each on its default (first choice, tagged « Par défaut »); the save button is off until a choice changes; after saving and reloading the two new choices are ticked; the other shop still has the defaults.',
+      steps: ['Open Paramètres › Options', 'Read the 9 options and the choice ticked in each', 'Choose « Prévenir le client » and « Au ramassage par le transporteur »', 'Save, reload', 'Read the options of another shop'],
+      expected: '9 options, each on its default (first choice, tagged « Par défaut »); the save button is off until a choice changes; after saving and reloading the two new choices are ticked; the other shop still has the defaults.',
       spec: 'docs/specs/03-functional-modules.md §20 « Options de la boutique »',
     },
     async ({ browser, request, rec }) => {
@@ -52,7 +52,7 @@ test.describe('Shop options', () => {
       expect(first).toEqual(DEFAULTS);
       expect(offBefore).toBe(true);
       expect(text).not.toMatch(/settings\.options\.|undefined|\{\w+\}/);
-      expect((text.match(/par défaut/gi) ?? []).length).toBe(8); // the tag is shown in capitals
+      expect((text.match(/par défaut/gi) ?? []).length).toBe(9); // the tag is shown in capitals
       expect(after).toEqual({ ...DEFAULTS, delayNotice: 'on', shippedWhen: 'picked_up' });
       expect([mine.delayNotice, mine.shippedWhen, theirs.delayNotice, theirs.shippedWhen]).toEqual(['on', 'picked_up', 'off', 'parcel_created']);
     },

@@ -12,6 +12,9 @@ import { asAdmin, asOperator, asOwner, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { createProduct, image, testAgent, upload } from '../support/m2';
 import { auditRows, drainAll, PLATFORM_ROLES, platformUser, roomEvents, setTrust, type PlatformActorT } from '../support/m10-ops';
+import { ProcessorRegistry } from '../../src/core/queue/processor.registry';
+import { RoutingService } from '../../src/modules/ai/routing.service';
+import { fakeAi, textRoute } from '../support/m4';
 
 let app: TestApp;
 let sa: PlatformActorT;
@@ -761,5 +764,316 @@ describe('trust levels (R-L)', () => {
     expect(await level()).toBe('watch');
     const audit = await db.auditLog.findFirstOrThrow({ where: { action: 'workspace.trust_level', entityId: owner.workspaceId }, orderBy: { at: 'desc' } });
     expect(audit).toMatchObject({ actorType: 'system', after: { trustLevel: 'watch' } });
+  });
+});
+
+// Client point D16 (= D1 of the first meeting; owner decision 22/12/2026) — an AI model reads the products that wait:
+// the job `moderation-ai-review` end to end with the fake adapter, the two switches of `moderation_policy`, what the
+// moderator and the shop read. The existing behaviour is the one of the suite: `{ manualReviewAll: false }`, AI reading on
+// by default, the AI never decides unless the platform says so.
+describe('D16 — AI reading of the products that wait (moderation_policy.aiReview / aiAutoDecide)', () => {
+  type Item = Awaited<ReturnType<typeof itemOf>>;
+  const DEFAULT_POLICY = { manualReviewAll: false };
+  const policy = (value: Record<string, unknown>) => sa.put('/admin/settings/moderation_policy', { value, reason: 'D16 : réglage de la lecture par l’IA (test)' });
+  const jobRows = (itemId: string) => db.outbox.findMany({ where: { topic: 'job', key: { startsWith: `moderation-ai-review:${itemId}:` } }, orderBy: { createdAt: 'asc' } });
+  /** Runs the queued readings of an item as the worker does: the handler registered for the job, with the payload of the outbox row. */
+  const runQueued = async (itemId: string) => {
+    const handler = app.app.get(ProcessorRegistry).handlers.get('jobs')!.get('moderation-ai-review')!;
+    const out: string[] = [];
+    for (const row of (await jobRows(itemId)) as any[]) {
+      const r = (await TenantContext.runSystem(() => handler(row.payload.data, { id: row.key, name: row.payload.name, attemptsMade: 0 } as never))) as { outcome: string };
+      out.push(r.outcome);
+    }
+    return out;
+  };
+  const readings = () => fakeAi(app).callsOf('product_moderation');
+  const opinionOf = (item: Item) => (item.aiFlags as any[]).find((f) => f.code === 'ai_review') ?? null;
+  const adminItem = async (id: string) => (await mod.get(`/admin/moderation/items/${id}`).expect(200)).body.data;
+  const resetAi = async () => {
+    fakeAi(app).reset();
+    const route = await textRoute();
+    await app.app.get(RoutingService).resetBreaker(route.primaryModelId);
+    if (route.fallbackModelId) await app.app.get(RoutingService).resetBreaker(route.fallbackModelId);
+  };
+  let word: string;
+  let brand: string;
+
+  beforeAll(async () => {
+    word = (await mod.post('/admin/moderation/rules', { key: 'word.d16', kind: 'blocked_word', value: 'zqxdrogue' }).expect(201)).body.data.id;
+    brand = (await mod.post('/admin/moderation/rules', { key: 'brand.d16', kind: 'protected_brand', value: 'Zqxmarque' }).expect(201)).body.data.id;
+  });
+  beforeEach(resetAi);
+  afterEach(async () => {
+    await policy(DEFAULT_POLICY).expect(200);
+    await resetAi();
+  });
+  afterAll(async () => {
+    await mod.delete(`/admin/moderation/rules/${word}`).expect(200);
+    await mod.delete(`/admin/moderation/rules/${brand}`).expect(200);
+  });
+
+  it('the two switches are changed through PUT /admin/settings/moderation_policy: super admin only (403), booleans only and no deciding alone without the reading (422), audited', async () => {
+    await mod.put('/admin/settings/moderation_policy', { value: { manualReviewAll: true, aiReview: true, aiAutoDecide: true }, reason: 'D16 : essai par un modérateur' }).expect(403);
+    await (await platformUser(app, 'support')).put('/admin/settings/moderation_policy', { value: { manualReviewAll: true, aiReview: false }, reason: 'D16 : essai par le support' }).expect(403);
+    const bad = await policy({ manualReviewAll: true, aiReview: 'yes' }).expect(422);
+    expect(bad.body.error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { 'value.aiReview': 'validation.invalid' } });
+    const alone = await policy({ manualReviewAll: true, aiReview: false, aiAutoDecide: true }).expect(422);
+    expect(alone.body.error.fields).toEqual({ 'value.aiAutoDecide': 'validation.invalid' });
+    await policy({ manualReviewAll: true, aiReview: true, aiDecide: true }).expect(422);
+    expect((await sa.put('/admin/settings/moderation_policy', { value: { manualReviewAll: true, aiReview: true, aiAutoDecide: true }, reason: 'court' }).expect(422)).body.error.code).toBe('ADMIN_REASON_REQUIRED');
+    const before = (await auditRows('setting.update', 'moderation_policy')).length;
+    const ok = await policy({ manualReviewAll: true, aiReview: true, aiAutoDecide: true }).expect(200);
+    expect(ok.body.data).toMatchObject({ key: 'moderation_policy', value: { manualReviewAll: true, aiReview: true, aiAutoDecide: true }, updatedBy: { id: sa.userId } });
+    const stored = (await sa.get('/admin/settings').expect(200)).body.data.settings.find((x: { key: string }) => x.key === 'moderation_policy');
+    expect(stored.value).toEqual({ manualReviewAll: true, aiReview: true, aiAutoDecide: true });
+    const audit = await auditRows('setting.update', 'moderation_policy');
+    expect(audit).toHaveLength(before + 1);
+    expect(audit[0]).toMatchObject({ actorType: 'admin', actorId: sa.userId, after: { manualReviewAll: true, aiReview: true, aiAutoDecide: true }, reason: 'D16 : réglage de la lecture par l’IA (test)' });
+    // the older value (one switch) is still accepted: the two AI switches then take their defaults
+    await policy({ manualReviewAll: false }).expect(200);
+    expect((await app.app.get(ModerationPrescreenService).rules())).toMatchObject({ manualReviewAll: false, aiReview: true, aiAutoDecide: false });
+  });
+
+  it('« L\'IA décide seule » off (default): a waiting product is read once by the AI — job queued through the outbox, opinion kept and shown to the moderator only, nobody decides, the shop pays nothing; a second run reads nothing', async () => {
+    const owner = await merchant('new');
+    const p = await createProduct(owner, { name: 'Tapis berbère en laine', description: 'Tissé main à Ghardaïa.' });
+    expect(p.moderation.status).toBe('pending');
+    const item = await itemOf(p.id);
+    // queued in the transaction of the save, once, with the id of the item and of its content version
+    const rows = (await jobRows(item.id)) as any[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ key: `moderation-ai-review:${item.id}:${item.contentVersion}`, workspaceId: owner.workspaceId, payload: { queue: 'jobs', name: 'moderation-ai-review', data: { itemId: item.id, workspaceId: owner.workspaceId, contentVersion: item.contentVersion } } });
+    expect(readings()).toHaveLength(0); // never from the HTTP handler
+
+    expect(await runQueued(item.id)).toEqual(['opinion']);
+    expect(readings()).toHaveLength(1);
+    // the model received the product's texts and the platform lists
+    const call = readings()[0]!;
+    expect(call.system).toContain('"ok" | "doubt" | "forbidden"');
+    expect(JSON.stringify(call.messages)).toContain('Tapis berbère en laine');
+    expect(JSON.stringify(call.messages)).toContain('zqxdrogue');
+    expect(JSON.stringify(call.messages)).toContain('Zqxmarque');
+    const read = await itemOf(p.id);
+    expect(read).toMatchObject({ status: 'pending', reviewerId: null, decidedAt: null });
+    expect(Number(read.aiScore)).toBe(0.95);
+    expect(opinionOf(read)).toMatchObject({ verdict: 'ok', message: "Rien d'interdit trouvé.", found: [], decided: null, contentVersion: item.contentVersion });
+    expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('pending');
+    expect(await catalogueSees(owner.workspaceId, p.id)).toBeNull();
+    // the moderator: « Avis de l'IA » beside the alerts of the local rules (which do not list it), in the panel and in the queue row
+    const dto = await adminItem(item.id);
+    expect(dto).toMatchObject({ status: 'pending', aiOpinion: { verdict: 'ok', reason: "Rien d'interdit trouvé.", found: [], decided: null } });
+    expect(dto.aiOpinion.model).toEqual(expect.any(String));
+    expect(dto.aiFlags.map((f: { code: string }) => f.code)).not.toContain('ai_review');
+    const listed = (await mod.get(`/admin/moderation/items?status=pending&workspaceId=${owner.workspaceId}`).expect(200)).body.data;
+    expect(listed.find((r: { id: string }) => r.id === item.id).aiOpinion).toMatchObject({ verdict: 'ok' });
+    // the shop does not read the opinion
+    const mine = (await owner.get(`/products/${p.id}/moderation`).expect(200)).body.data;
+    expect(mine.status).toBe('pending');
+    expect(JSON.stringify(mine)).not.toContain('ai_review');
+    // a second run of the same job: nothing is read, nothing changes
+    expect(await runQueued(item.id)).toEqual(['skipped']);
+    expect(readings()).toHaveLength(1);
+    expect((await itemOf(p.id)).aiFlags).toEqual(read.aiFlags);
+    // the platform pays: no credit, no run on the shop
+    expect(await db.creditLedger.count({ where: { workspaceId: owner.workspaceId } })).toBe(0);
+    expect(await db.aiRun.count({ where: { workspaceId: owner.workspaceId } })).toBe(0);
+
+    // a forbidden word written with a digit: the local rules let it through, the AI finds it — and a person still decides
+    const hidden = await createProduct(owner, { name: 'Sachet zqxdr0gue douce', description: 'Qualité supérieure.' });
+    expect(hidden.moderation.status).toBe('pending');
+    const hi = await itemOf(hidden.id);
+    expect((hi.aiFlags as { code: string }[]).map((f) => f.code)).not.toContain('blocked_word');
+    expect(await runQueued(hi.id)).toEqual(['opinion']);
+    const hr = await itemOf(hidden.id);
+    expect(hr.status).toBe('pending');
+    expect(Number(hr.aiScore)).toBe(0);
+    expect(opinionOf(hr)).toMatchObject({ verdict: 'forbidden', found: [{ kind: 'forbidden_word', text: 'zqxdrogue', field: 'name' }], decided: null });
+    expect((await db.product.findUniqueOrThrow({ where: { id: hidden.id } })).moderationStatus).toBe('pending');
+    expect((await adminItem(hi.id)).actions.find((a: { key: string }) => a.key === 'approve')).toMatchObject({ enabled: true });
+    expect(await auditRows('moderation.reject', hi.id)).toHaveLength(0);
+  });
+
+  it('« L\'IA décide seule » on: ok ⇒ approved with no person; forbidden ⇒ refused with the AI\'s reason, the shop is told and can contest; doubt ⇒ manual queue; each decision is recorded as the AI\'s', async () => {
+    await policy({ manualReviewAll: true, aiReview: true, aiAutoDecide: true }).expect(200);
+    const owner = await merchant('standard');
+
+    // ok ⇒ on sale, with no moderator
+    const good = await createProduct(owner, { name: 'Coussin brodé kabyle', description: 'Coton, 40 × 40 cm.' });
+    expect(good.moderation.status).toBe('pending'); // manualReviewAll: the local rules approve nothing
+    const gi = await itemOf(good.id);
+    expect(await runQueued(gi.id)).toEqual(['approved']);
+    const ga = await itemOf(good.id);
+    expect(ga).toMatchObject({ status: 'auto_approved', reviewerId: null });
+    expect(ga.decidedAt).not.toBeNull();
+    expect(opinionOf(ga)).toMatchObject({ verdict: 'ok', decided: 'approved' });
+    expect((await db.product.findUniqueOrThrow({ where: { id: good.id } })).moderationStatus).toBe('approved');
+    expect(await catalogueSees(owner.workspaceId, good.id)).toMatchObject({ id: good.id, name: 'Coussin brodé kabyle' });
+    expect((await auditRows('moderation.approve', gi.id))[0]).toMatchObject({ actorType: 'ai', actorId: null, workspaceId: owner.workspaceId, after: { status: 'auto_approved', verdict: 'ok' } });
+    expect(await adminItem(gi.id)).toMatchObject({ status: 'auto_approved', reviewer: null, aiOpinion: { verdict: 'ok', decided: 'approved' } });
+    expect((await owner.get(`/products/${good.id}`).expect(200)).body.data.moderationDetail.history.at(-1)).toMatchObject({ status: 'auto_approved', actor: 'ai' });
+    // listed in « Auto-approuvés », where a moderator can still remove it
+    expect((await mod.get('/admin/moderation/sample?page=1&pageSize=100').expect(200)).body.data.map((r: { id: string }) => r.id)).toContain(gi.id);
+    expect((await adminItem(gi.id)).actions.find((a: { key: string }) => a.key === 'reject')).toMatchObject({ enabled: true });
+    // run again: decided, nothing is read
+    expect(await runQueued(gi.id)).toEqual(['skipped']);
+    expect(readings()).toHaveLength(1);
+
+    // forbidden ⇒ refused, with the AI's reason as the reason of the refusal
+    const bad = await createProduct(owner, { name: 'Sachet zqxdr0gue douce', description: 'Qualité supérieure.' });
+    expect(bad.moderation.status).toBe('pending');
+    const bi = await itemOf(bad.id);
+    expect(await runQueued(bi.id)).toEqual(['rejected']);
+    const br = await itemOf(bad.id);
+    const reason = "« zqxdrogue » n'est pas autorisé sur Djaber.";
+    expect(br).toMatchObject({ status: 'rejected', decision: 'prohibited', reviewerId: null, reasonTemplateKey: 'ai_review', merchantMessage: reason, rejectedFields: ['name'] });
+    expect(opinionOf(br)).toMatchObject({ verdict: 'forbidden', decided: 'rejected' });
+    expect((await db.product.findUniqueOrThrow({ where: { id: bad.id } })).moderationStatus).toBe('rejected');
+    expect(await catalogueSees(owner.workspaceId, bad.id)).toBeNull();
+    expect((await auditRows('moderation.reject', bi.id))[0]).toMatchObject({ actorType: 'ai', actorId: null, reason, after: { status: 'rejected', decision: 'prohibited', rejectedFields: ['name'], verdict: 'forbidden' } });
+    // the shop sees it as a moderator's refusal: status, motif, reason, refused field, notification — and the contest is open
+    const view = (await owner.get(`/products/${bad.id}`).expect(200)).body.data;
+    expect(view).toMatchObject({ moderation: { status: 'rejected' }, aiState: 'excluded', moderationDetail: { status: 'rejected', decision: 'prohibited', merchantMessage: reason, rejectedFields: ['name'], appeal: { status: 'available' } } });
+    expect(view.moderationDetail.history.at(-1)).toMatchObject({ status: 'rejected', actor: 'ai', note: reason });
+    expect((await owner.get(`/products/${bad.id}/moderation`).expect(200)).body.data.item).toMatchObject({ status: 'rejected', merchantMessage: reason, rejectedFields: ['name'] });
+    await drainAll(app, ['notification']);
+    const told = await db.notification.findMany({ where: { workspaceId: owner.workspaceId, type: 'product_rejected' } });
+    expect(told.map((n) => n.userId)).toContain(owner.userId);
+    expect((await db.notification.findMany({ where: { workspaceId: owner.workspaceId, type: 'product_approved' } })).map((n) => n.userId)).toContain(owner.userId);
+    // the moderator reads who decided: no person
+    expect(await adminItem(bi.id)).toMatchObject({ status: 'rejected', decision: 'prohibited', reviewer: null, merchantMessage: reason, aiOpinion: { verdict: 'forbidden', decided: 'rejected', found: [{ kind: 'forbidden_word', text: 'zqxdrogue', field: 'name' }] } });
+    // contest, as after a moderator's refusal; any moderator may answer (no first reviewer)
+    expect((await owner.post(`/products/${bad.id}/appeal`, { message: 'Ce mot est le nom de ma marque de tisane.' }).expect(201)).body.data.status).toBe('appealed');
+    const appeal = (await mod.get('/admin/moderation/appeals?status=pending').expect(200)).body.data.find((a: { item: { id: string } }) => a.item.id === bi.id);
+    expect(appeal.actions.find((a: { key: string }) => a.key === 'overturn')).toMatchObject({ enabled: true });
+    await mod.post(`/admin/moderation/appeals/${appeal.id}/decide`, { decision: 'overturned', note: 'Nom de marque déposé, produit conforme.' }).expect(200);
+    expect((await db.product.findUniqueOrThrow({ where: { id: bad.id } })).moderationStatus).toBe('approved');
+
+    // doubt ⇒ a person decides (a protected brand is named)
+    const unsure = await createProduct(owner, { name: 'Baskets Zqxmarque blanches', description: 'Pointures 38 à 44.' });
+    const ui = await itemOf(unsure.id);
+    expect(await runQueued(ui.id)).toEqual(['opinion']);
+    const ur = await itemOf(unsure.id);
+    expect(ur).toMatchObject({ status: 'pending', reviewerId: null });
+    expect(opinionOf(ur)).toMatchObject({ verdict: 'doubt', decided: null, found: [{ kind: 'protected_brand', text: 'Zqxmarque', field: 'name' }] });
+    expect((await mod.post(`/admin/moderation/items/${ui.id}/approve`, {}).expect(200)).body.data).toMatchObject({ status: 'approved', reviewer: { id: mod.userId }, aiOpinion: { verdict: 'doubt', decided: null } });
+    expect((await owner.get(`/products/${unsure.id}`).expect(200)).body.data.moderationDetail.history.at(-1)).toMatchObject({ status: 'approved', actor: 'moderator' });
+
+    // ok from the AI, but the local rules raised an alert of their own (imitation wording): a person decides
+    fakeAi(app).script('product_moderation', { object: { verdict: 'ok', reason: "Rien d'interdit trouvé.", found: [] } });
+    const flagged = await createProduct(owner, { name: 'Montre copie qualité AAA', description: 'Comme l’originale.' });
+    const fi = await itemOf(flagged.id);
+    expect(await runQueued(fi.id)).toEqual(['opinion']);
+    expect(await itemOf(flagged.id)).toMatchObject({ status: 'pending' });
+    expect(opinionOf(await itemOf(flagged.id))).toMatchObject({ verdict: 'ok', decided: null });
+    // ok from the AI for a shop under watch: a person decides (04 §12)
+    await setTrust(owner.workspaceId, 'watch');
+    const watched = await createProduct(owner, { name: 'Nappe brodée main', description: 'Lin.' });
+    expect(await runQueued((await itemOf(watched.id)).id)).toEqual(['opinion']);
+    expect(await itemOf(watched.id)).toMatchObject({ status: 'pending' });
+    // …while a forbidden product of that shop is still refused
+    const watchedBad = await createProduct(owner, { name: 'Pochette zqxdr0gue', description: 'Lin.' });
+    expect(await runQueued((await itemOf(watchedBad.id)).id)).toEqual(['rejected']);
+  });
+
+  it('fallback: the AI is down, too slow, or answers something unreadable ⇒ the product follows the manual queue exactly as before — never approved, nothing written; a later reading still works', async () => {
+    await policy({ manualReviewAll: true, aiReview: true, aiAutoDecide: true }).expect(200);
+    const owner = await merchant('trusted');
+    const untouched = async (name: string, expected: string, script: () => void) => {
+      const p = await createProduct(owner, { name, description: 'Fait main.' });
+      const before = await itemOf(p.id);
+      expect(before.status).toBe('pending');
+      script();
+      expect(await runQueued(before.id)).toEqual([expected]);
+      const after = await itemOf(p.id);
+      expect(after).toMatchObject({ status: 'pending', reviewerId: null, decidedAt: null, decision: null, merchantMessage: null });
+      expect(after.aiFlags).toEqual(before.aiFlags);
+      expect(Number(after.aiScore)).toBe(Number(before.aiScore));
+      expect((await db.product.findUniqueOrThrow({ where: { id: p.id } })).moderationStatus).toBe('pending');
+      expect(await catalogueSees(owner.workspaceId, p.id)).toBeNull();
+      expect((await adminItem(before.id)).aiOpinion).toBeNull();
+      expect(await auditRows('moderation.approve', before.id)).toHaveLength(0);
+      expect(await auditRows('moderation.reject', before.id)).toHaveLength(0);
+      await resetAi();
+      return p;
+    };
+    // the provider fails on the primary and on the fallback model
+    const down = await untouched('Plateau cuivre martelé', 'unavailable', () => fakeAi(app).script('product_moderation', { error: 'provider_error' }, { error: 'provider_error' }));
+    // no answer within the time allowed, on both models
+    await untouched('Théière en argent', 'unavailable', () => fakeAi(app).script('product_moderation', { delayMs: 3_600_000, then: { object: { verdict: 'ok', reason: 'x', found: [] } } }, { delayMs: 3_600_000, then: { object: { verdict: 'ok', reason: 'x', found: [] } } }));
+    // an answer that is not the expected object: prose, another verdict, a cut object
+    await untouched('Bougeoir laiton', 'unreadable', () => fakeAi(app).script('product_moderation', { text: 'Ce produit me semble tout à fait correct, vous pouvez le valider.' }));
+    await untouched('Lanterne marocaine', 'unreadable', () => fakeAi(app).script('product_moderation', { object: { verdict: 'approved', reason: 'ok', found: [] } }));
+    await untouched('Miroir soleil rotin', 'unreadable', () => fakeAi(app).script('product_moderation', { text: '{"verdict": "ok", "reason": "Rien d' }));
+    // the manual queue works as before for such a product
+    const waiting = await itemOf(down.id);
+    expect((await mod.get(`/admin/moderation/items?status=pending&workspaceId=${owner.workspaceId}`).expect(200)).body.data.map((r: { id: string }) => r.id)).toContain(waiting.id);
+    // nothing was kept of the failed reading: the same job run again, the AI back, reads and decides
+    expect(await runQueued(waiting.id)).toEqual(['approved']);
+    expect((await db.product.findUniqueOrThrow({ where: { id: down.id } })).moderationStatus).toBe('approved');
+  });
+
+  it('« Lecture par l\'IA » off: nothing is queued and nothing is read; a job queued before the switch was turned off reads nothing', async () => {
+    const owner = await merchant('new');
+    const early = await createProduct(owner, { name: 'Panier osier tressé' });
+    const ei = await itemOf(early.id);
+    expect(await jobRows(ei.id)).toHaveLength(1);
+    await policy({ manualReviewAll: false, aiReview: false, aiAutoDecide: false }).expect(200);
+    expect(await runQueued(ei.id)).toEqual(['off']);
+    const p = await createProduct(owner, { name: 'Panier osier rond' });
+    expect(p.moderation.status).toBe('pending');
+    expect(await jobRows((await itemOf(p.id)).id)).toHaveLength(0);
+    expect(readings()).toHaveLength(0);
+    expect((await adminItem(ei.id)).aiOpinion).toBeNull();
+  });
+
+  it('the local rules stay the first pass: a word of the lists refuses at once with no AI call, even with the AI deciding alone and answering ok; a word listed after the product was sent refuses it when the job runs', async () => {
+    await policy({ manualReviewAll: true, aiReview: true, aiAutoDecide: true }).expect(200);
+    const owner = await merchant('trusted');
+    fakeAi(app).script('product_moderation', { object: { verdict: 'ok', reason: "Rien d'interdit trouvé.", found: [] } });
+    const listed = await createProduct(owner, { name: 'Bol zqxdrogue émaillé', description: 'Grès.' });
+    expect(listed.moderation.status).toBe('rejected');
+    const li = await itemOf(listed.id);
+    expect(li).toMatchObject({ status: 'rejected', reviewerId: null, reasonTemplateKey: 'auto_banned_word', rejectedFields: ['name'] });
+    expect(await jobRows(li.id)).toHaveLength(0);
+    expect(readings()).toHaveLength(0);
+    expect(opinionOf(li)).toBeNull();
+
+    const late = await createProduct(owner, { name: 'Bol zqxtardif émaillé', description: 'Grès.' });
+    expect(late.moderation.status).toBe('pending');
+    const rule = await mod.post('/admin/moderation/rules', { key: 'word.d16-late', kind: 'blocked_word', value: 'zqxtardif' }).expect(201);
+    try {
+      expect(await runQueued((await itemOf(late.id)).id)).toEqual(['local_rejected']);
+      expect(readings()).toHaveLength(0); // the scripted « ok » was never asked for
+      expect(await itemOf(late.id)).toMatchObject({ status: 'rejected', reviewerId: null, reasonTemplateKey: 'auto_banned_word' });
+      expect((await db.product.findUniqueOrThrow({ where: { id: late.id } })).moderationStatus).toBe('rejected');
+      expect((await owner.get(`/products/${late.id}`).expect(200)).body.data.moderationDetail.history.at(-1)).toMatchObject({ status: 'rejected', actor: 'system' });
+    } finally {
+      await mod.delete(`/admin/moderation/rules/${rule.body.data.id}`).expect(200);
+    }
+  });
+
+  it('a product edited while it waits is read again in its new version (one job per version: the older one reads nothing); an import queues one reading per waiting product', async () => {
+    const owner = await merchant('new');
+    const p = await createProduct(owner, { name: 'Vase en grès bleu', description: 'Tourné main.' });
+    const first = await itemOf(p.id);
+    const view = (await owner.get(`/products/${p.id}`).expect(200)).body.data;
+    await owner.patch(`/products/${p.id}`, { name: 'Vase Zqxmarque en grès bleu', version: view.version }).expect(200);
+    const second = await itemOf(p.id);
+    expect(second.id).toBe(first.id); // the open item is refreshed in place
+    expect(second.contentVersion).toBeGreaterThan(first.contentVersion);
+    const rows = (await jobRows(first.id)) as any[];
+    expect(rows.map((r) => r.key)).toEqual([`moderation-ai-review:${first.id}:${first.contentVersion}`, `moderation-ai-review:${first.id}:${second.contentVersion}`]);
+    expect(await runQueued(first.id)).toEqual(['skipped', 'opinion']);
+    expect(readings()).toHaveLength(1);
+    expect(JSON.stringify(readings()[0]!.messages)).toContain('Vase Zqxmarque en grès bleu');
+    expect(opinionOf(await itemOf(p.id))).toMatchObject({ verdict: 'doubt', contentVersion: second.contentVersion });
+
+    // import: 3 products of a new shop wait ⇒ 3 readings queued in the transaction of the import
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await db.product.create({ data: { workspaceId: owner.workspaceId, name: `Article D16 importé ${i}`, sku: `D16-${Date.now()}-${i}`, price: 1500 + i, trackStock: false } })).id);
+    await TenantContext.runAs(owner.workspaceId, () => prisma.$transaction((tx) => app.app.get(ModerationHookService).submitMany(tx as Tx, ids, 'import')));
+    const items = await db.moderationItem.findMany({ where: { productId: { in: ids } } });
+    expect(items.map((i) => i.status)).toEqual(['pending', 'pending', 'pending']);
+    for (const i of items) expect((await jobRows(i.id)).map((r) => r.key)).toEqual([`moderation-ai-review:${i.id}:${i.contentVersion}`]);
   });
 });

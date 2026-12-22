@@ -1,6 +1,6 @@
 // Pure rules of the support / settings / health admin screens (ADM-12/13/14). No business rule is computed here: the
 // API gives statuses, SLA minutes and states; these helpers only map them to labels, tabs and query strings.
-import { isAppVersion, QUEUE_REPLAY_ALL_MAX, type AdminTicketDto, type AppVersionDto, type FeatureFlagDto, type QueueHealthDto } from '@djaber/shared';
+import { isAppVersion, moderationPolicyOf, QUEUE_REPLAY_ALL_MAX, type AdminTicketDto, type AppVersionDto, type FeatureFlagDto, type QueueHealthDto } from '@djaber/shared';
 import type { OpsState } from '@djaber/ui';
 import type { ApiQuery } from '@/lib/list-state';
 
@@ -159,3 +159,13 @@ export const staleSaveParams = (c: { changedBy: string; changedAt: string | null
   ago: c.changedAt ? ago(c.changedAt) : '',
 });
 
+/* ---------- ADM-13 « Validation des produits »: the two AI switches (client point D16, 22/12) ---------- */
+export type AiPolicy = { aiReview: boolean; aiAutoDecide: boolean };
+/** The two AI switches as the API reads the setting `moderation_policy`: reading on unless switched off, deciding alone off unless switched on — and never without the reading. */
+export const aiPolicyOf = (value: unknown): AiPolicy => {
+  const p = moderationPolicyOf(value);
+  return { aiReview: p.aiReview, aiAutoDecide: p.aiAutoDecide };
+};
+/** Turning the reading off turns « l'IA décide seule » off with it (the API refuses one without the other). */
+export const withAiReview = (p: AiPolicy, on: boolean): AiPolicy => ({ aiReview: on, aiAutoDecide: on ? p.aiAutoDecide : false });
+export const withAiAutoDecide = (p: AiPolicy, on: boolean): AiPolicy => ({ aiReview: p.aiReview, aiAutoDecide: on && p.aiReview });

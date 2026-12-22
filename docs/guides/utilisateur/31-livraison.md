@@ -22,7 +22,11 @@ Djaber crée vos colis chez Yalidine (ou Guepex), ZR Express et EcoTrack, imprim
 | Yalidine ou Guepex | « ID API » et « Jeton API » (rubrique Développement de votre espace). Indiquez dans « Compte Yalidine ou Guepex » la plateforme où les clés ont été créées. |
 | ZR Express, nouvelle plateforme | « Clé API » et « ID tenant » |
 | ZR Express, ancienne plateforme (Procolis) | « Token » et « Clé » |
-| EcoTrack | « URL de l'instance » (l'adresse EcoTrack de votre société de livraison) et « Token » |
+| EcoTrack | « Société de livraison », puis « URL de l'instance » (l'adresse EcoTrack de votre société de livraison) et « Token » |
+
+EcoTrack regroupe plusieurs sociétés de livraison (Anderson, DHD, Conexlog, Rocket…). Dans « Société de livraison », choisissez la vôtre : son adresse se remplit toute seule et son nom est proposé dans « Nom affiché ». C'est ce nom que vos clients lisent sur la page de suivi et sur le bordereau ; vous pouvez le modifier, comme l'adresse. Si votre société n'est pas dans la liste, choisissez « Autre » et saisissez son adresse. Une fois le compte enregistré, sa carte indique la société (par exemple « EcoTrack · Anderson »).
+
+Le « Nom affiché » d'un transporteur est le nom que vos clients lisent partout où il leur est nommé : les réponses de l'agent (« où est ma commande ? », la question sur la société de livraison), le message « en route », les modèles de message de la boîte de réception et la page de suivi. Écrivez le nom qu'ils connaissent (par exemple « Yalidine » pour un compte Guepex). Vos propres écrans ne changent pas.
 
 3. Renseignez l'expéditeur : « Expéditeur (nom) », « Téléphone expéditeur », « Adresse de ramassage », « Wilaya de départ ».
 4. Cochez « Transporteur par défaut » si c'est lui que Djaber doit proposer à l'envoi.
@@ -47,7 +51,7 @@ Chaque carte affiche son état (« Connecté », « Non testé », « Identifian
 ## Envoyer un colis
 
 1. Sur une commande confirmée (ou en préparation), choisissez « Envoyer au transporteur » : dans « Actions », à la fin de la confirmation, ou dans l'onglet « À envoyer ».
-2. La fenêtre est préremplie depuis la commande. Vérifiez le transporteur (celui par défaut est proposé), la wilaya, la commune, le mode (domicile ou bureau), le bureau si le transporteur le demande, et l'adresse.
+2. La fenêtre est préremplie depuis la commande. Si une société de livraison souhaitée est notée sur la commande, une ligne la rappelle (« Société souhaitée : Yalidine · choisie par le client ») : c'est une information, rien n'est choisi à votre place. Vérifiez le transporteur (celui par défaut est proposé), la wilaya, la commune, le mode (domicile ou bureau), le bureau si le transporteur le demande, et l'adresse.
 3. Vérifiez le « Montant à encaisser (COD) » (le reste à payer, 0 si payée), le « Poids (kg) » (0,1 à 30) et le « Contenu (envoyé au livreur) ».
 4. Cliquez sur « Créer le colis ».
 
@@ -117,7 +121,7 @@ Pour finalement passer par un transporteur, choisissez « Changer de transporteu
 
 ## La grille des frais
 
-« Livraison & suivi » › « Grille des frais » : une ligne par wilaya (69), avec les colonnes « ACTIVE », « DOMICILE », « BUREAU », « RETOUR » et « COÛT TRANSPORTEUR ».
+« Livraison & suivi » › « Grille des frais » : une ligne par wilaya (69), avec les colonnes « ACTIVE », « DOMICILE », « BUREAU », « RETOUR », « COÛT TRANSPORTEUR » et « DE VOTRE POCHE ».
 
 1. Cliquez sur un prix, tapez le montant et quittez la case : il est enregistré aussitôt.
 2. Décochez « ACTIVE » pour une wilaya que vous ne livrez pas : elle devient « Non desservie — l'IA le dit au client ».
@@ -125,11 +129,14 @@ Pour finalement passer par un transporteur, choisissez « Changer de transporteu
 
 **Copier les tarifs d'un transporteur** : cliquez sur « Copier depuis un transporteur → » (« Copier les tarifs … → » si vous n'en avez qu'un). Djaber affiche les différences avec votre grille (domicile et bureau) ; cliquez sur « Appliquer tout (n) » ou choisissez les lignes. Une wilaya que le transporteur ne tarife pas, ou affiche à 0 DA, reste inchangée.
 
+**Ce que vous payez de votre poche** : « COÛT TRANSPORTEUR » affiche le tarif de votre transporteur par défaut pour la wilaya (à domicile, et « bureau … » en dessous). « DE VOTRE POCHE » fait la différence avec votre prix : si le transporteur vous prend 500 DA et que vous facturez 400 DA au client, la ligne affiche « Domicile : 100 DA » — c'est ce que vous payez vous-même à chaque livraison. Si vous facturez plus que le transporteur, la ligne affiche « vous gardez … ». Un tiret (—) signifie que Djaber ne connaît pas le tarif du transporteur pour cette wilaya (aucun transporteur par défaut, ou transporteur sans tarifs). Cette colonne est une information : elle ne change ni vos prix ni ce que l'IA annonce au client.
+
 **Livraison offerte** : activez « Livraison offerte » et saisissez le « Seuil de livraison offerte (DA) ». Avec un seuil de 8 000 DA, une commande de 8 500 DA après remise, livrée à domicile, ne paie pas de frais.
 
 ## Règles de fonctionnement
 
 - Le client paie toujours votre grille. Les tarifs du transporteur ne servent qu'à calculer votre coût et votre marge.
+- « De votre poche » = coût du transporteur moins frais facturés au client. Vous le retrouvez à trois endroits : dans la grille des frais (par wilaya), sur la page d'une commande envoyée (bloc « LIVRAISON », sous « FRAIS CLIENT » et « COÛT TRANSPORTEUR » : « DE VOTRE POCHE 100 DA », ou « VOUS GARDEZ 150 DA » si le client paie plus que le transporteur) et dans « Statistiques » › « Livraison » (total de la période). Rien n'est affiché tant que le coût du transporteur n'est pas connu (livraison par vos soins, transporteur sans tarifs).
 - Les frais d'une commande sont calculés à sa création (par l'IA comme par le formulaire) selon la wilaya et le mode ; un admin peut les modifier sur la commande.
 - La livraison offerte s'applique au sous-total après remise, à domicile seulement, jamais au bureau.
 - Seule une commande confirmée ou en préparation peut être envoyée ; une commande déjà envoyée, livrée, annulée ou retournée ne peut pas l'être.
@@ -139,6 +146,9 @@ Pour finalement passer par un transporteur, choisissez « Changer de transporteu
 - Marquer livré ou retourné se fait colis par colis, jamais en groupe.
 
 ## Questions fréquentes
+
+### Je facture la livraison moins cher que mon transporteur : où voir ce que cela me coûte ?
+Dans « Statistiques » › « Livraison », la tuile « DA payés de votre poche » additionne, sur la période choisie, la différence de chaque colis facturé moins cher que le transporteur, et indique le nombre de colis concernés. La ligne du dessous indique ce que vous avez gardé sur les colis facturés plus cher. Le détail d'une commande se lit sur sa page, bloc « LIVRAISON ».
 
 ### Pourquoi « Envoyer au transporteur » est-il grisé ?
 Survolez-le pour lire la raison : commande pas encore confirmée, colis déjà existant, ou aucun transporteur actif (« Aucun transporteur actif : ajoutez-en un ou activez-en un (Livraison › Transporteurs), ou utilisez la livraison propre. »).

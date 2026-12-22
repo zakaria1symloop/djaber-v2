@@ -257,6 +257,9 @@ export class OrderWorkflowService implements OnModuleInit {
       warning = plan.warning;
       const data: Prisma.OrderUncheckedUpdateInput = { callAttempts: attempts, callbackAt: plan.callback === 'set' ? callbackAt : null, version: { increment: 1 } };
       if (plan.confirmationStatus && !plan.warning) data.confirmationStatus = plan.confirmationStatus;
+      // PV-DJABER-03 D6: the delivery company the customer names on the call (never on a closed order: the call is only logged)
+      const preferred = plan.warning ? null : await this.orders.preferredCourierChange(tx, o, input.preferredCourierId, actor);
+      if (preferred) Object.assign(data, preferred);
       const updated = await tx.order.update({ where: { id: o.id }, data });
       // journey 16/11 J05-2: every unanswered call gets its line (« Sans réponse 1/3 → Sans réponse 2/3 »), not only the first
       if (plan.confirmationStatus && !plan.warning && (plan.confirmationStatus !== o.confirmationStatus || plan.confirmationStatus === 'no_answer')) {
@@ -266,7 +269,7 @@ export class OrderWorkflowService implements OnModuleInit {
         const locked = await this.orders.lock(tx, o.id);
         await this.transition(tx, locked, plan.statusTo, { actor, reason: plan.cancelReason, note: input.notes ?? null, notifyCustomer: plan.statusTo === 'confirmed' });
       } else {
-        await this.orders.effects.emitUpdated(tx, updated, ['confirmationStatus', 'callAttempts']);
+        await this.orders.effects.emitUpdated(tx, updated, ['confirmationStatus', 'callAttempts', ...(preferred ? ['preferredCourier'] : [])]);
       }
     }, locale);
     return { order: await this.orders.get(id, locale), warning };

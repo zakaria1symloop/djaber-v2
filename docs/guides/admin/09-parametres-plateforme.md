@@ -9,7 +9,7 @@
 
 ## Enregistrer une modification
 
-Les blocs « Validation des produits », « Documents légaux » (contacts) et « Limites & valeurs par défaut » s'enregistrent ensemble :
+Les blocs « Validation des produits », « Documents légaux » (contacts), « Avis sur Djaber » et « Limites & valeurs par défaut » s'enregistrent ensemble :
 
 1. Faites vos changements dans un ou plusieurs de ces blocs.
 2. Cliquez « Enregistrer » en haut de la page.
@@ -20,6 +20,13 @@ Les blocs « Validation des produits », « Documents légaux » (contacts) et �
 ## Validation des produits
 
 L'interrupteur « Valider manuellement tous les produits » est activé par défaut : aucun produit n'est validé automatiquement, et chaque nouveau produit attend la décision d'un modérateur (chapitre 6). Un produit déjà validé se modifie sans nouvelle validation. Désactivé, les produits sans alerte des boutiques « STANDARD » ou « DE CONFIANCE », hors catégories sensibles, sont validés automatiquement. Ce réglage s'enregistre avec « Enregistrer » et une raison.
+
+Deux autres interrupteurs règlent l'aide de l'IA :
+
+- « Faire lire les produits par l'IA », activé par défaut. L'IA lit le titre, la description et la catégorie de chaque produit qui attend une décision (français, arabe, darija, mots écrits de façon déguisée) et les compare aux mots interdits, aux marques protégées et aux catégories sensibles. Son avis s'affiche dans Modération (chapitre 6). Désactivé, seules les listes de la plateforme sont utilisées.
+- « Laisser l'IA décider seule », désactivé par défaut. Activé, l'IA valide le produit quand elle ne trouve rien d'interdit, le refuse quand elle trouve un contenu interdit, et laisse les cas douteux à un modérateur. La boutique reçoit la raison du refus et peut contester, comme pour un refus décidé par un modérateur. Cet interrupteur ne s'active que si la lecture par l'IA est activée.
+
+Si l'IA ne répond pas, le produit attend un modérateur : rien n'est validé sans lecture. Un mot des listes de la plateforme refuse toujours le produit, quel que soit l'avis de l'IA. La lecture par l'IA est payée par la plateforme : elle ne consomme aucun crédit de la boutique.
 
 ## Maintenance et bandeau d'incident
 
@@ -33,6 +40,16 @@ Le bloc « BANDEAU D'INCIDENT » ouvre « Bandeau d'incident » : un texte en tr
 ## Documents légaux
 
 Le tableau « Documents légaux (versionnés) » montre pour chaque document la « VERSION » en vigueur, la date de publication et le taux d'« ACCEPTATION » (par exemple « 96 % · 12 en attente »). « Gérer dans Contenu (CMS) » ouvre les textes (chapitre 8). Ce bloc contient aussi les contacts légaux : l'adresse de la page publique de suppression de compte et l'« E-MAIL DPO / CONTACT ».
+
+## Avis sur Djaber
+
+Le bloc « Avis sur Djaber » contient trois liens : « LIEN DE LA PAGE FACEBOOK », « LIEN DE L'APPLICATION ANDROID » et « LIEN DE L'APPLICATION IPHONE ».
+
+- Quand un client donne une note de 4 ou 5 à sa commande, il reçoit « Merci pour votre avis ! », puis « Vous pouvez aussi donner votre avis sur Djaber : » et une ligne par lien rempli, dans sa langue.
+- Un lien laissé vide n'est pas envoyé. Si les trois sont vides, le client reçoit seulement le remerciement, comme avant.
+- Pour une note de 1 à 3, rien ne change : aucune invitation.
+- Chaque lien commence par « https:// » et fait 200 caractères au plus ; sinon il est refusé sous son champ.
+- Les liens s'enregistrent avec le bouton « Enregistrer » de la page, avec un motif, et se retrouvent dans « Historique » (« Liens pour donner un avis sur Djaber »).
 
 ## Application Meta
 

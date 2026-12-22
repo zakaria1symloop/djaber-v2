@@ -57,7 +57,7 @@ export class AuditQueryService implements OnModuleInit {
     const kind = (entity: string) => entityWord(entity, locale === 'ar' || locale === 'en' ? locale : 'fr');
     return rows.map((r) => {
       const ws = wss.find((w) => w.id === r.workspaceId);
-      const name = r.actor ? `${r.actor.firstName} ${r.actor.lastName}`.trim() : r.actorType === 'system' ? 'Système' : r.actorType;
+      const name = r.actor ? `${r.actor.firstName} ${r.actor.lastName}`.trim() : r.actorType === 'system' ? 'Système' : r.actorType === 'ai' ? 'IA' : r.actorType;
       const named = names.get(`${r.entity}:${r.entityId}`) ?? names.get(`row:${r.id}`);
       // J13-6: a readable target (plan name + slug, pack, preset, product / agent name with its shop…), the short id only when the record is gone
       const label =

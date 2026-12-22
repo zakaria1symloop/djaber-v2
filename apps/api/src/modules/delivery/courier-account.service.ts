@@ -3,7 +3,7 @@
 // (`CourierAccount.isDefault` + `Workspace.defaultCourierAccountId` kept in sync), active toggle, delete blocked while
 // parcels are in flight (`409 COURIER_HAS_ACTIVE_SHIPMENTS {count}`). Every change is audited (01-nest-module-map §3.4).
 import { Injectable } from '@nestjs/common';
-import { GUEPEX_BASE_URL, ZR_APP_BASE_URL, type CourierAccountView, type CourierPlatform, type CourierProviderView, type CourierTestResultView, type CreateCourierAccountInput, type UpdateCourierAccountInput, type YalidinePlatform } from '@djaber/shared';
+import { ecotrackCompanyOf, GUEPEX_BASE_URL, ZR_APP_BASE_URL, type CourierAccountView, type CourierPlatform, type CourierProviderView, type CourierTestResultView, type CreateCourierAccountInput, type UpdateCourierAccountInput, type YalidinePlatform } from '@djaber/shared';
 import { Prisma, prisma, TenantContext, type CourierAccount, type Tx } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
@@ -46,6 +46,12 @@ const YALIDINE_HOSTS: Record<YalidinePlatform, { baseUrl: string; name: string; 
 };
 /** Credential fields of an account (ZR Express: per platform). */
 const fieldsOf = (provider: 'zrexpress' | 'ecotrack' | 'yalidine', platform: CourierPlatform | null) => (platform === 'app' ? ZR_APP_FIELDS : FIELD_DEFS[provider]);
+
+/**
+ * PV-DJABER-02 D8 (22/12): the name an EcoTrack account gets when the shop typed none — the delivery company of its address
+ * (« Anderson » for https://anderson.ecotrack.dz, the name the customer knows), « EcoTrack » for an address outside the list.
+ */
+export const ecotrackDefaultName = (baseUrl: string): string => ecotrackCompanyOf(baseUrl)?.name ?? PROVIDER_NAMES.ecotrack;
 
 const bytes = (s: string) => new Uint8Array(Buffer.from(s, 'utf8'));
 
@@ -242,7 +248,8 @@ export class CourierAccountService {
     // Yalidine: the host of the keys (Guepex = api.guepex.app, else api.yalidine.app)
     const baseUrl =
       input.provider === 'ecotrack' ? input.credentials.baseUrl : input.provider === 'zrexpress' && 'apiKey' in input.credentials ? ZR_APP_BASE_URL : input.provider === 'yalidine' ? YALIDINE_HOSTS[input.platform ?? 'yalidine'].baseUrl : '';
-    const displayName = input.displayName ?? (input.provider === 'yalidine' ? YALIDINE_HOSTS[input.platform ?? 'yalidine'].name : PROVIDER_NAMES[input.provider]);
+    // EcoTrack groups many companies (D8): the default name is the company of the address, the one the customer knows
+    const displayName = input.displayName ?? (input.provider === 'yalidine' ? YALIDINE_HOSTS[input.platform ?? 'yalidine'].name : input.provider === 'ecotrack' ? ecotrackDefaultName(baseUrl) : PROVIDER_NAMES[input.provider]);
     const caps = capabilitiesOf(input.provider, baseUrl);
     const secret = input.webhookSecret ?? (caps.webhook ? this.crypto.randomToken(24) : null);
     let id = '';
@@ -304,7 +311,10 @@ export class CourierAccountService {
     // the default name follows the host (« Yalidine » ⇒ « Guepex »); a name the merchant typed stays
     // (the edit dialog sends the name it shows: the unchanged name is not one the merchant typed)
     const typedName = input.displayName && input.displayName !== before.displayName ? input.displayName : null;
-    const renamed = hostChanged && !typedName && Object.values(YALIDINE_HOSTS).some((h) => h.name === before.displayName) ? YALIDINE_HOSTS[input.platform!].name : null;
+    const hostRenamed = hostChanged && !typedName && Object.values(YALIDINE_HOSTS).some((h) => h.name === before.displayName) ? YALIDINE_HOSTS[input.platform!].name : null;
+    // D8: the same for an EcoTrack account whose address moves to another company — « Anderson » ⇒ « Rex », a typed name stays
+    const companyRenamed = before.provider === 'ecotrack' && baseUrl !== before.baseUrl && !typedName && [PROVIDER_NAMES.ecotrack, ecotrackDefaultName(before.baseUrl)].includes(before.displayName) ? ecotrackDefaultName(baseUrl) : null;
+    const renamed = hostRenamed ?? companyRenamed;
     try {
       await prisma.$transaction(async (db) => {
         const tx = db as Tx;

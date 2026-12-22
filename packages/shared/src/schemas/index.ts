@@ -12,6 +12,7 @@ export * from './clients';
 export * from './orders';
 export * from './unfinished-orders';
 export * from './delivery';
+export * from './ecotrack-companies';
 export * from './dashboard';
 export * from './gds';
 export * from './recommendations';

@@ -14,6 +14,7 @@ import type { Actor } from '../orders/order-effects.service';
 import { OrderService } from '../orders/order.service';
 import { OrderWorkflowService, type LockedOrder } from '../orders/order-workflow.service';
 import { PROVIDER_NAMES, type CourierProvider } from './adapters/courier-adapter';
+import { customerCourierName } from './courier-name';
 import { SHIPMENT_INCLUDE, shipmentUpdatedPayload, type ShipmentRow } from './shipment.presenter';
 import { attemptsAfter, AWAITING_PICKUP_REASON, decideStatus, isKnownCourierEvent, nextSyncAt, orderDeliveryStatusAfter, pickupStep } from './tracking-rules';
 
@@ -84,14 +85,14 @@ export class ShipmentEffects {
 
   /**
    * The customer's « Votre commande #… est en route · suivi … (transporteur) » of a courier parcel (MSG-06), with the public
-   * tracking page next to the number (UX-075) and the delivery company's name, never the shop's label of its account
-   * (CMD-1019). One text for the two moments it may leave (shop option `shippedWhen`, 04 §1.2): the creation of the parcel
+   * tracking page next to the number (UX-075) and the delivery company as the customer knows it: the « Nom affiché » of the
+   * courier account, else the company's public name (PV-DJABER-03 D7, `customerCourierName` — it replaces CMD-1019). One text for the two moments it may leave (shop option `shippedWhen`, 04 §1.2): the creation of the parcel
    * (`parcel_created`) or its pickup by the courier (`picked_up`).
    */
   async tellEnRoute(tx: Tx, o: Pick<LockedOrder, 'conversationId' | 'number'>, s: Pick<Shipment, 'provider' | 'trackingNumber' | 'publicTrackingToken'> & { courierAccount?: { displayName: string } | null }, courier?: string) {
     const page = s.publicTrackingToken ? `${this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '')}/s/${s.publicTrackingToken}` : null;
     const tracking = s.trackingNumber ?? '';
-    await this.customerText(tx, o, 'orderShipped', { number: o.number, tracking: page ? `${tracking} — ${page}` : tracking, courier: courier ?? PROVIDER_NAMES[s.provider as CourierProvider] ?? s.courierAccount?.displayName ?? s.provider });
+    await this.customerText(tx, o, 'orderShipped', { number: o.number, tracking: page ? `${tracking} — ${page}` : tracking, courier: courier ?? customerCourierName(s) });
   }
 
   /**

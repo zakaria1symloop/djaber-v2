@@ -7,7 +7,7 @@ import { formatMoney } from '@djaber/shared';
 import { Banner, Button, Card, ConfirmDialog, FeeCell, FreeDeliveryBar, IconButton, Ltr, RowSaveState, SearchInput, Skeleton, StatusPill, Switch, Td, Th, Table, Tooltip, toast, type CellState } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { QueryError } from '@/components/global-states';
 import { conflictOf, usePatchWorkspace, useWorkspaceCache } from '@/features/workspace/api';
 import { actionState, reasonText } from '@/lib/actions';
@@ -17,14 +17,34 @@ import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession, useWorkspaceId } from '@/lib/session';
 import { FEE_ACTIONS } from '@/features/clients/action-keys';
-import { deliveryApi, deliveryKeys, useCouriers, useFees, type FeeGrid } from './api';
+import { deliveryApi, deliveryKeys, useCourierRates, useCouriers, useFees, type FeeGrid } from './api';
 import { CopyRatesDialog } from './copy-rates-dialog';
 import type { FeeRule } from './contracts';
-import { canReset, filterRows, freeRule, isChange, rowBody, seedCount, thresholdOnToggle, type FeeField } from './fee-logic';
+import { canReset, filterRows, freeRule, isChange, outOfPocketLines, rowBody, seedCount, thresholdOnToggle, type FeeField } from './fee-logic';
 
 /** Upper bounds of the server schemas (`UpdateFeeRuleSchema` money, `PATCH /workspace` freeDeliveryThreshold). */
 const FEE_MAX = 1_000_000;
 const THRESHOLD_MAX = 100_000_000;
+
+/**
+ * PV-DJABER-03 D10 — « DE VOTRE POCHE » of one grid row: per price (home, office) the courier's cost minus the price the
+ * customer pays, as sent by the server (`FeeRuleView.outOfPocket`). Above 0 the shop pays that amount itself; below 0 it
+ * keeps the difference (said as such, never hidden); « — » while the courier's cost is not known.
+ */
+function OutOfPocketCell({ value }: { value: FeeRule['outOfPocket'] | undefined }) {
+  const t = useT();
+  const lines = outOfPocketLines(value);
+  if (!lines.length) return <span className="text-text-muted">—</span>;
+  return (
+    <div className="flex flex-col">
+      {lines.map((l) => (
+        <span key={l.mode} className={`whitespace-nowrap text-[13px] ${l.tone === 'pays' ? 'text-accent-alert' : l.tone === 'keeps' ? 'text-accent-money' : 'text-text-secondary'}`} data-mode={l.mode} data-tone={l.tone}>
+          {t(`fees.outOfPocket.${l.mode}.${l.tone}`, { amount: formatMoney(l.amount) })}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 export function FeeGridView() {
   const t = useT();
@@ -46,6 +66,20 @@ export function FeeGridView() {
   const [copying, setCopying] = useState(false);
   const couriers = useCouriers(editable);
   const rateCouriers = (couriers.data ?? []).filter((c) => c.isActive && c.capabilities.rates);
+  // PV-DJABER-03 D10: « COÛT TRANSPORTEUR » and « DE VOTRE POCHE » read the price list of the default company. A list never
+  // read yet (or older than 1 h) is asked for when the grid opens — the worker fetches it — and the grid is re-read once
+  // it has arrived, so the two columns do not stay on « — » until the merchant happens to open another screen.
+  const defaultCourier = rateCouriers.find((c) => c.isDefault) ?? null;
+  const defaultRates = useCourierRates({ courierAccountId: defaultCourier?.id ?? null }, editable);
+  const ratesRefreshing = !!defaultRates.data?.refreshing;
+  const awaitedRates = useRef(false);
+  useEffect(() => {
+    if (ratesRefreshing) awaitedRates.current = true;
+    else if (awaitedRates.current && defaultRates.data) {
+      awaitedRates.current = false;
+      void qc.invalidateQueries({ queryKey: deliveryKeys.fees(ws) });
+    }
+  }, [ratesRefreshing, defaultRates.data, qc, ws]);
 
   const rows = useMemo(() => filterRows(fees.data?.rows ?? [], q), [fees.data, q]);
   const meta = fees.data?.meta;
@@ -193,6 +227,8 @@ export function FeeGridView() {
                   <Th>{t('fees.col.stopdesk')}</Th>
                   <Th>{t('fees.col.return')}</Th>
                   <Th className="max-lg:hidden">{t('fees.col.courierCost')}</Th>
+                  {/* PV-DJABER-03 D10: what the shop pays itself on a delivery = courier cost − price charged to the customer */}
+                  <Th className="max-lg:hidden">{t('fees.col.outOfPocket')}</Th>
                   <Th>{t('common.source')}</Th>
                   <Th>{t('fees.col.active')}</Th>
                   <Th className="w-16">
@@ -231,7 +267,19 @@ export function FeeGridView() {
                           />
                         </Td>
                       ))}
-                      <Td className="max-lg:hidden">{r.courierCost === null ? <span className="text-text-muted">—</span> : <Ltr>{formatMoney(r.courierCost)}</Ltr>}</Td>
+                      <Td className="max-lg:hidden">
+                        {r.courierCost === null && (r.courierStopdeskCost ?? null) === null ? (
+                          <span className="text-text-muted">—</span>
+                        ) : (
+                          <div className="flex flex-col">
+                            {r.courierCost === null ? <span className="text-text-muted">—</span> : <Ltr>{formatMoney(r.courierCost)}</Ltr>}
+                            {(r.courierStopdeskCost ?? null) === null ? null : <span className="ts-label-meta whitespace-nowrap text-text-muted">{t('fees.courierCost.stopdesk', { amount: formatMoney(r.courierStopdeskCost ?? 0) })}</span>}
+                          </div>
+                        )}
+                      </Td>
+                      <Td className="max-lg:hidden" data-testid="fee-out-of-pocket">
+                        <OutOfPocketCell value={r.outOfPocket} />
+                      </Td>
                       <Td>
                         <StatusPill enumKey="FeeRule.source" value={r.source} className="!rounded-[4px]">
                           {t(`fees.source.${r.source}`)}
@@ -269,6 +317,12 @@ export function FeeGridView() {
             <p className="border-t border-line-hairline px-3 py-2.5 ts-label-meta text-text-muted">
               {meta ? t('fees.footer', { count: fees.data?.rows.length ?? 0, custom: meta.custom, inactive: meta.inactive }) : null}
             </p>
+            {/* D10: the column is explained only when it shows something (a default courier whose rates are known) */}
+            {(fees.data?.rows ?? []).some((r) => outOfPocketLines(r.outOfPocket).length > 0) ? (
+              <p className="px-3 pb-2.5 ts-label-meta !normal-case text-text-muted max-lg:hidden" data-testid="fee-out-of-pocket-help">
+                {t('fees.outOfPocket.help')}
+              </p>
+            ) : null}
           </>
         )}
       </Card>

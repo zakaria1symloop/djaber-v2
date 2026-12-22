@@ -48,7 +48,7 @@ export function kpiDelta(k: { unit: Unit; deltaPct?: number | null; deltaPts?: n
 }
 
 /** KPIs whose increase is bad (red when up). */
-export const INVERTED_KPIS = new Set(['cancelledPct', 'returnedPct', 'errorRate', 'aiResponseTime', 'humanResponseTime', 'avgDays', 'openFailures', 'abandoned', 'deadStock', 'courierFees', 'costUsd', 'costPerReplyUsd', 'insightsPending']);
+export const INVERTED_KPIS = new Set(['cancelledPct', 'returnedPct', 'errorRate', 'aiResponseTime', 'humanResponseTime', 'avgDays', 'openFailures', 'abandoned', 'deadStock', 'courierFees', 'outOfPocket', 'costUsd', 'costPerReplyUsd', 'insightsPending']);
 
 /** `05 sept.` from a `YYYY-MM-DD` day (Africa/Algiers date, read at noon UTC so it never shifts). */
 export function dayLabel(day: string, locale: string, withYear = false): string {

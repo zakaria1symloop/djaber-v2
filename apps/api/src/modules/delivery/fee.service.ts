@@ -3,12 +3,15 @@
 // form and the orders service (04 §4: free above the threshold for home delivery; customer price = grid, D15).
 import { Injectable } from '@nestjs/common';
 import { defaultFeeFor, prisma, TenantContext, type DeliveryFeeRule, type Tx } from '@djaber/db';
-import { WILAYA_COUNT, type FeeGridMeta, type FeeQuoteView, type FeeRuleView, type UpdateFeeRuleInput } from '@djaber/shared';
+import { deliveryOutOfPocket, WILAYA_COUNT, type FeeGridMeta, type FeeQuoteView, type FeeRuleView, type UpdateFeeRuleInput } from '@djaber/shared';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException } from '../../core/errors/app.exception';
 import { action } from '../catalog/catalog.util';
 
 type Rule = Pick<DeliveryFeeRule, 'homePrice' | 'stopdeskPrice' | 'isActive' | 'freeAbove'>;
+/** Cached rate of the shop's default courier for one wilaya (null: not known). */
+type CourierRate = { home: number | null; stopdesk: number | null };
+const NO_RATE: CourierRate = { home: null, stopdesk: null };
 
 /** DLV-01 seed = the V1 default table (`packages/db/src/defaults.ts`), one row per wilaya, `source=default`. */
 export const defaultFeeRows = async (tx: Tx, workspaceId: string) => {
@@ -74,21 +77,27 @@ export class FeeService {
     return r.count;
   }
 
-  private view(w: { id: number; code: string; nameFr: string; nameAr: string }, r: DeliveryFeeRule | undefined, courierCost: number | null = null): FeeRuleView {
+  private view(w: { id: number; code: string; nameFr: string; nameAr: string }, r: DeliveryFeeRule | undefined, rate: CourierRate = NO_RATE): FeeRuleView {
     const d = defaultFeeFor(w.id);
+    const homePrice = r?.homePrice ?? d.home;
+    const stopdeskPrice = r?.stopdeskPrice ?? d.stopdesk;
+    // D10: nothing is compared on a wilaya the shop does not serve, nor for the office when the row has no office price
+    const served = !!r && r.isActive;
     return {
       wilayaId: w.id,
       code: w.code,
       nameFr: w.nameFr,
       nameAr: w.nameAr,
-      homePrice: r?.homePrice ?? d.home,
-      stopdeskPrice: r?.stopdeskPrice ?? d.stopdesk,
+      homePrice,
+      stopdeskPrice,
       returnPrice: r?.returnPrice ?? d.return,
       freeAbove: r?.freeAbove ?? null,
       // a wilaya without a row is not served (the AI and the order form say so) until "Compléter les manquantes"
       isActive: r ? r.isActive : false,
       source: r?.source ?? 'default',
-      courierCost,
+      courierCost: rate.home,
+      courierStopdeskCost: rate.stopdesk,
+      outOfPocket: { home: served ? deliveryOutOfPocket(rate.home, homePrice) : null, stopdesk: served && stopdeskPrice > 0 ? deliveryOutOfPocket(rate.stopdesk, stopdeskPrice) : null },
       actions: [action('edit', 'delivery.manage'), action('reset', 'delivery.manage', { reasonCode: r?.source === 'custom' ? undefined : 'FEE_RULE_NOT_FOUND' })],
     };
   }
@@ -101,12 +110,26 @@ export class FeeService {
       prisma.workspace.findUniqueOrThrow({ where: { id: TenantContext.workspaceId() }, select: { freeDeliveryThreshold: true, defaultCourierAccountId: true } }),
     ]);
     const by = new Map(rules.map((r) => [r.wilayaId, r]));
-    // M6: the cached home rate of the default courier (informational, D15) — only while that courier is active: a
-    // deactivated account's cache is not « its cost » any more (full-test DELIVERY-09, DLV-07 « — » otherwise)
-    const rates = ws.defaultCourierAccountId ? await prisma.courierRateCache.findMany({ where: { courierAccountId: ws.defaultCourierAccountId, courierAccount: { isActive: true } } }) : [];
-    const cost = new Map(rates.map((x) => [x.wilayaId, x.homePrice]));
-    const data = wilayas.map((w) => this.view(w, by.get(w.id), cost.get(w.id) ?? null));
+    const cost = await this.courierRates(ws.defaultCourierAccountId);
+    const data = wilayas.map((w) => this.view(w, by.get(w.id), cost.get(w.id)));
     return { data, meta: { freeDeliveryThreshold: ws.freeDeliveryThreshold, custom: rules.filter((r) => r.source === 'custom').length, inactive: data.filter((r) => !r.isActive).length, missing: WILAYA_COUNT - rules.length } };
+  }
+
+  /**
+   * M6: the cached rates of the default courier, per wilaya (informational, D15; D10 compares them with the grid) — only
+   * while that courier is active: a deactivated account's cache is not « its cost » any more (full-test DELIVERY-09,
+   * DLV-07 « — » otherwise). `wilayaId` narrows the read to one row (a row saved or reset).
+   */
+  private async courierRates(defaultCourierAccountId: string | null, wilayaId?: number): Promise<Map<number, CourierRate>> {
+    if (!defaultCourierAccountId) return new Map();
+    const rates = await prisma.courierRateCache.findMany({ where: { courierAccountId: defaultCourierAccountId, courierAccount: { isActive: true }, ...(wilayaId ? { wilayaId } : {}) } });
+    return new Map(rates.map((x) => [x.wilayaId, { home: x.homePrice, stopdesk: x.stopdeskPrice }]));
+  }
+
+  /** The courier rate of one wilaya, for the row returned by a save / a reset (same figures as the grid). */
+  private async rateOf(wilayaId: number): Promise<CourierRate> {
+    const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: TenantContext.workspaceId() }, select: { defaultCourierAccountId: true } });
+    return (await this.courierRates(ws.defaultCourierAccountId, wilayaId)).get(wilayaId) ?? NO_RATE;
   }
 
   private async row(wilayaId: number) {
@@ -132,7 +155,7 @@ export class FeeService {
       update: data,
     });
     await this.auditFees('delivery_fee.update', r.id, { wilayaId, ...input });
-    return this.view(w, r);
+    return this.view(w, r, await this.rateOf(wilayaId));
   }
 
   /** `DELETE /delivery/fees/:wilayaId` — back to the default prices (`source=default`); 422 FEE_RULE_NOT_FOUND when not custom. */
@@ -143,7 +166,7 @@ export class FeeService {
     const d = defaultFeeFor(wilayaId);
     const r = await prisma.deliveryFeeRule.update({ where: { id: existing.id }, data: { homePrice: d.home, stopdeskPrice: d.stopdesk, returnPrice: d.return, freeAbove: null, isActive: true, source: 'default' } });
     await this.auditFees('delivery_fee.reset', r.id, { wilayaId });
-    return this.view(w, r);
+    return this.view(w, r, await this.rateOf(wilayaId));
   }
 
   /** `POST /delivery/fees/seed { overwrite }` — fill the missing rows (custom kept) or reset every row. */

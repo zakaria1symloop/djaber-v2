@@ -140,6 +140,32 @@ export const TrustLevelChangeSchema = z.object({ trustLevel: z.enum(TrustLevelVa
 export type TrustLevelChangeInput = z.infer<typeof TrustLevelChangeSchema>;
 
 export type ModerationAiFlagView = { code: string; field?: string; message: string };
+/**
+ * Client point D16 (22/12) — « Avis de l'IA »: what the AI model answered after reading a product that waits (name, description,
+ * category) against the platform's forbidden words, protected brands and sensitive categories.
+ * `ok` nothing against the rules · `doubt` a person must look · `forbidden` against the rules.
+ */
+export const MODERATION_AI_VERDICTS = ['ok', 'doubt', 'forbidden'] as const;
+export type ModerationAiVerdict = (typeof MODERATION_AI_VERDICTS)[number];
+export const MODERATION_AI_FOUND_KINDS = ['forbidden_word', 'forbidden_category', 'protected_brand', 'sensitive_category', 'other'] as const;
+export type ModerationAiFoundKind = (typeof MODERATION_AI_FOUND_KINDS)[number];
+/** The entry of `ModerationItem.aiFlags` that keeps the AI's opinion (never listed with the alerts of the local rules). */
+export const MODERATION_AI_REVIEW_FLAG = 'ai_review';
+/** The score a verdict stands for: the item keeps the lower of this and the score of the local rules. */
+export const MODERATION_AI_VERDICT_SCORE: Record<ModerationAiVerdict, number> = { ok: 1, doubt: 0.5, forbidden: 0 };
+export type ModerationAiOpinion = {
+  verdict: ModerationAiVerdict;
+  /** short reason, in French (written by the model) */
+  reason: string;
+  /** what the model found: the text as written in the product, what it is, where */
+  found: { kind: ModerationAiFoundKind; text: string; field?: string }[];
+  /** when the model answered */
+  at: string;
+  /** label of the model that answered */
+  model: string | null;
+  /** `approved` / `rejected`: the AI decided alone (`moderation_policy.aiAutoDecide`); null: a person decides */
+  decided: 'approved' | 'rejected' | null;
+};
 /** api-contract §3.13 `ModerationItemDto` (+ `type`, `agent`, `category`, `snapshot`, `actions`). */
 export type ModerationItemDto = {
   id: string;
@@ -164,6 +190,8 @@ export type ModerationItemDto = {
   category: { id: string; name: string } | null;
   aiScore: number | null;
   aiFlags: ModerationAiFlagView[];
+  /** D16: the opinion of the AI model on this version of the product; null when it did not read it (switched off, no answer, not a product) */
+  aiOpinion: ModerationAiOpinion | null;
   priority: 'normal' | 'urgent';
   waitingMinutes: number;
   slaDueAt: string;
@@ -186,7 +214,8 @@ export type ModerationItemDto = {
 export type ModerationItemDetailDto = ModerationItemDto & {
   snapshot: Record<string, unknown>;
   approvedSnapshot: Record<string, unknown> | null;
-  history: { id: string; status: string; decision: string | null; submittedAt: string; decidedAt: string | null; reviewer: InboxUserRef | null }[];
+  /** `byAi` (D16): the decision of that review was made by the AI, no person */
+  history: { id: string; status: string; decision: string | null; submittedAt: string; decidedAt: string | null; reviewer: InboxUserRef | null; byAi?: boolean }[];
 };
 export type ModerationAppealDto = {
   id: string;
@@ -422,16 +451,66 @@ export type PlatformLimits = z.infer<typeof PlatformLimitsSchema>;
 export const LegalContactsSchema = z.object({ accountDeletionUrl: z.string().trim().url('validation.url').max(ADMIN_TEXT_MAX.legalUrl, 'validation.length').startsWith('https://', 'validation.url'), dpoEmail: z.string().trim().email('validation.email').max(ADMIN_TEXT_MAX.email, 'validation.length') }).strict();
 /** Sensitive categories of 04 §12 (keywords matched against the category name, case/diacritic-insensitive). */
 export const SensitiveCategoriesSchema = z.object({ keywords: z.array(z.string().trim().min(2).max(60)).max(200) }).strict();
-/** PV 22/10 PV2 — `manualReviewAll`: no auto-approval, every product waits for an admin decision before it is sold. */
-export const ModerationPolicySchema = z.object({ manualReviewAll: z.boolean() }).strict();
+/**
+ * PV 22/10 PV2 — `manualReviewAll`: no auto-approval by the local rules, every product waits for a decision before it is sold.
+ * Client point D16 (owner decision 22/12/2026) — two switches for the AI reading of the products that wait:
+ * `aiReview` (default on) an AI model reads each product that waits and gives its opinion; `aiAutoDecide` (default off) the AI
+ * decides alone — « ok » approves, « forbidden » refuses, « doubt » waits for a person. Deciding alone needs the reading: a
+ * value with `aiAutoDecide` on and `aiReview` off is refused. A switch left out keeps its default (`moderationPolicyOf`).
+ */
+export const ModerationPolicySchema = z
+  .object({ manualReviewAll: z.boolean(), aiReview: z.boolean().optional(), aiAutoDecide: z.boolean().optional() })
+  .strict()
+  .refine((p) => !(p.aiAutoDecide === true && p.aiReview === false), { path: ['aiAutoDecide'], message: 'validation.invalid' });
 export type ModerationPolicy = z.infer<typeof ModerationPolicySchema>;
-export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy'] as const;
+/** The stored policy with its defaults: manual review on, AI reading on, AI deciding alone off (no row ⇒ all defaults). */
+export const moderationPolicyOf = (value: unknown): { manualReviewAll: boolean; aiReview: boolean; aiAutoDecide: boolean } => {
+  const v = (value && typeof value === 'object' ? value : {}) as { manualReviewAll?: unknown; aiReview?: unknown; aiAutoDecide?: unknown };
+  const aiReview = v.aiReview !== false;
+  return { manualReviewAll: v.manualReviewAll !== false, aiReview, aiAutoDecide: aiReview && v.aiAutoDecide === true };
+};
+/**
+ * PV-DJABER-02 D12 (22/12) — where a customer who rated an order 4 or 5 is invited to review Djaber: its Facebook page, its
+ * Android app, its iOS app. Each link is an `https://` address or empty (an empty link is left out of the message; the three
+ * empty ⇒ no invitation). 200 characters at most: the three links travel in one Messenger / Instagram text.
+ */
+export const REVIEW_LINK_KEYS = ['facebookUrl', 'androidUrl', 'iosUrl'] as const;
+export type ReviewLinkKey = (typeof REVIEW_LINK_KEYS)[number];
+export const REVIEW_LINK_MAX = 200;
+/** An `https://` address with a host (« https://facebook.com/djaber »), nothing else — no space, no other scheme. */
+export const isHttpsLink = (v: string): boolean => {
+  if (!/^https:\/\/[^\s]+$/i.test(v)) return false;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && u.hostname.includes('.') && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+};
+const reviewLink = z
+  .string({ invalid_type_error: 'validation.url' })
+  .trim()
+  .max(REVIEW_LINK_MAX, 'validation.length')
+  .refine((v) => v === '' || isHttpsLink(v), 'validation.url')
+  .default('');
+export const ReviewLinksSchema = z.object({ facebookUrl: reviewLink, androidUrl: reviewLink, iosUrl: reviewLink }).strict();
+export type ReviewLinks = z.infer<typeof ReviewLinksSchema>;
+/** The links that are set, in the order they are written to the customer (Facebook page, Android app, iOS app); anything else stored is ignored. */
+export const reviewLinksSet = (value: unknown): { key: ReviewLinkKey; url: string }[] => {
+  const v = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return REVIEW_LINK_KEYS.flatMap((key) => {
+    const url = typeof v[key] === 'string' ? (v[key] as string).trim() : '';
+    return url && url.length <= REVIEW_LINK_MAX && isHttpsLink(url) ? [{ key, url }] : [];
+  });
+};
+export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'review_links'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
   limits: PlatformLimitsSchema,
   legal_contacts: LegalContactsSchema,
   sensitive_categories: SensitiveCategoriesSchema,
   moderation_policy: ModerationPolicySchema,
+  review_links: ReviewLinksSchema,
 };
 /**
  * Optimistic check of the ADM-13 writes (api-contract §1.8; fix 22/12, PFS-018 — two tabs: the second save undid the first

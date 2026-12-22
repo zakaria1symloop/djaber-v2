@@ -7,7 +7,11 @@
 // - The answer — a button, or a short answer right after the question (« 4 », « ٤ », « تقييم ٤ », « note 4 », « ⭐⭐⭐⭐ ») — is saved on
 //   the order, thanked, and the AI does not answer it.
 // - An agent whose `capabilities.reviewRequest` is false asks nothing (the option is on by default).
+// - PV-DJABER-02 D12 (22/12): after a rating of 4 or 5 the thank-you also invites the customer to review Djaber — one sentence, then
+//   each link the platform admin has set (Facebook page, Android app, iOS app: platform setting `review_links`), in the language of
+//   the thank-you. A link left empty is left out; no link set ⇒ the thank-you is exactly the text of before. 1 to 3: unchanged.
 import { Injectable } from '@nestjs/common';
+import { formatMessage, getMessages, reviewLinksSet, type AppLocale } from '@djaber/shared';
 import { Prisma, type Conversation, type Message, type Order, type Tx } from '@djaber/db';
 import { OutboundSendService } from './outbound-send.service';
 
@@ -34,6 +38,19 @@ export const ratingOf = (m: Pick<Message, 'text' | 'payload'>): { orderId: strin
   if (!digit) return null;
   const d = digit[1]!;
   return { orderId: null, rating: ARABIC_DIGITS.includes(d) ? ARABIC_DIGITS.indexOf(d) : Number(d) };
+};
+/** D12: the ratings whose thank-you carries the invitation to review Djaber. */
+export const REVIEW_INVITE_MIN = 4;
+/**
+ * D12 — the lines written under the thank-you of a rating: the sentence of invitation, then one line per link that is set (the
+ * platform setting `review_links` as stored). Null when the rating is under 4 or no link is set: nothing is added.
+ */
+export const reviewInvite = (rating: number, links: unknown, locale: AppLocale): string | null => {
+  if (!(rating >= REVIEW_INVITE_MIN)) return null;
+  const set = reviewLinksSet(links);
+  if (!set.length) return null;
+  const m = getMessages(locale);
+  return [m['customer.reviewInvite'], ...set.map(({ key, url }) => formatMessage(m[`customer.reviewInvite.${key}`] ?? '{url}', { url }, locale))].join('\n');
 };
 type ReviewOrder = Pick<Order, 'id' | 'number' | 'conversationId' | 'reviewAskedAt' | 'reviewAnsweredAt'>;
 
@@ -103,7 +120,9 @@ export class OrderReviewService {
     // a second tap keeps the first answer, without a second thanks
     if (order.reviewAnsweredAt) return true;
     await tx.order.update({ where: { id: order.id }, data: { reviewRating: r.rating, reviewAnsweredAt: new Date(), reviewPendingAt: null } });
-    await this.outbound.sendSystemText(conv.id, r.rating >= 4 ? 'reviewThanks' : 'reviewThanksLow', { number: order.number }, { tx, kind: 'transactional' });
+    // D12: a happy customer (4 or 5) is also invited to review Djaber, with the links the platform admin has set
+    const links = r.rating >= REVIEW_INVITE_MIN ? (await tx.platformSetting.findUnique({ where: { key: 'review_links' }, select: { value: true } }))?.value : null;
+    await this.outbound.sendSystemText(conv.id, r.rating >= 4 ? 'reviewThanks' : 'reviewThanksLow', { number: order.number }, { tx, kind: 'transactional', append: (locale) => reviewInvite(r.rating, links, locale) });
     return true;
   }
 

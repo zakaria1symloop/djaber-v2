@@ -35,7 +35,7 @@ import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import { memberRefusal, sectionVisible } from '../../core/rbac/member-can';
 import { algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
-import { providerName } from '../delivery/adapters/courier-adapter';
+import { customerCourierName } from '../delivery/courier-name';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { contextOf, conversationHead, conversationInclude, messageInclude, presentConversation, presentMessage, userRef, type ConversationContext, type ConversationRow, type StoredAttachment } from './messaging.presenter';
 import { OutboundSendService } from './outbound-send.service';
@@ -493,7 +493,7 @@ export class ConversationService implements OnModuleInit {
 
   // --- composer (INB-03, INB-04, FL-06 step 3) ----------------------------------------------------------------------------
   private async templateText(c: ConversationRow, key: TemplateKey): Promise<string> {
-    const order = await prisma.order.findFirst({ where: { conversationId: c.id }, orderBy: { createdAt: 'desc' }, include: { shipments: { orderBy: { createdAt: 'desc' }, take: 1 } } });
+    const order = await prisma.order.findFirst({ where: { conversationId: c.id }, orderBy: { createdAt: 'desc' }, include: { shipments: { orderBy: { createdAt: 'desc' }, take: 1, include: { courierAccount: { select: { displayName: true } } } } } });
     // placeholders come from the conversation's last order (06 §8.8)
     if (!order) throw validationError({ templateKey: 'validation.invalid' });
     const shipment = order.shipments[0];
@@ -502,7 +502,7 @@ export class ConversationService implements OnModuleInit {
     const locale = isAppLocale(lang) ? lang : ws.locale;
     const time = order.callbackAt ? new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Algiers', hour: '2-digit', minute: '2-digit', hour12: false }).format(order.callbackAt) : '';
     if (key === 'reminderScheduled' && !time) throw validationError({ templateKey: 'validation.invalid' });
-    const params = { number: order.number.replace(/^#/, ''), tracking: shipment?.trackingNumber ?? '', courier: shipment ? providerName(shipment.provider, locale) : '', reason: shipment?.failureReason ?? '', time };
+    const params = { number: order.number.replace(/^#/, ''), tracking: shipment?.trackingNumber ?? '', courier: shipment ? customerCourierName(shipment, locale) : '', reason: shipment?.failureReason ?? '', time };
     return formatMessage(getMessages(locale)[`customer.${key}`] ?? '', params, locale);
   }
 

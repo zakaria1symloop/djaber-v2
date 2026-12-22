@@ -1,6 +1,6 @@
 // Delivery — pure helpers of the overview, tracking panel, couriers page, send dialog, labels and the public page
 // (unit tested in logic.spec.ts). The UI never decides a shipment transition: the server `actions` do.
-import { isOrderSendClosed, parcelStatusKey, type ActionDescriptor, type OrderSendClosedStatus } from '@djaber/shared';
+import { ecotrackCompanyOf, isOrderSendClosed, parcelStatusKey, type ActionDescriptor, type OrderSendClosedStatus } from '@djaber/shared';
 import type { Tone } from '@djaber/ui';
 import { algiersTime } from '@/features/orders/logic';
 import type { BulkSendRow, ShipmentStatus } from './contracts';
@@ -250,12 +250,21 @@ export const otherHostHint = (c: { provider: string; platform: string | null }, 
   c.provider === 'yalidine' ? t('couriers.test.otherHost', { name: t(`couriers.platform.${c.platform === 'guepex' ? 'yalidine' : 'guepex'}.name`) }) : null;
 
 /** The courier, then the merchant's account label when it does not say it: « ZR Express · zr-api » (F8 10/12: the label alone was shown). */
-export const courierName = (t: Translate, c: { displayName: string; provider?: string; platform?: string | null } | null | undefined): string => {
+/**
+ * PV-DJABER-02 D8 (22/12): an EcoTrack account is ONE delivery company of the platform (the host of its address, `baseUrl`) —
+ * the shop reads « EcoTrack · Anderson », not just « EcoTrack ». The company is said once: not again when the account label
+ * already says it as a word of its own (« Rex » is not said by « Express »), and it stands for a label that is only « EcoTrack ».
+ */
+export const courierName = (t: Translate, c: { displayName: string; provider?: string; platform?: string | null; baseUrl?: string | null } | null | undefined): string => {
   if (!c) return '';
   const provider = c.platform === 'guepex' ? t('couriers.platform.guepex.name') : c.provider ? t(`couriers.provider.${c.provider}`) : '';
-  return provider && !c.displayName.toLowerCase().includes(provider.toLowerCase()) ? `${provider} · ${c.displayName}` : c.displayName;
+  const company = c.provider === 'ecotrack' ? (ecotrackCompanyOf(c.baseUrl)?.name ?? '') : '';
+  const label = company && provider && c.displayName.trim().toLowerCase() === provider.toLowerCase() ? company : c.displayName;
+  const saysCompany = !company || new RegExp(`(^|[^\\p{L}\\p{N}])${company.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}\\p{N}]|$)`, 'iu').test(label);
+  const saysProvider = !provider || label.toLowerCase().includes(provider.toLowerCase());
+  return [saysProvider ? '' : provider, saysCompany ? '' : company, label].filter(Boolean).join(' · ');
 };
-export const courierHint = (t: Translate, active: readonly { displayName: string; isDefault: boolean; provider?: string; platform?: string | null }[]): string => {
+export const courierHint = (t: Translate, active: readonly { displayName: string; isDefault: boolean; provider?: string; platform?: string | null; baseUrl?: string | null }[]): string => {
   const def = active.find((c) => c.isDefault);
   // QA 09/12 test 31: the proposed courier read as its account label only (« "zr-api" is proposed ») — the courier first
   return t(def ? 'send.couriersHint' : 'send.couriersHintNoDefault', { count: active.length, name: courierName(t, def) });

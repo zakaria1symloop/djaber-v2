@@ -3,7 +3,7 @@
 // Immutable journal (advanced stock mode): nothing is edited or deleted, a correction is a new inverse movement.
 // `GET /stock/movements`, `POST /stock/movements/:id/reverse`, `GET /stock/snapshot?date`, `GET /stock/movements/export`.
 import type { ActionDescriptor } from '@djaber/shared';
-import { formatDate, formatDateTime, formatNumber } from '@djaber/shared';
+import { formatDate, formatDateTime, formatMoney, formatNumber } from '@djaber/shared';
 import { ActionsMenu, ActiveFilters, Button, buttonClass, Card, cn, DataTable, EmptyState, KpiTile, KpiTileSkeleton, Ltr, SearchInput, TableViewMenu, toast, type Column } from '@djaber/ui';
 import { ArrowLeftRight, ArrowUpRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -20,7 +20,7 @@ import { useSession } from '@/lib/session';
 import { useListState } from '@/lib/use-list-state';
 import { filterText } from '@/lib/list-state';
 import { useMovementStats } from '@/features/gds/api';
-import { signedNumber } from '@/lib/money';
+import { signedMoney, signedNumber } from '@/lib/money';
 import { AdjustStockDialog } from '../adjust-stock-dialog';
 import { catalogApi, useMovements } from '../api';
 import type { StockMovement } from '../contracts';
@@ -161,6 +161,8 @@ function Journal() {
       className: 'whitespace-nowrap',
       cell: (m) => <Ltr className="tabular-nums text-text-secondary">{`${formatSigned(m.before).replace('+', '')} → ${formatSigned(m.after).replace('+', '')}`}</Ltr>,
     },
+    // PV-DJABER-03 D11: the value of the movement in money (quantity × the purchase price kept on it), « — » when unknown
+    { key: 'value', header: t('movements.col.value'), align: 'end', hideBelow: 'lg', className: 'whitespace-nowrap', cell: (m) => <MovementValue movement={m} /> },
     { key: 'reason', header: t('common.reason'), cell: (m) => reasonLabel(m.reason) },
     { key: 'reference', header: t('movements.col.reference'), hideBelow: 'lg', cell: (m) => <Reference movement={m} /> },
     { key: 'by', header: t('movements.col.by'), hideBelow: 'xl', cell: (m) => actorName(m.actor) ?? <span className="text-text-secondary">{t('movements.system')}</span> },
@@ -253,6 +255,12 @@ function Journal() {
                 <MovementTypePill type={m.type} />
                 <span className="ts-label-meta text-text-muted">
                   {withoutYear(formatDateTime(m.createdAt, locale))} · {reasonLabel(m.reason)} · {actorName(m.actor) ?? t('movements.system')}
+                  {(m.value ?? null) !== null ? (
+                    <>
+                      {' · '}
+                      <MovementValue movement={m} />
+                    </>
+                  ) : null}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-3">
@@ -287,6 +295,25 @@ function Quantity({ movement: m }: { movement: StockMovement }) {
   );
 }
 
+/** D11 — « −1 500 DA » (signed as the quantity; hover: « 3 × 500 DA »), « — » when no purchase price was known. */
+function MovementValue({ movement: m }: { movement: StockMovement }) {
+  const t = useT();
+  // `?? null`: also an API answer of before D11 (no `value` field yet)
+  const value = m.value ?? null;
+  const unitCost = m.unitCost ?? null;
+  if (value === null || unitCost === null)
+    return (
+      <span className="text-text-muted" title={t('movements.value.unknown')} data-testid="movement-value">
+        —
+      </span>
+    );
+  return (
+    <span title={t('movements.value.detail', { qty: formatNumber(Math.abs(m.quantity)), unit: formatMoney(unitCost) })} data-testid="movement-value">
+      <Ltr className="tabular-nums">{signedMoney(value)}</Ltr>
+    </span>
+  );
+}
+
 /** `#CMD-1042` · a variant name (link to its product) · the type label alone for manual / import references. */
 function Reference({ movement: m }: { movement: StockMovement }) {
   const t = useT();
@@ -312,7 +339,7 @@ function MovementKpis({ stats, period }: { stats: ReturnType<typeof useMovementS
   const t = useT();
   const when = period ?? t('movements.kpi.allTime');
   return (
-    <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label={t('movements.kpi.label')} data-testid="movement-kpis">
+    <section className={cn('grid grid-cols-2 gap-3', stats?.losses ? 'xl:grid-cols-5' : 'xl:grid-cols-4')} aria-label={t('movements.kpi.label')} data-testid="movement-kpis">
       {stats ? (
         <>
           <KpiTile value={'+' + formatNumber(stats.unitsIn)} label={t('movements.kpi.in', { period: when })} meta={t('movements.kpi.inMeta')} data-kpi="in" />
@@ -324,9 +351,18 @@ function MovementKpis({ stats, period }: { stats: ReturnType<typeof useMovementS
             data-kpi="adjustments"
           />
           <KpiTile value={(stats.net > 0 ? '+' : stats.net < 0 ? '−' : '') + formatNumber(Math.abs(stats.net))} label={t('movements.kpi.net')} meta={stats.netValue === null ? t('movements.kpi.count', { count: stats.count }) : t('movements.kpi.netValue', { amount: signedNumber(stats.netValue) })} data-kpi="net" />
+          {/* PV-DJABER-03 D11: what the units taken out as lost or broken cost, over the filtered period */}
+          {stats.losses ? (
+            <KpiTile
+              value={formatMoney(stats.losses.value)}
+              label={t('movements.kpi.losses', { period: when })}
+              meta={[t('movements.kpi.lossesMeta', { count: stats.losses.units }), stats.losses.unknownUnits > 0 ? t('movements.kpi.lossesUnknown', { count: stats.losses.unknownUnits }) : null].filter(Boolean).join(' · ')}
+              data-kpi="losses"
+            />
+          ) : null}
         </>
       ) : (
-        Array.from({ length: 4 }).map((_, i) => <KpiTileSkeleton key={i} />)
+        Array.from({ length: 5 }).map((_, i) => <KpiTileSkeleton key={i} />)
       )}
     </section>
   );

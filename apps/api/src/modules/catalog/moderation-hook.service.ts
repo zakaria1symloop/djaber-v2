@@ -8,6 +8,9 @@
 // category not sensitive ∧ no unreviewed variant` ⇒ approved (snapshot live), otherwise
 // the item waits in the human queue (ADM-10) while the last approved snapshot keeps selling (AI catalogue). When the
 // inline pre-screen fails the item stays pending with `prescreen_unavailable` and the `moderation-prescreen` job retries.
+// Client point D16 (owner decision 22/12): an item that still waits after the local rules is read by an AI model
+// (`moderation_policy.aiReview`, on by default) — the job `moderation-ai-review` is queued here through the outbox and run by
+// `ModerationAiService`, which keeps the opinion on the item and, when the platform lets the AI decide alone, decides.
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Prisma, prisma, TenantContext, type ModerationItem, type ModerationSource, type Tx } from '@djaber/db';
 import type { ModerationAiFlagView, ModerationDetailView } from '@djaber/shared';
@@ -22,6 +25,7 @@ import { algiersClock, algiersDay } from '../../core/time/algiers';
 import { AdminNotifier } from '../notifications/admin-notifier.service';
 import { NotificationProducer, groupNames } from '../notifications/notification.producer';
 import { imageToken } from './approved-content';
+import { AI_REVIEW_JOB, AI_REVIEW_QUEUE, aiOpinionOf, aiReviewJobId, localFlagsOf } from './moderation-ai';
 import { autoRejectedIn, autoRejectionOf, autoRuleOf } from './moderation-message';
 import { ModerationPrescreenService, type BannedHit, type PrescreenResult } from './moderation-prescreen.service';
 
@@ -183,6 +187,14 @@ export class ModerationHookService implements OnModuleInit {
   }
 
   /**
+   * D16: the AI reading of an item that still waits after the local rules — one job per item and content version (the outbox
+   * key is the job id: queued twice ⇒ once).
+   */
+  private async queueAiReview(tx: Tx, itemId: string, workspaceId: string, contentVersion: number) {
+    await this.queue.add(tx, AI_REVIEW_QUEUE, AI_REVIEW_JOB, { itemId, workspaceId, contentVersion }, aiReviewJobId(itemId, contentVersion), { attempts: 3, backoff: { type: 'exponential', delay: 30_000 } });
+  }
+
+  /**
    * Applies a pre-screen result to a pending item: rejected at once on a platform banned word, auto-approved, or left in
    * the human queue. A change of a product already validated is approved (client row 71), its new variants are only named.
    */
@@ -311,9 +323,11 @@ export class ModerationHookService implements OnModuleInit {
     // pending until decided; a previously approved snapshot keeps selling (approvedSnapshot untouched)
     await tx.product.update({ where: { id: p.id }, data: { moderationItemId: item.id, moderationStatus: 'pending', contentVersion } });
     let status: 'approved' | 'pending' | 'rejected' = 'pending';
+    let aiReview = false;
     try {
       const r = await this.prescreen.prescreenProduct(tx, p.id);
       status = await this.applyPrescreen(tx, item, r, await this.trustOf(tx, p.workspaceId));
+      aiReview = !!r.aiReview;
     } catch (err) {
       this.log.warn({ itemId: item.id, err: (err as Error).message }, 'inline pre-screen failed, job queued');
       await tx.moderationItem.update({ where: { id: item.id }, data: { aiScore: null, aiFlags: [PRESCREEN_UNAVAILABLE] as unknown as Prisma.InputJsonValue } });
@@ -324,6 +338,7 @@ export class ModerationHookService implements OnModuleInit {
       // owner request 09/11: the moderators are told of every product waiting for them
       const shop = await tx.workspace.findUnique({ where: { id: p.workspaceId }, select: { name: true } });
       await this.admins.notify(tx, { kind: 'moderation_pending', key: `moderation_pending:${item.id}:${contentVersion}`, params: { workspace: shop?.name ?? '—', product: p.name }, ids: { workspaceId: p.workspaceId, itemId: item.id } });
+      if (aiReview) await this.queueAiReview(tx, item.id, p.workspaceId, contentVersion);
     }
     if (status !== 'approved') await this.emitQueue(tx);
     return { ...item, status: status === 'approved' ? ('auto_approved' as const) : status === 'rejected' ? ('rejected' as const) : ('pending' as const) };
@@ -339,6 +354,7 @@ export class ModerationHookService implements OnModuleInit {
         const r = await this.prescreen.prescreenProduct(tx, item.productId!);
         const status = await this.applyPrescreen(tx, item, r, await this.trustOf(tx, item.workspaceId));
         if (status !== 'approved') await this.emitQueue(tx);
+        if (status === 'pending' && r.aiReview) await this.queueAiReview(tx, item.id, item.workspaceId, item.contentVersion);
       }),
     );
     return { attempt };
@@ -416,6 +432,8 @@ export class ModerationHookService implements OnModuleInit {
         if (told.length) await this.notifications.emit(tx, { type: 'product_approved', workspaceId: ws, target: { roles: ['owner', 'admin'] }, key: `product_approved:${ws}:${algiersDay()}:${approved[0]!.item.id}`, group: `product_approved:${ws}:${algiersDay()}`, data: { productIds: told.slice(0, 200), count: told.length, nameById, names: groupNames(told, nameById) } });
       }
       if (approved.length < scored.length) await this.emitQueue(tx);
+      // D16: what still waits is read by the AI, one job per product
+      for (const s of scored.filter((x) => !approves(x) && x.r.aiReview)) await this.queueAiReview(tx, s.item.id, ws, s.item.contentVersion);
     }
     // owner request 09/11: one summary for the moderators (an import can submit hundreds of products)
     const waiting = await tx.moderationItem.count({ where: { id: { in: items.map((i) => i.id) }, status: 'pending' } });
@@ -504,7 +522,8 @@ export class ModerationHookService implements OnModuleInit {
     const history: ModerationDetailView['history'] = [];
     for (const i of items) {
       history.push({ at: i.submittedAt.toISOString(), status: 'pending', actor: 'merchant', note: i.source });
-      if (i.decidedAt) history.push({ at: i.decidedAt.toISOString(), status: i.status === 'appealed' || i.status === 'appeal_rejected' ? 'rejected' : i.status, actor: i.reviewerId ? 'moderator' : 'system', note: i.reviewerId ? i.merchantMessage : autoRejectedIn(i.merchantMessage, viewerLocale()) });
+      // D16: a decision the AI took alone is its own, never a person's nor the local rules' (`aiOpinionOf(...).decided`)
+      if (i.decidedAt) history.push({ at: i.decidedAt.toISOString(), status: i.status === 'appealed' || i.status === 'appeal_rejected' ? 'rejected' : i.status, actor: i.reviewerId ? 'moderator' : aiOpinionOf(i.aiFlags)?.decided ? 'ai' : 'system', note: i.reviewerId ? i.merchantMessage : autoRejectedIn(i.merchantMessage, viewerLocale()) });
       if (i.appeal) {
         history.push({ at: i.appeal.submittedAt.toISOString(), status: 'appealed', actor: 'merchant', note: i.appeal.message });
         if (i.appeal.decidedAt) history.push({ at: i.appeal.decidedAt.toISOString(), status: i.appeal.decision === 'overturned' ? 'approved' : 'appeal_rejected', actor: 'moderator', note: i.appeal.decisionNote });
@@ -544,7 +563,8 @@ export class ModerationHookService implements OnModuleInit {
       changesRequested: !!detail?.changesRequested,
       contentVersion: product.contentVersion,
       item: item
-        ? { id: item.id, status: item.status, aiFlags: item.aiFlags, decision: item.decision, merchantMessage: item.merchantMessage, rejectedFields: item.rejectedFields, slaDueAt: item.slaDueAt.toISOString(), decidedAt: item.decidedAt ? item.decidedAt.toISOString() : null }
+        ? // D16: the AI's opinion is the moderator's — the shop reads the alerts of the local rules as before, and the reason of a refusal
+          { id: item.id, status: item.status, aiFlags: localFlagsOf(item.aiFlags), decision: item.decision, merchantMessage: item.merchantMessage, rejectedFields: item.rejectedFields, slaDueAt: item.slaDueAt.toISOString(), decidedAt: item.decidedAt ? item.decidedAt.toISOString() : null }
         : null,
       history: detail?.history ?? [],
       appeal: detail?.appeal ?? null,

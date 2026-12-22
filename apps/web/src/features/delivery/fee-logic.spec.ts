@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FeeRule } from './contracts';
-import { canReset, filterRows, freeRule, isChange, rowBody, seedCount, thresholdOnToggle } from './fee-logic';
+import { canReset, filterRows, freeRule, isChange, outOfPocketLines, pocketTone, rowBody, seedCount, thresholdOnToggle } from './fee-logic';
 
 const row = (over: Partial<FeeRule> = {}): FeeRule => ({
   wilayaId: 19,
@@ -14,8 +14,28 @@ const row = (over: Partial<FeeRule> = {}): FeeRule => ({
   isActive: true,
   source: 'default',
   courierCost: null,
+  courierStopdeskCost: null,
+  outOfPocket: { home: null, stopdesk: null },
   actions: [],
   ...over,
+});
+
+// PV-DJABER-03 D10
+describe('fee grid « de votre poche »', () => {
+  it('says who pays: the shop above 0, a margin kept below 0, even at 0', () => {
+    expect([pocketTone(100), pocketTone(-50), pocketTone(0)]).toEqual(['pays', 'keeps', 'even']);
+  });
+  it('one line per price whose courier cost is known, the amount always positive', () => {
+    expect(outOfPocketLines({ home: 100, stopdesk: -50 })).toEqual([
+      { mode: 'home', tone: 'pays', amount: 100 },
+      { mode: 'stopdesk', tone: 'keeps', amount: 50 },
+    ]);
+    expect(outOfPocketLines({ home: 0, stopdesk: null })).toEqual([{ mode: 'home', tone: 'even', amount: 0 }]);
+  });
+  it('no line while the courier cost is unknown (the cell shows « — »)', () => {
+    expect(outOfPocketLines(row().outOfPocket)).toEqual([]);
+    expect(outOfPocketLines(undefined)).toEqual([]); // an API answer of before D10
+  });
 });
 
 describe('fee grid diff', () => {

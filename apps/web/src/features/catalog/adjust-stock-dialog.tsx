@@ -6,7 +6,7 @@
 // Client row 95 (shop option `reservedStockRemoval`, owner decision 21/12/2026): a « Sortie » / « Définir » that would take
 // units held by open orders says how many are reserved and how many are free before saving — `warn` (default): saved only
 // with « Forcer »; `refuse`: never saved, no « Forcer »; `allow`: nothing said, as before 21/12. Same rule as the API.
-import { completeShopOptions, formatNumber, reservedRemovalRefusal, stockAdjustmentReasons, type StockAdjustmentInput } from '@djaber/shared';
+import { completeShopOptions, formatMoney, formatNumber, LOSS_REASONS, movementUnitCost, movementValue, reservedRemovalRefusal, stockAdjustmentReasons, type StockAdjustmentInput } from '@djaber/shared';
 import { Button, Checkbox, Combobox, Dialog, Field, FormAlert, Input, NumberInput, RadioCards, Select, Skeleton, toast, type ComboOption } from '@djaber/ui';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
@@ -34,6 +34,19 @@ export const forceBox = (o: { insufficient: boolean; reserved: { forceable: bool
   refused: !!o.reserved && !o.reserved.forceable,
   label: o.reserved ? (o.insufficient ? 'stock.adjust.forceBoth' : 'stock.adjust.forceReserved') : 'stock.adjust.force',
 });
+
+/**
+ * PV-DJABER-03 D11 — what a « Perte » / « Casse » takes out of the stock in money, said before saving: the units that leave ×
+ * the purchase price the movement will keep (variant's cost price, else the product's — `movementUnitCost`, the rule of the
+ * API). `null` = nothing to say: another reason, no unit leaves, or no purchase price is known.
+ */
+export const lossValuePreview = (o: { reason: string; current: number | null; after: number | null; productCost: number | null | undefined; variantCost?: number | null }): { units: number; unitCost: number; value: number } | null => {
+  if (!(LOSS_REASONS as readonly string[]).includes(o.reason) || o.current === null || o.after === null || o.after >= o.current) return null;
+  const unitCost = movementUnitCost(o.productCost, o.variantCost);
+  const units = o.current - o.after;
+  const value = movementValue(units, unitCost);
+  return unitCost === null || value === null ? null : { units, unitCost, value };
+};
 
 export function AdjustStockDialog({
   open,
@@ -114,6 +127,8 @@ export function AdjustStockDialog({
   const forced = force && canForce && box.needed && !box.refused;
   const blocked = box.needed && !forced;
   const invalid = !target || missingVariant || qty === null || zero || !reason || blocked;
+  // D11: the value a loss / a breakage takes out (advanced stock mode: the simple mode keeps no purchase price)
+  const lossValue = workspace?.stockMode === 'advanced' && detail.data && !missingVariant ? lossValuePreview({ reason, current, after, productCost: detail.data.costPrice, variantCost: selected?.costPrice }) : null;
 
   const save = useMutation({
     mutationFn: () =>
@@ -274,6 +289,11 @@ export function AdjustStockDialog({
               // the type the journal shows for the row written (`adjustment_in` / `adjustment_out`, 04 §20) — STOCK-12
               type: t(`enum.StockMovement.type.${type === 'in' || (type === 'set' && after > current) ? 'adjustment_in' : 'adjustment_out'}`),
             })}
+          </p>
+        ) : null}
+        {lossValue && !zero ? (
+          <p className="text-[13px] text-text-secondary" data-testid="adjust-loss-value">
+            {t('stock.adjust.lossValue', { amount: formatMoney(lossValue.value), units: formatNumber(lossValue.units), unit: formatMoney(lossValue.unitCost) })}
           </p>
         ) : null}
         <button type="submit" className="sr-only" tabIndex={-1} aria-hidden>

@@ -334,6 +334,12 @@ export type AnalyticsDeliveryView = Base & {
     openFailures: AnalyticsKpi;
     /** Σ courier cost of the parcels; hint: customerFees (Σ delivery fees charged) */
     courierFees: AnalyticsKpi;
+    /**
+     * PV-DJABER-03 D10 — Σ (courier cost − fee charged to the customer) of the parcels of the period whose courier cost is
+     * known and higher than the fee: what the shop paid out of its pocket. hint: `parcels` (how many such parcels), `kept` /
+     * `keptParcels` (Σ and count of the parcels charged MORE than the courier costs: the shop keeps that), `net` (= value − kept)
+     */
+    outOfPocket: AnalyticsKpi;
   };
   /** average delivery days per day, one key per courier key */
   series: AnalyticsSeries<string>;

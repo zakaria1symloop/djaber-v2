@@ -4,7 +4,7 @@
 // 2 · APPEL (CallResult + note; `picked_up` confirms the order server-side) → 3 · RÉSULTAT (status result, Préparer,
 // Envoyer au transporteur enabled only with a courier — server descriptor — , Fermer). Also "Résultat de l'appel".
 import { formatMoney, formatPhoneDz, isWilayaSeat } from '@djaber/shared';
-import { Button, ChecksNote, Dialog, FormAlert, Ltr, StepChips, toast, Tooltip, type StepChip } from '@djaber/ui';
+import { Button, ChecksNote, Dialog, Field, FormAlert, Ltr, StepChips, toast, Tooltip, type StepChip } from '@djaber/ui';
 import { Phone } from 'lucide-react';
 import { useState } from 'react';
 import { actionState } from '@/lib/actions';
@@ -13,6 +13,8 @@ import { useSession } from '@/lib/session';
 import { ORDER_ACTION } from '../action-keys';
 import { ordersApi } from '../api';
 import { ORDER_NO_ANSWER_PROPOSAL_AT, type Order } from '../contracts';
+import { useCouriers } from '@/features/delivery/api';
+import { PreferredCourierSelect, preferredCourierOptions, preferredCourierShown, usePreferredCourierText } from '../preferred-courier';
 import { addressMissing, algiersTime, confirmChecks, linesWithoutVariant, newestFirst, shortStockNames, unansweredCalls } from '../logic';
 import { CallResultPill } from '../ui';
 import { ChooseVariantButton, useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
@@ -56,7 +58,14 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
   const [touched, setTouched] = useState(false);
   const [fresh, setFresh] = useState<Order | null>(null);
   const [statusAtOpen, setStatusAtOpen] = useState(order.status);
+  // PV-DJABER-03 D6: on the call the team records or changes the delivery company the customer prefers (information only)
+  const [courier, setCourier] = useState<string | null>(order.preferredCourier?.id ?? null);
+  const callOpen = ['new', 'confirmed', 'preparing'].includes(order.status) && !order.noDelivery;
+  const couriers = useCouriers(open && callOpen);
+  const courierOptions = preferredCourierOptions(couriers.data, order.preferredCourier);
+  const courierText = usePreferredCourierText();
   useOnOpen(open, () => {
+    setCourier(order.preferredCourier?.id ?? null);
     setStep(mode === 'log' ? 'call' : 'review');
     setOutcome(mode === 'confirm' ? { ...emptyOutcome(), result: 'picked_up' } : emptyOutcome());
     setTouched(false);
@@ -72,7 +81,9 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
   const noVariant = order.status === 'new' ? linesWithoutVariant(order.items) : [];
   const errors = touched ? outcomeErrors(outcome) : {};
   const s = useDialogSubmit(async () => {
-    await ordersApi.logCall(order.id, { result: outcome.result!, callbackAt: outcome.callbackAt ?? undefined, notes: outcome.notes.trim() || undefined });
+    // the company is sent only when the member changed it (absent = unchanged; null = cleared)
+    const preferred = callOpen && courier !== (order.preferredCourier?.id ?? null) ? { preferredCourierId: courier } : {};
+    await ordersApi.logCall(order.id, { result: outcome.result!, callbackAt: outcome.callbackAt ?? undefined, notes: outcome.notes.trim() || undefined, ...preferred });
     // the call answer is the order (or the call row): the result step needs the new state and its actions
     const next = await ordersApi.order(order.id);
     await onDone(next);
@@ -246,6 +257,15 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
               />
             ) : null}
             {outcome.result === 'no_answer' && order.callAttempts + 1 >= ORDER_NO_ANSWER_PROPOSAL_AT ? <FormAlert tone="warning">{t('orders.call.thirdNoAnswer')}</FormAlert> : null}
+            {callOpen && preferredCourierShown(courierOptions, order.preferredCourier) ? (
+              <Field
+                label={t('orders.preferredCourier.callLabel')}
+                htmlFor="call-preferred-courier"
+                hint={[order.preferredCourier && courier === order.preferredCourier.id ? courierText(order.preferredCourier) : null, t('orders.preferredCourier.infoOnly')].filter(Boolean).join(' — ')}
+              >
+                <PreferredCourierSelect id="call-preferred-courier" value={courier} onChange={setCourier} options={courierOptions} disabled={s.busy} />
+              </Field>
+            ) : null}
             {s.error ? (
               <FormAlert>
                 <span className="flex flex-wrap items-center justify-between gap-2">

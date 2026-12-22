@@ -21,7 +21,8 @@ import { absentFields, canonicalTool, optionsOf, TOOL_DEFS, ToolRegistry, type T
 import { allowedHandoffReasons, complaintIn, establishedReasons, HANDOFF_REFUSED_MARK, productAsk, fieldOnlyMessage, handoffReason, handoffRefusedInstruction, judgeHandoff, messageHandoffReasons, orderDetailsMessage, orderStatusAsk, placeCandidate, type HandoffRefusal, asksTeam } from './handoff-judge';
 import { offCatalogueWords, productNamedIn, productsNamedIn, productWanted, productWords } from './product-named';
 import { AUTO_FIX_RULES, checkReply, enforceReply, feeSentence, FIELD_QUESTIONS, greetingOnly, guardInstruction, priceQuestionOnly, numbersIn, orderClaimsIn, owedQuotes, quoteFacts, stripMarkdown, unorderableIds, withoutInventedItems, withSoldOutListed, withoutUnrelatedCards, withToolResults, withUnavailableSaid, type CataloguePrice, type CatalogueStock, type GuardFacts, type GuardOutcome, type GuardViolation } from './reply-guard';
-import { recapDroppedText, isRecapDroppedText, yesAfterDropText, asksDelivery, asksSomething, blockedOrderText, confirmRequest, deliveryAnswer, orderConfirmationText, pendingRecap, recapReply, serverRecapAsked, withoutRecapClaims } from './tools/order-confirmation-text';
+import { courierAnswer, courierQuestionAsked, courierYesArgs } from './tools/courier-question';
+import { courierNotedText, recapDroppedText, isRecapDroppedText, yesAfterDropText, asksDelivery, asksSomething, blockedOrderText, confirmRequest, deliveryAnswer, orderConfirmationText, pendingRecap, recapReply, serverRecapAsked, withoutRecapClaims } from './tools/order-confirmation-text';
 import { latestRecap, packAnswer, storedOrderArgs, recapDroppedBy, recapRefused, asksCancel, cancelAsked, cancelledAsked, cancelledNumber, confirmation, lastCancelled, phonesIn, placedNumbers, recapPending, recapYesArgs } from './tools/order-confirmation';
 import { matchWilaya, namedVariant } from './tools/tool-registry';
 import { offCatalogueWordsOf, placeIndex, placeNamedIn, placeOnlyMessage, wilayaIn, withoutPlaceNames, type PlaceIndex } from './tools/place-index';
@@ -192,8 +193,17 @@ const ORDER_PLACED_TEXT = /Votre commande \S+ est (?:bien|déjà) enregistrée|�
 const INFO_TOOLS = new Set(['search_products', 'get_product', 'check_availability']);
 /** journey retest R20-1 (18/11): a search whose query is a placeholder, no words of a customer (A3 T1 `search_products {«noop», limit 1}`, run). */
 const PLACEHOLDER_QUERY = /^(?:no[\s_-]?op|dummy|test|none|null|nil|nothing|placeholder|n\/?a|x+|[.\-_*?]+)$/iu;
-export const placeholderCall = (call: Pick<AiToolCallRequest, 'name' | 'args'>): boolean =>
-  canonicalTool(call.name) === 'search_products' && (typeof call.args?.query !== 'string' || PLACEHOLDER_QUERY.test(call.args.query.trim()));
+export const placeholderCall = (call: Pick<AiToolCallRequest, 'name' | 'args'>): boolean => {
+  if (canonicalTool(call.name) !== 'search_products') return false;
+  const [query, category] = [call.args?.query, call.args?.category];
+  if (typeof query === 'string' && query.trim()) return PLACEHOLDER_QUERY.test(query.trim());
+  // PV-DJABER-02 D2 (22/12): a whole category asked with no words (`{ category: « Robes » }`) is a real search
+  if (typeof category === 'string' && category.trim()) return PLACEHOLDER_QUERY.test(category.trim());
+  return typeof query !== 'string';
+};
+/** PV-DJABER-02 D2 (22/12): a search that reads a list — a whole category, or the following results (`offset`) — is never « already found ». */
+export const listingSearch = (call: Pick<AiToolCallRequest, 'name' | 'args'>): boolean =>
+  canonicalTool(call.name) === 'search_products' && (Number(call.args?.offset) > 0 || (typeof call.args?.category === 'string' && !!call.args.category.trim()));
 /** journey retest R20-3: the words of a question asking which one (« lequel / laquelle », « wach men », « واش من », « which »), folded. */
 const WHICH_ONE = /(?<![\p{L}])(?:lequel|laquelle|lesquels|lesquelles|quel\s+produit|wach\s+men|wachmen|achmen|which|واش\s+من|اشمن|أي\s+واحد)(?![\p{L}])/u;
 const EITHER_OR = /(?<![\p{L}])(?:ou|or|wela|wla|walla|wala|ولا|او|أو|والا)(?![\p{L}])/u;
@@ -977,7 +987,20 @@ export class AiRunService implements OnModuleInit {
     // le pack » gets the recap again without it, « oui, sans le pack » is the yes to the recap — all by the server, no model call
     const packRecap = recapShownLast && pendingBefore ? latestRecap(req.toolCtx.orderHistory) : null;
     const packSays = packRecap?.packOffer && packRecap.order ? packAnswer(said) : null;
-    const yesOrder = packSays === 'take' || packSays === 'leave' ? null : packSays === 'leave_yes' ? storedOrderArgs(packRecap!.order!) : recapYesArgs(req.toolCtx.orderHistory, said, recapShownLast);
+    // PV-DJABER-03 D6 (22/12): the customer's answer to the delivery-company question of the recap that waits — a company name with a yes
+    // (« oui, Yalidine ») is the yes to that recap; a name alone is noted by the server (no model call) and the yes is asked again. The
+    // company itself is read from the customer's words when the order is placed (`ToolRegistry.customerCourier`)
+    const courierAsked = recapShownLast && pendingBefore && !packSays ? courierQuestionAsked(req.toolCtx.orderHistory) : null;
+    const courierSays = courierAsked ? courierAnswer(said, courierAsked.companies) : null;
+    const yesOrder =
+      packSays === 'take' || packSays === 'leave'
+        ? null
+        : packSays === 'leave_yes'
+          ? storedOrderArgs(packRecap!.order!)
+          : // a company name alone is never the yes (a company called « Top Livraison » holds a yes word)
+            courierSays && !courierSays.yes
+            ? null
+            : (recapYesArgs(req.toolCtx.orderHistory, said, recapShownLast) ?? (courierSays?.yes ? courierYesArgs(req.toolCtx.orderHistory, said, recapShownLast) : null));
     // journey retest R16-3 (18/11): every order field is known — the message gives the order's details (or changes a recap that waits):
     // create_order computes the fee and checks the stock (N14 T1 / N1 T2 quoted and checked before the recap call)
     // journey retest R17-2 (18/11): not when the product the customer takes is out of stock — N5 T2 « Bon finalement je le prends » after
@@ -1069,7 +1092,7 @@ export class AiRunService implements OnModuleInit {
       const search = canonicalTool(call.name) === 'search_products';
       // journey retest R17-6 (18/11): nor, on a message giving the order's details, a search for one product the CATALOGUE lists (N5 T2
       // `search_products {«Parfum Oud 50 ml»}` + `{«Coffret cadeau Aïd»}` before the recap call, 10.0 s — both listed with their stock)
-      const known = (search ? (searchAnswered(call.args?.query, executed, req.guard?.catalogueNames) ?? (fieldOnly || orderDetails ? catalogueAnswered(call.args?.query, req.guard?.catalogueNames) : null)) : null) ?? recapAnswered(call, executed) ?? lookupAnswered(call, executed, req.guard?.catalogueIds, stepCalls, catalogueLookup) ?? orderLookupAnswered(call, executed) ?? quoteAnswered(call, [...executed, ...reused]);
+      const known = (search && !listingSearch(call) ? (searchAnswered(call.args?.query, executed, req.guard?.catalogueNames) ?? (fieldOnly || orderDetails ? catalogueAnswered(call.args?.query, req.guard?.catalogueNames) : null)) : null) ?? recapAnswered(call, executed) ?? lookupAnswered(call, executed, req.guard?.catalogueIds, stepCalls, catalogueLookup) ?? orderLookupAnswered(call, executed) ?? quoteAnswered(call, [...executed, ...reused]);
       if (known) return known;
       const earlier = earlierQuoteAnswered(call, knownQuotes);
       if (earlier) {
@@ -1699,6 +1722,14 @@ export class AiRunService implements OnModuleInit {
         }
         // a variant to choose, no stock left: the model answers with the tool's answer
         messages.push({ role: 'assistant', content: '', toolCalls: [call] }, { role: 'tool', toolCallId: call.id, name: call.name, result: done.result });
+      }
+    }
+    // PV-DJABER-03 D6: a delivery company named alone while the recap waits — noted in one sentence, then the recap's request to answer yes
+    if (courierSays && !yesOrder && !refusal && !forcedHandoff) {
+      const m = await this.serverModel();
+      if (m) {
+        model = m;
+        return ok(serverOutput(courierNotedText(courierSays.company.name, textLang)));
       }
     }
     if (refusal && !forcedHandoff) {

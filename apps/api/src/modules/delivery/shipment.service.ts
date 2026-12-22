@@ -21,7 +21,8 @@ import { addressOf, clientRefOf, hasDeliveryAddress } from '../orders/order.pres
 import { shopOptionsOf } from '../workspace/shop-options';
 import { stopdeskLabels, stopdeskText } from './stopdesk-names';
 import { CourierAdapters } from './adapters/courier-registry';
-import { COURIER_ERROR_CODE, isCourierError, type CreateShipmentInput as AdapterInput, PROVIDER_NAMES, type CourierProvider } from './adapters/courier-adapter';
+import { COURIER_ERROR_CODE, isCourierError, type CreateShipmentInput as AdapterInput } from './adapters/courier-adapter';
+import { customerCourierAccountName } from './courier-name';
 import { CourierAccountService } from './courier-account.service';
 import { CourierLimiter } from './courier-limiter';
 import { ShipmentEffects } from './shipment-effects.service';
@@ -361,9 +362,10 @@ export class ShipmentService implements OnModuleInit {
       }
       return this.sendFailed(claimed, encodeShipmentError(COURIER_ERROR_CODE[e.kind], e.kind === 'validation' ? e.field : null, e.message));
     }
-    // Houssem courier test 23/11 (CMD-1019): the customer read « suivi 16-… (zr-api) » — the shop's own label of its account. The
-    // customer text names the delivery company (« ZR Express »)
-    return this.sendSucceeded(claimed.id, result, PROVIDER_NAMES[account.provider as CourierProvider] ?? account.displayName);
+    // PV-DJABER-03 D7 (22/12): the customer reads the name the shop gave its courier account (« Nom affiché » — a Guepex account shown
+    // as « Yalidine »), else the company's public name. It replaces the rule of 23/11 (CMD-1019: always the company's own name, after a
+    // customer read « suivi 16-… (zr-api) »): the shop now writes in « Nom affiché » the name its customers know
+    return this.sendSucceeded(claimed.id, result, customerCourierAccountName(account));
   }
 
   private async retryLater(s: Shipment): Promise<'queued' | 'failed'> {

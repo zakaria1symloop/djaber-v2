@@ -5,7 +5,7 @@
 import { formatMoney } from '@djaber/shared';
 import { serverTextLanguage, type AiLanguage } from '../language';
 import { withMsaWording } from '../msa';
-import { packOfferOf, type PackOffer } from './order-confirmation';
+import { courierQuestionOf, packOfferOf, type PackOffer } from './order-confirmation';
 import { articleless, foldText } from './wilaya-aliases';
 
 type Line = { name?: unknown; variant?: unknown; quantity?: unknown; unitPrice?: unknown };
@@ -109,7 +109,7 @@ const locOf = (lang: AiLanguage | string | undefined): Loc => serverTextLanguage
 export type ServerTextOptions = { delayNotice?: boolean };
 
 // --- the recap (journey retest R1-6 / R1-7, 17/11) ---------------------------------------------------------------------------
-type Recap = { items: Line[]; deliveryFee: number; total: number; clientName: string; clientPhone: string; secondPhone: string | null; wilaya: string; communeName: string | null; address: string | null; isStopdesk: boolean; replaces: string | null; /** journey retest R2-7 */ wilayaAr?: string | null; communeAr?: string | null; /** journey retest R6-3: part of it is sold beyond the stock */ beyondStock?: boolean; /** every unit of it is */ beyondAll?: boolean; /** UX-082: an order of services, not delivered */ noDelivery?: boolean; /** R8 */ discount?: number; packOffer?: PackOffer | null; packLeft?: boolean };
+type Recap = { items: Line[]; deliveryFee: number; total: number; clientName: string; clientPhone: string; secondPhone: string | null; wilaya: string; communeName: string | null; address: string | null; isStopdesk: boolean; replaces: string | null; /** journey retest R2-7 */ wilayaAr?: string | null; communeAr?: string | null; /** journey retest R6-3: part of it is sold beyond the stock */ beyondStock?: boolean; /** every unit of it is */ beyondAll?: boolean; /** UX-082: an order of services, not delivered */ noDelivery?: boolean; /** R8 */ discount?: number; packOffer?: PackOffer | null; packLeft?: boolean; /** PV-03 D6: the delivery companies the customer may choose from, by the name they know */ courierChoice?: string[] | null };
 const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 /** R8 (PV-DJABER-02, CDC §6.6.1): the lines of a pack — its discount, the offer of a recap (how to take it: « pack »), the recap sent again without it. */
 const PACK: Record<Loc, { off: (v: string) => string; offer: (name: string, price: string, was: string) => string; left: string }> = {
@@ -118,6 +118,23 @@ const PACK: Record<Loc, { off: (v: string) => string; offer: (name: string, pric
   arabizi: { off: (v) => `Remise pack: -${v}`, offer: (n, p, w) => `🎁 Pack: zid ${n} b ${p} f blaset ${w}. Ktb « pack » bach nzidouh.`, left: 'Machi mochkil, bla pack.' },
   en: { off: (v) => `Pack discount: -${v}`, offer: (n, p, w) => `🎁 Pack: add ${n} for ${p} instead of ${w}. Reply “pack” to add it.`, left: 'No problem, without the pack.' },
 };
+/**
+ * PV-DJABER-03 D6 / D9 (owner decision 22/12/2026): the delivery-company question of a recap — asked once, without insisting (no
+ * answer: the shop chooses) — and the server's answer to a customer who only names one (`noted`, followed by the request to answer
+ * yes: the name alone never places the order). The companies are named as the customer knows them (D7).
+ */
+const COURIER: Record<Loc, { or: string; ask: (names: string) => string; noted: (name: string) => string }> = {
+  fr: { or: ' ou ', ask: (n) => `🚚 Société de livraison : ${n} ? Écrivez son nom si vous en préférez une, sinon nous choisissons pour vous.`, noted: (n) => `C’est noté : vous préférez ${n} pour la livraison.` },
+  ar: { or: ' أو ', ask: (n) => `🚚 شركة التوصيل: ${n}؟ اكتب اسمها إذا تحب وحدة منهم، وإلا نختارو حنا.`, noted: (n) => `مفهوم، سجلنا ${n} كشركة التوصيل اللي تفضلها.` },
+  arabizi: { or: ' wela ', ask: (n) => `🚚 Société de livraison: ${n}? Ktb smitha ila t7ebb wahda, sinon nkhayrou 7na.`, noted: (n) => `Saha, sajjelna ${n} l tawsil kima t7ebb.` },
+  en: { or: ' or ', ask: (n) => `🚚 Delivery company: ${n}? Write its name if you prefer one, otherwise we choose for you.`, noted: (n) => `Noted: you prefer ${n} for the delivery.` },
+};
+/** « Yalidine ou ZR Express », « Yalidine, ZR Express ou EcoTrack ». */
+const namesList = (names: string[], loc: Loc): string => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(R[loc].comma)}${COURIER[loc].or}${names[names.length - 1]}`);
+/** The question line of a recap, in the customer's language. */
+export const courierQuestionLine = (names: string[], lang: AiLanguage | string | undefined): string => COURIER[locOf(lang)].ask(namesList(names, locOf(lang)));
+/** The server's answer to a company name given alone while the recap waits: noted, then the recap's request to answer yes. */
+export const courierNotedText = (name: string, lang: AiLanguage | string | undefined): string => `${COURIER[locOf(lang)].noted(name)}\n${R[locOf(lang)].ask}`;
 /**
  * The recap a `create_order` of this turn returned for the customer to confirm (`CONFIRMATION_REQUIRED` of a first recap,
  * `recapToShow`), the latest one; null when there is none or an order was placed this turn.
@@ -149,6 +166,7 @@ export const pendingRecap = (calls: { name: string; result: unknown }[]): Recap 
       discount: Number(p.discount ?? 0) || 0,
       packOffer: packOfferOf(r),
       packLeft: p.packLeft === true,
+      courierChoice: courierQuestionOf(r)?.map((c) => c.name) ?? null,
     };
   }
   return null;
@@ -311,6 +329,8 @@ export const orderRecapText = (recap: Recap, lang: AiLanguage | string | undefin
     // journey retest R6-3: the model said it as « commandée au-delà du stock » (the internal idea); the server says it plainly
     // shop option `delayNotice` (21/12): only when the shop chose to tell the customer
     ...(recap.beyondStock && o.delayNotice ? [recap.beyondAll ? t.beyondAll : t.beyond] : []),
+    // PV-03 D6 / D9: which delivery company, asked once (never for an order that is not delivered)
+    ...(recap.courierChoice && recap.courierChoice.length >= 2 && !recap.noDelivery ? [COURIER[loc].ask(namesList(recap.courierChoice, loc))] : []),
     // (before the request to answer yes: the « oui » is about the order as written, the pack is taken with its own word)
     ...(recap.packOffer ? [PACK[loc].offer(recap.packOffer.name, amount(recap.packOffer.price), amount(recap.packOffer.was))] : []),
     t.ask,

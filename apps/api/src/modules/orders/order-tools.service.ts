@@ -5,6 +5,7 @@ import { Injectable } from '@nestjs/common';
 import { prisma } from '@djaber/db';
 import { aiDateTime } from '../../core/time/algiers';
 import type { CancellableOrder, CreateOrderRequest, OrderToolContext, OrderTools, ToolResult } from '../ai/tools/order-tools';
+import { companiesToAsk, type CourierCompany, type CourierQuestionOption } from '../delivery/courier-choice';
 import { OrderWorkflowService } from './order-workflow.service';
 import { OrderService } from './order.service';
 
@@ -33,6 +34,11 @@ export class OrderToolsService implements OrderTools {
 
   async isBlocked(ctx: Pick<OrderToolContext, 'conversationId'>, phone: string): Promise<boolean> {
     return (await this.orders.aiBlockCheck(ctx, phone)).blocked;
+  }
+
+  /** PV-DJABER-03 D6 / D9: the companies the recap asks the customer to choose from (tenant-scoped read of the turn's workspace). */
+  courierCompanies(q: { option: CourierQuestionOption; wilayaId: number; isStopdesk: boolean }): Promise<CourierCompany[]> {
+    return companiesToAsk(prisma, q.option, q);
   }
 
   cancelOrder(ctx: OrderToolContext, order: CancellableOrder, reason: string | null): Promise<ToolResult> {

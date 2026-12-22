@@ -79,6 +79,16 @@ describe('daily figures', () => {
     expect(mergeInto(emptyDay(), null).orders.created).toBe(0);
   });
 
+  it('D10 — the delivery fee difference of the days adds up: what the shop paid and what it kept stay two figures', () => {
+    const a = emptyDay();
+    Object.assign(a.ship, { outOfPocket: 600, outOfPocketParcels: 2, feeKept: 100, feeKeptParcels: 1 });
+    const b = emptyDay();
+    Object.assign(b.ship, { outOfPocket: 200, outOfPocketParcels: 1 });
+    expect(sumDays([a, b]).ship).toMatchObject({ outOfPocket: 800, outOfPocketParcels: 3, feeKept: 100, feeKeptParcels: 1 });
+    expect(emptyDay().ship).toMatchObject({ outOfPocket: 0, outOfPocketParcels: 0, feeKept: 0, feeKeptParcels: 0 });
+    expect(METRICS_VERSION).toBeGreaterThanOrEqual(6); // stored days of before D10 are recomputed
+  });
+
   it('histogram buckets and percentiles (upper edge of the bucket)', () => {
     expect(bucketOf('aiLatency', 0.4)).toBe(0);
     expect(bucketOf('aiLatency', 1.5)).toBe(1);

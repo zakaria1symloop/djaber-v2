@@ -215,6 +215,20 @@ export const reservedRemovalRefusal = (o: { choice: ShopOptions['reservedStockRe
   return { reserved: o.reserved, free: Math.max(0, o.before - o.reserved), forceable: o.choice === 'warn' };
 };
 
+/**
+ * PV-DJABER-03 D11 — the purchase price of one unit a stock movement keeps (`StockMovement.unitCost`): the cost the stock
+ * valuation uses, i.e. the variant's own cost price, else the product's (the weighted-average cost kept by the purchases).
+ * `null` = no purchase price is known: the movement has no value in money.
+ */
+export const movementUnitCost = (productCost: number | null | undefined, variantCost?: number | null): number | null => variantCost ?? productCost ?? null;
+/**
+ * D11 — value of a movement in DA: signed quantity × unit cost (negative for units that leave the stock), `null` when
+ * the unit cost is unknown (the screens show « — », never 0 DA).
+ */
+export const movementValue = (quantity: number, unitCost: number | null | undefined): number | null => (unitCost === null || unitCost === undefined ? null : quantity * unitCost || 0);
+/** D11 — the reasons whose value the journal totals as « pertes et casse ». */
+export const LOSS_REASONS = ['loss', 'breakage'] as const;
+
 // --- bulk actions (06 §8.6) ---------------------------------------------------------------------------------------------
 const ids = z.array(id, { required_error: 'validation.required', invalid_type_error: 'validation.invalid' }).min(1, 'validation.required').max(BULK_MAX_IDS, 'validation.length');
 export const BulkIdsSchema = z.object({ ids }).strict();
@@ -382,7 +396,8 @@ export type ModerationDetailView = {
   merchantMessage: string | null;
   rejectedFields: string[];
   rules: string[];
-  history: { at: string; status: string; actor: 'system' | 'moderator' | 'merchant'; note: string | null }[];
+  /** `ai` (D16, 22/12): the decision was taken by the AI model alone (`moderation_policy.aiAutoDecide`), never shown under a person's name */
+  history: { at: string; status: string; actor: 'system' | 'moderator' | 'merchant' | 'ai'; note: string | null }[];
   appeal: { status: 'available' | 'used' | 'expired'; deadlineAt: string | null; decision: string | null };
 };
 export type ProductView = ProductListItemView & {
@@ -440,6 +455,10 @@ export type StockMovementView = {
   quantity: number;
   before: number;
   after: number;
+  /** PV-DJABER-03 D11: purchase price of one unit when the movement was written (`StockMovement.unitCost`; null: no purchase price was known) */
+  unitCost: number | null;
+  /** D11: `quantity × unitCost` (signed as the quantity), null when the unit cost is unknown */
+  value: number | null;
   reason: string | null;
   note: string | null;
   reference: { type: string; id: string; label: string } | null;

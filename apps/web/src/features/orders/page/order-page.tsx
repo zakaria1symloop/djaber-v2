@@ -22,6 +22,7 @@ import { ordersApi, useOrder, useOrdersRefresh } from '../api';
 import type { Order } from '../contracts';
 import { refusal } from '../dialogs/common';
 import { algiersTime, draftChanged, isReadOnly, orderAnchor, shortName, unansweredCalls } from '../logic';
+import { PreferredCourierBlock } from '../preferred-courier';
 import { OrderStatusPill } from '../ui';
 import { useOrderActions } from '../use-order-actions';
 import { OrderDeliveryBlock } from '@/features/delivery/order-block';
@@ -229,6 +230,24 @@ export function OrderPage({ id }: { id: string }) {
               <PaymentBlock order={order} onRecord={() => actions.run('payment', order)} onLink={() => actions.run('payment_link', order)} onRefund={() => actions.run('refund', order)} />
             </div>
           </div>
+          {/* PV-DJABER-03 D6 / D9: the delivery company the customer prefers — information only, never the company of the parcel */}
+          {order.noDelivery ? null : (
+            <PreferredCourierBlock
+              order={order}
+              editable={!ro && canWrite}
+              onSave={async (courierId) => {
+                try {
+                  await refresh({ order: await ordersApi.update(order.id, { version: order.version, preferredCourierId: courierId }) });
+                  toast(t('toast.saved'));
+                  return null;
+                } catch (e) {
+                  // somebody changed the order meanwhile: it is read again, the choice is made on what it is now
+                  if (conflictOf<Order>(e)) void q.refetch();
+                  return refusal(e, t);
+                }
+              }}
+            />
+          )}
         </div>
         <div className="flex min-w-0 flex-col gap-5">
           <HistoryBlock order={order} />

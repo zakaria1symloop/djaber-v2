@@ -4,7 +4,7 @@
 // the submitting transaction; the `moderation-prescreen` job re-runs it when that inline pass failed (AT-MOD-10).
 import { Injectable, Optional } from '@nestjs/common';
 import { prisma, TenantContext, type Prisma, type Tx } from '@djaber/db';
-import { MODERATION_AUTO_APPROVE_SCORE, type ModerationAiFlagView } from '@djaber/shared';
+import { MODERATION_AUTO_APPROVE_SCORE, moderationPolicyOf, type ModerationAiFlagView } from '@djaber/shared';
 import { ConfigService } from '../../core/config/config.service';
 
 export type PrescreenInput = {
@@ -25,8 +25,10 @@ export type PrescreenInput = {
  * `manualReview`: the platform `moderation_policy.manualReviewAll` is on — the item never auto-approves (PV2).
  * `banned`: a word of the platform lists (blocked words, prohibited categories) appears as a whole word — the item is
  * rejected at once, nothing is left for a moderator to decide (tester log 26/10 UX-034).
+ * `aiReview` (D16, 22/12): the platform `moderation_policy.aiReview` is on — an item that still waits after this pass is read
+ * by the AI model (`jobs / moderation-ai-review`).
  */
-export type PrescreenResult = { aiScore: number; aiFlags: ModerationAiFlagView[]; marketReference: number | null; sensitive: boolean; manualReview?: boolean; banned?: BannedHit };
+export type PrescreenResult = { aiScore: number; aiFlags: ModerationAiFlagView[]; marketReference: number | null; sensitive: boolean; manualReview?: boolean; aiReview?: boolean; banned?: BannedHit };
 export type BannedHit = { code: 'blocked_word' | 'prohibited_category'; word: string; field: string };
 export type AutoDecision = { approve: boolean; result: PrescreenResult };
 
@@ -231,7 +233,11 @@ type Rules = {
   sensitive: string[];
   priceRefs: { value: string; price: number; categoryId: string | null }[];
   manualReviewAll?: boolean;
+  /** D16 (22/12): `moderation_policy.aiReview` (default on) / `aiAutoDecide` (default off) */
+  aiReview?: boolean;
+  aiAutoDecide?: boolean;
 };
+export type ModerationRules = Rules;
 
 @Injectable()
 export class ModerationPrescreenService {
@@ -257,7 +263,7 @@ export class ModerationPrescreenService {
       priceRefs: rules.filter((r) => r.kind === 'price_reference' && r.referencePrice !== null).map((r) => ({ value: r.value, price: r.referencePrice!, categoryId: r.categoryId })),
       // PV 09/11 « les produits sont directement validés sans aucune modération »: every product waits for a super admin
       // unless the platform switched auto-approval on (Paramètres plateforme › Modération)
-      manualReviewAll: (policy?.value as { manualReviewAll?: boolean } | null)?.manualReviewAll !== false,
+      ...moderationPolicyOf(policy?.value),
     };
   }
 
@@ -353,6 +359,7 @@ export class ModerationPrescreenService {
       marketReference: marketReference ?? null,
       sensitive: this.isSensitive(p.categoryName, rules),
       ...(rules.manualReviewAll ? { manualReview: true } : {}),
+      ...(rules.aiReview ? { aiReview: true } : {}),
       ...(banned ? { banned } : {}),
     };
   }

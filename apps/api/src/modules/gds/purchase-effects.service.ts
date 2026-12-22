@@ -31,6 +31,8 @@ export class PurchaseEffects {
       note: purchase.number,
       refType: 'purchase',
       refId: purchase.id,
+      // D11: these units come in at the price of the purchase line (the average cost is recomputed just below)
+      unitCost: line.unitCost,
     });
     if (line.variantId) {
       const v = await tx.productVariant.findUniqueOrThrow({ where: { id: line.variantId }, select: { costPrice: true } });

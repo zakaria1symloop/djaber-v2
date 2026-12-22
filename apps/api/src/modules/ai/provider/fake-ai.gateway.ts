@@ -374,6 +374,45 @@ export class FakeAiGateway implements AiGateway {
         if (/rappel|contacte|commande|colis|rembours|order|parcel|refund|طلب/i.test(`${question} ${answer}`)) return { object: { learn: false, reason: 'about this customer' } };
         return { object: { learn: true, question: question.slice(0, 300), answer: answer.slice(0, 600) } };
       }
+      case 'product_moderation': {
+        // client point D16 (22/12): the reading of a product that waits for moderation — plumbing for the dev UI and the tests, not
+        // model quality. A listed word found once the disguise is read back (digits and symbols as letters, letters repeated or
+        // typed one by one) ⇒ forbidden; a protected brand named ⇒ doubt; else ok. No input ⇒ no answer (the caller's fallback).
+        const input = readInput<{ product?: { name?: string; description?: string | null; category?: string | null }; forbiddenWords?: string[]; forbiddenCategories?: string[]; protectedBrands?: string[] }>(req);
+        if (!input?.product) return { text: '' };
+        const leet: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '@': 'a', $: 's' };
+        const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f\u064b-\u0655\u0640]/g, '').toLowerCase().replace(/[01345@$]/g, (c) => leet[c] ?? c).replace(/(\p{L})\1+/gu, '$1');
+        const tokens = (s: string) => {
+          const out: string[] = [];
+          let run = '';
+          for (const tok of plain(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean)) {
+            if ([...tok].length === 1) run += tok;
+            else {
+              if (run) out.push(run);
+              run = '';
+              out.push(tok);
+            }
+          }
+          if (run) out.push(run);
+          return out;
+        };
+        const fields = ([['name', input.product.name], ['description', input.product.description], ['category', input.product.category]] as const).map(([field, text]) => ({ field, raw: (text ?? '').trim(), text: ` ${tokens(text ?? '').join(' ')} ` }));
+        const find = (list: string[] | undefined) => {
+          for (const w of list ?? []) {
+            const key = tokens(w).join(' ');
+            const f = key.length > 1 ? fields.find((x) => x.text.includes(` ${key} `)) : undefined;
+            if (f) return { word: w, field: f.field };
+          }
+          return null;
+        };
+        const word = find(input.forbiddenWords);
+        const category = word ? null : find(input.forbiddenCategories);
+        const banned = word ?? category;
+        if (banned) return { object: { verdict: 'forbidden', reason: `« ${banned.word} » n'est pas autorisé sur Djaber.`, found: [{ kind: word ? 'forbidden_word' : 'forbidden_category', text: banned.word, field: banned.field }] } };
+        const brand = find(input.protectedBrands);
+        if (brand) return { object: { verdict: 'doubt', reason: `La marque « ${brand.word} » est citée : une personne doit vérifier que le produit est authentique.`, found: [{ kind: 'protected_brand', text: brand.word, field: brand.field }] } };
+        return { object: { verdict: 'ok', reason: "Rien d'interdit trouvé.", found: [] } };
+      }
       default:
         return { text: '' };
     }

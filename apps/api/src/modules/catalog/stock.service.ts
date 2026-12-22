@@ -3,7 +3,7 @@
 // CAT-05 / GDS-02 / GDS-03: manual adjustments, the movement journal, reversal, the stock dashboard and the snapshot.
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { prisma, Prisma, TenantContext, type MovementReason, type MovementRefType, type MovementType, type StockMovement, type Tx } from '@djaber/db';
-import { MovementTypeValues, renderStoredTextIn, reservedRemovalRefusal, textIn, type MovementStatsView, type ShopOptions, type StockAdjustmentInput, type StockMovementView, type StockPurchasingView } from '@djaber/shared';
+import { LOSS_REASONS, MovementTypeValues, movementUnitCost, movementValue, renderStoredTextIn, reservedRemovalRefusal, textIn, type MovementStatsView, type ShopOptions, type StockAdjustmentInput, type StockMovementView, type StockPurchasingView } from '@djaber/shared';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { can } from '../../core/rbac/permission-matrix';
 import { AppException, notFound } from '../../core/errors/app.exception';
@@ -32,6 +32,12 @@ export type MoveInput = {
   refType?: MovementRefType | null;
   refId?: string | null;
   actorId?: string | null;
+  /**
+   * PV-DJABER-03 D11 — purchase price of one unit of THIS movement when the caller knows it better than the product does: a
+   * purchase receipt (the units come in at the price of the purchase line, the average cost is recomputed after). Left out
+   * everywhere else: the movement keeps the cost the stock is valued at right now (variant's cost price, else the product's).
+   */
+  unitCost?: number | null;
   /** Admin+ `force`: the quantity may go below zero */
   allowNegative?: boolean;
   /**
@@ -52,6 +58,8 @@ export type MoveResult = { movement: StockMovement | null; before: number; after
 
 type ProductLock = { id: string; name: string; sku: string; trackStock: boolean; sellOutOfStock: boolean; hasVariants: boolean; stock: number | null; minStock: number; isActive: boolean; moderationStatus: string };
 type VariantLock = { id: string; name: string; sku: string | null; stock: number; minStock: number };
+/** D11: the cost price read with the row lock of `move` (the value of the movement written) */
+type CostLock = { costPrice: number | null };
 
 const MOVEMENT_INCLUDE = {
   product: { select: { id: true, name: true, sku: true, price: true, hasVariants: true, trackStock: true, images: { where: { isPrimary: true }, take: 1, select: { url: true } } } },
@@ -117,17 +125,17 @@ export class StockService implements OnModuleInit {
   /** Row-locks the product (and the variant), applies the change, writes the movement. Must run inside a transaction. */
   async move(tx: Tx, input: MoveInput): Promise<MoveResult> {
     const ws = TenantContext.workspaceId();
-    const [product] = await tx.$queryRaw<ProductLock[]>`
-      SELECT "id","name","sku","trackStock","sellOutOfStock","hasVariants","stock","minStock","isActive","moderationStatus"::text AS "moderationStatus"
+    const [product] = await tx.$queryRaw<(ProductLock & CostLock)[]>`
+      SELECT "id","name","sku","trackStock","sellOutOfStock","hasVariants","stock","minStock","isActive","moderationStatus"::text AS "moderationStatus","costPrice"
       FROM "Product" WHERE "id" = ${input.productId}::uuid AND "workspaceId" = ${ws}::uuid FOR UPDATE`;
     if (!product) throw notFound();
     if (!product.trackStock) throw new AppException('PRODUCT_NOT_STOCK_TRACKED');
     if (product.hasVariants && !input.variantId) throw new AppException('PRODUCT_HAS_VARIANTS');
 
-    let variant: VariantLock | undefined;
+    let variant: (VariantLock & CostLock) | undefined;
     if (input.variantId) {
-      [variant] = await tx.$queryRaw<VariantLock[]>`
-        SELECT "id","name","sku","stock","minStock" FROM "ProductVariant"
+      [variant] = await tx.$queryRaw<(VariantLock & CostLock)[]>`
+        SELECT "id","name","sku","stock","minStock","costPrice" FROM "ProductVariant"
         WHERE "id" = ${input.variantId}::uuid AND "productId" = ${product.id}::uuid AND "workspaceId" = ${ws}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
       if (!variant) throw new AppException('VARIANT_NOT_FOUND');
     }
@@ -173,6 +181,8 @@ export class StockService implements OnModuleInit {
         quantity: delta,
         quantityBefore: before,
         quantityAfter: after,
+        // D11: what one unit cost when this was written — a loss or a breakage keeps its value whatever the price becomes
+        unitCost: input.unitCost !== undefined ? input.unitCost : movementUnitCost(product.costPrice, variant?.costPrice),
         reason: input.reason,
         note: input.note ?? null,
         refType: input.refType ?? null,
@@ -249,10 +259,10 @@ export class StockService implements OnModuleInit {
         UPDATE "Product" p SET "stock" = COALESCE(p."stock", 0) + x.qty
         FROM unnest(${ids}::uuid[], ${qty}::int[]) AS x(id, qty)
         WHERE p."id" = x.id AND p."workspaceId" = ${t.workspaceId}::uuid AND p."trackStock" AND NOT p."hasVariants"
-        RETURNING p."id" AS id, p."stock" AS after, x.qty AS qty
+        RETURNING p."id" AS id, p."stock" AS after, x.qty AS qty, p."costPrice" AS cost
       )
-      INSERT INTO "StockMovement" ("id","workspaceId","productId","type","quantity","quantityBefore","quantityAfter","reason","refType","refId","actorId","createdAt")
-      SELECT uuid_generate_v7(), ${t.workspaceId}::uuid, upd.id, 'in'::"MovementType", upd.qty, upd.after - upd.qty, upd.after,
+      INSERT INTO "StockMovement" ("id","workspaceId","productId","type","quantity","quantityBefore","quantityAfter","unitCost","reason","refType","refId","actorId","createdAt")
+      SELECT uuid_generate_v7(), ${t.workspaceId}::uuid, upd.id, 'in'::"MovementType", upd.qty, upd.after - upd.qty, upd.after, upd.cost,
              ${ref.reason}::"MovementReason", ${ref.refType}::"MovementRefType", ${ref.refId ?? null}::uuid, ${t.userId ?? null}::uuid, now()
       FROM upd`;
   }
@@ -379,6 +389,8 @@ export class StockService implements OnModuleInit {
       quantity: m.quantity,
       before: m.quantityBefore,
       after: m.quantityAfter,
+      unitCost: m.unitCost,
+      value: movementValue(m.quantity, m.unitCost),
       reason: m.reason,
       note: renderStoredTextIn(m.note, viewerLocale()),
       // never a raw id as the label (STOCK-06): a reversal's refId is the movement it cancels, said by `reversalOf`
@@ -427,19 +439,30 @@ export class StockService implements OnModuleInit {
     for (const r of signed) unitsIn += r._sum.quantity ?? 0;
     const neg = await prisma.stockMovement.groupBy({ by: ['type'], where: { AND: [where, { quantity: { lt: 0 } }] }, _sum: { quantity: true } });
     for (const r of neg) unitsOut += Math.abs(r._sum.quantity ?? 0);
+    // PV-DJABER-03 D11: money figures read from the unit cost kept on each movement (the same value as the VALEUR column of
+    // the journal), no longer from today's cost price. Losses and breakage = the exits with one of these two reasons that
+    // were not counter-passed (a loss entered by mistake and reversed is not a loss).
     let netValue: number | null = null;
+    let losses: MovementStatsView['losses'] = null;
     if (TenantContext.get().stockMode === 'advanced') {
       const ws = TenantContext.workspaceId();
       const ids = (await prisma.stockMovement.findMany({ where, select: { id: true }, take: 100_000 })).map((m) => m.id);
+      netValue = 0;
+      losses = { value: 0, units: 0, unknownUnits: 0 };
       if (ids.length) {
-        const [v] = await prisma.$queryRaw<{ v: number }[]>`
-          SELECT COALESCE(sum(m."quantity"::bigint * COALESCE(pv."costPrice", p."costPrice", 0)), 0)::float8 AS v
-          FROM "StockMovement" m JOIN "Product" p ON p."id" = m."productId" LEFT JOIN "ProductVariant" pv ON pv."id" = m."variantId"
+        const lost = Prisma.sql`m."reason"::text = ANY(${[...LOSS_REASONS]}::text[]) AND m."quantity" < 0 AND m."reversedByMovementId" IS NULL`;
+        const [v] = await prisma.$queryRaw<{ net: number; lossValue: number; lossUnits: number; lossUnknown: number }[]>`
+          SELECT COALESCE(sum(m."quantity"::bigint * m."unitCost"), 0)::float8 AS "net",
+                 COALESCE(sum(-m."quantity"::bigint * m."unitCost") FILTER (WHERE ${lost}), 0)::float8 AS "lossValue",
+                 COALESCE(sum(-m."quantity") FILTER (WHERE ${lost}), 0)::int AS "lossUnits",
+                 COALESCE(sum(-m."quantity") FILTER (WHERE ${lost} AND m."unitCost" IS NULL), 0)::int AS "lossUnknown"
+          FROM "StockMovement" m
           WHERE m."workspaceId" = ${ws}::uuid AND m."id" = ANY(${ids}::uuid[])`;
-        netValue = Math.round(v?.v ?? 0);
-      } else netValue = 0;
+        netValue = Math.round(v?.net ?? 0);
+        losses = { value: Math.round(v?.lossValue ?? 0), units: v?.lossUnits ?? 0, unknownUnits: v?.lossUnknown ?? 0 };
+      }
     }
-    return { count: rows.reduce((n, r) => n + r._count._all, 0), unitsIn, unitsOut, net: unitsIn - unitsOut, byType, netValue };
+    return { count: rows.reduce((n, r) => n + r._count._all, 0), unitsIn, unitsOut, net: unitsIn - unitsOut, byType, netValue, losses };
   }
 
   async getMovement(id: string): Promise<StockMovementView> {
@@ -494,6 +517,9 @@ export class StockService implements OnModuleInit {
         { header: h.quantity, value: (r: R) => r.quantity },
         { header: h.before, value: (r: R) => r.before },
         { header: h.after, value: (r: R) => r.after },
+        // D11: the purchase price kept on the movement and its value (quantity × price, signed as the quantity); empty when unknown
+        { header: h.unitCost, value: (r: R) => r.unitCost ?? '' },
+        { header: h.value, value: (r: R) => r.value ?? '' },
         { header: h.reason, value: (r: R) => exportLabel(locale, 'enum.StockMovement.reason', r.reason) },
         { header: h.note, value: (r: R) => r.note ?? '' },
         // J07-11: a reversal names what it cancels, as on the screen (« Contre-passation du mouvement du 16/11/2026 »)
@@ -687,7 +713,7 @@ export class StockService implements OnModuleInit {
 const dmy = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
 
 const MOVEMENT_HEADERS = {
-  fr: { sheet: 'Mouvements', date: 'Date', product: 'Produit', variant: 'Variante', type: 'Type', quantity: 'Quantité', before: 'Avant', after: 'Après', reason: 'Motif', note: 'Note', reference: 'Référence', actor: 'Par' },
-  en: { sheet: 'Movements', date: 'Date', product: 'Product', variant: 'Variant', type: 'Type', quantity: 'Quantity', before: 'Before', after: 'After', reason: 'Reason', note: 'Note', reference: 'Reference', actor: 'By' },
-  ar: { sheet: 'الحركات', date: 'التاريخ', product: 'المنتج', variant: 'المتغيّر', type: 'النوع', quantity: 'الكمية', before: 'قبل', after: 'بعد', reason: 'السبب', note: 'ملاحظة', reference: 'المرجع', actor: 'بواسطة' },
+  fr: { sheet: 'Mouvements', date: 'Date', product: 'Produit', variant: 'Variante', type: 'Type', quantity: 'Quantité', before: 'Avant', after: 'Après', unitCost: "Prix d'achat unitaire (DA)", value: 'Valeur (DA)', reason: 'Motif', note: 'Note', reference: 'Référence', actor: 'Par' },
+  en: { sheet: 'Movements', date: 'Date', product: 'Product', variant: 'Variant', type: 'Type', quantity: 'Quantity', before: 'Before', after: 'After', unitCost: 'Unit purchase price (DA)', value: 'Value (DA)', reason: 'Reason', note: 'Note', reference: 'Reference', actor: 'By' },
+  ar: { sheet: 'الحركات', date: 'التاريخ', product: 'المنتج', variant: 'المتغيّر', type: 'النوع', quantity: 'الكمية', before: 'قبل', after: 'بعد', unitCost: 'سعر شراء الوحدة (دج)', value: 'القيمة (دج)', reason: 'السبب', note: 'ملاحظة', reference: 'المرجع', actor: 'بواسطة' },
 } as const;

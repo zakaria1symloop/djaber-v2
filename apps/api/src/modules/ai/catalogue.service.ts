@@ -50,6 +50,13 @@ export type CatalogueProduct = {
 /** `awaitingReview` (journey 16/11 J04-1): the agent sells nothing yet, but this many of its products wait for Djaber's first review */
 export type CatalogueSlice = { count: number; full: boolean; products: CatalogueProduct[]; awaitingReview?: number };
 
+/**
+ * PV-DJABER-02 D2 (22/12): one page of a search — `total` = every product that matches, `products` = the ones of this page.
+ * `category`: the names of the shop's categories the asked name stands for (with their sub-categories); `null` when no category
+ * of the shop carries that name — the words were then searched as free text and `categories` lists the shop's own.
+ */
+export type CataloguePage = { products: CatalogueProduct[]; total: number; category?: string[] | null; categories?: string[] };
+
 /** 04 §12 "Visibility while pending": a changed product keeps selling its last approved snapshot until the decision. */
 const VISIBLE: Prisma.ProductWhereInput = {
   isActive: true,
@@ -294,8 +301,25 @@ export class CatalogueService {
     // journey retest R18-3 (18/11): a function word is no search word — « lunettes de soleil » matched every product with « de » in its
     // name or keywords (« Tapis de prière », « Robe kabyle brodée »: 5 products, none a pair of glasses), so the model searched again
     // (« lunettes » → nothing): N7 T1 two searches, 12.0 s
-    const words = [...new Set(q.split(/\s+/).filter((w) => w.length >= 2 && !SEARCH_STOPWORDS.has(w.toLowerCase())))].slice(0, o.maxWords ?? 8);
+    const words = this.searchWords(q, o.maxWords ?? 8);
     if (!words.length) return [];
+    const { scope, hay, score } = this.matchSql(agent, q, words);
+    const rows = await prisma.$queryRaw<{ id: string; score: number }[]>`
+      SELECT t."id", (${score})::float AS score
+      FROM (
+        SELECT p."id", p."updatedAt", f_unaccent(p."name") AS "n", ${hay} AS "h", f_unaccent(coalesce(p."description", '')) AS "d"
+        FROM "Product" p LEFT JOIN "Category" c ON c."id" = p."categoryId"
+        WHERE p."workspaceId" = ${TenantContext.workspaceId()}::uuid AND ${Prisma.join(scope, ' AND ')}
+        OFFSET 0
+      ) t
+      ORDER BY score DESC, t."updatedAt" DESC
+      LIMIT ${Math.max(limit * 3, 30)}`;
+    const ids = rows.filter((r) => r.score >= 0.9).slice(0, limit).map((r) => r.id);
+    return this.byIds(agent, ids);
+  }
+
+  /** The SQL of a free-text match inside the agent's scope: the scope conditions, the text searched for each word, the score of a product. */
+  private matchSql(agent: AgentScope, q: string, words: string[]): { scope: Prisma.Sql[]; hay: Prisma.Sql; score: Prisma.Sql } {
     const scope: Prisma.Sql[] = [Prisma.sql`p."isActive" = true`, Prisma.sql`p."deletedAt" IS NULL`, Prisma.sql`(p."moderationStatus" IN ('approved','not_required') OR (p."moderationStatus" = 'pending' AND p."approvedSnapshot" IS NOT NULL))`];
     if (!agent.sellAllProducts) scope.push(Prisma.sql`EXISTS (SELECT 1 FROM "AgentProduct" ap WHERE ap."productId" = p."id" AND ap."agentId" = ${agent.id}::uuid)`);
     else if (agent.catalogScope === 'categories') {
@@ -314,18 +338,91 @@ export class CatalogueService {
       ],
       ' + ',
     );
-    const rows = await prisma.$queryRaw<{ id: string; score: number }[]>`
-      SELECT t."id", (${score})::float AS score
-      FROM (
-        SELECT p."id", p."updatedAt", f_unaccent(p."name") AS "n", ${hay} AS "h", f_unaccent(coalesce(p."description", '')) AS "d"
-        FROM "Product" p LEFT JOIN "Category" c ON c."id" = p."categoryId"
-        WHERE p."workspaceId" = ${TenantContext.workspaceId()}::uuid AND ${Prisma.join(scope, ' AND ')}
-        OFFSET 0
-      ) t
-      ORDER BY score DESC, t."updatedAt" DESC
-      LIMIT ${Math.max(limit * 3, 30)}`;
-    const ids = rows.filter((r) => r.score >= 0.9).slice(0, limit).map((r) => r.id);
-    return this.byIds(agent, ids);
+    return { scope, hay, score };
+  }
+
+  /** The words of a question that count in a search (R18-3: no function word), at most `max`. */
+  private searchWords(q: string, max = 8): string[] {
+    return [...new Set(q.split(/\s+/).filter((w) => w.length >= 2 && !SEARCH_STOPWORDS.has(w.toLowerCase())))].slice(0, max);
+  }
+
+  /**
+   * PV-DJABER-02 D2 (22/12): the shop's categories a customer's word stands for — the category of that name (accents, case and
+   * punctuation ignored), else the categories whose name holds the word or is held by it (« robe » ⇒ « Robes », « Robes d'été »),
+   * each with its sub-categories. Empty when no category of the shop matches.
+   */
+  private async categoriesNamed(asked: string): Promise<{ ids: string[]; names: string[] }> {
+    const key = foldText(asked);
+    if (!key) return { ids: [], names: [] };
+    const all = await prisma.category.findMany({ where: { deletedAt: null }, select: { id: true, name: true, parentId: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+    const folded = all.map((c) => ({ ...c, key: foldText(c.name) }));
+    const exact = folded.filter((c) => c.key === key);
+    const near = exact.length ? exact : folded.filter((c) => c.key.length >= 3 && key.length >= 3 && (c.key.includes(key) || key.includes(c.key)));
+    const ids = new Set(near.map((c) => c.id));
+    // the sub-categories, at any depth
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const c of all) {
+        if (!c.parentId || !ids.has(c.parentId) || ids.has(c.id)) continue;
+        ids.add(c.id);
+        grew = true;
+      }
+    }
+    return { ids: [...ids], names: near.map((c) => c.name) };
+  }
+
+  /** The names of the categories that hold at least one product this agent sells (at most `max`, by name). */
+  private async sellingCategories(agent: AgentScope, max = 40): Promise<string[]> {
+    const used = await prisma.product.groupBy({ by: ['categoryId'], where: { AND: [this.scopeWhere(agent), { categoryId: { not: null } }] } });
+    const ids = used.map((u) => u.categoryId).filter((id): id is string => !!id);
+    if (!ids.length) return [];
+    return (await prisma.category.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], take: max })).map((c) => c.name);
+  }
+
+  /**
+   * PV-DJABER-02 D2 (22/12) — `search_products` for a long catalogue: the same free-text match as `search`, with two things it
+   * lacked. **A category**: only the products of the shop's category of that name and of its sub-categories (alone ⇒ the whole
+   * category, by name; with words ⇒ the words searched inside it). **The following results**: `offset` skips the products already
+   * given, `total` says how many match — a category of 600 products is read 30 at a time, in a stable order (the id breaks ties),
+   * never cut silently. A category name the shop does not have: its words are searched as free text and `categories` gives the
+   * shop's categories.
+   */
+  async searchPage(agent: AgentScope, o: { query?: string; category?: string; limit?: number; offset?: number }): Promise<CataloguePage> {
+    const limit = Math.min(Math.max(Math.trunc(o.limit ?? 10), 1), 30);
+    const offset = Math.max(Math.trunc(o.offset ?? 0), 0);
+    const asked = (o.category ?? '').trim().slice(0, 120);
+    const named = asked ? await this.categoriesNamed(asked) : null;
+    const unknown = !!named && !named.ids.length;
+    // a category the shop does not have: its words are the question
+    const q = (unknown ? [o.query ?? '', asked].join(' ') : (o.query ?? '')).trim().slice(0, 200);
+    const tag = named ? (unknown ? { category: null, categories: await this.sellingCategories(agent) } : { category: named.names }) : {};
+    const categoryIds = named && !unknown ? named.ids : null;
+    const words = q ? this.searchWords(q) : [];
+    if (!words.length) {
+      if (!categoryIds) return { products: [], total: 0, ...tag };
+      // the whole category, by name
+      const where: Prisma.ProductWhereInput = { AND: [this.scopeWhere(agent), { categoryId: { in: categoryIds } }] };
+      const [total, rows] = await Promise.all([prisma.product.count({ where }), prisma.product.findMany({ where, include, orderBy: [{ name: 'asc' }, { id: 'asc' }], skip: offset, take: limit })]);
+      return { products: await this.present(rows, false, agent), total, ...tag };
+    }
+    const { scope, hay, score } = this.matchSql(agent, q, words);
+    if (categoryIds) scope.push(Prisma.sql`p."categoryId" IN (${Prisma.join(categoryIds.map((c) => Prisma.sql`${c}::uuid`))})`);
+    const rows = await prisma.$queryRaw<{ id: string | null; total: number }[]>`
+      WITH m AS (
+        SELECT t."id", t."updatedAt", (${score})::float AS score
+        FROM (
+          SELECT p."id", p."updatedAt", f_unaccent(p."name") AS "n", ${hay} AS "h", f_unaccent(coalesce(p."description", '')) AS "d"
+          FROM "Product" p LEFT JOIN "Category" c ON c."id" = p."categoryId"
+          WHERE p."workspaceId" = ${TenantContext.workspaceId()}::uuid AND ${Prisma.join(scope, ' AND ')}
+          OFFSET 0
+        ) t
+      ), k AS (SELECT * FROM m WHERE score >= 0.9)
+      SELECT x."id", n."total"
+      FROM (SELECT count(*)::int AS "total" FROM k) n
+      LEFT JOIN LATERAL (SELECT k."id", k.score, k."updatedAt" FROM k ORDER BY k.score DESC, k."updatedAt" DESC, k."id" ASC LIMIT ${limit} OFFSET ${offset}) x ON true
+      ORDER BY x.score DESC, x."updatedAt" DESC, x."id" ASC`;
+    const ids = rows.map((r) => r.id).filter((id): id is string => !!id);
+    return { products: await this.byIds(agent, ids), total: rows[0]?.total ?? 0, ...tag };
   }
 
   /** §3.5: ≤ 60 products ⇒ the whole scope; above ⇒ the last-mentioned products + the best matches of the batch text. */

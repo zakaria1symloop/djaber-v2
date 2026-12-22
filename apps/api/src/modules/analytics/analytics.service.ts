@@ -588,6 +588,11 @@ export class AnalyticsService {
         firstAttemptPct: kpi(ctx, 'pct', pct(cur.ship.firstAttempt, cur.ship.delivered), prev ? pct(prev.ship.firstAttempt, prev.ship.delivered) : null, { hint: { secondAttemptPct: pct(cur.ship.secondAttempt, cur.ship.delivered) } }),
         openFailures: snap('count', openFailures, { hint: { over48h } }),
         courierFees: kpi(ctx, 'money', cur.ship.courierFees, prev?.ship.courierFees, { hint: { customerFees: cur.ship.customerFees } }),
+        // PV-DJABER-03 D10: what the shop paid out of its pocket (courier cost above the fee charged), and what it kept on the
+        // parcels charged more than they cost — both shown, never netted away
+        outOfPocket: kpi(ctx, 'money', cur.ship.outOfPocket, prev?.ship.outOfPocket, {
+          hint: { parcels: cur.ship.outOfPocketParcels, kept: cur.ship.feeKept, keptParcels: cur.ship.feeKeptParcels, net: cur.ship.outOfPocket - cur.ship.feeKept },
+        }),
       },
       series: this.series(ctx, couriers.map((c) => c.key), (m, key) => {
         const c = m.couriers[key];

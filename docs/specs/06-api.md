@@ -116,7 +116,7 @@ GET /orders?…  (full query-param list in §10 — status, confirmation, paymen
 GET /orders/unfinished?status&reason&q&page&pageSize · GET /orders/unfinished/stats · GET /orders/unfinished/:id/draft · POST /orders/unfinished/:id/{handle|reopen}   (ORD-13, no Figma frame)
 GET /orders/stats?…same filters · POST /orders · GET|PATCH|DELETE /orders/:id
 POST /orders/:id/status { to, reason?, note?, effectiveAt?, amountCollected?, restoreStock?, returnFee?, version } · POST /orders/bulk/status { ids[], to, reason? } (`to` ∈ confirmed|preparing|shipped|cancelled; `delivered` and `returned` are never bulk)
-GET|POST /orders/:id/calls { result: CallResult, callbackAt?, notes } · GET|POST /orders/:id/notes · GET /orders/:id/history
+GET|POST /orders/:id/calls { result: CallResult, callbackAt?, notes, preferredCourierId? } (PV-03 D6: the delivery company the customer names on the call — uuid of an active courier account, `null` clears, absent = unchanged; also on `PATCH /orders/:id`; 04 §1.1) · GET|POST /orders/:id/notes · GET /orders/:id/history
 POST /orders/:id/payments { amount, method, reference?, note? } (PaymentEntry; ORDER_PAYMENT_LOCKED on terminal) · GET /orders/:id/payments
 POST /orders/:id/callback { at, note?, notifyCustomer? } · DELETE /orders/:id/callback   `[FIG DLG Programmer un rappel]`
 POST /orders/:id/assign { assigneeId|null, notify? } · POST /orders/bulk/assign { ids[], assigneeId|null }   `[FIG DLG Assigner]`
