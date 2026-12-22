@@ -57,3 +57,16 @@ export const formatDateTime = (d: Date | string, locale: 'fr' | 'ar' | 'en' = 'f
   const p = parts(new Date(d));
   return `${formatDate(d, locale)} ${p.hour}:${p.minute}`;
 };
+
+/**
+ * Spreadsheet formula-injection guard of every file Djaber writes (CSV / XLSX exports, error reports, example files):
+ * true when a text cell would be read as a formula by spreadsheet software and must be neutralised (a leading « ' »).
+ * `=`, `+`, `-`, a tab and a carriage return always start one. PGR-006 / client row 104 (21/12): « @ » starts one only when
+ * something follows that a formula needs — a function call « @SUM(… », an operator, a space, a quote, « | », « ! ». A plain
+ * account name (« @boutique.demo.7609 »: letters, digits, « _ » and « . » only — every Instagram account) is text and
+ * was exported with a stray apostrophe (« '@boutique.demo.7609 »). A name a spreadsheet could still read as a value stays
+ * neutralised: a cell address (« @A1 », « @dz2026 », « @R1C1 »), a number (« @2026 »), « @TRUE » / « @FALSE ».
+ */
+const AT_READ_AS_VALUE = /^@(?:[a-z]{1,3}\d{1,7}|r\d+c\d+|\d+(?:\.\d+)?(?:e\d+)?|true|false)$/i;
+export const startsSpreadsheetFormula = (text: string): boolean =>
+  /^[=+\-\t\r]/.test(text) || (text.startsWith('@') && (!/^@[\p{L}\p{N}_.]+$/u.test(text) || AT_READ_AS_VALUE.test(text)));

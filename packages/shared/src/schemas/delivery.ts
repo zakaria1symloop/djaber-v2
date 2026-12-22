@@ -485,6 +485,11 @@ export type ShipmentView = {
   noMovement: boolean;
   /** the courier reports a return in progress; the order turns `returned` when the merchant confirms reception */
   returnPending: boolean;
+  /**
+   * DLV-048 — what the return of the order did to the stock, read from the stock journal: `restored` (the units came back),
+   * `not_restored` (taken by the order, « sans remise en stock »), null / absent (not returned, or no tracked unit was taken).
+   */
+  returnStock?: 'restored' | 'not_restored' | null;
   /** courier label available (else the Djaber label is printed) */
   labelSource: 'courier' | 'djaber';
   /** UX-064: `failed` parcel of an order delivered / cancelled / returned meanwhile — the failure is handled (`failureHandledAs`) */

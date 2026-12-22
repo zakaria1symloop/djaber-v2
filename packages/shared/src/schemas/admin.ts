@@ -101,7 +101,7 @@ export type AdminOverviewDto = {
   trialsExpiring: { id: string; name: string; trialEndsAt: string; orders: number; pagesConnected: number; conversations: number }[];
 };
 /** `GET /admin/alerts` — the ADM-01 "Alertes plateforme" list. `code` = i18n key suffix `admin.alert.<code>` (params interpolated). */
-export type AdminAlertCode = 'ai_error_rate' | 'ai_route_degraded' | 'ig_review_backlog' | 'credits_exhausted' | 'queue_delay' | 'courier_key_expired' | 'moderation_sla' | 'ticket_sla' | 'dunning_overdue';
+export type AdminAlertCode = 'ai_error_rate' | 'ai_route_degraded' | 'ai_request_too_large' | 'ig_review_backlog' | 'credits_exhausted' | 'queue_delay' | 'courier_key_expired' | 'moderation_sla' | 'ticket_sla' | 'dunning_overdue';
 export type AdminAlertDto = { code: AdminAlertCode; severity: 'critical' | 'warning'; params: Record<string, string | number>; link: string; since: string | null };
 
 // =============================================================================================================================
@@ -307,7 +307,10 @@ const planFields = {
   syncHistoryDays: int(0, 3650).optional(),
   monthlyCredits: int(0, 100_000_000),
   features: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
+  /** « Actif (souscriptible) » (21/12: the box of the create dialog was never sent) — false ⇒ no shop can subscribe to it; true by default */
+  isActive: z.boolean().optional(),
   isVisible: z.boolean().optional(),
+  /** « Populaire »: one plan only (05 `isFeatured (one)`) — the plan that takes it removes it from the others */
   isFeatured: z.boolean().optional(),
   sortOrder: int(0, 1000).optional(),
 };
@@ -563,7 +566,7 @@ export const AdminPutAiRouteSchema = z
   .object({ primaryModelId: id, fallbackModelId: id.nullable().optional(), creditCost: int(0, 1000).optional(), timeoutSec: int(1, 120).optional(), errorThresholdPct: int(1, 100).optional(), failoverActive: z.boolean().optional(), reason: reason.optional() })
   .strict();
 export type AdminPutAiRouteInput = z.infer<typeof AdminPutAiRouteSchema>;
-export type AiRouteDto = { capability: 'text' | 'vision' | 'transcription' | 'embeddings'; primary: { modelId: string; label: string; provider: string }; fallback: { modelId: string; label: string; provider: string } | null; realCostUsdPer1k: number; credits: number; /** false: the primary model has no price, so no cost and no margin */ priced: boolean; marginPct: number | null; state: 'ok' | 'failover' | 'degraded'; /** why the route is not « OK » */ issue: 'no_model' | 'primary_off' | 'no_fallback' | null; failoverSince: string | null; timeoutSec: number; errorThresholdPct: number };
+export type AiRouteDto = { capability: 'text' | 'vision' | 'transcription' | 'embeddings'; primary: { modelId: string; label: string; provider: string }; fallback: { modelId: string; label: string; provider: string } | null; realCostUsdPer1k: number; credits: number; /** false: the primary model has no price, so no cost and no margin */ priced: boolean; marginPct: number | null; state: 'ok' | 'failover' | 'degraded'; /** why the route is not « OK » */ issue: 'no_model' | 'primary_off' | 'no_fallback' | null; failoverSince: string | null; /** QA 21/12: the stored « bascule forcée » flag — the only thing « Lever la bascule » acts on (`state: 'failover'` without it = automatic) */ failoverForced: boolean; /** why the primary cannot answer now: model off, its provider off, or its circuit open after too many errors (retried after 5 min) */ primaryIssue: 'model_off' | 'provider_off' | 'errors' | null; /** models of the route whose provider refused a request as too large for the model in the last 24 h (HTTP 413 / token limit), with the last time */ tooLarge: { role: 'primary' | 'fallback'; at: string }[]; timeoutSec: number; errorThresholdPct: number };
 /** `GET /admin/ai-pricing` — the current grid, the routes and the computed figures of the calculator. */
 export type AiPricingDto = { current: CreditPricingDto | null; routes: AiRouteDto[]; simulation: AiPricingSimulationDto };
 /** `POST /admin/ai-pricing/simulate` — calculator (nothing saved). */
@@ -680,7 +683,7 @@ export type AdminCmsQuery = z.infer<typeof AdminCmsQuerySchema>;
  * public page (`/pricing`, `/legal/cgu`…). `/billing` (no such page) is refused instead of leading clients to a 404.
  */
 export const ANNOUNCEMENT_APP_PAGES = ['home', 'inbox', 'queue', 'orders', 'products', 'categories', 'services', 'stock', 'inventory', 'movements', 'purchases', 'suppliers', 'sales', 'cash', 'clients', 'delivery', 'agents', 'channels', 'recommendations', 'reports', 'analytics', 'notifications', 'help', 'settings'] as const;
-export const ANNOUNCEMENT_SETTINGS_PAGES = ['profile', 'workspace', 'members', 'stock-mode', 'quick-replies', 'system-messages', 'notifications', 'security', 'integrations', 'billing', 'credits', 'danger'] as const;
+export const ANNOUNCEMENT_SETTINGS_PAGES = ['profile', 'workspace', 'members', 'stock-mode', 'options', 'quick-replies', 'system-messages', 'notifications', 'security', 'integrations', 'billing', 'credits', 'danger'] as const;
 export const ANNOUNCEMENT_PUBLIC_PAGES = ['pricing', 'features', 'help-center', 'legal', 'status'] as const;
 export const isAnnouncementLink = (link: string): boolean => {
   const l = link.trim();
@@ -791,7 +794,7 @@ export const AdminAuditExportSchema = z
   .strict();
 export type AdminAuditExportInput = z.infer<typeof AdminAuditExportSchema>;
 /** `GET /admin/jobs/:id` — admin export jobs (audit, invoices, CMS translation) of the caller. */
-export type AdminJobDto = { id: string; kind: string; status: 'queued' | 'running' | 'done' | 'partial' | 'failed' | 'cancelled'; progress: number; result: Record<string, unknown> | null; resultUrl: string | null; error: { code: string } | null; createdAt: string; finishedAt: string | null; expiresAt: string | null };
+export type AdminJobDto = { id: string; kind: string; status: 'queued' | 'running' | 'done' | 'partial' | 'failed' | 'cancelled'; progress: number; result: Record<string, unknown> | null; resultUrl: string | null; /** `params`: the placeholders of the code's message; `details.reason`: why, when the job says more than its code (`translation_invalid` + `locale`, `why` · `translation_provider` + `locale`) */ error: { code: string; params?: Record<string, string | number>; details?: Record<string, string | number> } | null; createdAt: string; finishedAt: string | null; expiresAt: string | null };
 
 // =============================================================================================================================
 // ADM-16 platform team & account deletion requests

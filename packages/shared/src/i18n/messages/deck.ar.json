@@ -761,5 +761,7 @@
  "notification.member.role_changed.readOnly.title": "أصبح وصولك للقراءة فقط: بلغت خطة المتجر حدّها من الأعضاء",
  "notification.member.role_changed.restored.title": "استعدت وصولك الكامل إلى المتجر",
  "notification.channel.needs_reconnect.released.title": "{page}: أزالت Djaber الصفحة من مساحتك",
- "notification.channel.needs_reconnect.released.body": "لم يعد الذكاء الاصطناعي يرد على هذه الصفحة. راسل الدعم إن لم يكن ذلك متوقعًا."
+ "notification.channel.needs_reconnect.released.body": "لم يعد الذكاء الاصطناعي يرد على هذه الصفحة. راسل الدعم إن لم يكن ذلك متوقعًا.",
+ "notification.payment.received.surplus.title": "دفع زائد #{number}: {surplus} تُعاد للعميل",
+ "notification.payment.received.surplus.body": "وصل هذا الدفع عبر الإنترنت والطلب لم يعد مدينًا بهذا المبلغ (رابط دفع قديم، طلب مدفوع من قبل أو مغلق). أعِد {surplus} للعميل ثم سجّل الاسترداد في الطلب."
 }

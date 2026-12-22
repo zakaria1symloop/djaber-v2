@@ -385,8 +385,11 @@ export type OrdersExportQuery = z.infer<typeof OrdersExportQuerySchema>;
  * CSV columns of 06 "Orders" `POST /orders/import`; `items` = "SKU×qty;SKU×qty" (also `x`, `*`). `orderedAt` (client list
  * Boutique de Lalla 22/11 L80): the order date of the file — Africa/Algiers wall time « dd/mm/yyyy [hh:mm] », « yyyy-mm-dd
  * [hh:mm] » or an Excel date cell; absent ⇒ the import time.
+ * Client row 80 / PV-03 D3 (21/12): an order delivered to a courier office (stop desk) is said by `deliveryType` (« Type de
+ * livraison » = Bureau / Domicile), by `stopdesk` (« Stop desk » = 1 / 0, or the office's name or code) or by the address
+ * cell itself (« Bureau », « Bureau <office name> » — what Commandes › Exporter writes).
  */
-export const ORDER_IMPORT_FIELDS = ['clientName', 'phone', 'wilaya', 'commune', 'address', 'items', 'note', 'orderedAt'] as const;
+export const ORDER_IMPORT_FIELDS = ['clientName', 'phone', 'wilaya', 'commune', 'address', 'items', 'note', 'orderedAt', 'deliveryType', 'stopdesk'] as const;
 export type OrderImportField = (typeof ORDER_IMPORT_FIELDS)[number];
 /** Columns every order file needs. */
 export const ORDER_IMPORT_REQUIRED_FIELDS: readonly OrderImportField[] = ['clientName', 'phone', 'items'];
@@ -406,15 +409,20 @@ export type OrderImportPreviewRow = {
   row: number;
   ok: boolean;
   /** `orderedAt`: ISO instant (UTC) read from the order-date column; null ⇒ the order is dated at the commit (absent in previews made before L80) */
-  values: { clientName: string | null; phone: string | null; wilayaId: number | null; wilaya: string | null; commune: string | null; communeId: number | null; address: string | null; note: string | null; orderedAt?: string | null; items: { sku: string; quantity: number; productId: string | null; variantId: string | null; name: string | null; unitPrice: number | null }[] };
-  /** subtotal of the lines at catalogue prices + the grid fee (informative) */
+  /** `isStopdesk` (row 80, absent on a home row and in older previews): delivered to a courier office at the office fee; `stopdeskId` / `stopdeskName` = the office found from the file (null: none named, or the one named was not found — see `warnings`) */
+  values: { clientName: string | null; phone: string | null; wilayaId: number | null; wilaya: string | null; commune: string | null; communeId: number | null; address: string | null; note: string | null; orderedAt?: string | null; isStopdesk?: boolean; stopdeskId?: string | null; stopdeskName?: string | null; items: { sku: string; quantity: number; productId: string | null; variantId: string | null; name: string | null; unitPrice: number | null }[] };
+  /** subtotal of the lines at catalogue prices + the grid fee of the delivery type (informative) */
   total: number | null;
   /** services only, no delivery address in the file: the order is created without delivery and without fee (absent in older previews) */
   noDelivery?: boolean;
   /** an existing client with this phone (found) or a new one (created) */
   client: 'existing' | 'new' | null;
   errors: OrderImportRowError[];
-  /** the row is imported, but: `ORDER_INSUFFICIENT_STOCK { product, beyond }` = units ordered beyond the free stock of a product sold out of stock */
+  /**
+   * the row is imported, but: `ORDER_INSUFFICIENT_STOCK { product, beyond }` = units ordered beyond the free stock of a product sold
+   * out of stock; `NOT_FOUND { office, wilaya, offices }` on `stopdesk` (row 80) = the office named in the file is not among the
+   * `offices` known for that wilaya — the order is created as an office order without an office chosen
+   */
   warnings?: OrderImportRowError[];
 };
 export type OrderImportPreviewResult = {
