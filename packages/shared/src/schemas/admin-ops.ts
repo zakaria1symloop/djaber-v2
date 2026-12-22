@@ -42,7 +42,9 @@ const pageSize = z.coerce.number().refine((n) => n === 25 || n === 50 || n === 1
 const paging = { page: z.coerce.number().int().min(1).default(1), pageSize };
 const ids = z.array(id).min(1, 'validation.required').max(100, 'validation.length');
 /** Admin writes touching a merchant need `reason ≥ 10 chars` (06 §9) — enforced by the service as 422 ADMIN_REASON_REQUIRED. */
-const reason = z.string().trim().max(500, 'validation.length');
+/** Longest texts of the platform settings forms (ADM-13): the fields carry them as `maxLength`, the schemas below refuse more (21/12). */
+export const ADMIN_TEXT_MAX = { reason: 500, flagDescription: 500, metaNotes: 1000, legalUrl: 2048, email: 254 } as const;
+const reason = z.string().trim().max(ADMIN_TEXT_MAX.reason, 'validation.length');
 const note = z.string().trim().max(1000, 'validation.length');
 /** Texts edited in every locale at once (api-contract §1.1 "admin resources that edit all locales"). */
 export const OpsLocalizedTextSchema = z
@@ -207,7 +209,10 @@ export type ModerationStatsDto = {
   urgent: number;
   appealsPending: number;
   autoApproved7d: number;
+  /** KPI tile « rejetés · 7 j »: refused in the last 7 days, contested ones included */
   rejected7d: number;
+  /** count of the « Rejetés » tab = the rows it lists: every item `rejected` or `appeal_rejected`, whatever its date (MOD-030) */
+  rejectedTotal: number;
   rejectedByReason: { decision: string; count: number }[];
   rejectionRatePct: number;
   medianDelayMinutes: number | null;
@@ -405,7 +410,7 @@ export const PlatformLimitsSchema = z
   .strict();
 export type PlatformLimits = z.infer<typeof PlatformLimitsSchema>;
 /** PFS-04 "public URL for account deletion and DPO e-mail configured here". */
-export const LegalContactsSchema = z.object({ accountDeletionUrl: z.string().trim().url('validation.url').max(2048).startsWith('https://', 'validation.url'), dpoEmail: z.string().trim().email('validation.email').max(254) }).strict();
+export const LegalContactsSchema = z.object({ accountDeletionUrl: z.string().trim().url('validation.url').max(ADMIN_TEXT_MAX.legalUrl, 'validation.length').startsWith('https://', 'validation.url'), dpoEmail: z.string().trim().email('validation.email').max(ADMIN_TEXT_MAX.email, 'validation.length') }).strict();
 /** Sensitive categories of 04 §12 (keywords matched against the category name, case/diacritic-insensitive). */
 export const SensitiveCategoriesSchema = z.object({ keywords: z.array(z.string().trim().min(2).max(60)).max(200) }).strict();
 /** PV 22/10 PV2 — `manualReviewAll`: no auto-approval, every product waits for an admin decision before it is sold. */
@@ -444,7 +449,7 @@ const flagTargeting = z.object({ planSlugs: z.array(z.string().max(40)).max(20).
 export const FeatureFlagCreateSchema = z
   .object({
     key: FLAG_KEY,
-    description: z.string().trim().max(500, 'validation.length').nullable().optional(),
+    description: z.string().trim().max(ADMIN_TEXT_MAX.flagDescription, 'validation.length').nullable().optional(),
     webPct: z.number().int().min(0, 'validation.range').max(100, 'validation.range').default(0),
     mobilePct: z.number().int().min(0, 'validation.range').max(100, 'validation.range').default(0),
     targeting: flagTargeting.default({}),
@@ -461,7 +466,7 @@ export const FeatureFlagsQuerySchema = z.object({ platform: z.enum(['web', 'mobi
 export const LegalPublishSchema = z.object({ version: z.number().int().min(1, 'validation.range'), isMajor: z.boolean(), cmsEntryId: id, reason: reason.optional() }).strict();
 export type LegalPublishInput = z.infer<typeof LegalPublishSchema>;
 export const MetaPermissionPatchSchema = z
-  .object({ status: z.enum(MetaPermissionStatusValues), submittedAt: instant.nullable().optional(), decidedAt: instant.nullable().optional(), notes: z.string().trim().max(1000).nullable().optional(), feature: z.string().trim().max(120).optional() })
+  .object({ status: z.enum(MetaPermissionStatusValues), submittedAt: instant.nullable().optional(), decidedAt: instant.nullable().optional(), notes: z.string().trim().max(ADMIN_TEXT_MAX.metaNotes, 'validation.length').nullable().optional(), feature: z.string().trim().max(120).optional() })
   .strict();
 export type MetaPermissionPatchInput = z.infer<typeof MetaPermissionPatchSchema>;
 export const MetaAppSchema = z.object({ appId: z.string().trim().regex(/^\d{5,30}$/, 'validation.invalid'), appSecret: z.string().trim().min(8, 'validation.length').max(200).optional() }).strict();
@@ -545,6 +550,9 @@ export const IncidentsQuerySchema = z.object({ ...paging, status: csv(z.enum(Inc
 export const STATUS_COMPONENTS = ['messenger_instagram', 'ai_agent', 'web_app', 'mobile_api', 'google_sheets', 'couriers', 'payment', 'notifications'] as const;
 export type StatusComponentKey = (typeof STATUS_COMPONENTS)[number];
 
+/** `POST /admin/queues/:name/replay-failed` puts back this many failed jobs at most per call; its answer gives `replayed` and `remaining` (21/12). */
+export const QUEUE_REPLAY_ALL_MAX = 1000;
+export type QueueReplayAllDto = { queue: string; replayed: number; remaining: number; max: number; jobIds: string[] };
 export type QueueHealthDto = { name: string; waiting: number; active: number; failed: number; delayed: number; completedLastHour: number; p95Ms: number; state: 'ok' | 'warning' | 'incident' | 'paused'; note: string | null; pausable: boolean };
 /** api-contract §3.13 `HealthDto` + 03-events §3.2 fields + `schedulers` ("Lancer maintenant"). */
 export type HealthDto = {

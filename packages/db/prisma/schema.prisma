@@ -1414,6 +1414,7 @@ model Workspace {
   defaultCourierAccountId String?        @unique @db.Uuid
   targetMarginPct        Int             @default(35)
   systemMessages         Json            @default("{}") // {handoff, out_of_hours, out_of_stock, welcome} x {fr,ar,en} (D43); seeded at creation
+  options                Json            @default("{}") // shop options (owner 21/12/2026): choices of the shop, read through `completeShopOptions` (packages/shared schemas/shop-options.ts)
   status                 WorkspaceStatus @default(active)
   suspendedAt            DateTime?
   suspendReason          SuspendReason?

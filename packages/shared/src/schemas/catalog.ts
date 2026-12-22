@@ -2,6 +2,7 @@
 // One source for the API (nestjs-zod DTOs) and the web forms. Field names = contract names. Messages = i18n keys.
 import { z } from 'zod';
 import type { ActionDescriptor } from './common';
+import type { ShopOptions } from './shop-options';
 
 // --- limits (spec values) ---------------------------------------------------------------------------------------------
 export const PRODUCT_IMAGES_MAX = 10; // CAT-02, IMAGES_LIMIT
@@ -189,7 +190,7 @@ export const StockAdjustmentSchema = z
     quantity: stockQty,
     reason: z.enum(STOCK_ADJUSTMENT_REASONS, { errorMap: () => ({ message: 'validation.required' }) }),
     note: emptyToNull(z.string().trim().max(255, 'validation.length')),
-    /** Admin+: lets `out` go below zero */
+    /** Admin+ « Forcer »: lets `out` go below zero and, when the shop option `reservedStockRemoval` is `warn`, take units held by open orders (never when it is `refuse`) */
     force: z.boolean().optional(),
   })
   .strict()
@@ -198,6 +199,21 @@ export const StockAdjustmentSchema = z
   });
 export const ReverseMovementSchema = z.object({ note: emptyToNull(z.string().trim().max(255, 'validation.length')) }).strict();
 export type StockAdjustmentInput = z.infer<typeof StockAdjustmentSchema>;
+
+/**
+ * Shop option `reservedStockRemoval` (04 §3, client row 95, owner decision 21/12/2026) — may a manual exit take the stock
+ * on hand from `before` to `after` while the open (`new`) orders hold `reserved` units? `null` = it is saved. Otherwise
+ * the figures of the refusal: `free` = the units no order holds; `forceable` = « Forcer » passes it (`warn`), which
+ * `refuse` never allows. Never concerned: an entry, an exit that leaves the reserved units on hand, a product that holds
+ * nothing (`reserved` 0 — a product sold beyond its stock), the choice `allow` (the behaviour of before 21/12).
+ * One rule for the API (`StockService.move`) and the dialog « Ajuster le stock ».
+ */
+export const reservedRemovalRefusal = (o: { choice: ShopOptions['reservedStockRemoval']; before: number; after: number; reserved: number; force?: boolean }): { reserved: number; free: number; forceable: boolean } | null => {
+  if (o.choice === 'allow' || o.reserved <= 0) return null;
+  if (o.after >= o.before || o.after >= o.reserved) return null;
+  if (o.choice === 'warn' && o.force) return null;
+  return { reserved: o.reserved, free: Math.max(0, o.before - o.reserved), forceable: o.choice === 'warn' };
+};
 
 // --- bulk actions (06 §8.6) ---------------------------------------------------------------------------------------------
 const ids = z.array(id, { required_error: 'validation.required', invalid_type_error: 'validation.invalid' }).min(1, 'validation.required').max(BULK_MAX_IDS, 'validation.length');
@@ -338,6 +354,8 @@ export type VariantView = {
   minStock: number;
   isActive: boolean;
   stockState: 'ok' | 'low' | 'out';
+  /** `GET /products/:id` only: units of this variant held by the open (`new`) orders — 0 for a product sold beyond its stock (client row 95: the dialog « Ajuster le stock » names them) */
+  reserved?: number;
 };
 export type ProductImageView = {
   id: string;

@@ -8,6 +8,7 @@ import {
   CreateVariantSchema,
   GenerateVariantsSchema,
   ImportMappingSchema,
+  reservedRemovalRefusal,
   StockAdjustmentSchema,
   UpdateProductSchema,
 } from './catalog';
@@ -80,6 +81,43 @@ describe('variants, categories, stock, import mapping', () => {
     const jobId = '018f0000-0000-7000-8000-000000000000';
     expect(fields(ImportMappingSchema, { jobId, mapping: { name: 'Nom', price: 'Prix', stock: null } })).toEqual({});
     expect(Object.keys(fields(ImportMappingSchema, { jobId, mapping: { title: 'Nom' } }))).toEqual(['mapping.title']);
+  });
+});
+
+describe('reservedRemovalRefusal — shop option reservedStockRemoval (04 §3, client row 95)', () => {
+  const stk = { before: 5, after: 2, reserved: 3 }; // STK-023: stock 5, 3 held by open orders, exit of 3
+  it('warn (default): an exit that takes reserved units is refused with the figures, and passes with « Forcer »', () => {
+    expect(reservedRemovalRefusal({ choice: 'warn', ...stk })).toEqual({ reserved: 3, free: 2, forceable: true });
+    expect(reservedRemovalRefusal({ choice: 'warn', ...stk, force: false })).toEqual({ reserved: 3, free: 2, forceable: true });
+    expect(reservedRemovalRefusal({ choice: 'warn', ...stk, force: true })).toBeNull();
+    // STK-022: the only unit is reserved
+    expect(reservedRemovalRefusal({ choice: 'warn', before: 1, after: 0, reserved: 1 })).toEqual({ reserved: 1, free: 0, forceable: true });
+  });
+
+  it('refuse: the same refusal, « Forcer » does not pass it', () => {
+    expect(reservedRemovalRefusal({ choice: 'refuse', ...stk })).toEqual({ reserved: 3, free: 2, forceable: false });
+    expect(reservedRemovalRefusal({ choice: 'refuse', ...stk, force: true })).toEqual({ reserved: 3, free: 2, forceable: false });
+  });
+
+  it('allow: the behaviour of before 21/12 — never refused', () => {
+    expect(reservedRemovalRefusal({ choice: 'allow', ...stk })).toBeNull();
+    expect(reservedRemovalRefusal({ choice: 'allow', before: 1, after: 0, reserved: 1 })).toBeNull();
+  });
+
+  it('every choice: an exit that leaves the reserved units on hand, an entry and a product that holds nothing are never refused', () => {
+    for (const choice of ['warn', 'refuse', 'allow'] as const) {
+      expect(reservedRemovalRefusal({ choice, before: 5, after: 3, reserved: 3 })).toBeNull(); // STK-025: exactly the free units
+      expect(reservedRemovalRefusal({ choice, before: 5, after: 4, reserved: 3 })).toBeNull();
+      expect(reservedRemovalRefusal({ choice, before: 1, after: 4, reserved: 3 })).toBeNull(); // an entry, even when it stays under the reserved units
+      expect(reservedRemovalRefusal({ choice, before: 2, after: 2, reserved: 3 })).toBeNull(); // no change
+      expect(reservedRemovalRefusal({ choice, before: 5, after: 0, reserved: 0 })).toBeNull(); // nothing held (also a product sold beyond its stock)
+      expect(reservedRemovalRefusal({ choice, before: 5, after: -2, reserved: 0, force: true })).toBeNull(); // below zero is the other rule (STOCK_INSUFFICIENT + « Forcer »)
+    }
+  });
+
+  it('a stock already under the reserved units: lowering it further is refused, no unit is free', () => {
+    expect(reservedRemovalRefusal({ choice: 'warn', before: 2, after: 1, reserved: 3 })).toEqual({ reserved: 3, free: 0, forceable: true });
+    expect(reservedRemovalRefusal({ choice: 'refuse', before: 5, after: -2, reserved: 3, force: true })).toEqual({ reserved: 3, free: 2, forceable: false });
   });
 });
 

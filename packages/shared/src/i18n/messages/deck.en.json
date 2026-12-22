@@ -761,5 +761,7 @@
  "notification.member.role_changed.readOnly.title": "Your access is read-only: the shop's plan has reached its member limit",
  "notification.member.role_changed.restored.title": "Your full access to the shop is restored",
  "notification.channel.needs_reconnect.released.title": "{page}: page removed from your workspace by Djaber",
- "notification.channel.needs_reconnect.released.body": "The AI no longer replies on this page. Write to support if this was not expected."
+ "notification.channel.needs_reconnect.released.body": "The AI no longer replies on this page. Write to support if this was not expected.",
+ "notification.payment.received.surplus.title": "Extra payment #{number}: {surplus} to refund",
+ "notification.payment.received.surplus.body": "This online payment arrived when the order no longer owed that amount (old payment link, order already paid or closed). Refund {surplus} to the customer, then record the refund on the order."
 }

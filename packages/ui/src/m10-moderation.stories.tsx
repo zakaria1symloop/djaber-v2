@@ -27,10 +27,10 @@ export const QueueRows: Story = {
           title="Parfum « Sauvage » 100 ml"
           urgentLabel="URGENT"
           meta="DAR EL OUD · CONFIANCE : STANDARD"
-          reason="IA : Marque protégée dans le titre · prix 1 800 DA (−80 % vs référence)"
+          reason="Analyse automatique : Marque protégée dans le titre · prix 1 800 DA (−80 % vs référence)"
           score="0,31"
           scoreTone="danger"
-          scoreMeta="SCORE IA · 2 h 40"
+          scoreMeta="SCORE · 2 h 40"
           actions={<Actions />}
           active
         />
@@ -39,13 +39,56 @@ export const QueueRows: Story = {
           thumbnail={<span className="block size-full" />}
           title="iPhone 15 Pro reconditionné"
           meta="TECH STORE ALGER · CONFIANCE : NOUVEAU"
-          reason="IA : Catégorie électronique sensible · 1 seule image · pas de garantie mentionnée"
+          reason="Analyse automatique : Catégorie électronique sensible · 1 seule image · pas de garantie mentionnée"
           score="0,52"
           scoreTone="danger"
-          scoreMeta="SCORE IA · 1 h 10"
+          scoreMeta="SCORE · 1 h 10"
           actions={<Actions />}
         />
-        <ModerationRow thumbnail={<span className="block size-full" />} title="Lot de 50 cartouches imprimante" meta="MAISON LINA · CONFIANCE : TRUSTED" reason="IA : pré-filtrage indisponible" score="—" scoreMeta="SCORE IA · 0 h 05" actions={<Actions />} />
+        <ModerationRow thumbnail={<span className="block size-full" />} title="Lot de 50 cartouches imprimante" meta="MAISON LINA · CONFIANCE : TRUSTED" reason="Analyse automatique : pré-filtrage indisponible" score="—" scoreMeta="SCORE · 0 h 05" actions={<Actions />} />
+      </Card>
+    </Frame>
+  ),
+};
+
+// MOD-029: a refused row says why in the row itself — status, motif, short form of the message sent to the merchant
+export const RejectedRows: Story = {
+  render: () => (
+    <Frame>
+      <Card className="overflow-hidden">
+        <ModerationRow
+          thumbnail={<span className="block size-full" />}
+          title="Montre connectée Ultra"
+          meta="PRODUIT · TECH STORE ALGER · CONFIANCE : STANDARD"
+          verdict="REFUSÉ · Prix / description trompeuse — Le prix annoncé ne correspond pas au produit montré sur les photos, merci de corriger…"
+          reason="Analyse automatique : prix 1 800 DA (−80 % vs référence)"
+          score="0,48"
+          scoreTone="danger"
+          scoreMeta="SCORE · 26 h 10"
+          actions={<IconButton size="sm" label="Actions">⋯</IconButton>}
+          active
+        />
+        <ModerationRow
+          thumbnail={<span className="block size-full" />}
+          title="Briquet tempête"
+          meta="PRODUIT · MAISON LINA · CONFIANCE : TRUSTED"
+          verdict="REFUSÉ · Produit interdit — Refusé automatiquement : la catégorie « Univers tabac » fait partie des catégories interdites sur Djaber…"
+          reason="Analyse automatique : Catégorie interdite (tabac) · Aucune image"
+          score="0,25"
+          scoreTone="danger"
+          scoreMeta="SCORE · 0 h 00"
+          actions={<IconButton size="sm" label="Actions">⋯</IconButton>}
+        />
+        <ModerationRow
+          thumbnail={<span className="block size-full" />}
+          title="Bougie parfumée"
+          meta="PRODUIT · DAR EL OUD · CONFIANCE : NOUVEAU"
+          verdict="REFUS MAINTENU · Autre — Le titre contient un texte publicitaire."
+          score="0,95"
+          scoreTone="success"
+          scoreMeta="SCORE · 49 h 30"
+          actions={<IconButton size="sm" label="Actions">⋯</IconButton>}
+        />
       </Card>
     </Frame>
   ),
@@ -115,7 +158,7 @@ export const Legend: Story = {
   render: () => (
     <Frame>
       <div className="grid gap-2 sm:grid-cols-2">
-        <LegendNote title="AUTO-APPROUVÉ">score IA ≥ 0,9 ET marchand standard/trusted ET catégorie non sensible → visible immédiatement, revu par échantillon 5 %</LegendNote>
+        <LegendNote title="AUTO-APPROUVÉ">score ≥ 0,9 ET marchand standard/trusted ET catégorie non sensible → visible immédiatement, revu par échantillon 5 %</LegendNote>
         <LegendNote title="SLA">2 h ouvrées · &gt; 2 h = urgent · file assignable aux modérateurs (rôle Modérateur)</LegendNote>
       </div>
     </Frame>

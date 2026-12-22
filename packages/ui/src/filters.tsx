@@ -80,6 +80,7 @@ export function FilterCheckList({
   value,
   onChange,
   searchPlaceholder,
+  onSearch,
   emptyLabel,
   maxHeight = 200,
 }: {
@@ -88,11 +89,25 @@ export function FilterCheckList({
   onChange: (next: string[]) => void;
   /** renders the search field when set */
   searchPlaceholder?: string;
+  /**
+   * The list is one page of a longer server list (client row 85): the text typed is handed to the caller after a short
+   * pause, who searches on the server and passes the options found — they are then shown as received, not filtered here.
+   */
+  onSearch?: (q: string) => void;
   emptyLabel?: string;
   maxHeight?: number;
 }) {
   const [q, setQ] = React.useState('');
-  const shown = q.trim() ? options.filter((o) => o.label.toLowerCase().includes(q.trim().toLowerCase())) : options;
+  const search = React.useRef(onSearch);
+  search.current = onSearch;
+  const remote = !!onSearch;
+  React.useEffect(() => {
+    if (!remote) return;
+    // an emptied field (and the opening of the list) asks for the whole list at once
+    const id = window.setTimeout(() => search.current?.(q), q.trim() ? 300 : 0);
+    return () => window.clearTimeout(id);
+  }, [q, remote]);
+  const shown = q.trim() && !remote ? options.filter((o) => o.label.toLowerCase().includes(q.trim().toLowerCase())) : options;
   return (
     <div className="flex flex-col gap-2">
       <ul className="flex flex-col gap-0.5 overflow-y-auto" style={{ maxHeight }}>

@@ -4,13 +4,14 @@
 import * as React from 'react';
 import { Checkbox, cn, Pill } from './primitives';
 
-/* ---------- Queue row: ☐ · thumbnail · name + URGENT · meta · AI reason · score + waiting · ✓ ✕ ⋯ ---------- */
+/* ---------- Queue row: ☐ · thumbnail · name + URGENT · meta · refusal (decided rows) · detected reason · score + waiting · ✓ ✕ ⋯ ---------- */
 export function ModerationRow({
   selection,
   thumbnail,
   title,
   urgentLabel,
   meta,
+  verdict,
   reason,
   score,
   scoreTone,
@@ -28,12 +29,14 @@ export function ModerationRow({
   urgentLabel?: string;
   /** mono line: "DAR EL OUD · CONFIANCE : STANDARD" */
   meta?: React.ReactNode;
-  /** "IA : Marque protégée dans le titre · prix 1 800 DA (−80 % vs référence)" */
+  /** refused item: "REFUSÉ · Prix / description trompeuse — Le prix annoncé ne correspond pas…" (status, motif, short message) */
+  verdict?: React.ReactNode;
+  /** "Analyse automatique : Marque protégée dans le titre · prix 1 800 DA (−80 % vs référence)" */
   reason?: React.ReactNode;
   /** "0,31" */
   score?: string;
   scoreTone?: 'danger' | 'warning' | 'success';
-  /** "SCORE IA · 2 h 40" */
+  /** "SCORE · 2 h 40" */
   scoreMeta?: string;
   /** ✓ / ✕ / ⋯ buttons */
   actions?: React.ReactNode;
@@ -56,6 +59,11 @@ export function ModerationRow({
           {urgentLabel ? <Pill tone="danger">{urgentLabel}</Pill> : null}
         </span>
         {meta ? <span className="mt-0.5 block truncate ts-label-micro text-text-muted">{meta}</span> : null}
+        {verdict ? (
+          <span data-slot="verdict" className="mt-0.5 line-clamp-2 block ts-label-meta text-accent-alert">
+            {verdict}
+          </span>
+        ) : null}
         {reason ? <span className="mt-0.5 line-clamp-2 block ts-label-meta text-accent-starred">{reason}</span> : null}
       </button>
       {score !== undefined ? (

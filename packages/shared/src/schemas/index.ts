@@ -1,6 +1,7 @@
 export * from './common';
 export * from './auth';
 export * from './workspace';
+export * from './shop-options';
 export * from './quick-reply';
 export * from './template-variables';
 export * from './catalog';

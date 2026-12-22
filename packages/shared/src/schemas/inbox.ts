@@ -540,6 +540,8 @@ export type SafetyReportView = {
   clientId: string | null;
   messageId: string | null;
   productId: string | null;
+  /** who / what the report is about, as the shop reads it in Settings › Sécurité (21/12): the customer's or the product's name; null when the card has none */
+  targetLabel: string | null;
   reporter: InboxUserRef | null;
   blockRequested: boolean;
   createdAt: string;

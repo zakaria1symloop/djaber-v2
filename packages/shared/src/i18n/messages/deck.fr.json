@@ -761,5 +761,7 @@
  "notification.member.role_changed.readOnly.title": "Votre accès est en lecture seule : le plan de la boutique a atteint sa limite de membres",
  "notification.member.role_changed.restored.title": "Votre accès complet à la boutique est rétabli",
  "notification.channel.needs_reconnect.released.title": "{page} : page retirée de votre espace par Djaber",
- "notification.channel.needs_reconnect.released.body": "L'IA ne répond plus sur cette page. Écrivez au support si ce n'était pas prévu."
+ "notification.channel.needs_reconnect.released.body": "L'IA ne répond plus sur cette page. Écrivez au support si ce n'était pas prévu.",
+ "notification.payment.received.surplus.title": "Paiement en trop #{number} : {surplus} à rembourser",
+ "notification.payment.received.surplus.body": "Ce paiement en ligne est arrivé alors que la commande ne devait plus ce montant (ancien lien de paiement, commande déjà payée ou clôturée). Remboursez {surplus} au client, puis enregistrez le remboursement sur la commande."
 }
