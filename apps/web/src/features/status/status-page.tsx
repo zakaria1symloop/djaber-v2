@@ -41,10 +41,11 @@ export function PublicStatusPage() {
       {/* PublicLayout header (M11): marketing links Fonctionnalités · Tarifs · Aide · Statut + the status page's own actions */}
       <PublicHeader
         wideActions
+        menuAction={{ label: t('status.subscribe.open'), onSelect: () => setSubscribing(true) }}
         actions={
           <>
-            {/* on phones the link wraps on two short lines inside the 88 px header instead of four lines spilling out of it */}
-            <button type="button" onClick={() => setSubscribing(true)} className="min-w-0 text-end text-[13px] leading-tight text-text-secondary hover:text-text-primary sm:text-start sm:text-[15px]" data-testid="status-subscribe-open">
+            {/* too long for a phone header: there it is the first line of the menu (menuAction) */}
+            <button type="button" onClick={() => setSubscribing(true)} className="min-w-0 text-start text-[14px] leading-tight text-text-secondary hover:text-text-primary max-sm:hidden" data-testid="status-subscribe-open">
               {t('status.subscribe.open')}
             </button>
             <Link href="/login" className={buttonClass({ variant: 'primary', className: 'shrink-0 !whitespace-nowrap' })}>

@@ -42,6 +42,7 @@ Rebuild of Djaber AI (AI sales agent for Facebook / Instagram shops, Algerian ma
 | 12 | [12-screen-states.md](12-screen-states.md) | Per-screen states, permissions, RTL |
 | 13 | [13-acceptance-tests.md](13-acceptance-tests.md) | Test scenarios mapped to requirement IDs |
 | 14 | [14-mobile-app.md](14-mobile-app.md) | Flutter mobile app — Mobile V2 Figma reading rules, scope (web-only list), mobile-only rules, screen map, mobile endpoints, phase. Refines module MOB (03 §21) and wins over it |
+| 15 | [15-vitrine.md](15-vitrine.md) | Public website redesign (direction 22/12/2026), section by section. Wins over the PUB Figma frames for the sections it describes |
 
 Audit trail: `../audit/` (independent Fable audit, self-audit, V1 inventories, final consistency audit of 2026-10-11 with its decisions log and Figma text-fix list). All findings of 2026-10-05 and 2026-10-11 are applied in this revision.
 

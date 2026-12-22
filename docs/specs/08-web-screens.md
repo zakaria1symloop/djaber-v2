@@ -216,6 +216,7 @@ The Figma "Web V2" page (124 frames, sections 00 → 14) is **ahead** of §4; th
 - `DLG — Platform admin — dialogs catalogue`: Créer un plan (slug, names FR/AR/EN, prices, trial, order, limits −1, features, visibility, validation, card preview), Supprimer le plan (blocked → migrate / archive), Abonnement — créer / modifier (reason; `SUBSCRIPTION_ALREADY_ACTIVE`), Suspendre (reason list, e-mail), Ajouter des crédits, Libérer la page (proof of ownership), Clé fournisseur IA (test states), Modèle IA (costs, context, timeout, fallback threshold), Nouveau préréglage, Nouvelle entrée CMS, Exporter le journal d'audit, Changer le rôle plateforme (2FA; errors), Inviter un membre plateforme, Créer un espace pour un client, Programmer la suppression.
 
 ### 7.12 Public pages (section 13)
+Redesign of 22/12/2026: [15-vitrine.md](15-vitrine.md) wins over the PUB frames for the sections it describes.
 `PUB — Legal (CMS) · Landing & help · Meta data-deletion status`, `PUB — Pricing page (plans · FAQ · CTA)`, `PUB — Public account deletion page (djaber.ai/compte/suppression)`, `PUB — Public status page (status.djaber.ai)` (03 §36). Visitors' "Contact" links are `mailto:` the support mailbox (`NEXT_PUBLIC_SUPPORT_EMAIL`); landing CTA "Voir les fonctionnalités", help "Bien démarrer" (figma-text-fixes).
 
 ### 7.13 Navigation additions

@@ -274,6 +274,7 @@ One scenario per rule; IDs `AT-<area>-nn`. Columns: scenario (Given / When / The
 | AT-PUB-03 | Meta data-deletion status: unknown code ⇒ 404 INTROUVABLE; pending ⇒ EN COURS with date; done ⇒ TERMINÉ listing anonymised items (`summary`); processed without any match ⇒ AUCUNE DONNÉE with the e-mail path | PUB-05, MSG-08 | I/E |
 | AT-PUB-04 | Public deletion page: unknown e-mail ⇒ same "si un compte existe…" (timing ±50 ms); 4th request in an hour from one IP ⇒ `RATE_LIMITED` with the same neutral text; a second request for the same address (any IP) while its link is valid ⇒ same answer, no new e-mail, the first link still works; one deletion e-mail per address per 24 h (UX-061); expired link ⇒ `ACCOUNT_DELETION_TOKEN_EXPIRED` page | PUB-06, DEL-01, FL-22 F-1/F-2 | I/E |
 | AT-PUB-05 | Public tracking page `/s/:code` shows the mapped timeline only (no phone), "Signaler ce vendeur" creates `Report(reporterKind=end_customer)` | PUB-08, SAFE-09 | I/E |
+| AT-PUB-06 | Landing hero: the scene plays until the order of the chat is in the dashboard; Messenger / Instagram buttons; pause stops it; reduced motion shows the finished order; no sideways scroll at 360 / 390 / 768 / 1024 / 1440 px in fr and ar; the phone menu changes the language | PUB-01, PUB-04, 15 §2 | E |
 
 ### Billing, packs, promo, plans, dunning
 

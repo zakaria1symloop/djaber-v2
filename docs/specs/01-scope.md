@@ -57,7 +57,7 @@ NPS (CDC) as a 0–10 survey is out — no survey channel (D22); the post-delive
 | Public API | API keys with scopes, bounded endpoint set, outbound webhooks, Swagger | CDC §8 |
 | Google Sheets | One-way order export | PH2 #03 |
 | Platform admin | Analytics, users/workspaces, plans, subscriptions, AI providers + pricing calculator, cross-workspace viewers, CMS (i18n), audit log | V1, CDC §11.3 |
-| Public site | Landing, features, pricing, help, legal (privacy, terms, cookies, data deletion), CMS pages — ported, light restyle | V1 |
+| Public site | Landing, features, pricing, help, legal (privacy, terms, cookies, data deletion), CMS pages — ported; redesign of 22/12/2026: [15-vitrine.md](15-vitrine.md) | V1 |
 | Mobile app | Flutter; every merchant feature except the web-only list of [14-mobile-app.md](14-mobile-app.md) §2; push; `djaber://` deep links; credit packs by store IAP; no plan checkout on mobile | PH2 #02, 14-mobile-app.md, Figma pages Mobile V2 (base FR) + Screens (AR/EN) |
 
 ### 4.2 Out of scope (with reason)

@@ -9,7 +9,7 @@ const Busy = ({ children, testid = 'public-skeleton' }: { children: ReactNode; t
   const t = useT();
   return (
     // at least one screen tall: the footer stays below the fold until the content of unknown length replaces the skeleton
-    <div role="status" aria-label={t('common.loading')} aria-busy="true" className="flex min-h-[calc(100dvh-88px)] w-full flex-col" data-testid={testid}>
+    <div role="status" aria-label={t('common.loading')} aria-busy="true" className="flex min-h-[calc(100dvh-72px)] w-full flex-col" data-testid={testid}>
       {children}
     </div>
   );
@@ -31,14 +31,25 @@ export function LandingSkeleton() {
   const t = useT();
   return (
     <Busy>
-      <Band>
-        <Skeleton className="h-9 w-[min(560px,90%)]" />
-        <Skeleton className="h-4 w-[min(420px,80%)]" />
-        <div className="flex gap-2">
-          <Skeleton className="h-10 w-28" />
-          <Skeleton className="h-10 w-32" />
+      {/* vitrine hero: same blocks as features/public/vitrine/hero.tsx */}
+      <div className="w-full border-b border-line-hairline">
+        <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-10 px-4 pb-14 pt-10 md:px-12 md:pb-20 md:pt-14 xl:gap-12">
+          <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-end xl:gap-12">
+            <div className="flex flex-col gap-4 md:gap-5">
+              <Skeleton className="h-6 w-[min(340px,90%)]" />
+              <Skeleton className="h-[120px] w-[min(720px,95%)] md:h-[136px]" />
+            </div>
+            <div className="flex flex-col gap-5">
+              <Skeleton className="h-14 w-full max-w-[560px]" />
+              <div className="flex gap-2.5">
+                <Skeleton className="h-12 w-32" />
+                <Skeleton className="h-12 w-48" />
+              </div>
+            </div>
+          </div>
+          <Skeleton className="h-[430px] w-full !rounded-[20px] lg:h-[clamp(430px,calc(100dvh-442px),540px)]" />
         </div>
-      </Band>
+      </div>
       <Band>
         <Skeleton className="h-8 w-48" />
         <Blocks />

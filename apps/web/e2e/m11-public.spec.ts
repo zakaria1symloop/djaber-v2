@@ -62,6 +62,59 @@ test('PUB-01 — landing: header links, hero, 6 feature blocks, plans, footer, h
   await ctx.close();
 });
 
+test('AT-PUB-06 — vitrine hero: the order of the chat reaches the dashboard, Messenger / Instagram, pause, reduced motion, 5 widths fr / ar, phone menu', async ({ browser }) => {
+  const ctx = await visitor(browser);
+  const page = await ctx.newPage();
+  await page.goto('/fr');
+  await settled(page);
+  const stage = page.getByTestId('hero-stage');
+  await expect(stage).toHaveAttribute('data-scene', 'fashion');
+  // plays by itself, up to the order in the dashboard
+  await expect(stage).toHaveAttribute('data-step', '8', { timeout: 25_000 });
+  await expect(stage).toContainText('Commande prise par l’IA');
+  await expect(stage).toContainText('CMD-1042');
+  // pause: the step no longer moves; the other network can still be opened and shows its finished order
+  await page.getByTestId('hero-play').click();
+  await expect(stage).toHaveAttribute('data-playing', 'false');
+  await page.getByTestId('hero-platform-instagram').click();
+  await expect(stage).toHaveAttribute('data-scene', 'beauty');
+  await expect(stage).toHaveAttribute('data-step', '8');
+  await expect(page.getByTestId('hero-platform-instagram')).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(1500);
+  await expect(stage).toHaveAttribute('data-step', '8');
+  await expectNoA11yViolations(page);
+  for (const locale of ['fr', 'ar'])
+    for (const width of [360, 390, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`/${locale}`);
+      await settled(page);
+      await expect(page.getByTestId('hero-stage')).toBeVisible();
+      await noHorizontalScroll(page);
+    }
+  // phone menu: pages and languages
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByTestId('public-nav-menu').click();
+  await page.getByRole('menuitem', { name: 'Français' }).click();
+  await expect(page).toHaveURL(/\/fr$/);
+  // status page on a phone: the long « S'abonner » action is in the menu and opens its dialog
+  await page.goto('/fr/status');
+  await settled(page);
+  await expect(page.getByTestId('status-subscribe-open')).toBeHidden();
+  await page.getByTestId('public-nav-menu').click();
+  await page.getByRole('menuitem', { name: /S.abonner aux incidents/ }).click();
+  await expect(page.getByTestId('status-subscribe-email')).toBeVisible();
+  await ctx.close();
+
+  // reduced motion: the finished order at once, nothing moves
+  const calm = await browser.newContext({ locale: 'fr-DZ', reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
+  const still = await calm.newPage();
+  await still.goto('/fr');
+  await settled(still);
+  await expect(still.getByTestId('hero-stage')).toHaveAttribute('data-step', '8');
+  await expect(still.getByTestId('hero-stage')).toHaveAttribute('data-playing', 'false');
+  await calm.close();
+});
+
 test('AT-PUB-01 — pricing lists the visible plans only, yearly toggle −17 %, FAQ, CTA → sign-up with the trial', async ({ browser, request }) => {
   const [plans, faq, packs] = await Promise.all([data<Plan[]>(request, '/plans'), data<{ body: string }>(request, '/cms/pricing-faq?lang=fr'), data<{ priceWebDzd: number }[]>(request, '/credit-packs')]);
   const paid = plans.filter((p) => p.priceMonthly > 0);

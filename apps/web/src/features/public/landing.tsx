@@ -1,6 +1,6 @@
 'use client';
 // `/` landing and `/features` (Figma "PUB — Legal (CMS) · Landing & help · Meta data-deletion status", landing part;
-// PUB-04): hero from `CmsEntry(landing)` ("Votre vendeur IA sur Messenger & Instagram", Essai gratuit · Voir une démo),
+// PUB-04; vitrine redesign: docs/specs/15-vitrine.md, section by section): hero from `CmsEntry(landing)` ("Votre vendeur IA sur Messenger & Instagram", Essai gratuit · Voir une démo),
 // the 6 feature blocks of `CmsEntry(features)` (one `## ` section each), the plans of `GET /plans`. Full-bleed
 // sections, designed content width (1120 px). States: published · locale fallback banner · section error (Réessayer).
 import type { CmsEntryDto } from '@djaber/shared';
@@ -12,6 +12,7 @@ import { useT } from '@/lib/i18n';
 import { markdownSections, type PublicPlan } from './logic';
 import { PricingCards } from './pricing-cards';
 import { CmsBody, FallbackBanner, PreviewBanner, PublicError } from './shared';
+import { Hero } from './vitrine/hero';
 
 import type { Read } from '@/lib/public-fetch';
 
@@ -46,21 +47,7 @@ export function LandingView({ hero, features, plans }: { hero: CmsEntryDto | nul
           {fallbackFrom ? <FallbackBanner requested={fallbackFrom} /> : null}
         </div>
       ) : null}
-      <Section data-testid="landing-hero">
-        <MarketingHeading title={hero?.title || t('public.meta.landing')} />
-        <div className="max-w-[640px] text-center">
-          {hero?.body ? <CmsBody body={hero.body} className="flex flex-col gap-2 [&_p]:text-[15px]" /> : <p className="text-[15px] text-text-secondary">{t('public.meta.landing.description')}</p>}
-        </div>
-        <div className="flex flex-wrap justify-center gap-2">
-          <Link href="/signup" className={buttonClass({ variant: 'primary' })} data-testid="landing-trial">
-            {t('public.landing.cta.trial')}
-          </Link>
-          {/* no demo exists: the second CTA says where it leads (assumptions-log 2026-10-15) */}
-          <Link href="/features" className={buttonClass({})} data-testid="landing-features">
-            {t('public.landing.cta.features')}
-          </Link>
-        </div>
-      </Section>
+      <Hero hero={hero} />
       <Section>
         <MarketingHeading level={2} title={features.ok && features.data ? features.data.title : t('public.landing.features.title')} />
         {!features.ok ? <PublicError refId={features.ref} /> : features.data ? <FeatureGrid entry={features.data} /> : null}
