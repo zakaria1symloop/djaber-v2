@@ -105,11 +105,21 @@ export function reachableFiles() {
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const KEYISH = /^[a-z][\w-]*(?:\.[\w-]+)*\.?$/i;
-/** The keys a source text can produce (see the header). */
+/**
+ * The source without its comments. A comment may hold a lone backtick or apostrophe (« the `status of … », « can't »), which
+ * shifts the pairing of every template literal after it: on 21/12 `tracking.public.summary.${status}` of
+ * features/delivery/logic.ts was read as the inside of a comment, and the public tracking page showed the raw key
+ * « tracking.public.summary.sent » to customers (workflow retest 22/12, DLV-012 … DLV-046).
+ */
+export const withoutComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[\s;,{}()])\/\/[^\n]*/g, '$1');
+
+/** The keys a source text can produce (see the header): read with its comments (as before) and without them. */
 export function keysIn(src, all) {
   const found = new Set();
   const prefixes = new Set();
   const patterns = [];
+  const bare = withoutComments(src);
+  if (bare !== src) for (const k of keysIn(bare, all)) found.add(k);
   // plain strings
   for (const m of src.matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"/g)) {
     const s = m[1] ?? m[2];
@@ -130,6 +140,13 @@ export function keysIn(src, all) {
     const parts = body.split(/\$\{(?:[^{}]|\{[^{}]*\})*\}/);
     if (!/^[a-z][\w-]*\./i.test(parts[0])) continue; // `/help/${slug}`, `${a} ${b}`: not a key
     patterns.push(new RegExp(`^${parts.map(esc).join('.+')}$`));
+  }
+  // the same templates read line by line: a lone backtick earlier in the file (in a comment, or in a regex such as
+  // /[-'`]/) shifts the pairing above, and the template is then read as the outside of two others — this is how
+  // `tracking.public.summary.${status}` was lost on 21/12 (see `withoutComments`)
+  for (const m of src.matchAll(/`([a-z][\w-]*\.[^`\n]*\$\{[^`\n]*)`/gi)) {
+    const parts = m[1].split(/\$\{(?:[^{}]|\{[^{}]*\})*\}/);
+    if (/^[a-z][\w-]*(?:\.[\w-]+)*\.$/i.test(parts[0])) patterns.push(new RegExp(`^${parts.map(esc).join('.+')}$`));
   }
   for (const k of all) {
     if (found.has(k)) continue;

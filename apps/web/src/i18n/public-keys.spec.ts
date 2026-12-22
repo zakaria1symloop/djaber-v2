@@ -26,6 +26,20 @@ describe('public i18n subset (PUBLIC-04)', () => {
     expect(missing).toEqual([]);
   });
 
+  // workflow retest 22/12 (DLV-012 … DLV-046): since the upload of 22/12 the public tracking page showed the raw key
+  // « tracking.public.summary.sent » — `publicSummaryKey` builds it with a template, and a lone backtick earlier in the
+  // file (a regex /[-'`]/) had shifted the pairing of the templates, so the collector no longer saw it
+  it('the tracking page has the sentence of every parcel state, for a courier and for an own delivery', () => {
+    const subset = new Set<string>(PUBLIC_KEYS);
+    for (const s of ['pending', 'sent', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'failed', 'returned', 'cancelled', 'stale', 'self.sent', 'self.stale']) expect(subset.has(`tracking.public.summary.${s}`), s).toBe(true);
+  });
+
+  it('a template is found whatever stands before it: a lone backtick in a regex or in a comment', () => {
+    const all = new Set(['a.b.one', 'a.b.two', 'x.y']);
+    const src = ["const r = /[-'`]/g; // the ` of a comment", 'const k = (s: string) => `a.b.${s}`;'].join('\n');
+    expect([...(keysIn(src, all) as Set<string>)].sort()).toEqual(['a.b.one', 'a.b.two']);
+  });
+
   it('follows the import graph from the public entries (auth card, tracking page, status page, providers, 404)', () => {
     const rel = files.map((f) => f.replace(/\\/g, '/'));
     for (const f of [
