@@ -8,6 +8,7 @@
 // A failing case does not stop the run: the report is always written. Every failure is run a second time.
 //
 // Options:  --only <text>     only the browser spec files whose path contains <text> (e.g. --only stock)
+//           --skip <text>     leave out the browser spec files whose path contains <text> (e.g. --skip admin-)
 //           --grep <text>     only the cases whose title contains <text> (e.g. --grep ORD-012), both lanes
 //           --lane browser|server
 //           --keep            do not empty the previous rows (to re-run one area and rebuild the whole report)
@@ -24,6 +25,7 @@ const flag = (name) => args.includes(name);
 const lane = opt('--lane');
 const grep = opt('--grep');
 const only = opt('--only');
+const skip = opt('--skip');
 
 const up = async (url) => {
   try {
@@ -59,7 +61,7 @@ const run = (label, cmd, cwd, env = {}) => {
 if (lane !== 'server') {
   // One Playwright run per spec file: each run starts with the global setup, which clears the per-IP limiters of the
   // local Redis (sign-up is 20 per hour; the whole suite signs up more shops than that), and each area gets new shops.
-  const files = readdirSync(resolve(ROOT, 'apps/web/e2e-workflow')).filter((f) => f.endsWith('.spec.ts') && (!only || f.includes(only))).sort();
+  const files = readdirSync(resolve(ROOT, 'apps/web/e2e-workflow')).filter((f) => f.endsWith('.spec.ts') && (!only || f.includes(only)) && (!skip || !f.includes(skip))).sort();
   for (const [i, f] of files.entries()) {
     run(`Browser lane ${i + 1}/${files.length} · ${f} (Playwright, Chrome)`, `npx playwright test -c playwright.workflow.config.ts e2e-workflow/${f} --pass-with-no-tests ${grep ? `-g "${grep}"` : ''}`, resolve(ROOT, 'apps/web'), flag('--headless') ? { WF_HEADLESS: '1' } : {});
   }
