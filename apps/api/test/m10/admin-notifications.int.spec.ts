@@ -41,7 +41,9 @@ describe('super admin notifications (owner request 09/11)', () => {
     expect(await db.outbox.count({ where: { topic: 'ws', key: { startsWith: `ws:admin.notification:${key}:` } } })).toBe(told);
     const mine = (await live(mod.userId)).filter((e) => e.payload.notification.kind === 'moderation_pending_many');
     expect(mine).toHaveLength(1);
-    expect(mine[0]!.payload.unreadCount).toBeGreaterThanOrEqual(1);
+    // no count in the event: it is not computed in the merchant's transaction (the bell asks for it)
+    expect(mine[0]!.payload.unreadCount).toBeUndefined();
+    expect((await mod.get('/admin/notifications/unread-count').expect(200)).body.data.count).toBeGreaterThanOrEqual(1);
     const index = await db.$queryRaw<{ indexdef: string }[]>`SELECT indexdef FROM pg_indexes WHERE indexname = 'Notification_platform_key_idx'`;
     expect(index[0]?.indexdef).toContain("(data ->> 'key'::text)");
     expect(index[0]?.indexdef).toContain('platform_admin');
@@ -55,7 +57,7 @@ describe('super admin notifications (owner request 09/11)', () => {
     expect(await kindsOf(sup)).toContain('workspace_created');
     expect(await kindsOf(mod)).not.toContain('workspace_created');
     const event = (await live(sa.userId)).find((e) => e.payload.notification.kind === 'workspace_created')!;
-    expect(event.payload).toMatchObject({ notification: { title: 'Nouvelle boutique : Boutique Nour', link: `/admin/workspaces?sheet=${shop.id}`, readAt: null }, unreadCount: expect.any(Number) });
+    expect(event.payload).toMatchObject({ notification: { title: 'Nouvelle boutique : Boutique Nour', link: `/admin/workspaces?sheet=${shop.id}`, readAt: null } });
 
     // a product waiting for review (manual review): super admin + moderators, never finance
     const kept = await db.platformSetting.findUniqueOrThrow({ where: { key: 'moderation_policy' } });

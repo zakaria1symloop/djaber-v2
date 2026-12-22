@@ -87,14 +87,15 @@ export class AdminNotifier {
       const rows = await tx.notification.createManyAndReturn({
         data: admins.map((a) => ({ workspaceId: null, userId: a.id, type: 'platform_admin' as const, title: { key: `adminNotif.${n.kind}.title` }, body: { key: `adminNotif.${n.kind}.body`, params }, data })),
       });
-      const unread = await tx.notification.groupBy({ by: ['userId'], where: { ...ADMIN_SCOPE, userId: { in: admins.map((a) => a.id) }, readAt: null }, _count: { _all: true } });
-      const count = new Map(unread.map((u) => [u.userId, u._count._all]));
+      // ADM-PERF-01 (22/12, second part): no unread count here — counting the unread rows of the whole team inside the
+      // merchant's transaction closed it on a large team (« Transaction already closed », 500 on a report or a product to
+      // review); the bell asks `GET /admin/notifications/unread-count` when the event arrives (one user, one index)
       const localeOf = new Map(admins.map((a) => [a.id, a.locale]));
       // one statement for the whole team, whatever its size
       await this.outbox.wsMany(tx, rows.map((r) => {
         const l = localeOf.get(r.userId ?? '');
         const locale: AppLocale = isAppLocale(l) ? l : 'fr';
-        return { room: `user:${r.userId}`, event: 'admin.notification', payload: { notification: adminNotificationView(r, locale), unreadCount: count.get(r.userId) ?? 1 }, key: `admin.notification:${n.key}:${r.userId}` };
+        return { room: `user:${r.userId}`, event: 'admin.notification', payload: { notification: adminNotificationView(r, locale) }, key: `admin.notification:${n.key}:${r.userId}` };
       }));
       return rows.length;
     });

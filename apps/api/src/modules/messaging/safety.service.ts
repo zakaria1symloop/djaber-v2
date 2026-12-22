@@ -62,6 +62,20 @@ export class BlockIndex {
     for (const b of this.rows) if (b.channelId && b.externalSenderId) or.push({ channelId: b.channelId, externalSenderId: b.externalSenderId });
     return or.length ? { OR: or } : null;
   }
+  /**
+   * Prisma filter matching every conversation that is NOT blocked (null when nothing is blocked). Never `{ NOT: where() }`:
+   * in SQL a negated test on an empty value is neither true nor false, so a conversation whose customer has no phone (or
+   * that has no customer sheet yet) left the inbox as soon as one block carried a phone number (D-1, super admin test of
+   * 22/12; 04 §13: a block acts on the blocked customer only). Each part is written with its empty case.
+   */
+  whereNot(): Prisma.ConversationWhereInput | null {
+    if (this.empty) return null;
+    const and: Prisma.ConversationWhereInput[] = [];
+    if (this.clientIds.size) and.push({ OR: [{ clientId: null }, { clientId: { notIn: [...this.clientIds] } }] });
+    if (this.phones.size) and.push({ OR: [{ clientId: null }, { client: { is: { OR: [{ phone: null }, { phone: { notIn: [...this.phones] } }] } } }] });
+    for (const b of this.rows) if (b.channelId && b.externalSenderId) and.push({ OR: [{ channelId: { not: b.channelId } }, { externalSenderId: { not: b.externalSenderId } }] });
+    return and.length ? { AND: and } : null;
+  }
 }
 
 @Injectable()
