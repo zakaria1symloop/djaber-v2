@@ -44,7 +44,7 @@ if (down.length && lane !== 'server') {
   process.exit(1);
 }
 
-const RESULTS = resolve(ROOT, '.local/qa/workflow-results');
+const RESULTS = resolve(ROOT, process.env.WF_RESULT_DIR || '.local/qa/workflow-results');
 if (!flag('--keep') && !grep && !only && !lane && existsSync(RESULTS)) rmSync(RESULTS, { recursive: true, force: true });
 mkdirSync(RESULTS, { recursive: true });
 

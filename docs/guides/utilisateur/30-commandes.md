@@ -33,7 +33,8 @@ En haut de la page « Commandes », cliquez sur « Non finalisées ». Vous y tr
 | « Numéro laissé » | Le client a laissé son numéro sans préciser de produit. |
 
 - « Appeler le client » compose son numéro ; « Créer la commande » ouvre le formulaire déjà rempli avec ce qu'il a donné.
-- Une ligne disparaît toute seule de « À traiter » dès que le client commande. Un produit qui manquait et qu'il n'a pas commandé y reste.
+- Une ligne correspond à une demande du client. S'il revient après 6 heures de silence, ou s'il demande d'autres produits après un récapitulatif, une nouvelle ligne est créée avec ses propres produits et son propre motif ; l'ancienne reste dans « À traiter » telle quelle, avec la date de son dernier message. Si le client a donné son nom ou son numéro depuis, l'ancienne ligne les affiche aussi : vous pouvez le rappeler pour le produit qui manquait. Pour garder une seule ligne par conversation, choisissez « Une ligne par conversation » dans « Paramètres » › « Options » › « Commandes non finalisées ».
+- Une ligne disparaît toute seule de « À traiter » dès que le client commande. Un produit qui manquait et qu'il n'a pas commandé y reste. Si le client a plusieurs lignes, la commande ne retire que celles des produits commandés.
 - « Marquer comme traitée » la passe dans « Clôturées » ; « Remettre à traiter » fait l'inverse.
 - « En discussion » signale un client qui a écrit il y a moins de 30 minutes : laissez l'agent finir.
 

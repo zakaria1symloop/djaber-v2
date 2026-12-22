@@ -147,7 +147,7 @@ UI behaviour legend: **inline** (field), **toast** (transient, auto-dismiss 5 s,
 | 422 | `FEE_RULE_NOT_FOUND` | Pas de tarif personnalisé. | لا تعرفة مخصصة. | No custom fee. | toast | — |
 | 409 | `COURIER_HAS_ACTIVE_SHIPMENTS` {count} | {count} colis en cours avec ce transporteur. | {count} طرود جارية مع هذا الناقل. | {count} active parcels with this courier. | dialog | wait or cancel parcels |
 
-Usage rule: `STOCK_INSUFFICIENT` is returned by stock adjustments and **sale** lines; `ORDER_INSUFFICIENT_STOCK` by order lines (manual and AI tool).
+Usage rule: `STOCK_INSUFFICIENT` is returned by stock adjustments (also when a manual exit or the reversal of a manual entry would take units held by open orders — shop option `reservedStockRemoval`, 04 §3: `available` = the free units, `details { physical, reserved, free, forceable }`) and **sale** lines; `ORDER_INSUFFICIENT_STOCK` by order lines (manual and AI tool).
 
 ## 7. GDS operations (P2)
 
@@ -314,7 +314,7 @@ Every code drawn in a Figma frame (dialog footers, greyed menu items, grey "ÉTA
 | 422 | `INVENTORY_VARIANCE_NOTE_REQUIRED` | Note obligatoire pour un écart > 10 %. | الملاحظة إلزامية لفرق > 10 %. | Note required for a variance > 10 %. | inline (validate dialog) | add note |
 | 404 | `INVENTORY_NOT_FOUND` | Inventaire introuvable. | الجرد غير موجود. | Inventory not found. | state | back |
 | 409 | `SALE_BLOCKED_BY_INVENTORY` | Ventes comptoir bloquées pendant l'inventaire. | مبيعات المحل متوقفة أثناء الجرد. | Counter sales blocked during the inventory. | dialog state | finish the count |
-| 429 | `RECO_RATE_LIMITED` {retryAfter} | Régénération possible dans {retryAfter} (1 fois / 10 min). | إعادة التوليد ممكنة بعد {retryAfter} (مرة كل 10 د). | Regeneration possible in {retryAfter} (1 per 10 min). | tooltip (disabled) | wait |
+| 429 | `RECO_RATE_LIMITED` {retryAfter} | Régénération possible dans {retryAfter} (1 fois / 10 min). | إعادة التوليد ممكنة بعد {retryAfter} (مرة كل 10 د). | Regeneration possible in {retryAfter} (1 per 10 min). | tooltip (disabled), toast of a refused click — the screens write `{retryAfter}` (seconds) with its unit: « 10 min », « 45 s » (ar « 10 د », « 45 ث ») | wait |
 | 409 | `RECOMMENDATION_ALREADY_EXISTS` {product} {recommended} | Cette règle existe déjà ({product} et {recommended}) : modifiez-la. | هذه القاعدة موجودة مسبقًا ({product} و{recommended}): عدّلوها. | This rule already exists ({product} and {recommended}): edit it. | inline (rule dialog), `details.recommendation` = the existing rule (journeys 16/11 J11-5) | « Modifier la règle existante » |
 | 409 | `PURCHASE_ALREADY_RECEIVED` | Achat reçu : annulation impossible, corrigez le stock. | تم استلام الشراء: لا يمكن الإلغاء، صحّح المخزون. | Purchase received: cannot cancel, adjust stock instead. | greyed action + tooltip | adjust stock |
 | 409 | `SUPPLIER_HAS_PURCHASES` {count} | {count} achats liés : désactivez le fournisseur. | {count} مشتريات مرتبطة: عطّل المورّد. | {count} linked purchases: deactivate the supplier. | dialog | deactivate |

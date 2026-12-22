@@ -38,6 +38,8 @@ Ensuite, chaque connexion demande le code de l'application ; vous avez 5 minutes
 
 **Sessions actives** : la liste des appareils connectés à votre compte, la vôtre marquée « CETTE SESSION ». « Déconnecter » ferme un appareil ; « Déconnecter tous les autres appareils » les ferme tous sauf celui-ci. Ils devront se reconnecter avec le mot de passe (et la 2FA).
 
+**Vos signalements à Djaber** (rôles qui peuvent bloquer un client) : la liste des signalements envoyés par la boutique, avec la date et l'auteur, le client ou le produit signalé, le motif, le statut (« En attente », « En cours d'examen », « Traité », « Classé sans suite ») et, une fois le signalement traité, la décision de Djaber. La notification « Signalement traité » ouvre la page à cet endroit.
+
 ## Notifications
 
 Chaque membre choisit comment il est prévenu ; ces réglages ne concernent que lui.

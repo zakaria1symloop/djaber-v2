@@ -70,7 +70,7 @@ Chaque nouveau produit, importé ou dupliqué, est vérifié par l'équipe Djabe
 
 - Un produit est vérifié une seule fois, à sa création. Une fois validé, toutes vos modifications (titre, images, catégorie, description, variantes, prix, stock) s'appliquent tout de suite.
 - Un mot interdit sur Djaber reste refusé automatiquement, même dans une modification.
-- « REFUSÉ » : le produit est masqué des clients et de l'IA (le stock et la vente au comptoir restent possibles). Lisez le motif, corrigez puis « Resoumettre », ou « Contester » une seule fois dans les 7 jours.
+- « REFUSÉ » : le produit est masqué des clients et de l'IA (le stock et la vente au comptoir restent possibles). Lisez le motif, corrigez puis « Resoumettre », ou « Contester » une seule fois dans les 7 jours. Pendant l’examen de la contestation, la fiche affiche « CONTESTATION EN COURS ». Si le refus est maintenu, la fiche redevient « REFUSÉ » avec la mention « Refus maintenu après votre contestation », la réponse du second modérateur et le bouton « Modifier et resoumettre » ; il n’y a pas de seconde contestation. Un refus pour catégorie interdite le dit et nomme la catégorie : choisissez une autre catégorie puis enregistrez.
 
 > Un mot interdit sur Djaber (dans le nom, la description, les variantes, les mots-clés ou la catégorie) fait refuser le produit automatiquement, avec le message « Refusé automatiquement : « mot » est un mot interdit sur Djaber ». Retirez le mot puis « Resoumettre ».
 

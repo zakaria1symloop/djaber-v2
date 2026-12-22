@@ -13,10 +13,10 @@ Chaque carte de plan montre le prix mensuel, les limites, les crédits par mois,
 
 ### Créer un plan
 
-1. Cliquez « + Nouveau plan », ou « Dupliquer » sur un plan existant pour partir de ses valeurs.
+1. Cliquez « + Nouveau plan », ou « Dupliquer » sur un plan existant pour partir de ses valeurs : tout est repris (noms et descriptions dans les trois langues, prix, limites, fonctions, « Actif », « Visible »), sauf le « Slug », à saisir, et « Populaire », décoché.
 2. Renseignez le nom en français, arabe et anglais, le « Slug » (identifiant, non modifiable ensuite), le « Prix mensuel (DA) » et le « Prix annuel (DA) » (la remise annuelle s'affiche toute seule), l'« Essai (jours) ».
 3. Renseignez les « Limites (−1 = illimité) » (pages, agents, membres, produits, conversations, clés API, webhooks), les « Crédits / mois » et les fonctions incluses.
-4. Réglez la visibilité : « Actif (souscriptible) », « Visible sur la page tarifs » (sinon le plan ne peut être attribué que depuis la console, pour une offre privée) et « Mis en avant « Populaire » » (un seul plan à la fois).
+4. Réglez la visibilité : « Actif (souscriptible) », « Visible sur la page tarifs » (sinon le plan ne peut être attribué que depuis la console, pour une offre privée) et « Mis en avant « Populaire » » (un seul plan à la fois : le cocher ici le retire de l'autre plan). Un plan dont « Actif » est décoché porte la mention « INACTIF » : aucune boutique ne peut y souscrire tant que la case n'est pas cochée dans « Modifier ».
 5. Cliquez « Créer le plan ». Il est créé en version 1.
 
 ### Modifier un plan

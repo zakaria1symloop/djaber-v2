@@ -673,6 +673,8 @@ One `notification.<slug>.title` key per value of the Prisma enum `NotificationTy
 | notification.shipment.failed.body | {courier} : {reason}. Corrigez et renvoyez, ou marquez retournée. | | |
 | notification.shipment.returned.title | Retour en cours #{number} | | |
 | notification.payment.received.title | Paiement reçu #{number} | | |
+| notification.payment.received.surplus.title | Paiement en trop #{number} : {surplus} à rembourser | | |
+| notification.payment.received.surplus.body | Ce paiement en ligne est arrivé alors que la commande ne devait plus ce montant (ancien lien de paiement, commande déjà payée ou clôturée). Remboursez {surplus} au client, puis enregistrez le remboursement sur la commande. | | |
 | notification.payment.failed.title | Paiement échoué #{number} | | |
 | notification.channel.needs_reconnect.title | {page} : page déconnectée par Meta | | |
 | notification.channel.needs_reconnect.body | Jeton révoqué. L'IA ne répond plus sur cette page jusqu'à reconnexion. | | |
@@ -709,7 +711,7 @@ One `notification.<slug>.title` key per value of the Prisma enum `NotificationTy
 | notification.support.reply.title | Réponse du support · #{ticket} | | |
 | notification.credits.pack_purchased.title | Pack de {credits} crédits ajouté | | |
 | notification.credits.negative.title | Solde de crédits négatif — l'IA est bloquée | | |
-| notification.invoice.unpaid.title | Facture {number} impayée — {amount} DA | | |
+| notification.invoice.unpaid.title | Facture {number} impayée — {amount} DA (`{amount}` is the number of dinars: the renderer groups it, « 1 900 » — BIL-039) | | |
 | notification.workspace.suspended.title | Espace suspendu : {reason} | | |
 | notification.workspace.reactivated.title | Espace réactivé | | |
 | notification.workspace.deletion_scheduled.title | Suppression de l'espace programmée le {date} | | |

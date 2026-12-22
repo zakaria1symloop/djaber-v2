@@ -186,3 +186,24 @@ Applied on 2026-10-11 by script to the Figma file: **95 / 95 rows** (Web V2: 86 
 | Web V2 | CAT-09 — Product page | Agents & canaux | Agents IA |
 | Web V2 | CAT-09 — Product page | Voir dans Agents IA | Voir les agents IA qui le vendent |
 | Web V2 · Mobile V2 · Screens | every frame that writes it (order form, fee grid, send dialog, order page, couriers, labels) | Stop-desk / STOP-DESK / Point relais / Agence stop-desk · ستوب ديسك / نقطة الاستلام / مكتب الاستلام · Stop-desk / Stopdesk / Pickup point | Bureau / BUREAU / Bureau du transporteur · المكتب / مكتب شركة التوصيل · Office / Courier's office (owner decision 25/11/2026) |
+
+## Fixes of 21/12/2026 (frames not re-opened: the old texts are the strings the app carried)
+
+| page | frame name (prefix) | old text (exact substring) | new text |
+|---|---|---|---|
+| Web V2 | ADM-06 — Platform admin — AI providers, routing & pricing calculator | BASCULE ACTIVE ({since}) | BASCULE FORCÉE ({since}) — or BASCULE AUTOMATIQUE with its cause when nothing is forced |
+| Web V2 | ADM-06 — Platform admin — AI providers, routing & pricing calculator | Bascule levée. | Bascule forcée levée. |
+| Web V2 | ADM-01 — Platform admin — overview | bascule auto vers {fallback} active | bascule forcée vers {fallback} active |
+| Web V2 | ADM-11 — Platform admin — abuse reports & blocked words | Signaler à Meta (outil de signalement Messenger) | À signaler à Meta à la main (outil de signalement Messenger) |
+| Web V2 | ADM-04 — Platform admin — plans editor (and DLG Créer un plan) | isFeatured · un seul | un seul plan : le cocher ici le retire de l'autre |
+| Web V2 | HELP — Help & support (merchant) — center, status, contact form, my tickets | Pro : réponse < 1 h ouvrée · Starter : < 4 h · Gratuit : < 24 h. | Réponse du support en heures ouvrées (du dimanche au jeudi, 9 h–18 h, heure d'Algérie) : Pro < 1 h · Starter < 4 h · Gratuit : sous un jour ouvré. |
+| Web V2 | ADM-10 — Platform admin — moderation queue | Motif IA | Motif détecté |
+| Web V2 | ADM-10 — Platform admin — moderation queue | SCORE IA | SCORE |
+| Web V2 | ADM-10 — Platform admin — moderation queue | IA :  | Analyse automatique :  |
+| Web V2 | ADM-10 — Platform admin — moderation queue | Score IA :  | Score :  |
+| Web V2 | ADM-10 — Platform admin — moderation queue | pré-filtrage IA | pré-filtrage automatique |
+| Web V2 | ADM-10 — Platform admin — moderation queue | score IA ≥ 0,9 | score ≥ 0,9 |
+| Web V2 | DLG — returned dialog (orders / parcel) | décoché = articles perdus + mouvement AJUST. − « perte » | décoché = articles perdus : ils ne sont pas remis en stock (noté dans l'historique de la commande) |
+| Web V2 | Orders list v2 | EN TRANSIT · ZR | EN TRANSIT |
+| Web V2 | DLG GDS II — « Ajuster le stock — cas » | (no state for units reserved by open orders) | add the state: « N unités réservées par des commandes en cours, M libres sur S en stock » + box « Forcer (prendre des unités réservées) »; variant « Refuser » without the box |
+| Web V2 | Settings (new) — « Options de la boutique » | (no frame) | page `/settings/options`: 8 options in 3 sections (Stock · Commandes et livraison · Agent IA), texts of 03 §20 |

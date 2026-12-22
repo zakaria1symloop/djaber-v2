@@ -23,8 +23,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const IN = resolve(ROOT, '.local/qa/workflow-results');
-const OUT = resolve(ROOT, 'docs/audit/2026-12-20-workflow-test');
+const IN = resolve(ROOT, process.env.WF_RESULT_DIR || '.local/qa/workflow-results');
+const OUT = resolve(ROOT, process.env.WF_REPORT_DIR || 'docs/audit/2026-12-20-workflow-test'); // another campaign: WF_REPORT_DIR + WF_RESULT_DIR
 const { zipSync, strToU8 } = createRequire(resolve(ROOT, 'apps/api/package.json'))('fflate');
 
 // ---------- read ----------
@@ -49,7 +49,7 @@ const verdictOf = (kind, tries) => {
   if (last.passed) return 'UNSTABLE';
   return kind === 'bug' ? 'BUG REPRODUCED' : 'KO';
 };
-const AREAS = ['orders', 'stock', 'ai', 'delivery', 'import-export', 'roles', 'moderation', 'billing', 'numbers', 'timed', 'screens', 'smoke'];
+const AREAS = ['orders', 'stock', 'ai', 'delivery', 'import-export', 'roles', 'moderation', 'billing', 'numbers', 'timed', 'screens', 'admin-core', 'admin-billing', 'admin-platform', 'admin-trust', 'smoke'];
 const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true });
 const cases = [...byId.entries()]
   .map(([id, list]) => {
