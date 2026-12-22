@@ -98,7 +98,7 @@ test('AT-DLG-65 — Changer de plan: amount now, promo error inline, checkout re
   await page.getByTestId('return-back').click();
   await expect(page).toHaveURL(/\/fr\/settings\/billing$/);
   await expect(card(page, 'pro')).toContainText('VOTRE PLAN');
-  await expect(page.getByText(/Plan Pro · renouvellement le .* · paiement via Chargily/)).toBeVisible();
+  await expect(page.getByText(/Plan Pro · renouvellement le .* · paiement en ligne \(Edahabia, CIB\)/)).toBeVisible();
   const invoices = await invoicesOf(request, owner);
   expect(invoices.some((i) => i.status === 'paid' && i.kind === 'subscription')).toBe(true);
   await expect(page.locator('[data-testid="invoice-row"][data-status="paid"]').first()).toContainText('PAYÉE');
