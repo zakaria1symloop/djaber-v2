@@ -180,7 +180,7 @@ export const normalizeReplyObject = (input: Record<string, unknown>): Record<str
   const detail = str(o.statusDetail)?.trim();
   const evidence = str(o.evidence)?.trim();
   return {
-    reply: o.reply.slice(0, 2000),
+    reply: shortenedReply(o.reply),
     status: upper(o.status, AI_REPLY_STATUSES) ?? 'OK',
     ...(detail ? { statusDetail: detail.slice(0, 200) } : {}),
     ...(evidence ? { evidence: evidence.slice(0, 300) } : {}),
@@ -199,6 +199,41 @@ export const normalizeReplyObject = (input: Record<string, unknown>): Record<str
     ...(Object.keys(kept).length ? { customer: kept } : {}),
     ...(cartOf(o.cart) ? { cart: cartOf(o.cart)! } : {}),
   };
+};
+
+/** The longest text of one message (Messenger: 2 000 characters; the `reply` of the output contract). */
+export const REPLY_MAX = 2000;
+/** A line of a list: it opens with « - », « • », a number …, or reads « name : … » / « name — … » as the line before it does. */
+const LIST_LINE = /^\s*(?:[-•*·▪●◦‣–—]|\d{1,2}[.)])\s+/u;
+const NAMED_LINE = /^.{2,60}?(?:\s*[:：]\s*|\s+[—–-]\s+)/u;
+/** The end of a sentence: its mark (and a closing quote or bracket), before a space or the end. */
+const SENTENCE_END = /[.!?؟…。]+["'»”’)\]]*(?=\s|$)/gu;
+/**
+ * Client rows 55 / 93 (17/12): « Recette Satin : ال » — a reply longer than a message can carry was cut at the 2 000th character, inside
+ * a word and inside a line of the product list. A reply that must be shortened ends on a whole line or a whole sentence:
+ *   - the cut falls inside a list item ⇒ the list ends with the item before (the line cut in two is left out);
+ *   - else after the last whole sentence of the line being cut, else at the end of the line before it;
+ *   - a text of one piece, with no sentence end: at its last whole word, with « … ».
+ */
+export const shortenedReply = (reply: string, max = REPLY_MAX): string => {
+  if (reply.length <= max) return reply;
+  const head = reply.slice(0, max);
+  // (the limit falls exactly between two lines: nothing is half written)
+  if (reply[max] === '\n') return head.trimEnd();
+  const lineEnd = head.lastIndexOf('\n');
+  const last = head.slice(lineEnd + 1);
+  const before = lineEnd > 0 ? (head.slice(0, lineEnd).split('\n').at(-1) ?? '') : '';
+  // (a « line » holding more than half of the text is a paragraph, not a list item: it is cut at a sentence end)
+  const lineKept = lineEnd > max / 2;
+  if (lineKept && (LIST_LINE.test(last) || (NAMED_LINE.test(last) && NAMED_LINE.test(before)))) return head.slice(0, lineEnd).trimEnd();
+  let sentence = -1;
+  for (const m of last.matchAll(SENTENCE_END)) sentence = lineEnd + 1 + m.index + m[0].length;
+  if (sentence > 0) return head.slice(0, sentence).trimEnd();
+  if (lineKept) return head.slice(0, lineEnd).trimEnd();
+  // (room for « … »: the last whole word that ends two characters before the limit)
+  const room = reply.slice(0, max - 1);
+  const word = /\s/u.test(room[max - 2]!) ? max - 2 : room.search(/\s\S*$/u);
+  return word > 0 ? `${reply.slice(0, word).trimEnd()} …` : head;
 };
 
 /**
@@ -261,5 +296,5 @@ export const salvageReply = (text: string): AiReplyOutput | null => {
     }
   }
   if (!reply?.trim()) return null;
-  return { reply: reply.trim().slice(0, 2000), status: 'OK', intent: 'OTHER', productCards: [], recommendations: [], confidence: 0.5 };
+  return { reply: shortenedReply(reply.trim()), status: 'OK', intent: 'OTHER', productCards: [], recommendations: [], confidence: 0.5 };
 };

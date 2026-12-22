@@ -25,7 +25,7 @@ import { allowedReplyLanguage, conversationLanguage, languageSwitched, systemLoc
 import { PromptBuilder, type HistoryMessage } from './prompt/prompt-builder';
 import { latestRecap, nextChosen, orderHistoryOf, placedThisTurn, recapDroppedThisTurn, type ChosenItem } from './tools/order-confirmation';
 import { canonicalTool } from './tools/tool-registry';
-import { guardFactsOf } from './reply-guard';
+import { guardFactsOf, orderableNow } from './reply-guard';
 import { handoffSystemLineShown } from './reply-fixes';
 import { productCards } from '../messaging/product-card';
 import { SCENARIO_QUANTITY, SCENARIOS, type ScenarioCheck } from './prompt/scenarios';
@@ -300,7 +300,7 @@ export class PlaygroundService implements OnModuleInit, OnModuleDestroy {
         prompt,
         // retest 12/11: the same handoff check as the live replies (handoff-judge)
         // journey retest R1-5: an order is being taken once a product is chosen or a recap was shown
-        toolCtx: { workspaceId: agent.workspaceId, agent, conversationId: null, clientId: null, channelId: null, runId: run.id, dryRun: true, customerText: said, orderHistory, customerHistory: [...messages.filter((m) => m.role === 'user').map((m) => m.text), said].join('\n'), ordering: !!chosen?.length || !!latestRecap(orderHistory), takenIds: [...(chosen ?? []).map((c) => c.productId), ...matched, ...shownBefore] },
+        toolCtx: { workspaceId: agent.workspaceId, agent, conversationId: null, clientId: null, channelId: null, runId: run.id, dryRun: true, shopOptions: turnCtx.prompt.workspace.options, customerText: said, orderHistory, customerHistory: [...messages.filter((m) => m.role === 'user').map((m) => m.text), said].join('\n'), ordering: !!chosen?.length || !!latestRecap(orderHistory), takenIds: [...(chosen ?? []).map((c) => c.productId), ...matched, ...shownBefore] },
         temperature: turnCtx.temperature,
         maxTokens: turnCtx.maxTokens,
         deadline: Date.now() + RUN_BUDGET_MS,
@@ -315,10 +315,11 @@ export class PlaygroundService implements OnModuleInit, OnModuleDestroy {
       const status = handoff ? 'HANDOFF' : out.status;
       // journey 16/11 J03-11 (« CARTE RÉELLE »): the card the customer gets on Messenger (messaging `productCards`: price range,
       // promotion price, approved content), for the products of the agent's scope
-      const scoped = (await this.catalogue.byIds(agent, out.productCards)).map((p) => p.id);
+      // client row 94 (17/12, workflow AIC-038): like the reply job, no card and no photo of a product that cannot be ordered now
+      const scoped = (await this.catalogue.byIds(agent, out.productCards)).filter(orderableNow).map((p) => p.id);
       // row 29 (client list 29/11): the products whose every photo is sent (`productPhotos`, as the live replies) — one carousel each,
       // not sent again as a single card
-      const galleryIds = (await this.catalogue.byIds(agent, [...new Set(out.productPhotos ?? [])])).map((p) => p.id).slice(0, 2);
+      const galleryIds = (await this.catalogue.byIds(agent, [...new Set(out.productPhotos ?? [])])).filter(orderableNow).map((p) => p.id).slice(0, 2);
       const cardOf = (c: MessageCardView): PlaygroundCard => ({ productId: c.productId, name: c.name, price: c.price, ...(c.priceMax ? { priceMax: c.priceMax } : {}), ...(c.oldPrice ? { oldPrice: c.oldPrice } : {}), imageUrl: c.imageUrl, variantLabel: c.variants ?? null });
       const cards: PlaygroundCard[] = (await productCards(prisma, scoped.filter((id) => !galleryIds.includes(id)), { ai: true })).map(cardOf);
       for (const id of galleryIds) {

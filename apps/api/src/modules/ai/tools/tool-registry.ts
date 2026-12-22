@@ -4,7 +4,7 @@
 // to the run: never returned by the API, not in the error catalogue. Every read is scoped to the agent's catalogue.
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import { HANDOFF_REASONS, isPhoneDz, normalizePhoneDz, orderRemaining, WILAYA_COUNT } from '@djaber/shared';
+import { completeShopOptions, HANDOFF_REASONS, isPhoneDz, normalizePhoneDz, orderRemaining, WILAYA_COUNT, type ShopOptions } from '@djaber/shared';
 import { prisma, TenantContext, type Agent, type Prisma } from '@djaber/db';
 import { FAQ_CANDIDATE_INSIGHT_AT, RECOMMENDATIONS_PER_CONVERSATION_MAX } from '../ai.constants';
 import { CatalogueService, nearestId, sellingPrice, type CatalogueProduct } from '../catalogue.service';
@@ -23,7 +23,8 @@ import type { CatalogueStock } from '../reply-guard';
 import { articleless, fold, foldText, matchWilaya, type WilayaRow } from './wilaya-aliases';
 import { colourKeys } from './colour-words';
 import { handoffReason, handoffRefusedInstruction, judgeHandoff } from '../handoff-judge';
-import { packOfferOf, type PackOffer, storedOrderArgs, recapPending, recapRefused, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, lookupOnlyPhones, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
+import { waitsForPickup, type PackOffer, storedOrderArgs, recapPending, recapRefused, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, lookupOnlyPhones, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
+import { historyPacks, historySuggestions, lastOrderIn, packKey, suggestionsSince, type LastOrder } from './suggestion-memory';
 import { asksSomething, withoutPlaceSegments } from './order-confirmation-text';
 export { matchWilaya } from './wilaya-aliases';
 
@@ -55,7 +56,11 @@ export type ToolRunContext = {
   recapShownLast?: boolean;
   /** R8: the customer left the pack the recap offered (« non », « sans le pack ») — the same recap is sent again without it */
   packLeft?: boolean;
+  /** Shop options (owner decision 21/12/2026) of the turn, from its context (`TurnContextService`); absent or partial ⇒ the defaults (`optionsOf`) */
+  shopOptions?: Partial<ShopOptions>;
 };
+/** The shop's options of a turn, always complete: a context built without them (older callers, tests) reads every default. */
+export const optionsOf = (ctx: Pick<ToolRunContext, 'shopOptions'>): ShopOptions => completeShopOptions(ctx.shopOptions);
 
 /** journey 16/11 J04-7: an FAQ suggestion that carries a customer's phone, address or « Cliente X » (a note about one customer). */
 export const personalNote = (question: string): boolean =>
@@ -728,7 +733,8 @@ export class ToolRegistry {
       return { ...base, available: false, asChangeOf: mine.number, availableQuantity: upTo, say: `short: for the change of order ${mine.number} the customer can have at most ${upTo} (its ${mine.quantity} unit(s) included) — offer ${upTo}, never more, never the lower free count.` };
     }
     // the shop takes orders beyond the stock (PV 22/10): orderable, the extra units may take longer
-    if (sell) return { ...base, available: true, beyondStock: true, say: 'orderable: say it is available — nothing about a longer delivery (the recap says it)' };
+    // shop option `delayNotice` (21/12): with `off` (the default) nothing says it — the recap neither
+    if (sell) return { ...base, available: true, beyondStock: true, say: optionsOf(ctx).delayNotice === 'on' ? 'orderable: say it is available — nothing about a longer delivery (the recap says it)' : 'orderable: say it is available, like any product in stock — nothing about a longer delivery' };
     const others = v ? p.variants.filter((x) => x.id !== v.id && x.stock > 0).map((x) => ({ variantId: x.id, name: x.name, price: x.price })) : [];
     return { ...base, available: false, ...(stock > 0 ? { availableQuantity: stock } : {}), ...(others.length ? { otherVariants: others } : {}), say: stock > 0 ? 'offer availableQuantity (and the other variants); never more' : 'say it is out of stock (OUT_OF_STOCK) and offer the other variants, else an in-stock product of the same CATEGORY (or an ALSO product); none ⇒ only ask whether they would like to see other products' };
   }
@@ -824,17 +830,22 @@ export class ToolRegistry {
         // QA 09/12 test 37: a send the courier refused (CMD-1042: no parcel, no tracking number) or a cancelled parcel (CMD-1009) was
         // told « confirmée avec Yalidine / تأكدت مع ZR Express » with a tracking link — no courier, number nor link for them
         const gone = !!s && (s.status === 'cancelled' || (s.status === 'failed' && !s.trackingNumber));
+        // shop option `shippedWhen: picked_up` (21/12): the parcel exists, the courier has not taken it — for the customer the order is being
+        // prepared: no courier, number nor link yet (they come with the « en route » message)
+        const inShop = !gone && waitsForPickup(o);
         return {
           number: o.number,
-          status: o.status,
-          deliveryStatus: o.deliveryStatus,
-          courier: gone ? null : courierName,
-          trackingNumber: gone ? null : (s?.trackingNumber ?? null),
-          trackingUrl: !gone && s?.publicTrackingToken ? `${web}/s/${s.publicTrackingToken}` : null,
+          status: inShop ? 'preparing' : o.status,
+          deliveryStatus: inShop ? 'not_sent' : o.deliveryStatus,
+          courier: gone || inShop ? null : courierName,
+          trackingNumber: gone || inShop ? null : (s?.trackingNumber ?? null),
+          trackingUrl: !gone && !inShop && s?.publicTrackingToken ? `${web}/s/${s.publicTrackingToken}` : null,
           ...(gone
             ? { parcel: s.status === 'cancelled' ? `The ${courierName} parcel was cancelled: nothing is on its way and there is no tracking. Say so; never say the order is confirmed with ${courierName}.` : `The send to ${courierName} did not go through: no parcel exists and there is no tracking yet; the order waits for the shop to send it. Never say it is confirmed with ${courierName}.` }
-            : {}),
-          lastEvent: e ? { at: aiDateTime(e.at), label: shipmentEventLabel(e), location: e.location ?? null } : null,
+            : inShop
+              ? { parcel: 'The order is being prepared: it has not left the shop yet and there is no tracking. Say so; never say it is on its way or with the courier.' }
+              : {}),
+          lastEvent: e && !inShop ? { at: aiDateTime(e.at), label: shipmentEventLabel(e), location: e.location ?? null } : null,
           // journey J08v-4: what is left to pay = the shared « reste à encaisser » of the order pages (0 once cancelled / returned)
           ...(mine ? { total: o.total, leftToPay: orderRemaining(o) } : {}),
           // UX-081 (« je n'ai pas le détail de son contenu… j'ai besoin du produit et de la quantité »): what the order holds, and for
@@ -888,11 +899,12 @@ export class ToolRegistry {
   /**
    * PV-DJABER-01 R8 (Houssem retest 16:14: the agent suggested nothing unless asked): after the order, the server offers ONE
    * complementary product of a CROSS-SELL rule of an ordered product (CDC §6.6.1 « Cross-sell — après sélection ») — active, in
-   * stock (or sold beyond stock), not in the order, never offered before in this conversation (an earlier create_order « suggest »).
+   * stock (or sold beyond stock), not in the order, not suggested before (shop option `suggestionCount`).
    */
   private async crossSellAfterOrder(ctx: ToolRunContext, productIds: string[]): Promise<{ suggest: { id: string; sourceId: string; name: string; price: number } } | Record<string, never>> {
     if ((ctx.agent.capabilities as { crossSell?: boolean } | null)?.crossSell === false) return {};
-    const offered = await this.suggestedBefore(ctx);
+    // (called before the order is stored: « the last order » is the one before it — what was suggested for this order is not offered again with it)
+    const { offered } = await this.suggestedBefore(ctx);
     if (offered.size >= RECOMMENDATIONS_PER_CONVERSATION_MAX) return {};
     for (const id of [...new Set(productIds)]) {
       const p = await this.oneProduct(ctx.agent, id, true);
@@ -910,20 +922,51 @@ export class ToolRegistry {
   /**
    * Every product already suggested in this conversation: the server's own offers (pack at the recap, cross-sell after the order) and the
    * REC-03 impressions (retest 16:23, QA Test 2: the bag the agent had already proposed — and the customer declined — was offered again
-   * after the order). At most 3 different ones per conversation (CDC §6.6.2).
+   * after the order). At most 3 different ones (CDC §6.6.2) over the period the shop chose — option `suggestionCount` (client row 86, owner
+   * decision 21/12/2026: « per conversation » left a regular customer without any suggestion for ever, a Messenger conversation has no end).
+   * `offered`: every product that counts; `suggested`: the same without the packs of the recaps, whose own memory is `packOffer`.
    */
-  private async suggestedBefore(ctx: ToolRunContext): Promise<Set<string>> {
-    const offered = new Set((ctx.orderHistory ?? []).flatMap((h) => [(h.result as { suggest?: { id?: string } } | null)?.suggest?.id, packOfferOf(h.result)?.id]).filter((x): x is string => !!x));
+  private async suggestedBefore(ctx: ToolRunContext): Promise<{ offered: Set<string>; suggested: Set<string>; lastOrder: LastOrder }> {
+    const lastOrder = await this.lastOrderOf(ctx);
+    const since = suggestionsSince(optionsOf(ctx).suggestionCount, lastOrder);
+    const history = historySuggestions(ctx.orderHistory, since, lastOrder);
+    const offered = new Set([...history.suggested, ...history.packs]);
+    const suggested = new Set(history.suggested);
     if (ctx.conversationId && !ctx.dryRun) {
-      const shown = await prisma.recommendationEvent.findMany({ where: { conversationId: ctx.conversationId, kind: 'impression', recommendation: { type: { not: 'bundle' } } }, select: { recommendation: { select: { recommendedId: true } } } });
-      for (const e of shown) offered.add(e.recommendation.recommendedId);
+      const shown = await prisma.recommendationEvent.findMany({ where: { conversationId: ctx.conversationId, kind: 'impression', ...(since ? { at: { gte: since } } : {}), recommendation: { type: { not: 'bundle' } } }, select: { recommendation: { select: { recommendedId: true } } } });
+      for (const e of shown) for (const set of [offered, suggested]) set.add(e.recommendation.recommendedId);
     }
-    return offered;
+    return { offered, suggested, lastOrder };
+  }
+
+  /** The latest order of this conversation that is not cancelled (a dry run stores none: the ones its session simulated). */
+  private async lastOrderOf(ctx: ToolRunContext): Promise<LastOrder> {
+    if (!ctx.conversationId || ctx.dryRun) return lastOrderIn(ctx.orderHistory);
+    const order = await prisma.order.findFirst({ where: { conversationId: ctx.conversationId, status: { not: 'cancelled' } }, orderBy: { createdAt: 'desc' }, select: { number: true, createdAt: true } });
+    return order ? { number: order.number, at: order.createdAt } : null;
+  }
+
+  /**
+   * Whether a pack was offered already — shop option `packOffer` (owner decision 21/12/2026): `per_draft` (the default) = its product was
+   * offered by a recap of the last 2 hours, as before; `per_order` = this pack was offered since the last order of the conversation.
+   */
+  private async packSeen(ctx: ToolRunContext, lastOrder: LastOrder): Promise<(c: { sourceId: string; addId: string }) => boolean> {
+    if (optionsOf(ctx).packOffer === 'per_draft') {
+      const products = new Set(historyPacks(ctx.orderHistory).map((p) => p.id));
+      return (c) => products.has(c.addId);
+    }
+    const since = lastOrder?.at ?? null;
+    const keys = new Set(historyPacks(ctx.orderHistory, since).map((p) => p.key));
+    if (ctx.conversationId && !ctx.dryRun) {
+      const shown = await prisma.recommendationEvent.findMany({ where: { conversationId: ctx.conversationId, kind: 'impression', ...(since ? { at: { gte: since } } : {}), recommendation: { type: 'bundle' } }, select: { recommendation: { select: { productId: true, recommendedId: true } } } });
+      for (const { recommendation: r } of shown) keys.add(packKey(r.productId, r.recommendedId));
+    }
+    return (c) => keys.has(packKey(c.addId, c.sourceId));
   }
 
   /**
    * R8 (PV-DJABER-02, CDC §6.6.1 « pack à prix réduit — au récapitulatif »): the packs of the agent's products for this order — what they take
-   * off, and the one product a recap may offer to complete a pack: in stock (or sold beyond it), never suggested before in the conversation.
+   * off, and the one product a recap may offer to complete a pack: in stock (or sold beyond it), not suggested before (options `suggestionCount`, `packOffer`).
    */
   private async packTerms(ctx: ToolRunContext, items: CreateOrderRequest['items']): Promise<{ discount: number; offer: () => Promise<PackOffer | null> }> {
     const rules = typeof this.catalogue.packsFor === 'function' ? await this.catalogue.packsFor(ctx.agent, [...new Set(items.map((i) => i.productId))]) : [];
@@ -932,10 +975,11 @@ export class ToolRegistry {
       if (ctx.packLeft || (ctx.agent.capabilities as { crossSell?: boolean } | null)?.crossSell === false) return null;
       const candidates = packsToOffer(items, rules);
       if (!candidates.length) return null;
-      const offered = await this.suggestedBefore(ctx);
+      const { offered, suggested, lastOrder } = await this.suggestedBefore(ctx);
       if (offered.size >= RECOMMENDATIONS_PER_CONVERSATION_MAX) return null;
+      const seen = await this.packSeen(ctx, lastOrder);
       for (const c of candidates) {
-        if (offered.has(c.addId)) continue;
+        if (suggested.has(c.addId) || seen(c)) continue;
         const rec = await this.oneProduct(ctx.agent, c.addId, false);
         const inStock = !!rec && (rec.stock === null || rec.stock > 0 || rec.sellOutOfStock || rec.variants.some((v) => v.stock > 0));
         if (!rec || !inStock) continue;

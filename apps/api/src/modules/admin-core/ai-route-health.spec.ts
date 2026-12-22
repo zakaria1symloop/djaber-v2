@@ -1,5 +1,5 @@
 // full-test 15/11 ADMIN-01 retest (journeys 16/11 J13): state of an AI route from its models and their providers.
-import { routeHealth } from './ai-route-health';
+import { primaryIssueOf, routeHealth } from './ai-route-health';
 
 const m = (isActive = true, providerActive = true) => ({ isActive, provider: { isActive: providerActive, displayName: 'P' } });
 
@@ -21,6 +21,34 @@ describe('routeHealth', () => {
   });
   it('primary fine but its fallback off ⇒ degraded / no_fallback (the text route read « OK »)', () => {
     expect(routeHealth({ failoverActive: false, primaryModel: m(), fallbackModel: m(true, false) })).toEqual({ state: 'degraded', issue: 'no_fallback' });
+  });
+  // QA 21/12 (point 11): the runtime drops a fallback that cannot answer, so a forced bascule onto it changes nothing —
+  // the table must not read « BASCULE » while the primary answers
+  it('forced bascule whose fallback cannot answer ⇒ judged like an unforced route (the primary answers, or nothing does)', () => {
+    expect(routeHealth({ failoverActive: true, primaryModel: m(), fallbackModel: m(false) })).toEqual({ state: 'degraded', issue: 'no_fallback' });
+    expect(routeHealth({ failoverActive: true, primaryModel: m(), fallbackModel: m(true, false) })).toEqual({ state: 'degraded', issue: 'no_fallback' });
+    expect(routeHealth({ failoverActive: true, primaryModel: m(false), fallbackModel: m(false) })).toEqual({ state: 'degraded', issue: 'no_model' });
+    expect(routeHealth({ failoverActive: true, primaryModel: m(), fallbackModel: null })).toEqual({ state: 'ok', issue: null });
+  });
+  it('forced bascule with a usable fallback stays `failover`, whatever the primary does', () => {
+    expect(routeHealth({ failoverActive: true, primaryModel: m(false), fallbackModel: m() })).toEqual({ state: 'failover', issue: null });
+    expect(routeHealth({ failoverActive: true, primaryModel: m(), fallbackModel: m() }, true)).toEqual({ state: 'failover', issue: null });
+  });
+});
+
+// QA 21/12 (point 11): « Lever la bascule » did nothing on an automatic bascule — the admin is told what holds the primary back
+describe('primaryIssueOf', () => {
+  it('null when the primary can answer', () => {
+    expect(primaryIssueOf(m())).toBeNull();
+    expect(primaryIssueOf(m(), false)).toBeNull();
+  });
+  it('model off, provider off, breaker open — in that order', () => {
+    expect(primaryIssueOf(m(false))).toBe('model_off');
+    expect(primaryIssueOf(m(false, false), true)).toBe('model_off');
+    expect(primaryIssueOf(m(true, false))).toBe('provider_off');
+    expect(primaryIssueOf(m(true, false), true)).toBe('provider_off');
+    expect(primaryIssueOf(m(), true)).toBe('errors');
+    expect(primaryIssueOf(null)).toBe('model_off');
   });
 });
 

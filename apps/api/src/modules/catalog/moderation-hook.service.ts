@@ -22,7 +22,7 @@ import { algiersClock, algiersDay } from '../../core/time/algiers';
 import { AdminNotifier } from '../notifications/admin-notifier.service';
 import { NotificationProducer, groupNames } from '../notifications/notification.producer';
 import { imageToken } from './approved-content';
-import { autoRejectedIn } from './moderation-message';
+import { autoRejectedIn, autoRejectionOf, autoRuleOf } from './moderation-message';
 import { ModerationPrescreenService, type BannedHit, type PrescreenResult } from './moderation-prescreen.service';
 
 export type ModeratedFields = { name: string; description: string | null; categoryId: string | null; price: number };
@@ -215,11 +215,16 @@ export class ModerationHookService implements OnModuleInit {
    * UX-034: a word of the platform lists ⇒ the item is rejected by the system (no reviewer, decision `prohibited`), with the
    * reason in the shop's language; the product is hidden like after a moderator's rejection and the merchant is notified
    * (in-app + e-mail + push). The appeal stays open, so a wrong match reaches a moderator.
+   * MOD-031 (21/12): a hit of « Catégories interdites » has its own rule code and sentence (`autoRejectionOf`) — it read
+   * « « {word} » est un mot interdit », which sent the merchant looking for a word to remove when the category was the cause.
    */
   private async rejectBanned(tx: Tx, item: ModerationItem, r: PrescreenResult, hit: BannedHit, snapshot: Record<string, unknown>) {
     const ws = await tx.workspace.findUnique({ where: { id: item.workspaceId }, select: { locale: true } });
     const locale = ws?.locale ?? 'fr';
     const field = this.i18n.t(locale, `products.form.moderation.field.${hit.field}`);
+    // the category the merchant chose, by its own name (the sentence of a forbidden category names it)
+    const category = hit.code === 'prohibited_category' && hit.field === 'categoryId' && item.productId ? ((await tx.product.findFirst({ where: { id: item.productId }, select: { category: { select: { name: true } } } }))?.category?.name ?? null) : null;
+    const refusal = autoRejectionOf(hit, category);
     await tx.moderationItem.update({
       where: { id: item.id },
       data: {
@@ -229,8 +234,8 @@ export class ModerationHookService implements OnModuleInit {
         status: 'rejected',
         decidedAt: new Date(),
         decision: 'prohibited',
-        reasonTemplateKey: 'auto_banned_word',
-        merchantMessage: this.i18n.t(locale, 'products.form.moderation.autoRejected', { word: hit.word, field }),
+        reasonTemplateKey: refusal.rule,
+        merchantMessage: this.i18n.t(locale, refusal.key, { word: hit.word, field, category: refusal.category }),
         rejectedFields: [hit.field],
       },
     });
@@ -517,7 +522,8 @@ export class ModerationHookService implements OnModuleInit {
       // UX-099: the system's own refusal sentence in the reader's language (a moderator's message stays as written)
       merchantMessage: current.reviewerId ? current.merchantMessage : autoRejectedIn(current.merchantMessage, viewerLocale()),
       rejectedFields: current.rejectedFields,
-      rules: current.reasonTemplateKey ? [current.reasonTemplateKey] : [],
+      // MOD-031: a forbidden category refused before 21/12 kept the banned-word rule code — named as what it is
+      rules: current.reasonTemplateKey ? [(current.reviewerId ? current.reasonTemplateKey : autoRuleOf(current.reasonTemplateKey, current.rejectedFields)) ?? current.reasonTemplateKey] : [],
       history,
       appeal: {
         status: appealed ? 'used' : deadline && deadline < new Date() ? 'expired' : 'available',

@@ -521,3 +521,9 @@ export const nextChosen = (previous: ChosenItem[] | null | undefined, reported: 
 export const recapDroppedThisTurn = (tools: { name: string; result: unknown }[]): boolean => tools.some((t) => recapDroppedBy(t.result));
 /** Did a `create_order` of this turn place an order? */
 export const placedThisTurn = (tools: { name: string; result: unknown }[]): boolean => tools.some((t) => t.name === 'create_order' && (t.result as { ok?: unknown } | null)?.ok === true);
+
+/**
+ * An order « Confirmée » / « En préparation » whose parcel was created and not picked up yet (shop option `shippedWhen: picked_up` — owner
+ * decision 21/12/2026): it has not left the shop, whatever the parcel's existence suggests.
+ */
+export const waitsForPickup = (o: { status?: string | null; deliveryStatus?: string | null }): boolean => (o.status === 'confirmed' || o.status === 'preparing') && o.deliveryStatus === 'sent';

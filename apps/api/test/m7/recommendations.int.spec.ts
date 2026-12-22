@@ -75,7 +75,10 @@ describe('stock recommendations (GDS-10)', () => {
     await app.app.get((await import('../../src/core/redis/redis.provider')).RedisService).client.del(`reco:stock:${owner.workspaceId}`);
     const third = await owner.post('/stock-recommendations/generate').expect(202);
     await drain(app, owner.workspaceId, ['job']);
-    expect((await jobOf(owner, third.body.data.jobId)).result).toMatchObject({ expired: 1 });
+    // client point 8 (21/12): the job result carries what the banner of the stock advice prints — created · updated · expired.
+    // A card is never « removed » (`removed` stays 0): the one that no longer fires expires and is listed in the history
+    expect((await jobOf(owner, third.body.data.jobId)).result).toMatchObject({ kind: 'stock', created: 0, updated: 0, removed: 0, expired: 1 });
+    expect((await owner.get('/stock-recommendations/history?status=expired').expect(200)).body.data.map((c: any) => [c.type, c.status])).toEqual([['promote', 'expired']]);
     expect((await owner.get('/stock-recommendations').expect(200)).body.data).toHaveLength(0);
   });
 

@@ -91,6 +91,14 @@ export class AiProviderError extends Error {
      * counts in the circuit breaker.
      */
     public readonly local = false,
+    /**
+     * QA 21/12 (Groq « provider_error: 413 tokens … on_demand »): the provider refused the request as too large for this
+     * model (HTTP 413, or its own wording for a token / context / size limit — `requestTooLarge`). The class stays
+     * `provider_error` (the other model of the route is tried, the run is labelled as before), but this is not an outage:
+     * it says nothing of the provider's health and never counts in the circuit breaker; the admin is told in the routing
+     * table and the overview alerts that the request is too large for that model.
+     */
+    public readonly tooLarge = false,
   ) {
     super(message);
     this.name = 'AiProviderError';

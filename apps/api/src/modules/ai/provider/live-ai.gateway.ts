@@ -192,6 +192,23 @@ export const sdkErrorDetail = (e: unknown): string => {
   return SDK_ERRORS[name] ?? `sdk:${(name || 'error').replace(/^AI_/, '').replace(/[^\w]/g, '').slice(0, 40) || 'error'}`;
 };
 
+/** First word of `AiProviderError.detail` (and so of the run's error label, after the status) when the request was too large for the model. */
+export const TOO_LARGE_DETAIL = 'request_too_large';
+/**
+ * QA 21/12 (Groq « provider_error: 413 tokens … on_demand »): a provider's « this request is too large for this model » —
+ * HTTP 413, or, on a 400 / 422 / 429, its own wording for a token, context or size limit. Known forms: Groq 413 `type: tokens`
+ * « Request too large for model … on tokens per minute (TPM) » and 400 `context_length_exceeded`; OpenAI 400
+ * `context_length_exceeded` « maximum context length » and 429 « Request too large for … »; Anthropic 400 « prompt is too
+ * long » and 413 `request_too_large`; Google 400 « input token count … exceeds the maximum number of tokens ». An ordinary
+ * rate limit (« Rate limit reached … Please try again in 7s ») is not one. `text` is the provider's answer: only the
+ * verdict leaves this function, never the text (it may echo the prompt).
+ */
+export const requestTooLarge = (status: number | undefined, text: string): boolean => {
+  if (status === 413) return true;
+  if (status !== 400 && status !== 422 && status !== 429) return false;
+  return /context_length_exceeded|request_too_large|request too large|prompt is too long|maximum context length|context (length|window)[^.]{0,40}exceed|exceeds? the (maximum|max)[^.]{0,60}(tokens?|context)|input token count[^.]{0,40}exceeds|reduce (the length of the (messages|prompt)|your (message|prompt) size)/i.test(text);
+};
+
 const toProviderError = (provider: AiProviderName, error: unknown, aborted: boolean): AiProviderError => {
   if (error instanceof AiProviderError) return error;
   const last = RetryError.isInstance(error) ? error.lastError : error;
@@ -206,9 +223,11 @@ const toProviderError = (provider: AiProviderName, error: unknown, aborted: bool
     try {
       type = (JSON.parse(last.responseBody ?? '') as { error?: { type?: unknown } }).error?.type;
     } catch {}
+    // QA 21/12: « too large for this model » is its own reason (the label starts with it), never an outage of the provider
+    const tooLarge = requestTooLarge(status, `${last.message} ${last.responseBody ?? ''}`);
     // no HTTP status: the request never got an answer (connection refused / reset, DNS)
-    const detail = [typeof type === 'string' ? type.slice(0, 40) : null, params.length ? `params: ${params.join(', ')}` : null, status === undefined ? 'network' : null].filter(Boolean).join(' · ') || undefined;
-    return new AiProviderError('provider_error', provider, `${provider} ${status ?? 'provider_error'}`, status, detail);
+    const detail = [tooLarge ? TOO_LARGE_DETAIL : null, typeof type === 'string' ? type.slice(0, 40) : null, params.length ? `params: ${params.join(', ')}` : null, status === undefined ? 'network' : null].filter(Boolean).join(' · ') || undefined;
+    return new AiProviderError('provider_error', provider, `${provider} ${status ?? 'provider_error'}`, status, detail, false, tooLarge);
   }
   // the connection failed before any answer (`fetch failed`, ECONNRESET, DNS): the provider's side
   const code = (e: unknown) => String((e as { code?: unknown } | null)?.code ?? '');

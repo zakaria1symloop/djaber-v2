@@ -30,11 +30,17 @@ describe('server-written order confirmation', () => {
     expect(orderConfirmationText([call(ORDER)], 'en')).toContain('Total: 9 400 DA, cash on delivery.');
     expect(orderConfirmationText([call(ORDER)], 'mixed')).toContain('Votre commande CMD-1042');
   });
-  it('free delivery, a duplicate, a replaced order and units beyond the stock are said', () => {
-    const text = orderConfirmationText([call({ ...ORDER, deliveryFee: 0, total: 9000, duplicateOf: 'CMD-1042', replaced: { number: 'CMD-1040' }, beyondStock: [{ name: 'Robe satin M', quantity: 1 }] })], 'fr')!;
+  // shop option `delayNotice` (owner decision 21/12/2026): units beyond the stock are said for a shop that chose `on` only
+  it('free delivery, a duplicate, a replaced order and (shop option delayNotice « on ») units beyond the stock are said', () => {
+    const calls = [call({ ...ORDER, deliveryFee: 0, total: 9000, duplicateOf: 'CMD-1042', replaced: { number: 'CMD-1040' }, beyondStock: [{ name: 'Robe satin M', quantity: 1 }] })];
+    const text = orderConfirmationText(calls, 'fr', { delayNotice: true })!;
     expect(text).toContain('déjà enregistrée');
     expect(text).toContain('Livraison : gratuite');
     expect(text).toContain('Elle remplace la commande CMD-1040, qui est annulée.');
     expect(text).toContain('peut prendre un peu plus de temps');
+    // the default (`off`): the same confirmation without that line
+    const plain = orderConfirmationText(calls, 'fr')!;
+    expect(plain).not.toContain('plus de temps');
+    expect(plain).toBe(text.split('\n').filter((l) => !l.includes('plus de temps')).join('\n'));
   });
 });

@@ -1,5 +1,5 @@
 // M5 — notification preferences, e-mail / push fan-out (NTF-01…03, 03 §15 matrix) and the Home dashboard (ANA-01).
-import { NOTIFICATION_CHANNELS, NotificationTypeValues } from '@djaber/shared';
+import { NOTIFICATION_CHANNELS, NotificationTypeValues, PLATFORM_LIMITS_DEFAULTS } from '@djaber/shared';
 import { TenantContext, type NotificationType, type Tx } from '@djaber/db';
 import { NotificationProducer } from '../../src/modules/notifications/notification.producer';
 import { asOperator, asOwner, type Actor } from '../support/actors';
@@ -93,6 +93,26 @@ describe('fan-out (03 §15 matrix)', () => {
     expect((await owner.post('/me/devices', { token: 'one-too-many-xyz', platform: 'ios', appVersion: '2.1.0', locale: 'fr' }).expect(422)).body.error).toMatchObject({ code: 'DEVICE_LIMIT', params: { max: 20 } });
     await owner.delete('/me/devices/good-token-123').expect(204);
     await device(owner, 'one-too-many-xyz');
+  });
+
+  it('21/12 the device limit is the platform setting `limits.maxDevices` (ADM-13), and the error tells that maximum', async () => {
+    const owner = await asOwner(app);
+    const before = await db.platformSetting.findUnique({ where: { key: 'limits' } });
+    const value = { ...PLATFORM_LIMITS_DEFAULTS, ...((before?.value as object | undefined) ?? {}), maxDevices: 2 };
+    try {
+      await db.platformSetting.upsert({ where: { key: 'limits' }, create: { key: 'limits', value, updatedById: owner.userId }, update: { value } });
+      await device(owner, `lim-a-${owner.userId}`);
+      await device(owner, `lim-b-${owner.userId}`);
+      expect((await owner.post('/me/devices', { token: `lim-c-${owner.userId}`, platform: 'android', appVersion: '2.1.0', locale: 'fr' }).expect(422)).body.error).toMatchObject({ code: 'DEVICE_LIMIT', params: { max: 2 }, message: '2 appareils max.' });
+      // a device already registered is refreshed, never refused
+      await device(owner, `lim-a-${owner.userId}`);
+      // a saved value outside 1–100 is not followed: the default (20) applies
+      await db.platformSetting.update({ where: { key: 'limits' }, data: { value: { ...value, maxDevices: 0 } } });
+      await device(owner, `lim-c-${owner.userId}`);
+    } finally {
+      if (before) await db.platformSetting.update({ where: { key: 'limits' }, data: { value: before.value as object } });
+      else await db.platformSetting.deleteMany({ where: { key: 'limits' } });
+    }
   });
 
   it('AT-NTF-02 a customer writes 3× in 5 min into a needs-human conversation ⇒ one push', async () => {

@@ -42,7 +42,9 @@ const turnOf = async (said: string, lang: 'fr' | 'ar' | 'arabizi' | 'en', produc
   return { r, gateway };
 };
 
-describe('client row 45 — the longer delay is said once in the recap and once in the confirmation, nowhere else', () => {
+// shop option `delayNotice` (owner decision 21/12/2026): « once in the recap and once in the confirmation » is the choice `on`; with the
+// default `off` it is said nowhere (shop-option-delay-notice.spec.ts)
+describe('client row 45 — the longer delay is said once in the recap and once in the confirmation (delayNotice « on »), nowhere else', () => {
   it.each([
     ['Oui, la Veste de Pluie est disponible à 6500 DA. La livraison peut prendre un peu plus de temps.', 'fr', 'Oui, la Veste de Pluie est disponible à 6500 DA.'],
     ['La Veste de Pluie est à 6500 DA, mais la livraison peut prendre un peu plus de temps. Combien en voulez-vous ?', 'fr', 'La Veste de Pluie est à 6500 DA. Combien en voulez-vous ?'],
@@ -66,10 +68,14 @@ describe('client row 45 — the longer delay is said once in the recap and once 
     const recapCall = { name: 'create_order', result: { ok: false, error: { code: 'CONFIRMATION_REQUIRED', draft: 'd' }, recapToShow: true, recap: { items: [{ name: 'Veste de Pluie', variant: null, quantity: 2, unitPrice: 6500 }], deliveryFee: 400, total: 13_400, clientName: 'Lella', clientPhone: '0661234567', wilaya: 'Alger', communeName: 'Bab Ezzouar', address: 'cité 200', isStopdesk: false, beyondStock: [{ name: 'Veste de Pluie', quantity: 2 }], beyondAll: true } } };
     const recap = pendingRecap([recapCall])!;
     const times = (t: string) => (t.match(/plus de temps/gu) ?? []).length;
-    expect(times(orderRecapText(recap, 'fr'))).toBe(1);
-    expect(times(recapReply('Parfait ! La livraison peut prendre un peu plus de temps.', recap, 'fr', 'oui 2').text)).toBe(1);
+    expect(times(orderRecapText(recap, 'fr', { delayNotice: true }))).toBe(1);
+    expect(times(recapReply('Parfait ! La livraison peut prendre un peu plus de temps.', recap, 'fr', 'oui 2', { delayNotice: true }).text)).toBe(1);
+    // the default (`off`): never
+    expect(times(orderRecapText(recap, 'fr'))).toBe(0);
+    expect(times(recapReply('Parfait ! La livraison peut prendre un peu plus de temps.', recap, 'fr', 'oui 2').text)).toBe(0);
     const placed = { name: 'create_order', result: { ok: true, number: 'CMD-1', items: [{ name: 'Veste de Pluie', quantity: 2, unitPrice: 6500 }], deliveryFee: 400, total: 13_400, beyondStock: [{ name: 'Veste de Pluie', quantity: 2 }], beyondAll: true } };
-    expect(times(orderConfirmationText([placed], 'fr')!)).toBe(1);
+    expect(times(orderConfirmationText([placed], 'fr', { delayNotice: true })!)).toBe(1);
+    expect(times(orderConfirmationText([placed], 'fr')!)).toBe(0);
   });
 
   it('the prompt and the tools no longer tell the model to say it', async () => {

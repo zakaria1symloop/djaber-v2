@@ -3,6 +3,8 @@
 // row (`source=import`, `status=new`, `importJobId`), client found or created by phone, stock checked per row by the
 // normal order creation (a row refused at commit is reported, the others are kept). Committing twice writes once.
 // L80 (client list 22/11): an optional order-date column dates each order (`orderedAt`); absent ⇒ the import time.
+// Client row 80 / PV-03 D3 (21/12): a row delivered to a courier office is created as an office order (`isStopdesk`, the
+// office found among the offices of the shop's active couriers, the office fee of the grid) — see `order-import-rows`.
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ORDER_IMPORT_FIELDS, ORDER_IMPORT_MAX_ROWS, IMPORT_MAX_BYTES, type OrderImportMappingInput, type OrderImportPreviewResult, type OrderImportPreviewRow } from '@djaber/shared';
@@ -17,7 +19,7 @@ import { reservedQuantities } from '../catalog/stock.service';
 import { JobService } from '../jobs/job.service';
 import { detectFormat, readTable, TableFileError } from '../jobs/table-file';
 import type { UploadedFile } from '../uploads/image-upload.service';
-import { autoMapOrders, buildOrderRow, isServicesFile, itemKey, missingOrderColumns, type ImportCatalog, type ImportItem, type OrderImportMapping } from './order-import-rows';
+import { autoMapOrders, buildOrderRow, isServicesFile, itemKey, missingOrderColumns, type ImportCatalog, type ImportItem, type ImportOffice, type OrderImportMapping } from './order-import-rows';
 import { OrderService } from './order.service';
 
 const PREVIEW = 'order-import-preview';
@@ -102,14 +104,20 @@ export class OrderImportService implements OnModuleInit {
 
   // --- worker: preview ------------------------------------------------------------------------------------------------------
   private async catalog(): Promise<ImportCatalog> {
-    const [products, variants, wilayas, rules, communes, clients] = await Promise.all([
+    const [products, variants, wilayas, rules, communes, clients, couriers] = await Promise.all([
       prisma.product.findMany({ where: { deletedAt: null }, select: { id: true, sku: true, name: true, hasVariants: true, trackStock: true, sellOutOfStock: true, stock: true, price: true } }),
       prisma.productVariant.findMany({ where: { deletedAt: null, isActive: true, product: { deletedAt: null } }, select: { id: true, sku: true, name: true, stock: true, price: true, product: { select: { id: true, name: true, trackStock: true, sellOutOfStock: true } } } }),
       prisma.wilaya.findMany({ select: { id: true, nameFr: true, nameAr: true } }),
-      prisma.deliveryFeeRule.findMany({ select: { wilayaId: true, isActive: true, homePrice: true } }),
+      prisma.deliveryFeeRule.findMany({ select: { wilayaId: true, isActive: true, homePrice: true, stopdeskPrice: true } }),
       prisma.commune.findMany({ select: { id: true, wilayaId: true, nameFr: true, nameAr: true } }),
       prisma.client.findMany({ where: { deletedAt: null, phone: { not: null } }, select: { phone: true } }),
+      prisma.courierAccount.findMany({ where: { isActive: true }, select: { provider: true } }),
     ]);
+    // row 80: the offices a shop can pick are those of its active couriers (`GeoService.stopdesks`); none connected ⇒ none
+    const providers = [...new Set(couriers.map((c) => c.provider))];
+    const desks = providers.length ? await prisma.courierStopdesk.findMany({ where: { provider: { in: providers } }, select: { id: true, externalId: true, name: true, address: true, communeId: true, commune: { select: { wilayaId: true } } }, orderBy: [{ name: 'asc' }, { id: 'asc' }] }) : [];
+    const offices = new Map<number, ImportOffice[]>();
+    for (const d of desks) offices.set(d.commune.wilayaId, [...(offices.get(d.commune.wilayaId) ?? []), { id: d.id, name: d.name, address: d.address, code: d.externalId, communeId: d.communeId }]);
     // row 80 (client list 29/11: 14 in stock, 420 reserved by imported orders): what the unconfirmed orders hold is not free
     const held = await reservedQuantities(prisma, products.filter((p) => p.trackStock).map((p) => p.id));
     const free = (productId: string, variantId: string | null, stock: number) => stock - (held.get(`${productId}:${variantId ?? ''}`) ?? 0);
@@ -140,7 +148,8 @@ export class OrderImportService implements OnModuleInit {
     return {
       skus,
       names,
-      wilayas: new Map(wilayas.map((w) => [w.id, { id: w.id, nameFr: w.nameFr, nameAr: w.nameAr, served: rule.get(w.id)?.isActive ?? true, homePrice: rule.get(w.id)?.homePrice ?? 0 }])),
+      wilayas: new Map(wilayas.map((w) => [w.id, { id: w.id, nameFr: w.nameFr, nameAr: w.nameAr, served: rule.get(w.id)?.isActive ?? true, homePrice: rule.get(w.id)?.homePrice ?? 0, stopdeskPrice: rule.get(w.id)?.stopdeskPrice ?? 0, officeServed: rule.has(w.id) ? rule.get(w.id)!.stopdeskPrice > 0 : true }])),
+      offices,
       communes: byWilaya,
       existingPhones: new Set(clients.map((c) => c.phone!)),
     };
@@ -214,7 +223,8 @@ export class OrderImportService implements OnModuleInit {
             {
               client: { name: v.clientName!, phone: v.phone! },
               items: v.items.map((i) => ({ productId: i.productId!, variantId: i.variantId, quantity: i.quantity })),
-              delivery: r.noDelivery ? null : { wilayaId: v.wilayaId!, communeId: v.communeId, communeText: v.communeId ? null : v.commune, isStopdesk: false, address: v.address },
+              // row 80: an office row is an office order (office fee of the grid, the office found from the file when there is one)
+              delivery: r.noDelivery ? null : { wilayaId: v.wilayaId!, communeId: v.communeId, communeText: v.communeId ? null : v.commune, isStopdesk: !!v.isStopdesk, stopdeskId: v.isStopdesk ? (v.stopdeskId ?? null) : null, address: v.address },
               paymentMethod: 'cash',
               status: 'new',
               notes: v.note,

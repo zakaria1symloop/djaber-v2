@@ -17,16 +17,16 @@ import type { BuiltPrompt } from './prompt/prompt-builder';
 import { AI_GATEWAY, AiProviderError, type AiGateway, type AiMessage, type AiToolCallRequest, type AiToolDef, type AiUsage } from './provider/ai.gateway';
 import { RoutingService, type RoutedModel } from './routing.service';
 import { FORMAT_REMINDER, parseReplyOutput, salvageReply, type AiReplyOutput } from './structured-output';
-import { absentFields, canonicalTool, TOOL_DEFS, ToolRegistry, type ToolRunContext } from './tools/tool-registry';
+import { absentFields, canonicalTool, optionsOf, TOOL_DEFS, ToolRegistry, type ToolRunContext } from './tools/tool-registry';
 import { allowedHandoffReasons, complaintIn, establishedReasons, HANDOFF_REFUSED_MARK, productAsk, fieldOnlyMessage, handoffReason, handoffRefusedInstruction, judgeHandoff, messageHandoffReasons, orderDetailsMessage, orderStatusAsk, placeCandidate, type HandoffRefusal, asksTeam } from './handoff-judge';
 import { offCatalogueWords, productNamedIn, productsNamedIn, productWanted, productWords } from './product-named';
-import { AUTO_FIX_RULES, checkReply, enforceReply, feeSentence, FIELD_QUESTIONS, greetingOnly, guardInstruction, priceQuestionOnly, numbersIn, orderClaimsIn, owedQuotes, quoteFacts, stripMarkdown, withoutUnrelatedCards, withToolResults, type CataloguePrice, type CatalogueStock, type GuardFacts, type GuardOutcome, type GuardViolation } from './reply-guard';
+import { AUTO_FIX_RULES, checkReply, enforceReply, feeSentence, FIELD_QUESTIONS, greetingOnly, guardInstruction, priceQuestionOnly, numbersIn, orderClaimsIn, owedQuotes, quoteFacts, stripMarkdown, unorderableIds, withoutInventedItems, withSoldOutListed, withoutUnrelatedCards, withToolResults, withUnavailableSaid, type CataloguePrice, type CatalogueStock, type GuardFacts, type GuardOutcome, type GuardViolation } from './reply-guard';
 import { recapDroppedText, isRecapDroppedText, yesAfterDropText, asksDelivery, asksSomething, blockedOrderText, confirmRequest, deliveryAnswer, orderConfirmationText, pendingRecap, recapReply, serverRecapAsked, withoutRecapClaims } from './tools/order-confirmation-text';
 import { latestRecap, packAnswer, storedOrderArgs, recapDroppedBy, recapRefused, asksCancel, cancelAsked, cancelledAsked, cancelledNumber, confirmation, lastCancelled, phonesIn, placedNumbers, recapPending, recapYesArgs } from './tools/order-confirmation';
 import { matchWilaya, namedVariant } from './tools/tool-registry';
 import { offCatalogueWordsOf, placeIndex, placeNamedIn, placeOnlyMessage, wilayaIn, withoutPlaceNames, type PlaceIndex } from './tools/place-index';
 import { contextOf } from '../messaging/messaging.presenter';
-import { asksAddress, fillerMessage, handoffKind, handoffReply, handoffSystemLineShown, openOrdersReply, withShortDates, limitHandoffReply, cancelledReply, cancelClaimed, cancelQuestion, modeQuestionAt, noPhotoReply, noPhotoSaid, photosHereText, openingSaid, photoAsked, substitutionLine, withArabicCurrency, withArabicWords, withArabiziWords, withAskedPrice, withBothFees, withModeFees, withOneNowWord, withOrderStatusWording, withoutNameInPriceSlot, withoutPresenceTalk, withoutQuickReply, withoutStrayYes, withPlaceFacts, withAskedFacts, withoutBookingOffer, withOneStopdeskOffer, withoutRefusals, withSingleSpaces, withoutUnrelatedOffer, teamSaid, teamOnlyKind, withNotServed, withoutNotedSteps, withoutOrderStepAsk, withCustomerScriptName, choiceQuestion, withSpacedAmounts, withoutNotedOpening, withoutFalseApology, withPendingProductWording, withThanksFirst, withoutRepeatedNotServed, type PlaceProduct } from './reply-fixes';
+import { asksAddress, fillerMessage, handoffKind, handoffReply, handoffSystemLineShown, openOrdersReply, withShortDates, withOrderDateYears, withOrderItemNames, limitHandoffReply, cancelledReply, cancelClaimed, cancelQuestion, modeQuestionAt, noPhotoReply, noPhotoSaid, photosHereText, openingSaid, photoAsked, substitutionLine, withArabicCurrency, withArabicWords, withArabiziWords, withAskedPrice, withBothFees, withModeFees, withOneNowWord, withOrderStatusWording, withoutNameInPriceSlot, withoutPresenceTalk, withoutQuickReply, withoutStrayYes, withPlaceFacts, withAskedFacts, withoutBookingOffer, withOneStopdeskOffer, withoutRefusals, withSingleSpaces, withoutUnrelatedOffer, teamSaid, teamOnlyKind, withNotServed, withoutNotedSteps, withoutOrderStepAsk, withCustomerScriptName, choiceQuestion, withSpacedAmounts, withoutNotedOpening, withoutFalseApology, withPendingProductWording, withThanksFirst, withoutRepeatedNotServed, type PlaceProduct } from './reply-fixes';
 import { bareYes as bareYesWords, serverTextLanguage, systemLocale } from './language';
 import { orderLimitOf, quantityAbove, type OrderLimit, type QuantityContext, nameNumbersOf } from './order-limit';
 import { msaRegister, MSA_NOTE, withMsaWording } from './msa';
@@ -1158,10 +1158,15 @@ export class AiRunService implements OnModuleInit {
     let orderClosed = false;
     // §4.3 reply guard: the answer that broke a rule (its status, cards and fields are kept), and what it broke
     let guardFirst = null as { output: AiReplyOutput; extra: { salvaged?: boolean }; violations: GuardViolation[] } | null;
+    // client row 94 (17/12): the products whose card / photos were kept back this turn because they cannot be ordered now
+    const keptBack = new Set<string>();
     // full-test 15/11 proposal 4: once create_order placed an order this turn, the customer gets the server's confirmation
     // (number, items, total, delay, payment) in their language — never the model's own wording of it (it « corrected »
     // itself, said the details were invented or that nothing was ordered: AI-CHAT-02)
-    const confirmationNow = () => orderConfirmationText(executed.map((t) => ({ name: canonicalTool(t.name), result: t.result })), textLang);
+    // shop option `delayNotice` (client row 45, PV-03 D1 — owner decision 21/12/2026): the recap and the confirmation say the longer delay of a
+    // product sold beyond its stock only when the shop chose it (`on`); `off` is the default
+    const serverText = { delayNotice: optionsOf(req.toolCtx).delayNotice === 'on' };
+    const confirmationNow = () => orderConfirmationText(executed.map((t) => ({ name: canonicalTool(t.name), result: t.result })), textLang, serverText);
     // journey retest R1-6 / R1-7: a recap create_order returned this turn is sent as the server wrote it (catalogue names,
     // delivery mode, name, phone, address) — the model's own recap was cut short or translated the product names
     const recapNow = () => pendingRecap(executed.map((t) => ({ name: canonicalTool(t.name), result: t.result })));
@@ -1303,6 +1308,7 @@ export class AiRunService implements OnModuleInit {
         const deliveryOnly = asksDelivery(saidNow) && !productWanted(saidNow) && !productNamedIn(saidNow, req.guard?.cataloguePrices ?? []);
         text = withoutUnrelatedOffer(text, req.toolCtx.customerText, { deliveryOnly, nothingServed: quoteResults.length > 0 && quoteResults.every((r) => r?.ok !== true) });
         // client row 45 (02/12): the longer delay of a product sold beyond its stock — said by the recap and the confirmation only
+        // (shop option `delayNotice`, 21/12: and by neither of them with `off`, the default — the model's own sentence goes in both cases)
         if ((req.guard?.catalogueStock?.some((x) => x.sell) || executed.some((t) => (t.result as { beyondStock?: unknown } | null)?.beyondStock)) && !executed.some((t) => canonicalTool(t.name) === 'lookup_order')) text = withoutLaterTalk(text, said, textLang);
         // client row 51 (02/12): no word of delivery or address about a service
         text = withoutServiceDelivery(text, { customerText: said, services: (req.guard?.cataloguePrices ?? []).filter((p) => !delivered.includes(p)), delivered, current: serviceOnly, next: output.customer?.name ? (noPhone ? 'clientPhone' : null) : 'clientName' }, textLang);
@@ -1311,7 +1317,7 @@ export class AiRunService implements OnModuleInit {
         return { ...plain, ...withPhotosInstead(output, withPhotoAnswer(output, text)) };
       }
       // journey retest R12-4: the lead-in kept before the server recap gets the same narrow wording fixes (N3 T2 « Livraison à domicile »)
-      const r = recapReply(withArabicCurrency(withArabiziWords(plain.reply, textLang)), recap, textLang, req.toolCtx.customerText);
+      const r = recapReply(withArabicCurrency(withArabiziWords(plain.reply, textLang)), recap, textLang, req.toolCtx.customerText, serverText);
       // journey retest R5-5: « twasslou l Constantine ? » is answered in words when no sentence of the model goes before the recap
       // journey retest R20-2 (18/11): with the home and stop-desk fees (this turn's quote, or an earlier turn's reused)
       const answer = r.kept === 'server' ? deliveryAnswer([...reused.map((t) => ({ name: canonicalTool(t.name), result: t.result })), ...calls], req.toolCtx.customerText ?? '', textLang) : null;
@@ -1326,7 +1332,18 @@ export class AiRunService implements OnModuleInit {
       const done = confirmedText(output);
       // journey re-run J04r-4 (18/11): an MSA customer gets MSA wording — the server's sentences and the darija words left in the reply
       // remark D9 (02/12): « ZR Express », never « zrexpress »
-      const reply = withCourierNames(withSpacedAmounts(withShortDates(withSingleSpaces(done.reply))));
+      // client row 100 (17/12): on an answer about the customer's orders (`lookup_order` ran this turn) the order's items are named by
+      // their real names (« Robe satan bordo », « T-shirm ») and a « 20/12 » of these orders gets its year. Last, on the text as it is
+      // sent: the sale rules above read the model's own words, as before.
+      const looked = executed.filter((t) => canonicalTool(t.name) === 'lookup_order').map((t) => t.result);
+      // (the same year on a date of the orders `cancel_order` offered to cancel)
+      const offered = executed.filter((t) => canonicalTool(t.name) === 'cancel_order').map((t) => ({ orders: (t.result as { candidates?: unknown } | null)?.candidates }));
+      const said = (looked.length || offered.length) && done.status !== 'HANDOFF' && !forcedHandoff ? withOrderDateYears(withOrderItemNames(done.reply, looked, [...(req.guard?.catalogueNames ?? []), ...(req.guard?.shelf ?? []).map((p) => p.name)]), [...looked, ...offered]) : done.reply;
+      // shop option `outOfStockInList: mentioned` (21/12): the out-of-stock products at the end of the product list, marked — never with a
+      // recap, a confirmation or a hand-off, nor for a product the customer's own open order holds
+      const held = new Set(ownLimits.map((l) => l.productId));
+      const listed = req.guard?.soldOut?.length && done.status !== 'HANDOFF' && !forcedHandoff && !recapNow() && !confirmationNow() ? withSoldOutListed(said, { ...req.guard, soldOut: req.guard.soldOut.filter((p) => !p.id || !held.has(p.id)) }) : said;
+      const reply = withCourierNames(withSpacedAmounts(withShortDates(withSingleSpaces(listed))));
       return { ...done, reply: msa && textLang === 'ar' ? withMsaWording(reply) : reply };
     };
     /**
@@ -1363,6 +1380,13 @@ export class AiRunService implements OnModuleInit {
       const concerned = [shown, found, ...named].find((ids) => ids.length) ?? [];
       const product = concerned.length === 1 ? f.shelf.find((p) => p.id === concerned[0]) : undefined;
       if (!product || (f.noPhoto ?? []).includes(product.id)) return { reply: text };
+      // client row 94 (17/12): the photos of a product that cannot be ordered now are not sent — the customer is told it is not available
+      if (goneNow().has(product.id)) {
+        if (output.status === 'HANDOFF' || forcedHandoff) return { reply: text };
+        // (a « voici les photos » with none sent says nothing true: only its card, when one goes out, shows a picture)
+        const kept = shown.length ? text : withoutPhotoClaims(text);
+        return { reply: withUnavailableSaid(kept, [product.name], req.guard, !kept.trim() && req.toolCtx.agent?.outOfStockBehavior === 'suggest_alternative') };
+      }
       // its card goes out with a reply that does not deny the photos: the card shows its picture (journey retest R7-2)
       if (shown.includes(product.id) && !noPhotoSaid(text)) return { reply: text };
       const here = photosHereText(product.name, textLang);
@@ -1389,7 +1413,81 @@ export class AiRunService implements OnModuleInit {
         return w.length > 0 && reply.includes(` ${w.join(' ')} `);
       });
     };
+    /**
+     * client row 94 (17/12 — workflow AIC-010 / 035 / 036 / 038): the products that cannot be ordered now (no free unit left, not sold
+     * beyond the stock), from the prompt's catalogue and this turn's search_products / get_product; the customer's own open order is no
+     * lack of stock (remark R2).
+     */
+    const goneNow = (): Set<string> =>
+      unorderableIds(req.guard?.shelf, executed.filter((t) => ['search_products', 'get_product'].includes(canonicalTool(t.name))).map((t) => t.result), new Set(ownLimits.map((l) => l.productId)));
+    /**
+     * client row 94 (17/12): « Sac cuir » at stock 0 went out with its card and its price (AIC-010), four photos went out before « غير
+     * متوفر » (live 17/12) — a product that cannot be ordered now sends neither its card nor its photos. Done before the reply guard reads
+     * the answer, so a « voici les photos » with no photo left is a `photo_claim`.
+     */
+    /** The reply without its sentences that announce photos (« voici les photos », « hak tsawer », « هاهي التصاور »). */
+    const withoutPhotoClaims = (text: string): string => {
+      const parts = splitSentences(text);
+      return parts.some(photoClaim) ? parts.filter((s) => !photoClaim(s)).join('').trim() : text;
+    };
+    /** Every `name` a tool result of this turn holds (products, variants, packs, order items): names the shop really sells under. */
+    const namesIn = (value: unknown, depth = 0): string[] => {
+      if (!value || typeof value !== 'object' || depth > 5) return [];
+      if (Array.isArray(value)) return value.slice(0, 60).flatMap((v) => namesIn(v, depth + 1));
+      const o = value as Record<string, unknown>;
+      return [...(typeof o.name === 'string' && o.name.trim() ? [o.name] : []), ...Object.values(o).flatMap((v) => namesIn(v, depth + 1))];
+    };
+    /**
+     * Client rows 55 / 93 (17/12): « Recette Satin : ال » — a line of the product list naming a product the shop does not sell is taken
+     * out (`withoutInventedItems`), before the reply guard reads the answer. Never on a hand-off, a recap or an order confirmation.
+     */
+    const listed = (output: AiReplyOutput): AiReplyOutput => {
+      if (!req.guard || !output.reply.includes('\n') || output.status === 'HANDOFF' || forcedHandoff || recapNow() || confirmationNow()) return output;
+      const real = [
+        ...(req.guard.shelf ?? []).map((p) => p.name),
+        ...(req.guard.cataloguePrices ?? []).flatMap((p) => [p.name, ...p.variants.flatMap((v) => [v.name, `${p.name} ${v.name}`])]),
+        ...(req.guard.catalogueNames ?? []),
+        ...executed.flatMap((t) => namesIn(t.result)),
+      ];
+      const earlier = req.prompt.messages.filter((m) => m.role === 'assistant').map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n');
+      const reply = withoutInventedItems(output.reply, real, earlier);
+      return reply === output.reply ? output : { ...output, reply };
+    };
+    const sendable = (output: AiReplyOutput): AiReplyOutput => {
+      const asked = [...output.productCards, ...(output.productPhotos ?? [])];
+      if (!asked.length) return output;
+      const gone = goneNow();
+      if (!asked.some((id) => gone.has(id))) return output;
+      for (const id of asked) if (gone.has(id)) keptBack.add(id);
+      const { productPhotos, ...rest } = output;
+      const photos = (productPhotos ?? []).filter((id) => !gone.has(id));
+      return { ...rest, productCards: output.productCards.filter((id) => !gone.has(id)), ...(photos.length ? { productPhotos: photos } : {}) };
+    };
+    /**
+     * … and the customer is told so: the kept-back products their message names (else the one product kept back on a photo request) get
+     * the server's « … n'est pas disponible pour le moment. » when the reply says nowhere that a product is not there. Never on a
+     * hand-off, nor on a turn whose text is the server's recap / order confirmation.
+     */
+    const keptBackSaid = (output: AiReplyOutput): AiReplyOutput => {
+      if (!req.guard || !keptBack.size || output.status === 'HANDOFF' || forcedHandoff || recapNow() || confirmationNow()) return output;
+      const known = new Map<string, string>((req.guard.shelf ?? []).map((p) => [p.id, p.name]));
+      for (const t of executed) {
+        if (!['search_products', 'get_product'].includes(canonicalTool(t.name))) continue;
+        const r = t.result as { products?: { id?: unknown; name?: unknown }[]; id?: unknown; name?: unknown } | null;
+        for (const p of Array.isArray(r?.products) ? r.products : r ? [r] : []) if (typeof p?.id === 'string' && typeof p.name === 'string') known.set(p.id, p.name);
+      }
+      const said = req.toolCtx.customerText ?? '';
+      const named = productsNamedIn(said, [...known].map(([id, name]) => ({ id, name }))).filter((p) => keptBack.has(p.id));
+      // « voici les photos » while every photo of this answer was kept back says nothing true (the guard keeps a reply that is only that)
+      const nothingShown = !output.productCards.length && !(output.productPhotos ?? []).length && !(req.guard.galleries ?? []).length;
+      const text = nothingShown ? withoutPhotoClaims(output.reply) : output.reply;
+      const all = [...keptBack].flatMap((id) => (known.has(id) ? [{ id, name: known.get(id)! }] : []));
+      const concerned = named.length ? named : !text.trim() || (keptBack.size === 1 && photoAsked(said)) ? all : [];
+      if (!concerned.length) return text === output.reply ? output : { ...output, reply: text };
+      return { ...output, reply: withUnavailableSaid(text, concerned.map((p) => p.name), req.guard, !text.trim() && req.toolCtx.agent?.outOfStockBehavior === 'suggest_alternative') };
+    };
     const ok = (output: AiReplyOutput, extra: { salvaged?: boolean; guard?: GuardOutcome } = {}): TurnResult => {
+      output = listed(sendable(output));
       if (forcedHandoff && SELLING_KEEPS_AI.has(forcedHandoff) && sells(output)) {
         forcedHandoff = null;
         handoffRefused ??= 'in_catalogue';
@@ -1399,6 +1497,8 @@ export class AiRunService implements OnModuleInit {
         output = { ...kept, status: 'OK' };
         handoffRefused ??= 'in_catalogue';
       }
+      // client row 94 (17/12): a card / photos kept back because the product cannot be ordered now — the customer is told so
+      output = keptBackSaid(output);
       // client row 94 (02/12): no card of a product that may not be offered instead of the out-of-stock one
       if (req.guard && output.productCards.length) output = { ...output, productCards: withoutUnrelatedCards(output.productCards, output.reply, factsNow(output)) };
       return { ok: true, output: confirmed(output), tools: executed, usage, model: model!, usedFallback, forcedHandoff, repaired, ...(handoffRefused ? { handoffRefused } : {}), ...extra };
@@ -1454,13 +1554,15 @@ export class AiRunService implements OnModuleInit {
     const guardFallback = () => (guardFirst ? enforce(guardFirst.output, guardFirst.output.reply, guardFirst.violations, guardFirst.violations, true, guardFirst.extra) : null);
     /** Checks an answer about to be returned: clean ⇒ returned; broken ⇒ one corrective turn when there is room, else enforced. */
     const guarded = (output: AiReplyOutput, extra: { salvaged?: boolean }, canRetry: boolean): TurnResult | 'retry' => {
+      // client row 94 (17/12): no card, no photo of a product that cannot be ordered now — before the guard reads what this answer sends
+      output = listed(sendable(output));
       // the server's order confirmation replaces the text: nothing of the model's to check
       if (!req.guard || !output.reply.trim() || confirmationNow()) return ok(output, extra);
       // journey retest R1-6: a pending recap — the server's text is always sent (R4-3: never the model's recap); the
       // model's sentence kept before it is checked, and dropped (no corrective turn) when it breaks a rule
       const recap = output.status !== 'HANDOFF' && !forcedHandoff ? recapNow() : null;
       if (recap) {
-        const r = recapReply(output.reply, recap, textLang, req.toolCtx.customerText);
+        const r = recapReply(output.reply, recap, textLang, req.toolCtx.customerText, serverText);
         const own = r.kept === 'server' ? '' : output.reply;
         if (!own || !checkReply(own, factsNow(output)).length) return ok(output, extra);
         return ok({ ...output, reply: '' }, extra);
@@ -1675,7 +1777,7 @@ export class AiRunService implements OnModuleInit {
       try {
         res = await this.routing.call(
           'text',
-          (m, timeoutMs) => this.gateway.generate({ model: m.ref, purpose: 'reply', system, ...(req.prompt.cachePrefix ? { systemCachePrefix: req.prompt.cachePrefix } : {}), messages, tools: offerTools ? stepDefs : undefined, ...(offerTools ? { allTools: allDefs } : {}), temperature: req.temperature, maxTokens: req.maxTokens, timeoutMs: Math.max(1000, Math.min(timeoutMs, left)) }),
+          (m, timeoutMs) => this.gateway.generate({ model: m.ref, purpose: 'reply', system, ...(req.prompt.cachePrefix ? { systemCachePrefix: req.prompt.cachePrefix } : {}), messages, tools: offerTools ? stepDefs : undefined, ...(offerTools ? { allTools: allDefs } : {}), temperature: req.temperature, maxTokens: req.maxTokens, timeoutMs: Math.max(1000, Math.min(timeoutMs, left)), ...((req.prompt as BuiltPrompt).fitFor?.(m, { system, messages, maxTokens: req.maxTokens }) ?? {}) }),
           { only: (m) => m.supportsTools, prefer: model?.id },
         );
       } catch (e) {

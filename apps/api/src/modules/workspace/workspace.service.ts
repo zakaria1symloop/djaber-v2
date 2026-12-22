@@ -1,7 +1,7 @@
 // SET (03 §20) — workspace profile & settings, plan summary with real usage counts, creation for invited-only users (D30).
 import { Injectable } from '@nestjs/common';
 import { DEFAULT_SYSTEM_MESSAGES, prisma, TenantContext, type Plan, type Subscription, type Workspace } from '@djaber/db';
-import { completeSafetyRules, type AppLocale } from '@djaber/shared';
+import { completeSafetyRules, completeShopOptions, SHOP_OPTION_KEYS, type AppLocale, type ShopOptions } from '@djaber/shared';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -139,6 +139,8 @@ export class WorkspaceService {
       deletionScheduledAt: ws.deletionScheduledAt ? ws.deletionScheduledAt.toISOString() : null,
       trustLevel: ws.trustLevel,
       safetyRules: completeSafetyRules(ws.safetyRules),
+      // 03 §20 SET « Options de la boutique » (owner decision 21/12/2026): always complete, the defaults filled in
+      options: completeShopOptions(ws.options),
       blockedWords: ws.blockedWords,
       billingInfo: ws.billingInfo ?? null,
       plan: await this.planBlock(ws.id, locale),
@@ -184,8 +186,15 @@ export class WorkspaceService {
   async update(input: UpdateWorkspace, locale: string, client: { ip?: string | null; userAgent?: string | null }) {
     const t = TenantContext.get();
     const before = await this.row();
-    const { version, logoUploadId, ...fields } = input;
+    const { version, logoUploadId, options, ...fields } = input;
     const data: Record<string, unknown> = { ...fields };
+    // « Options de la boutique » (owner decision 21/12/2026): the keys given are saved over the shop's current choices, the
+    // others stay; choices equal to the current ones are no change (no version bump, no audit line)
+    if (options) {
+      const current = completeShopOptions(before.options);
+      const next = { ...current, ...(options as Partial<ShopOptions>) };
+      if (SHOP_OPTION_KEYS.some((k) => next[k] !== current[k])) data.options = next;
+    }
 
     // journey J08-11: « Envoi automatique » needs a courier to send to (04 §22 D9: the default courier)
     if (fields.autoSendToCourier === true && !before.autoSendToCourier && !(await prisma.courierAccount.count({ where: { isActive: true } }))) throw new AppException('DELIVERY_NO_COURIER');

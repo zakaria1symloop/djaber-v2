@@ -13,8 +13,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const ROOT = resolve(__dirname, '../../../..');
-const RESULT_DIR = resolve(ROOT, '.local/qa/workflow-results');
-const TRANSCRIPT_DIR = resolve(ROOT, 'docs/audit/2026-12-20-workflow-test/transcripts');
+const RESULT_DIR = resolve(ROOT, process.env.WF_RESULT_DIR || '.local/qa/workflow-results'); // another campaign: WF_RESULT_DIR / WF_REPORT_DIR, like the browser lane
+const TRANSCRIPT_DIR = resolve(ROOT, process.env.WF_REPORT_DIR || 'docs/audit/2026-12-20-workflow-test', 'transcripts');
 mkdirSync(RESULT_DIR, { recursive: true });
 mkdirSync(TRANSCRIPT_DIR, { recursive: true });
 

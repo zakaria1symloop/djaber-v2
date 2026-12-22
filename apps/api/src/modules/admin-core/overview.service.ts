@@ -8,7 +8,8 @@ import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { algiersDay, algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
 import { CURRENT_STATUSES } from '../billing/billing.util';
 import { DAY, freePlanName, pickLocal } from './admin.util';
-import { routeHealth } from './ai-route-health';
+import { RoutingService } from '../ai/routing.service';
+import { modelUsable, routeHealth } from './ai-route-health';
 import { CONSUMPTION_ACTIONS } from '../credits/consumption';
 
 export type PlatformMetrics = {
@@ -44,7 +45,10 @@ const MAX_PERIOD_DAYS = 90;
 
 @Injectable()
 export class AdminOverviewService implements OnModuleInit {
-  constructor(private readonly registry: ProcessorRegistry) {}
+  constructor(
+    private readonly registry: ProcessorRegistry,
+    private readonly routing: RoutingService,
+  ) {}
 
   onModuleInit() {
     this.registry.extendCron('sched-daily-stats', 'platform-totals', () => this.rollupPlatform());
@@ -246,7 +250,9 @@ export class AdminOverviewService implements OnModuleInit {
       prisma.supportTicket.count({ where: { slaDueAt: { lt: now }, status: 'open' } }),
       prisma.subscription.count({ where: { status: 'dunning', dunningStage: 'd_plus_3' } }),
     ]);
-    for (const r of routes.filter((x) => x.failoverActive)) {
+    // QA 21/12 (point 11): only a forced bascule that applies — onto a fallback that is switched off, the primary keeps
+    // answering (routing.service `route()`), and the route is reported by the loop below instead
+    for (const r of routes.filter((x) => x.failoverActive && modelUsable(x.fallbackModel))) {
       const since = await prisma.aiRun.groupBy({ by: ['status'], where: { modelId: r.primaryModelId, startedAt: { gte: new Date(now.getTime() - DAY) } }, _count: { _all: true } });
       const total = since.reduce((s, x) => s + x._count._all, 0);
       const err = since.find((x) => x.status === 'error')?._count._all ?? 0;
@@ -255,10 +261,19 @@ export class AdminOverviewService implements OnModuleInit {
     // ADMIN-01 retest (journeys 16/11 J13): a route left without a usable model, or whose primary / fallback is switched off,
     // is an alert too (the overview showed none while voice notes had no active provider)
     for (const r of routes) {
-      if (r.failoverActive) continue;
+      // a forced bascule that applies has no issue (alert above)
       const h = routeHealth(r);
       if (!h.issue) continue;
       out.push({ code: 'ai_route_degraded', severity: h.issue === 'no_model' ? 'critical' : 'warning', params: { capability: r.capability, issue: h.issue, provider: r.primaryModel.provider.displayName, fallback: r.fallbackModel?.provider.displayName ?? '—' }, link: '/admin/ai', since: null });
+    }
+    // QA 21/12 (Groq « provider_error: 413 tokens … on_demand »): a provider refused a request as too large for one of a
+    // route's models in the last 24 h — said plainly (it is not an outage), so that the admin picks another model or
+    // raises the limit at the provider
+    for (const r of routes) {
+      for (const tl of await this.routing.tooLargeOf(r)) {
+        const m = tl.role === 'primary' ? r.primaryModel : r.fallbackModel!;
+        out.push({ code: 'ai_request_too_large', severity: 'warning', params: { capability: r.capability, role: tl.role, model: m.displayName, provider: m.provider.displayName }, link: '/admin/ai', since: tl.at });
+      }
     }
     if (igPending.length) out.push({ code: 'ig_review_backlog', severity: 'warning', params: { count: igPending.length, oldestDays: Math.floor((now.getTime() - igPending[0]!.createdAt.getTime()) / DAY) }, link: '/admin/settings#meta', since: igPending[0]!.createdAt.toISOString() });
     const figs = await prisma.$queryRaw<{ n: bigint }[]>`

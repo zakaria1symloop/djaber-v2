@@ -1,4 +1,5 @@
 // §3.8 Image rule · §3.9 Cross-sell · §3.10 Product card template · §3.11 Closing · §3.12 Handoff rules.
+import { completeShopOptions, type ShopOptions } from '@djaber/shared';
 import { RECOMMENDATIONS_PER_CONVERSATION_MAX, UNCLEAR_STREAK_HANDOFF, VISION_CONFIDENCE_MIN } from '../../ai.constants';
 import { systemLocale } from '../../language';
 import type { PromptContext } from '../prompt.types';
@@ -15,6 +16,12 @@ export const imageRuleSection = (c: PromptContext): string =>
 
 /** REC-01: never more than 3 suggestions in one reply (the `recommendations` output is capped to 3 as well). */
 export const RECOMMENDATIONS_PER_TURN_MAX = 3;
+/** Shop option `suggestionCount` (client row 86 — owner decision 21/12/2026): over which period the maximum counts. */
+const SUGGESTION_PERIOD: Record<ShopOptions['suggestionCount'], string> = {
+  per_order: `At most ${RECOMMENDATIONS_PER_CONVERSATION_MAX} different suggestions for one order, never the same product twice for it (the count starts again after each order the customer places)`,
+  per_day: `At most ${RECOMMENDATIONS_PER_CONVERSATION_MAX} different suggestions per day, never the same product twice in a day`,
+  per_conversation: `At most ${RECOMMENDATIONS_PER_CONVERSATION_MAX} different suggestions in the whole conversation, never the same product twice`,
+};
 /** Pairs listed in the section (the catalogue keeps ≤ 2 active rules per product); beyond that the model reads ALSO lines. */
 const RECOMMENDATION_PAIRS_MAX = 30;
 
@@ -37,7 +44,7 @@ export const crossSellSection = (c: PromptContext): string => {
   return [
     'CROSS-SELL (RECOMMENDATIONS)',
     // PV-DJABER-01 R8 (29/11, CDC §6.6.1): cross-sell after the choice and at any later moment, up-sell before the confirmation, max 3 per conversation
-    `Suggest only from these pairs, and only once the customer chose a product (or is asking about one): CROSS-SELL pairs (a complementary product) right after the choice and at any later moment of the conversation (also after the order is placed); UP-SELL pairs (the higher version of the chosen product) before the customer confirms the recap — never after. At most ${RECOMMENDATIONS_PER_CONVERSATION_MAX} different suggestions in the whole conversation, never the same product twice, never pushed again after the customer declined it.`,
+    `Suggest only from these pairs, and only once the customer chose a product (or is asking about one): CROSS-SELL pairs (a complementary product) right after the choice and at any later moment of the conversation (also after the order is placed); UP-SELL pairs (the higher version of the chosen product) before the customer confirms the recap — never after. ${SUGGESTION_PERIOD[completeShopOptions(c.workspace.options).suggestionCount]}, never pushed again after the customer declined it.`,
     pairs.length ? `RECOMMENDATION PAIRS (source → recommended):\n${pairs.join('\n')}` : 'RECOMMENDATION PAIRS: only the ALSO lines returned by search_products / get_product.',
     ...(packs.length ? [`PACKS (two products at a reduced price when ordered together):\n${packs.join('\n')}\nThe platform offers the pack itself with the recap and takes the amount off the total: never propose a pack, never compute its total. Answer a question about a pack with these figures only; when the customer wants it, put both products in create_order.`] : []),
     `Never more than ${RECOMMENDATIONS_PER_TURN_MAX} suggestions in one reply. Never suggest a product that is out of stock or that the customer already chose.`,

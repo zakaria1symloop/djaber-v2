@@ -4,7 +4,7 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Queue, type Job } from 'bullmq';
 import { prisma, type Tx } from '@djaber/db';
-import type { FailedJobDto, HealthDto, QueueHealthDto } from '@djaber/shared';
+import { QUEUE_REPLAY_ALL_MAX, type FailedJobDto, type HealthDto, type QueueHealthDto, type QueueReplayAllDto } from '@djaber/shared';
 import { AuditService, redact } from '../../../core/audit/audit.service';
 import { ConfigService } from '../../../core/config/config.service';
 import { AppException, notFound, validationError } from '../../../core/errors/app.exception';
@@ -14,6 +14,7 @@ import { OutboxService } from '../../../core/outbox/outbox.service';
 import { ProcessorRegistry } from '../../../core/queue/processor.registry';
 import { bullConnection, jobId, QUEUES, QueueService, type QueueName } from '../../../core/queue/queue.service';
 import { RedisService } from '../../../core/redis/redis.provider';
+import { answeringModel, breakerOpenKey } from '../../ai/routing.service';
 import { auditAdmin, sys, type PlatformActor } from '../admin-ops.util';
 
 export const SCHEDULER_QUEUE = 'scheduler';
@@ -29,7 +30,7 @@ export const WORKERS_KEY = 'health:workers';
 const REPLAYS_KEY = (q: string) => `health:replays:${q}`;
 const FAILED_WARN_PER_HOUR = 10;
 const SAMPLE = 200;
-const REPLAY_ALL_MAX = 1000;
+const REPLAY_ALL_MAX = QUEUE_REPLAY_ALL_MAX;
 const HOUR = 3600_000;
 
 /** p95 of a list of durations (ms); 0 when empty. */
@@ -147,13 +148,21 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
   private async ai(): Promise<HealthDto['ai']> {
     const [runs, routes] = await Promise.all([
       prisma.$queryRaw<{ total: bigint; errors: bigint }[]>`SELECT count(*) AS total, count(*) FILTER (WHERE "status" = 'error') AS errors FROM "AiRun" WHERE "startedAt" >= now() - interval '24 hours' AND "status" <> 'running'`,
-      prisma.aiRoute.findMany({ include: { primaryModel: { include: { provider: { select: { key: true } } } } } }),
+      prisma.aiRoute.findMany({ include: { primaryModel: { include: { provider: { select: { key: true, isActive: true } } } }, fallbackModel: { include: { provider: { select: { isActive: true } } } } } }),
     ]);
     const total = Number(runs[0]?.total ?? 0);
     const text = routes.find((r) => r.capability === 'text');
+    // QA 21/12 (point 11): « bascule active » = the fallback really answers on a route (forced, primary off, or breaker open),
+    // the same rule as the routing table and the merchant's badge (`answeringModel`). The stored flag alone said nothing of an
+    // automatic bascule, and said « active » for a forced one whose fallback cannot answer.
+    let failover = false;
+    for (const r of routes) {
+      const open = (await this.redis.client.exists(breakerOpenKey(r.primaryModelId))) === 1;
+      if (answeringModel(r, open).failover) failover = true;
+    }
     return {
       errorRate24hPct: total ? Math.round((Number(runs[0]?.errors ?? 0) / total) * 1000) / 10 : 0,
-      failoverActive: routes.some((r) => r.failoverActive),
+      failoverActive: failover,
       provider: text?.primaryModel.provider.key ?? 'none',
       thresholdPct: text?.errorThresholdPct ?? 2,
     };
@@ -211,6 +220,9 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
   }
 
   // --- queue actions ------------------------------------------------------------------------------------------------------
+  /** Failed jobs one « Rejouer les N » puts back (1 000); a field so the tests can lower it. */
+  replayAllMax = REPLAY_ALL_MAX;
+
   private async announce(action: string, queue: string, actor: PlatformActor, after: Record<string, unknown> = {}) {
     await auditAdmin(this.audit, actor, { action: `queue.${action}`, entity: 'Queue', entityId: queue, after: { queue, ...after } });
     await this.outbox.ws(prisma as unknown as Tx, 'admin:platform', 'health.updated', { queue, action }, `health.updated:${queue}:${action}:${Date.now()}`);
@@ -234,11 +246,14 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
         return { queue: name, removed: removed.length };
       }
       case 'replay-failed': {
-        const failed = await q.getFailed(0, REPLAY_ALL_MAX - 1);
+        const failed = await q.getFailed(0, this.replayAllMax - 1);
         const ids: string[] = [];
         for (const j of failed) ids.push(await this.replayJob(name, j));
-        await this.announce('replay_failed', name, actor, { replayed: ids.length });
-        return { queue: name, replayed: ids.length, jobIds: ids.slice(0, 100) };
+        // 21/12: one call replays `replayAllMax` jobs at most while the button said « Rejouer les N » — the answer (and the
+        // audit line) tell how many were really put back and how many failed jobs the queue still holds
+        const remaining = await q.getFailedCount();
+        await this.announce('replay_failed', name, actor, { replayed: ids.length, remaining });
+        return { queue: name, replayed: ids.length, remaining, max: this.replayAllMax, jobIds: ids.slice(0, 100) } satisfies QueueReplayAllDto;
       }
       case 'run-now': {
         if (!body.cron) throw validationError({ cron: 'validation.required' });

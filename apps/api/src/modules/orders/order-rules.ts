@@ -1,6 +1,6 @@
 // 04 §1.2 (+ D14, §21) status machine, §1.3 call outcomes, §1.4 payment / COD, §3 side-effect plan — pure functions,
 // no database. `OrderEffects` executes the plans; the unit tests (`order-rules.spec.ts`) cover every pair of the matrix.
-import { canTransition, derivePaymentStatus, formatMoney, ORDER_ADDRESS_REQUIRED_FOR, ORDER_BACKDATE_MAX_DAYS, ORDER_TERMINAL_STATUSES, orderRemaining, parseStoredText, sendClosedCode, storedText, type CallResultName, type CancelReasonName, type OrderStatusName } from '@djaber/shared';
+import { canTransition, derivePaymentStatus, formatMoney, ORDER_ADDRESS_REQUIRED_FOR, ORDER_BACKDATE_MAX_DAYS, ORDER_TERMINAL_STATUSES, orderRemaining, parseStoredText, sendClosedCode, storedText, type CallResultName, type CancelReasonName, type OrderStatusName, type ShopOptions } from '@djaber/shared';
 import type { ErrorCode } from '@djaber/shared';
 
 export type Role = 'owner' | 'admin' | 'operator' | undefined;
@@ -35,15 +35,19 @@ const SKIPS_CONFIRMATION: readonly OrderStatusName[] = ['preparing', 'shipped', 
  * Order of the checks: shipping a closed order → terminal → matrix → pickup guard → unconfirmed guard → role → address.
  * UX-064: `→ shipped` (« Marquer expédiée (livraison propre) ») on a delivered / cancelled / returned order is refused with
  * the readable `DELIVERY_ORDER_<STATUS>` (same reason as the courier send), never « Passage delivered → shipped ».
+ * `parcelCancelled` (shop option `shippedWhen = picked_up`, owner decision 21/12/2026): the delivery module cancelled the
+ * courier parcel an order « En préparation » was waiting on — the only case where `preparing → confirmed` exists (the
+ * order goes back where a cancelled parcel puts a shipped one). Never offered to a member (`allowedTargets`).
  */
-export const checkTransition = (o: OrderState, to: OrderStatusName, actor: { role: Role; system?: boolean }): Refusal | null => {
+export const checkTransition = (o: OrderState, to: OrderStatusName, actor: { role: Role; system?: boolean; parcelCancelled?: boolean }): Refusal | null => {
   const closed = to === 'shipped' ? sendClosedCode(o.status) : null;
   if (closed) return { code: closed };
   if (isTerminal(o.status)) return { code: 'ORDER_TERMINAL' };
   if (o.status === to) return { code: 'ORDER_INVALID_TRANSITION', params: { from: o.status, to } };
   // cancelling with a live courier parcel: cancel the parcel first or mark returned (04 §9, 06 §8.5)
   if (to === 'cancelled' && o.courierParcel) return { code: 'DELIVERY_ORDER_ALREADY_SENT' };
-  if (!canTransition(o.status, to)) return { code: 'ORDER_INVALID_TRANSITION', params: { from: o.status, to } };
+  const backFromPickupWait = !!actor.parcelCancelled && o.status === 'preparing' && to === 'confirmed';
+  if (!canTransition(o.status, to) && !backFromPickupWait) return { code: 'ORDER_INVALID_TRANSITION', params: { from: o.status, to } };
   // 04 §21 "Confirmée (retour arrière)": only while the courier has not picked the parcel up
   if (o.status === 'shipped' && to === 'confirmed' && o.shipmentStatus && !['pending', 'sent'].includes(o.shipmentStatus)) {
     return { code: 'ORDER_INVALID_TRANSITION', params: { from: o.status, to } };
@@ -68,6 +72,42 @@ export const paymentLinkRefusal = (o: MoneyState): Refusal | null =>
 export const refundRefusal = (o: MoneyState): Refusal | null =>
   o.paymentStatus === 'refunded' ? { code: 'ORDER_ALREADY_REFUNDED' } : o.amountPaid <= 0 ? { code: 'ORDER_NOTHING_TO_REFUND' } : null;
 
+/**
+ * 04 §6 (workflow test 20/12, BIL-038): what an online payment leaves to give back to the customer. The amount received
+ * is always recorded as a payment entry (money received is never lost) and `amountPaid` stays clamped to the total, so an
+ * order is never paid twice: on a closed order (cancelled / returned) the whole amount is to refund, otherwise the part of
+ * this payment that takes the order's payment entries (`entriesSum`, this payment included) above its total.
+ */
+export const linkPaymentSurplus = (o: { status: OrderStatusName; total: number }, entriesSum: number, amount: number): number =>
+  isTerminal(o.status) ? Math.max(0, amount) : Math.max(0, Math.min(amount, entriesSum - o.total));
+
+/**
+ * DLV-048 — the part of the history line of a return without restock: a stored key, read in each reader's language by the
+ * order presenter (`renderStoredTextIn`) — « marchandise non remise en stock ».
+ */
+export const NOT_RESTOCKED_REASON = storedText('orders.history.reason.not_restocked');
+/**
+ * Reason of a status history line: the reason, then (return « sans remise en stock » of an order that holds tracked units)
+ * `NOT_RESTOCKED_REASON`, then the member's note — joined with « · » as the clients read it.
+ */
+export const statusHistoryReason = (p: { reason?: string | null; note?: string | null; stock: StockPlan; trackedLines: number }): string | null =>
+  [p.reason, p.stock === 'not_restocked' && p.trackedLines > 0 ? NOT_RESTOCKED_REASON : null, p.note].filter(Boolean).join(' · ') || null;
+
+/**
+ * Shop option `autoSendScope` (04 §1.5, owner decision 21/12/2026) — with « Envoi automatique » on, does this event of an
+ * order start the automatic send to the default courier (job `courier.auto-send`)? `from` = the status the order leaves,
+ * `null` when it is being created.
+ * - `confirm_action` (default): only the « Confirmer » action (`new → confirmed`).
+ * - `all_confirmed`: also an order created directly « Confirmée » and a `new` order moved straight to « En préparation ».
+ * One event per order whatever the choice: an order is created once and leaves `new` once (`confirmed → preparing` and
+ * the way back to « Confirmée » never send).
+ */
+export const autoSendApplies = (scope: ShopOptions['autoSendScope'], from: OrderStatusName | null, to: OrderStatusName): boolean => {
+  if (from === 'new' && to === 'confirmed') return true;
+  if (scope !== 'all_confirmed') return false;
+  return (from === null && to === 'confirmed') || (from === 'new' && to === 'preparing');
+};
+
 /** Targets offered in the "Changer le statut" dialog / row menu for this actor (feeds `actions`). */
 export const allowedTargets = (o: OrderState, role: Role): OrderStatusName[] =>
   (['new', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled', 'returned'] as OrderStatusName[]).filter((to) => {
@@ -75,8 +115,12 @@ export const allowedTargets = (o: OrderState, role: Role): OrderStatusName[] =>
     return !r;
   });
 
-/** `commit`: a `new` order leaves `new` — its reserved quantities become `out` movements (owner decision 2026-10-21). */
-export type StockPlan = 'commit' | 'restore_cancel' | 'restore_return' | 'loss_trail' | null;
+/**
+ * `commit`: a `new` order leaves `new` — its reserved quantities become `out` movements (owner decision 2026-10-21).
+ * `not_restocked` (DLV-048): a return « sans remise en stock » — the units the order took stay out and nothing is written
+ * to the stock journal; the order history says it.
+ */
+export type StockPlan = 'commit' | 'restore_cancel' | 'restore_return' | 'not_restocked' | null;
 export type CashPlan = 'cod' | 'clear' | 'clear_and_return_fee' | null;
 export type ShipmentPlan = 'create_manual' | 'mark_delivered' | 'mark_returned' | 'cancel_manual' | null;
 export type TransitionPlan = {
@@ -98,7 +142,7 @@ export type TransitionPlan = {
 /**
  * 04 §3 — what a status change does. A `new` order only reserves its stock: leaving `new` for a live status takes it
  * (`commit`); cancel / return give back what was taken
- * (`restoreStock=false` on a return writes the loss trail instead). Cash: COD on delivery, auto rows removed on
+ * (`restoreStock=false` on a return gives nothing back and writes no movement: the history line says « non remise en stock »). Cash: COD on delivery, auto rows removed on
  * cancel, removed + return fee (D27) on return.
  */
 export const transitionPlan = (from: OrderStatusName, to: OrderStatusName, o: { restoreStock?: boolean; paymentStatus: string; hasActiveShipment: boolean }): TransitionPlan => {
@@ -109,8 +153,9 @@ export const transitionPlan = (from: OrderStatusName, to: OrderStatusName, o: { 
       plan.confirmationStatus = 'confirmed';
       plan.clearCallback = true;
       if (from === 'new') plan.customerText = 'orderConfirmed';
-      // "Confirmée (retour arrière)": the manual parcel is withdrawn, the order is not sent any more
-      if (from === 'shipped') {
+      // "Confirmée (retour arrière)": the manual parcel is withdrawn, the order is not sent any more — and the same for an
+      // order that waited « En préparation » for a pickup (shop option `shippedWhen = picked_up`) whose parcel is cancelled
+      if (from === 'shipped' || from === 'preparing') {
         plan.shipment = 'cancel_manual';
         plan.deliveryStatus = 'not_sent';
       }
@@ -150,7 +195,7 @@ export const transitionPlan = (from: OrderStatusName, to: OrderStatusName, o: { 
       plan.clearCallback = true;
       plan.deliveryStatus = 'returned';
       plan.shipment = 'mark_returned';
-      plan.stock = o.restoreStock === false ? 'loss_trail' : 'restore_return';
+      plan.stock = o.restoreStock === false ? 'not_restocked' : 'restore_return';
       plan.cash = 'clear_and_return_fee';
       plan.webhooks.push('order.returned');
       plan.aggregates = true;

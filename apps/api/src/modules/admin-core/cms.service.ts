@@ -10,13 +10,14 @@ import { AppException, notFound } from '../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { canPlatform } from '../../core/rbac/permission-matrix';
-import { AI_GATEWAY, type AiGateway } from '../ai/provider/ai.gateway';
+import { AI_GATEWAY, AiProviderError, type AiGateway } from '../ai/provider/ai.gateway';
 import { RoutingService } from '../ai/routing.service';
 import { NotificationProducer } from '../notifications/notification.producer';
 import { announcementTargetWhere } from '../public-site/announcements.service';
 import { liveTexts, snapshotTexts } from '../public-site/cms-live';
 import { AdminJobsService } from './admin-jobs.service';
 import { STATE_REFUSED, assertUuid, iso, offered, requireReason, userRef, userSelect, type AdminActor } from './admin.util';
+import { parseTranslation, translationMessage, translationSystem, type TranslationLocale, type TranslationSource } from './cms-translation';
 
 /** Types with a public page (`/legal/:key`, `/help/:key`, `/preview/cms/:key` ⇒ page): only they get a signed preview link. */
 const PREVIEWABLE: readonly string[] = ['legal', 'help', 'page'];
@@ -328,23 +329,42 @@ export class CmsAdminService implements OnModuleInit {
     const p = job.payload as { entryId: string; to: ('ar' | 'en')[] };
     const e = await prisma.cmsEntry.findUnique({ where: { id: p.entryId }, include: { locales: true, versions: true } });
     if (!e) throw new AppException('NOT_FOUND');
-    const fr = e.locales.find((l) => l.locale === 'fr')!;
-    const done: string[] = [];
+    const fr = e.locales.find((l) => l.locale === 'fr');
+    if (!fr || !this.filled(fr)) throw new AppException('CMS_LOCALE_MISSING', { locales: 'fr' });
+    // QA 21/12 (point 32a): every language is translated and validated (cms-translation.ts) BEFORE anything is written —
+    // an answer that does not validate fails the job and the entry keeps its texts (free text was stored as it came:
+    // the model's reasoning became an announcement's English title on 26/10)
+    const texts: { loc: TranslationLocale; title: string; body: string }[] = [];
     for (const loc of p.to) {
-      const translate = async (text: string) => {
-        if (!text.trim()) return text;
-        if (this.gateway.driver !== 'live') return `[${loc.toUpperCase()}] ${text}`;
-        const r = await this.routing.call('text', (model, timeoutMs) => this.gateway.generate({ model: model.ref, purpose: 'reply', system: `Translate the user's text from French to ${loc === 'ar' ? 'Arabic (Modern Standard, Algerian audience)' : 'English'}. Keep Markdown, links and {placeholders} unchanged. Answer with the translation only.`, messages: [{ role: 'user', content: text }], maxTokens: 4000, timeoutMs }));
-        return r.value.text.trim();
-      };
-      const [title, body] = [await translate(fr.title), await translate(fr.body)];
-      const status = this.draftStatus(e, loc, { title, body });
-      await prisma.$transaction(async (db) => {
-        await this.keepLive(db as Tx, e);
-        await db.cmsEntryLocale.upsert({ where: { entryId_locale: { entryId: e.id, locale: loc } }, create: { entryId: e.id, locale: loc, title, body, status, updatedById: job.createdById! }, update: { title, body, status, updatedById: job.createdById! } });
-      });
-      done.push(loc);
+      const answer = await this.translationAnswer(loc, fr);
+      const parsed = parseTranslation(answer.text, loc, fr, { finishReason: answer.finishReason, checkLanguage: answer.live });
+      if (!parsed.ok) throw new AppException('VALIDATION_ERROR', {}, {}, { reason: 'translation_invalid', locale: loc, why: parsed.why });
+      texts.push({ loc, ...parsed.value });
     }
-    return { result: { entryId: e.id, locales: done } };
+    await prisma.$transaction(async (db) => {
+      await this.keepLive(db as Tx, e);
+      for (const { loc, title, body } of texts) {
+        const status = this.draftStatus(e, loc, { title, body });
+        await db.cmsEntryLocale.upsert({ where: { entryId_locale: { entryId: e.id, locale: loc } }, create: { entryId: e.id, locale: loc, title, body, status, updatedById: job.createdById! }, update: { title, body, status, updatedById: job.createdById! } });
+      }
+    });
+    return { result: { entryId: e.id, locales: texts.map((t) => t.loc) } };
+  }
+
+  /**
+   * The model's raw answer for one language: one structured call for the title and the body together. Fake adapter (dev,
+   * tests): the same JSON object, the French text marked « [AR] … ». A provider failure fails the job with its own
+   * reason (`AI_PROVIDER_ERROR`, `details.reason = translation_provider`) instead of « Erreur interne ».
+   */
+  private async translationAnswer(loc: TranslationLocale, fr: TranslationSource): Promise<{ text: string; finishReason?: string; live: boolean }> {
+    const mark = (text: string, max: number) => `[${loc.toUpperCase()}] ${text}`.slice(0, max);
+    if (this.gateway.driver !== 'live') return { text: JSON.stringify({ locale: loc, title: mark(fr.title, 300), body: mark(fr.body, 100_000) }), live: false };
+    try {
+      const r = await this.routing.call('text', (model, timeoutMs) => this.gateway.generate({ model: model.ref, purpose: 'reply', system: translationSystem(loc), messages: [{ role: 'user', content: translationMessage(fr) }], maxTokens: 4000, timeoutMs }));
+      return { text: r.value.text, finishReason: r.value.finishReason, live: true };
+    } catch (err) {
+      if (err instanceof AiProviderError) throw new AppException('AI_PROVIDER_ERROR', {}, {}, { reason: 'translation_provider', locale: loc });
+      throw err;
+    }
   }
 }

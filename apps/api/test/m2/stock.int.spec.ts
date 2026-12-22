@@ -6,6 +6,7 @@ import { asAdmin, asOperator, asOwner } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { eventually } from '../support/m1';
 import { adjust, createProduct, db, drain, testOrder, wsEvents } from '../support/m2';
+import { orderBody, postOrder, seedFees, status } from '../support/m5';
 
 let app: TestApp;
 beforeAll(async () => {
@@ -383,5 +384,152 @@ describe('expenses & margins (GDS-09)', () => {
     expect((await owner.get(`/products?ids=${p.id}`).expect(200)).body.data[0].marginPct).toBe(42.9);
     expect((await owner.get(`/products?ids=${p.id}&minMargin=42&maxMargin=43`).expect(200)).body.data).toHaveLength(1);
     await stranger.get(`/products/${p.id}/margins`).expect(404);
+  });
+});
+
+// Owner decision 21/12/2026 — shop option `reservedStockRemoval` (client row 95; workflow cases STK-022 … STK-028): a manual
+// exit (« Sortie », « Définir » to a lower quantity, reversal of a manual entry) on units held by open (`new`) orders.
+describe('shop option reservedStockRemoval — a manual exit on units held by open orders (client row 95)', () => {
+  type Choice = 'warn' | 'refuse' | 'allow';
+  /** A shop with the delivery fee grid (orders through the API); `choice` saved by `PATCH /workspace`, none = the default. */
+  const shop = async (choice?: Choice) => {
+    const owner = await asOwner(app);
+    await seedFees(app, owner.workspaceId);
+    if (choice) {
+      const ws = (await owner.get('/workspace').expect(200)).body.data;
+      expect((await owner.patch('/workspace', { options: { reservedStockRemoval: choice }, version: ws.version }).expect(200)).body.data.options.reservedStockRemoval).toBe(choice);
+    }
+    return owner;
+  };
+  type Owner = Awaited<ReturnType<typeof shop>>;
+  /** An order left « Nouvelle »: it holds `quantity` units, no movement. */
+  const hold = async (owner: Owner, productId: string, quantity: number, variantId?: string) =>
+    (await postOrder(owner, orderBody(productId, { items: [{ productId, quantity, ...(variantId ? { variantId } : {}) }] })).expect(201)).body.data as Record<string, any>;
+  const product = async (owner: Owner, id: string) => (await owner.get(`/products/${id}`).expect(200)).body.data as Record<string, any>;
+  /** « Confirmer » the order with its current version; `expected` = the HTTP status of the answer, returned with its body. */
+  const confirm = async (owner: Owner, orderId: string, expected: number) => (await status(owner, (await owner.get(`/orders/${orderId}`).expect(200)).body.data, 'confirmed').expect(expected)).body as Record<string, any>;
+  const journal = (productId: string) => db.stockMovement.count({ where: { productId, refType: 'manual', reason: { not: 'initial' } } });
+
+  it('default (`warn`, nothing saved): an exit that takes reserved units ⇒ 422 STOCK_INSUFFICIENT with the figures; « Forcer » saves it; free units, entries and the order are untouched (STK-022, 023, 025, 028)', async () => {
+    const owner = await shop();
+    const admin = await asAdmin(app, owner.workspaceId);
+    expect((await owner.get('/workspace').expect(200)).body.data.options.reservedStockRemoval).toBe('warn');
+    const p = await createProduct(owner, { name: 'Pull coton', stock: 5 });
+    const o = await hold(owner, p.id, 3);
+    expect((await product(owner, p.id)).stockDetail).toMatchObject({ total: 5, reserved: 3 });
+
+    // STK-023: stock 5 / reserved 3 / out 3 — only 2 are free
+    const refused = (await adjust(owner, { productId: p.id, type: 'out', quantity: 3, reason: 'loss' }).expect(422)).body.error;
+    expect(refused).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 2 }, fields: { quantity: 'validation.quantity' }, details: { productId: p.id, variantId: null, available: 2, physical: 5, reserved: 3, free: 2, forceable: true } });
+    // « Définir » to a lower quantity is the same exit; a « Définir » that leaves the reserved units is not
+    expect((await adjust(admin, { productId: p.id, type: 'set', quantity: 2, reason: 'inventory' }).expect(422)).body.error).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 2 }, details: { reserved: 3, forceable: true } });
+    expect(await journal(p.id)).toBe(0);
+    expect((await product(owner, p.id)).stockDetail).toMatchObject({ total: 5, reserved: 3 });
+
+    // STK-025: exactly the free units — accepted without « Forcer », as before
+    expect((await adjust(owner, { productId: p.id, type: 'out', quantity: 2, reason: 'breakage' }).expect(201)).body.data).toMatchObject({ type: 'adjustment_out', before: 5, after: 3 });
+    // nothing is free now: one more unit is refused, an entry never is
+    expect((await adjust(owner, { productId: p.id, type: 'out', quantity: 1, reason: 'loss' }).expect(422)).body.error).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 0 }, details: { physical: 3, reserved: 3, free: 0 } });
+    expect((await adjust(owner, { productId: p.id, type: 'in', quantity: 1, reason: 'restock' }).expect(201)).body.data).toMatchObject({ before: 3, after: 4 });
+    expect((await adjust(owner, { productId: p.id, type: 'set', quantity: 3, reason: 'inventory' }).expect(201)).body.data).toMatchObject({ before: 4, after: 3 });
+
+    // STK-028: the order that holds its units can always be confirmed
+    await confirm(owner, o.id, 200);
+    expect(await product(owner, p.id)).toMatchObject({ stock: 0, stockDetail: { reserved: 0 } });
+
+    // STK-022: the only unit is reserved; « Forcer » (Admin+, the same box as the stock below zero) saves the exit
+    const one = await createProduct(owner, { name: 'Bonnet laine', stock: 1 });
+    const held = await hold(owner, one.id, 1);
+    expect((await adjust(owner, { productId: one.id, type: 'out', quantity: 1, reason: 'loss' }).expect(422)).body.error).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 0 }, details: { physical: 1, reserved: 1, free: 0, forceable: true } });
+    expect((await adjust(admin, { productId: one.id, type: 'out', quantity: 1, reason: 'loss', force: true }).expect(201)).body.data).toMatchObject({ type: 'adjustment_out', before: 1, after: 0 });
+    expect(await product(owner, one.id)).toMatchObject({ stock: 0, stockDetail: { reserved: 1 } });
+    // the forced exit is the merchant's choice: that order now waits for a restock
+    expect((await confirm(owner, held.id, 422)).error.code).toBe('ORDER_INSUFFICIENT_STOCK');
+
+    // below zero AND reserved: the refusal names the free units; one « Forcer » passes both rules
+    const both = await createProduct(owner, { name: 'Gilet maille', stock: 5 });
+    await hold(owner, both.id, 3);
+    expect((await adjust(owner, { productId: both.id, type: 'out', quantity: 7, reason: 'loss' }).expect(422)).body.error).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 2 }, details: { reserved: 3 } });
+    expect((await adjust(owner, { productId: both.id, type: 'out', quantity: 7, reason: 'loss', force: true }).expect(201)).body.data).toMatchObject({ before: 5, after: -2 });
+  });
+
+  it('default (`warn`): per variant (STK-024) — the figures are those of the variant; `GET /products/:id` gives each variant its reserved units; a product sold beyond its stock holds nothing', async () => {
+    const owner = await shop();
+    const p = await createProduct(owner, { name: 'Pull laine', stock: undefined, variants: [{ name: 'Noir · M', price: 2500, stock: 5 }, { name: 'Noir · L', price: 2500, stock: 4 }] });
+    const m = p.variants.find((v: any) => v.name === 'Noir · M');
+    const l = p.variants.find((v: any) => v.name === 'Noir · L');
+    const byName = (d: Record<string, any>) => Object.fromEntries(d.variants.map((v: any) => [v.name, [v.stock, v.reserved]]));
+    const o = await hold(owner, p.id, 3, m.id);
+    const detail = await product(owner, p.id);
+    expect(detail.stockDetail).toMatchObject({ total: 9, reserved: 3 });
+    expect(byName(detail)).toEqual({ 'Noir · M': [5, 3], 'Noir · L': [4, 0] });
+
+    expect((await adjust(owner, { productId: p.id, variantId: m.id, type: 'out', quantity: 3, reason: 'loss' }).expect(422)).body.error).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 2 }, details: { productId: p.id, variantId: m.id, physical: 5, reserved: 3, free: 2, forceable: true } });
+    // the other variant holds nothing: its whole stock may leave
+    expect((await adjust(owner, { productId: p.id, variantId: l.id, type: 'out', quantity: 4, reason: 'breakage' }).expect(201)).body.data).toMatchObject({ before: 4, after: 0 });
+    expect((await adjust(owner, { productId: p.id, variantId: m.id, type: 'out', quantity: 2, reason: 'breakage' }).expect(201)).body.data).toMatchObject({ before: 5, after: 3 });
+    await confirm(owner, o.id, 200);
+    expect(byName(await product(owner, p.id))).toEqual({ 'Noir · M': [0, 0], 'Noir · L': [0, 0] });
+
+    // « Accepter les commandes en rupture de stock »: nothing is held for its new orders, so there is nothing to protect
+    const backorder = await createProduct(owner, { name: 'Coffret précommande', stock: 2, sellOutOfStock: true });
+    await hold(owner, backorder.id, 2);
+    expect((await product(owner, backorder.id)).stockDetail).toMatchObject({ total: 2, reserved: 0 });
+    expect((await adjust(owner, { productId: backorder.id, type: 'out', quantity: 3, reason: 'loss' }).expect(201)).body.data).toMatchObject({ before: 2, after: -1 });
+  });
+
+  it('`refuse`: the exit on reserved units is refused even with « Forcer »; the rest is unchanged (free units, entries, « Forcer » for a stock below zero where nothing is reserved)', async () => {
+    const owner = await shop('refuse');
+    const p = await createProduct(owner, { name: 'Chemise oxford', stock: 5 });
+    const o = await hold(owner, p.id, 3);
+    for (const force of [undefined, true]) {
+      const refused = (await adjust(owner, { productId: p.id, type: 'out', quantity: 3, reason: 'loss', ...(force ? { force } : {}) }).expect(422)).body.error;
+      expect(refused).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 2 }, details: { physical: 5, reserved: 3, free: 2, forceable: false } });
+    }
+    expect((await adjust(owner, { productId: p.id, type: 'set', quantity: 0, reason: 'inventory', force: true }).expect(422)).body.error.details).toMatchObject({ reserved: 3, forceable: false });
+    expect((await adjust(owner, { productId: p.id, type: 'out', quantity: 9, reason: 'loss', force: true }).expect(422)).body.error).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 2 } });
+    expect(await journal(p.id)).toBe(0);
+    expect((await adjust(owner, { productId: p.id, type: 'out', quantity: 2, reason: 'breakage' }).expect(201)).body.data).toMatchObject({ before: 5, after: 3 });
+    expect((await adjust(owner, { productId: p.id, type: 'in', quantity: 2, reason: 'restock' }).expect(201)).body.data).toMatchObject({ before: 3, after: 5 });
+    await confirm(owner, o.id, 200);
+    // nothing reserved any more: the rule of the stock below zero and its « Forcer » are as before
+    expect((await adjust(owner, { productId: p.id, type: 'out', quantity: 4, reason: 'loss' }).expect(422)).body.error).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 2 } });
+    expect((await adjust(owner, { productId: p.id, type: 'out', quantity: 4, reason: 'loss', force: true }).expect(201)).body.data).toMatchObject({ before: 2, after: -2 });
+  });
+
+  it('`allow`: exactly the behaviour of before 21/12 — the exit is saved without « Forcer », the order then waits for a restock; below zero keeps its own rule', async () => {
+    const owner = await shop('allow');
+    const p = await createProduct(owner, { name: 'Foulard soie', stock: 5 });
+    const o = await hold(owner, p.id, 3);
+    expect((await adjust(owner, { productId: p.id, type: 'out', quantity: 3, reason: 'loss' }).expect(201)).body.data).toMatchObject({ type: 'adjustment_out', before: 5, after: 2 });
+    expect(await product(owner, p.id)).toMatchObject({ stock: 2, stockDetail: { reserved: 3 } });
+    expect((await confirm(owner, o.id, 422)).error.code).toBe('ORDER_INSUFFICIENT_STOCK');
+    const short = (await adjust(owner, { productId: p.id, type: 'out', quantity: 3, reason: 'loss' }).expect(422)).body.error;
+    expect(short).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 2 } });
+    expect(short.details ?? null).toBeNull();
+    expect((await adjust(owner, { productId: p.id, type: 'set', quantity: 0, reason: 'inventory' }).expect(201)).body.data).toMatchObject({ before: 2, after: 0 });
+    // the reversal of a manual entry too
+    const entry = (await adjust(owner, { productId: p.id, type: 'in', quantity: 3, reason: 'restock' }).expect(201)).body.data;
+    expect((await owner.post(`/stock/movements/${entry.id}/reverse`, {}).expect(201)).body.data).toMatchObject({ type: 'adjustment_out', before: 3, after: 0 });
+  });
+
+  it('reversal of a manual entry (« Contre-passer »): a manual exit too — refused when it would take reserved units (`warn` and `refuse`; a reversal has no « Forcer »), never for the reversal of an exit', async () => {
+    for (const choice of [undefined, 'refuse'] as const) {
+      const owner = await shop(choice);
+      const p = await createProduct(owner, { name: 'Service à thé', stock: 0 });
+      const entry = (await adjust(owner, { productId: p.id, type: 'in', quantity: 3, reason: 'restock' }).expect(201)).body.data;
+      const o = await hold(owner, p.id, 2);
+      const refused = (await owner.post(`/stock/movements/${entry.id}/reverse`, {}).expect(422)).body.error;
+      expect(refused).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 1 }, details: { physical: 3, reserved: 2, free: 1, forceable: false } });
+      expect((await owner.get(`/stock/movements/${entry.id}`).expect(200)).body.data).toMatchObject({ reversed: false });
+      // the reversal of an exit raises the stock: never concerned
+      const exit = (await adjust(owner, { productId: p.id, type: 'out', quantity: 1, reason: 'breakage' }).expect(201)).body.data;
+      expect((await owner.post(`/stock/movements/${exit.id}/reverse`, {}).expect(201)).body.data).toMatchObject({ type: 'adjustment_in', before: 2, after: 3 });
+      // once the order is confirmed its units are out: the entry can be reversed as far as the stock allows
+      await confirm(owner, o.id, 200);
+      expect((await owner.post(`/stock/movements/${entry.id}/reverse`, {}).expect(422)).body.error).toMatchObject({ code: 'STOCK_INSUFFICIENT', params: { available: 1 } });
+      await adjust(owner, { productId: p.id, type: 'in', quantity: 2, reason: 'restock' }).expect(201);
+      expect((await owner.post(`/stock/movements/${entry.id}/reverse`, {}).expect(201)).body.data).toMatchObject({ type: 'adjustment_out', before: 3, after: 0 });
+    }
   });
 });

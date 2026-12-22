@@ -1,6 +1,6 @@
 // CSV / XLSX readers and writers used by imports and exports.
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { detectFormat, parseCsv, readTable, TableFileError, writeTable } from './table-file';
+import { detectFormat, parseCsv, readTable, safe, TableFileError, writeTable } from './table-file';
 import { exportDateTime } from './export-cells';
 import { readXlsx, writeXlsx, XLSX_MIME } from './xlsx';
 
@@ -43,6 +43,29 @@ describe('CSV', () => {
     ]);
     expect([mime, ext]).toEqual(['text/csv; charset=utf-8', 'csv']);
     expect(body.toString('utf8')).toBe(`${BOM}Nom,Prix\r\n"A, ""B""",10\r\n'=SUM(A1),\r\n'-5,-5\r\n`);
+  });
+
+  describe('formula-injection guard (PGR-006 / client row 104, 21/12: an Instagram account read « \'@boutique.demo.7609 »)', () => {
+    it('a plain account name that starts with « @ » is text: no apostrophe', () => {
+      for (const name of ['@boutique.demo.7609', '@lalla_shop', '@a', '@Boutique2026', '@متجر', '@SUM', '@dz.2026', '@abcd12', '@a1b']) expect(safe(name)).toBe(name);
+    });
+    it('« @ » before what a formula needs stays neutralised: a function call, an operator, a space, a quote, « | », « ! », nothing', () => {
+      for (const formula of ['@SUM(1+1)', '@SUM(A1:A9)', "@SUM(1+1)*cmd|' /C calc'!A0", '@cmd|x!A0', '@A1+B1', '@ boutique', '@boutique demo', '@"x"', '@=1', '@-1', '@', '@@SUM(1)']) expect(safe(formula)).toBe(`'${formula}`);
+    });
+    it('« @ » before what a spreadsheet could read as a value stays neutralised too: a cell address, a number, TRUE / FALSE', () => {
+      for (const value of ['@A1', '@a1', '@dz2026', '@XFD1048576', '@R1C1', '@2026', '@1.5', '@1e5', '@TRUE', '@false']) expect(safe(value)).toBe(`'${value}`);
+    });
+    it('« = », « + », « - », tab and carriage return always start a formula; other texts, numbers and empty cells are untouched', () => {
+      for (const formula of ['=SUM(A1)', '=1+1', '+213555123456', '+cmd', '-5', '-A1', '\t=1', '\r=1']) expect(safe(formula)).toBe(`'${formula}`);
+      for (const text of ['Boutique @demo', 'a=b', 'contact@example.com', 'Robe - S', '0555123456', '']) expect(safe(text)).toBe(text);
+      expect([safe(-5), safe(0), safe(null), safe(true)]).toEqual([-5, 0, null, true]);
+    });
+    it('both files write the account as it is, and still neutralise a formula', () => {
+      const columns = [{ header: 'Canal', value: (r: { c: string }) => r.c }];
+      const rows = [{ c: '@boutique.demo.7609' }, { c: 'Boutique Démo' }, { c: '@SUM(1+1)' }, { c: '=1+1' }];
+      expect(writeTable('csv', 'S', columns, rows).body.toString('utf8')).toBe(`${BOM}Canal\r\n@boutique.demo.7609\r\nBoutique Démo\r\n'@SUM(1+1)\r\n'=1+1\r\n`);
+      expect(readXlsx(writeTable('xlsx', 'S', columns, rows).body)).toEqual([['Canal'], ['@boutique.demo.7609'], ['Boutique Démo'], ["'@SUM(1+1)"], ["'=1+1"]]);
+    });
   });
 });
 

@@ -22,7 +22,7 @@ import { isProposed, LIST_INCLUDE, toImageView, toListItem, toVariantView, unitO
 import { cardElement, cardLabels, productCards } from '../messaging/product-card';
 import { findProductIds } from './product.query';
 import { SkuService } from './sku.service';
-import { StockService, reservedQuantities } from './stock.service';
+import { StockService, holdsStock, reservedQuantities } from './stock.service';
 import { VariantService } from './variant.service';
 import { agentsSellingWhere } from '../ai/catalogue.service';
 
@@ -172,8 +172,9 @@ export class ProductService implements OnModuleInit {
       prisma.productImage.findMany({ where: { productId: id }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
       prisma.productVariant.findMany({ where: { productId: id, deletedAt: row.deletedAt }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
       prisma.agentProduct.findMany({ where: { productId: id, agent: { deletedAt: null } }, select: { agent: { select: { id: true, name: true, status: true } } } }),
-      // held by the orders not confirmed yet (no movement until they are — owner decision 2026-10-21)
-      reservedQuantities(prisma, [id]),
+      // held by the orders not confirmed yet (no movement until they are — owner decision 2026-10-21); a product sold out
+      // of stock holds nothing (04 §3, ORD-004 / ORD-015): its page shows no reserved unit
+      holdsStock(row) ? reservedQuantities(prisma, [id]) : new Map<string, number>(),
       this.margins(id, row),
       prisma.order.findMany({ where: { orderedAt: { gte: since }, items: { some: { productId: id } } }, select: { id: true, conversationId: true } }),
       this.moderation.detail(id),
@@ -191,7 +192,8 @@ export class ProductService implements OnModuleInit {
       weightGrams: row.weightGrams,
       keywords: row.keywords,
       images: images.map((i) => ({ ...toImageView(i), awaitingReview: !!approvedImageIds && !approvedImageIds.has(i.id) })),
-      variants: variants.map(toVariantView),
+      // client row 95: each variant with the units the open orders hold on it — the dialog « Ajuster le stock » names them
+      variants: variants.map((v) => ({ ...toVariantView(v), reserved: reserved.get(`${id}:${v.id}`) ?? 0 })),
       stockDetail: {
         total,
         reserved: reservedQty,

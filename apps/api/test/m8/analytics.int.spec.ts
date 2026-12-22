@@ -294,3 +294,112 @@ describe('M8 carry-overs', () => {
     expect(home.queue.counts.insight).toBe(1);
   });
 });
+
+// Workflow test 20/12 — NUM-005 (« Taux de livraison » 233,3 %) and NUM-008 (own deliveries in the parcel figures), 04 §22.
+describe('NUM-005 / NUM-008 — delivery rate over one set of orders; own deliveries count on both sides', () => {
+  const fresh = async (owner: { get: (u: string) => any }, id: string) => (await owner.get(`/orders/${id}`).expect(200)).body.data;
+
+  it('rate = delivered ÷ shipped of the orders that left the shop (≤ 100 %); « Livraison propre » counts the orders delivered without a parcel, the same in Statistiques and in Livraison & suivi, live and from the rollup', async () => {
+    const owner = await advancedShop(app, { fees: true });
+    const ws = owner.workspaceId;
+    const p = await product(owner, { price: 1000, stock: 50 });
+    const place = async () => (await postOrder(owner, orderBody(p.id)).expect(201)).body.data;
+
+    // 3 orders the shop delivers itself with « Marquer livrée »: no parcel row
+    const own: Record<string, any>[] = [];
+    for (let i = 0; i < 3; i++) {
+      const o = await place();
+      await status(owner, o, 'delivered').expect(200);
+      own.push(await fresh(owner, o.id));
+      expect(await db.shipment.count({ where: { orderId: o.id } })).toBe(0);
+    }
+    // 1 shipped by the shop (manual parcel, on its way) · 1 shipped by the shop then delivered (its parcel is delivered)
+    const onTheWay = await place();
+    await status(owner, onTheWay, 'shipped').expect(200);
+    const handDelivered = await place();
+    await status(owner, handDelivered, 'shipped').expect(200);
+    await status(owner, await fresh(owner, handDelivered.id), 'delivered').expect(200);
+    // 1 delivered by the shop, then returned: the return creates its `manual` parcel (`returned`)
+    const back = await place();
+    await status(owner, back, 'delivered').expect(200);
+    await owner.post(`/orders/${back.id}/return`, { reason: 'refused', restoreStock: true }).expect(200);
+    expect(await db.shipment.findMany({ where: { orderId: back.id }, select: { provider: true, status: true } })).toEqual([{ provider: 'manual', status: 'returned' }]);
+    // 1 order still to confirm (never left the shop) · 1 order of services, finished: delivered in the list, never shipped
+    await place();
+    const service = await order(ws, { total: 900, status: 'delivered', orderedAt: at(todayAlgiers(), 0), deliveredAt: new Date() });
+    await db.order.update({ where: { id: service.id }, data: { noDelivery: true } });
+    // 2 days ago: one more own delivery (comes from the rollup below)
+    const d2 = daysAgo(2);
+    await order(ws, { total: 2300, status: 'delivered', orderedAt: at(daysAgo(3)), deliveredAt: at(d2), deliveryFee: 300 });
+    // previous period: 2 orders shipped by courier 40 days ago, both delivered — one of them only 5 days ago (a delivery of
+    // this period for an order shipped in the one before: it belongs to the set of its shipping day)
+    const old1 = await order(ws, { total: 1500, status: 'delivered', orderedAt: at(daysAgo(41)), shippedAt: at(daysAgo(40)), deliveredAt: at(daysAgo(35)) });
+    const old2 = await order(ws, { total: 1500, status: 'delivered', orderedAt: at(daysAgo(41)), shippedAt: at(daysAgo(40)), deliveredAt: at(daysAgo(5)) });
+    await shipment(ws, old1.id, { status: 'delivered', provider: 'zrexpress', createdAt: at(daysAgo(40)), lastEventAt: at(daysAgo(35)), codAmount: 1500 });
+    await shipment(ws, old2.id, { status: 'delivered', provider: 'zrexpress', createdAt: at(daysAgo(40)), lastEventAt: at(daysAgo(5)), codAmount: 1500 });
+
+    // the set of the period: 3 own + 1 on its way + 1 delivered by hand + 1 returned + 1 own of 2 days ago = 7 left the shop, 5 delivered
+    const read = async () => {
+      const [ov, ord, dlv] = await Promise.all([get(owner, '/analytics/overview?period=30d'), get(owner, '/analytics/orders?period=30d'), get(owner, '/analytics/delivery?period=30d')]);
+      return { ov: ov.data, ord: ord.data, dlv: dlv.data };
+    };
+    const live = await read();
+    expect(live.ov.kpis.deliveryRate).toMatchObject({ value: 71.4, unit: 'pct', previous: 100, deltaPts: -28.6, hint: { shipped: 7, delivered: 5, returned: 1 } });
+    expect(live.ov.kpis.deliveryRate.value).toBeLessThanOrEqual(100);
+    // « Livrées » stays the deliveries OF the period (5 of the set + the service order + the old order delivered 5 days ago);
+    // its rate and the funnel's « Expédiées » are the set
+    expect(live.ord.kpis.delivered).toMatchObject({ value: 7, hint: { deliveryRate: 71.4 } });
+    expect(live.ord.funnel).toMatchObject({ shipped: 7, delivered: 7 });
+
+    // parcels: 3 real `manual` parcels (on its way, delivered, returned) + the 4 orders delivered without one
+    const total = own[0]!.total as number;
+    const fee = own[0]!.deliveryFee as number;
+    expect(live.dlv.kpis.shipped).toMatchObject({ value: 7, hint: { 'Livraison propre': 7 } });
+    expect(live.dlv.kpis.courierFees.hint).toMatchObject({ customerFees: 6 * fee + 300 });
+    const ownLine = live.dlv.couriers.find((c: any) => c.provider === 'manual');
+    expect(ownLine).toMatchObject({ key: 'manual:none', name: 'Livraison propre', parcels: 7, delivered: 5, deliveredPct: 71.4, returned: 1, returnedPct: 16.7, failed: 0, codCollected: 4 * total });
+    // the courier's own line is untouched by the own deliveries (its 2 parcels were shipped before the period)
+    expect(live.dlv.couriers.find((c: any) => c.provider === 'zrexpress')).toMatchObject({ parcels: 0, delivered: 1, codCollected: 1500 });
+    expect(live.dlv.kpis.firstAttemptPct.value).toBe(100);
+
+    // Livraison & suivi (30 days, parcels closed): the same own deliveries
+    const board = (await get(owner, '/delivery/overview')).data.kpis;
+    expect(board).toMatchObject({ delivered30d: 6, returned30d: 1, deliveredPct30d: 86, returnedPct30d: 14 });
+    expect(board.byCourier.find((c: any) => c.provider === 'manual')).toMatchObject({ courierAccountId: null, displayName: 'Livraison propre', sent: 7, delivered: 5, returned: 1, codCollected: 4 * total });
+
+    // rollup: the past days are written with the same figures (recomputed, never incremented) — the read is identical
+    const stats = app.app.get(DailyStatsService);
+    await stats.rollupWorkspace(ws, daysAgo(1));
+    const row = (await db.dailyStat.findMany({ where: { workspaceId: ws } })).find((r) => r.day.toISOString().slice(0, 10) === d2);
+    expect(row?.metrics).toMatchObject({ v: METRICS_VERSION, ship: { created: 1, delivered: 1, customerFees: 300, daysCount: 0 }, couriers: { 'manual:none': { parcels: 1, delivered: 1, daysCount: 0 } } });
+    expect(row?.metrics as Record<string, any>).not.toHaveProperty('orders.shipped');
+    await stats.rollupWorkspace(ws, daysAgo(1));
+    const rolled = await read();
+    expect(rolled.ov.kpis.deliveryRate).toEqual(live.ov.kpis.deliveryRate);
+    expect(rolled.ord.kpis.delivered).toEqual(live.ord.kpis.delivered);
+    expect(rolled.dlv.kpis.shipped).toEqual(live.dlv.kpis.shipped);
+    expect(rolled.dlv.couriers).toEqual(live.dlv.couriers);
+
+    // tenancy: another shop reads nothing of it
+    const other = await asOwner(app);
+    expect((await get(other, '/analytics/overview?period=30d')).data.kpis.deliveryRate).toMatchObject({ value: null, hint: { shipped: 0, delivered: 0 } });
+    expect((await get(other, '/delivery/overview')).data.kpis).toMatchObject({ delivered30d: 0, byCourier: [] });
+  });
+
+  it('an order delivered by hand after a failed courier parcel is an own delivery; a page filter keeps the same set', async () => {
+    const owner = await asOwner(app);
+    const ws = owner.workspaceId;
+    const ch = await channel(ws, owner.userId);
+    const d1 = daysAgo(1);
+    const o = await order(ws, { total: 3000, status: 'delivered', orderedAt: at(daysAgo(4)), shippedAt: at(daysAgo(3)), deliveredAt: at(d1), channelId: ch.id });
+    await shipment(ws, o.id, { status: 'failed', provider: 'zrexpress', createdAt: at(daysAgo(3)), lastEventAt: at(daysAgo(2)) });
+    await order(ws, { total: 1000, status: 'shipped', orderedAt: at(daysAgo(4)), shippedAt: at(daysAgo(3)) });
+    const all = (await get(owner, '/analytics/overview?period=7d')).data;
+    expect(all.kpis.deliveryRate).toMatchObject({ value: 50, hint: { shipped: 2, delivered: 1 } });
+    const page = (await get(owner, `/analytics/overview?period=7d&channelId=${ch.id}`)).data;
+    expect(page.kpis.deliveryRate).toMatchObject({ value: 100, hint: { shipped: 1, delivered: 1 } });
+    const dlv = (await get(owner, '/analytics/delivery?period=7d')).data;
+    expect(dlv.couriers.find((c: any) => c.provider === 'zrexpress')).toMatchObject({ parcels: 1, delivered: 0, failed: 1 });
+    expect(dlv.couriers.find((c: any) => c.provider === 'manual')).toMatchObject({ parcels: 1, delivered: 1, avgDays: null });
+  });
+});

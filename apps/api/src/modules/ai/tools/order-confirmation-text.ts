@@ -101,6 +101,12 @@ const T: Record<Loc, { head: (n: string) => string; again: (n: string) => string
 };
 // journey retest R9-1: the one language decision of the server texts (`serverTextLanguage`: a `mixed` turn is resolved by the caller)
 const locOf = (lang: AiLanguage | string | undefined): Loc => serverTextLanguage(lang);
+/**
+ * Shop option `delayNotice` (client row 45, PV-03 D1 — owner decision 21/12/2026). `delayNotice: true` (the shop chose « Prévenir le
+ * client », `on`): the recap and the confirmation of an order with a product sold beyond its stock add « une partie de la commande peut
+ * prendre un peu plus de temps ». Absent or false (`off`, the default): the sentence is never written — the product is treated like the others.
+ */
+export type ServerTextOptions = { delayNotice?: boolean };
 
 // --- the recap (journey retest R1-6 / R1-7, 17/11) ---------------------------------------------------------------------------
 type Recap = { items: Line[]; deliveryFee: number; total: number; clientName: string; clientPhone: string; secondPhone: string | null; wilaya: string; communeName: string | null; address: string | null; isStopdesk: boolean; replaces: string | null; /** journey retest R2-7 */ wilayaAr?: string | null; communeAr?: string | null; /** journey retest R6-3: part of it is sold beyond the stock */ beyondStock?: boolean; /** every unit of it is */ beyondAll?: boolean; /** UX-082: an order of services, not delivered */ noDelivery?: boolean; /** R8 */ discount?: number; packOffer?: PackOffer | null; packLeft?: boolean };
@@ -280,7 +286,7 @@ const itemLine = (i: Line, amount: (n: number) => string) => {
  * result in their language — every item with the catalogue name as written (never translated), the delivery mode and
  * its fee, the total, the name, the phone(s), the address, the replaced order. Pure.
  */
-export const orderRecapText = (recap: Recap, lang: AiLanguage | string | undefined): string => {
+export const orderRecapText = (recap: Recap, lang: AiLanguage | string | undefined, o: ServerTextOptions = {}): string => {
   const loc = locOf(lang);
   const t = R[loc];
   const amount = (n: number) => `${money(n)} ${t.cur}`;
@@ -303,7 +309,8 @@ export const orderRecapText = (recap: Recap, lang: AiLanguage | string | undefin
     ...(!recap.noDelivery && !recap.isStopdesk && recap.address ? [`${t.address}${t.sep}${placeOf(t.comma, withoutTrailingPlaces(recap.address, [...commune, ...wilaya]), commune, wilaya)}`] : []),
     ...(recap.replaces ? [t.replaces(recap.replaces)] : []),
     // journey retest R6-3: the model said it as « commandée au-delà du stock » (the internal idea); the server says it plainly
-    ...(recap.beyondStock ? [recap.beyondAll ? t.beyondAll : t.beyond] : []),
+    // shop option `delayNotice` (21/12): only when the shop chose to tell the customer
+    ...(recap.beyondStock && o.delayNotice ? [recap.beyondAll ? t.beyondAll : t.beyond] : []),
     // (before the request to answer yes: the « oui » is about the order as written, the pack is taken with its own word)
     ...(recap.packOffer ? [PACK[loc].offer(recap.packOffer.name, amount(recap.packOffer.price), amount(recap.packOffer.was))] : []),
     t.ask,
@@ -385,6 +392,7 @@ const contentWords = (t: string) => [...new Set(folded(t).split(/[^\p{L}]+/u).fi
  * journey retest R7-1 (17/11): a sentence that says again a line of the server recap that has no amount — the « beyond stock »
  * delay, the replaced order (N10: « La montre peut prendre un peu plus de temps à être livrée. » before a recap ending with « Une
  * partie de la commande peut prendre un peu plus de temps à être livrée. »): 3 words or more of it, 60 % of the sentence.
+ * Shop option `delayNotice` (21/12): the same with `off` — the recap then says nothing of a delay, and the model's sentence about one still goes.
  */
 export const repeatsRecapLine = (sentence: string, recap: Pick<Recap, 'beyondStock' | 'replaces'>): boolean => {
   const lines = [...(recap.beyondStock ? (Object.keys(R) as Loc[]).flatMap((l) => [R[l].beyond, R[l].beyondAll]) : []), ...(recap.replaces ? (Object.keys(R) as Loc[]).map((l) => R[l].replaces(recap.replaces!)) : [])];
@@ -447,8 +455,8 @@ export const recapLeadIn = (reply: string, recap: Recap, customerText?: string):
  * product suggestion that repeated the customer's details and the price (free delivery: total = price) passed for one, with
  * no delivery line and no request to confirm.
  */
-export const recapReply = (reply: string, recap: Recap, lang: AiLanguage | string | undefined, customerText?: string): { text: string; kept: 'prefix' | 'server' } => {
-  const server = orderRecapText(recap, lang);
+export const recapReply = (reply: string, recap: Recap, lang: AiLanguage | string | undefined, customerText?: string, o: ServerTextOptions = {}): { text: string; kept: 'prefix' | 'server' } => {
+  const server = orderRecapText(recap, lang, o);
   const kept = recapLeadIn(reply, recap, customerText);
   const text = kept.join(' ').trim();
   if (text && kept.length <= 2 && text.length <= 280) return { text: `${text}\n\n${server}`, kept: 'prefix' };
@@ -646,7 +654,7 @@ const SUGGEST: Record<Loc, (name: string, price: string) => string> = {
 };
 
 /** The confirmation of the order placed this turn, in the customer's language; null when no order was placed. */
-export const orderConfirmationText = (calls: { name: string; result: unknown }[], lang: AiLanguage | string | undefined): string | null => {
+export const orderConfirmationText = (calls: { name: string; result: unknown }[], lang: AiLanguage | string | undefined, opt: ServerTextOptions = {}): string | null => {
   const o = placedOrder(calls);
   if (!o) return null;
   const t = T[locOf(lang)];
@@ -663,7 +671,8 @@ export const orderConfirmationText = (calls: { name: string; result: unknown }[]
     ...items,
     // UX-082: an order of services is not delivered — no delivery line, no « à payer à la livraison », no delivery delay
     ...(o.noDelivery ? [...(o.discount ? [PACK[locOf(lang)].off(amount(o.discount))] : []), t.totalOnly(amount(o.total))] : [o.deliveryFee > 0 ? t.fee(amount(o.deliveryFee)) : t.free, ...(o.discount ? [PACK[locOf(lang)].off(amount(o.discount))] : []), t.total(amount(o.total)), t.eta(a ?? '2', b ?? '5')]),
-    ...(o.beyondStock ? [o.beyondAll ? t.beyondAll : t.beyond] : []),
+    // shop option `delayNotice` (21/12): only when the shop chose to tell the customer
+    ...(o.beyondStock && opt.delayNotice ? [o.beyondAll ? t.beyondAll : t.beyond] : []),
     ...(o.replaced ? [t.replaced(o.replaced)] : []),
     t.thanks,
     // PV-DJABER-01 R8 (retest 16:14: no suggestion unless asked): the cross-sell of CDC §6.6.1 is written by the server after the order

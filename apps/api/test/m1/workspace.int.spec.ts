@@ -89,6 +89,46 @@ describe('GET / PATCH /workspace', () => {
     expect(events.some((e) => (e.payload as any).room === `ws:${owner.workspaceId}` && (e.payload as any).event === 'workspace.updated')).toBe(true);
   });
 
+  it('shop options (owner decision 21/12/2026): defaults, a subset is saved over the current choices, 422, 403, 409, audit, tenancy', async () => {
+    const owner = await register(app);
+    const other = await register(app);
+    const operator = await asOperator(app, owner.workspaceId);
+    const DEFAULTS = { reservedStockRemoval: 'warn', unfinishedOrderRows: 'per_request', delayNotice: 'off', suggestionCount: 'per_order', packOffer: 'per_draft', outOfStockInList: 'hidden', shippedWhen: 'parcel_created', autoSendScope: 'confirm_action' };
+
+    // a shop that never saved anything reads the defaults, complete
+    const first = (await owner.get('/workspace').expect(200)).body.data;
+    expect(first.options).toEqual(DEFAULTS);
+
+    // an unknown choice or an unknown option is a field error; nothing is saved
+    const bad = await owner.patch('/workspace', { options: { delayNotice: 'yes' } }).expect(422);
+    expect(bad.body.error.code).toBe('VALIDATION_ERROR');
+    await owner.patch('/workspace', { options: { somethingElse: 'on' } }).expect(422);
+    expect((await owner.get('/workspace').expect(200)).body.data).toMatchObject({ options: DEFAULTS, version: first.version });
+
+    // the keys given are saved, the others stay
+    const saved = (await owner.patch('/workspace', { options: { reservedStockRemoval: 'refuse', shippedWhen: 'picked_up' }, version: first.version }).expect(200)).body.data;
+    expect(saved.options).toEqual({ ...DEFAULTS, reservedStockRemoval: 'refuse', shippedWhen: 'picked_up' });
+    expect(saved.version).toBe(first.version + 1);
+    const second = (await owner.patch('/workspace', { options: { delayNotice: 'on' } }).expect(200)).body.data;
+    expect(second.options).toEqual({ ...DEFAULTS, reservedStockRemoval: 'refuse', shippedWhen: 'picked_up', delayNotice: 'on' });
+    // the same choices again: no change, no new version
+    expect((await owner.patch('/workspace', { options: { delayNotice: 'on', shippedWhen: 'picked_up' } }).expect(200)).body.data.version).toBe(second.version);
+    // back to a default choice
+    expect((await owner.patch('/workspace', { options: { delayNotice: 'off' } }).expect(200)).body.data.options.delayNotice).toBe('off');
+
+    // operator: reads the options, may not change them; a stale version is a conflict that carries the current options
+    expect((await operator.get('/workspace').expect(200)).body.data.options.reservedStockRemoval).toBe('refuse');
+    expect((await operator.patch('/workspace', { options: { delayNotice: 'on' } }).expect(403)).body.error.code).toBe('FORBIDDEN');
+    const stale = await owner.patch('/workspace', { options: { packOffer: 'per_order' }, version: first.version }).expect(409);
+    expect(stale.body.error.details.current.options).toMatchObject({ reservedStockRemoval: 'refuse', packOffer: 'per_draft' });
+
+    // another shop keeps its own choices
+    expect((await other.get('/workspace').expect(200)).body.data.options).toEqual(DEFAULTS);
+
+    const audit = await eventually(() => db.auditLog.findFirst({ where: { workspaceId: owner.workspaceId, action: 'workspace.update' }, orderBy: { at: 'asc' } }));
+    expect((audit!.after as any).options).toMatchObject({ reservedStockRemoval: 'refuse', shippedWhen: 'picked_up' });
+  });
+
   it('read-only member ⇒ 403 READ_ONLY_MEMBER on mutations, reads allowed', async () => {
     const owner = await asOwner(app);
     const ro = await asMember(app, owner.workspaceId, 'admin', { readOnly: true });

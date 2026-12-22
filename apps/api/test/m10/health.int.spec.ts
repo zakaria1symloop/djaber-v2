@@ -4,11 +4,13 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { Queue, Worker } from 'bullmq';
 import { rawPrisma as db } from '@djaber/db';
+import { QUEUE_REPLAY_ALL_MAX } from '@djaber/shared';
 import { ConfigService } from '../../src/core/config/config.service';
 import { CryptoService } from '../../src/core/crypto/crypto.service';
 import { bullConnection } from '../../src/core/queue/queue.service';
 import { acquireSemaphore, releaseSemaphore } from '../../src/core/queue/throttle';
 import { RedisService } from '../../src/core/redis/redis.provider';
+import { JobsHealthService } from '../../src/modules/admin-ops/health/jobs-health.service';
 import { asOwner } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
 import { auditRows, PLATFORM_ROLES, platformUser, roomEvents, type PlatformActorT } from '../support/m10-ops';
@@ -140,6 +142,36 @@ describe('DLQ (03-events §3.2, AT-API-02-style replay)', () => {
     expect(await c.q.getJob(c.id)).toBeUndefined();
     expect((await auditRows('queue.drain_failed', 'payments')).length).toBeGreaterThan(0);
     await Promise.all([a.q.close(), b.q.close(), c.q.close()]);
+  });
+
+  it('21/12 « Rejouer les N »: one call replays its maximum, the answer and the audit say how many were put back and how many failed jobs remain', async () => {
+    const svc = app.app.get(JobsHealthService);
+    expect(svc.replayAllMax).toBe(QUEUE_REPLAY_ALL_MAX);
+    expect(QUEUE_REPLAY_ALL_MAX).toBe(1000);
+    const jobs = [await failedJob('payments', { n: 11 }), await failedJob('payments', { n: 12 }), await failedJob('payments', { n: 13 })];
+    const failedBefore = await jobs[0]!.q.getFailedCount();
+    expect(failedBefore).toBeGreaterThanOrEqual(3);
+    svc.replayAllMax = 2;
+    try {
+      const r = (await sa.post('/admin/queues/payments/replay-failed', {}).expect(200)).body.data;
+      expect(r).toMatchObject({ queue: 'payments', replayed: 2, max: 2 });
+      expect(r.jobIds).toHaveLength(2);
+      // what the toast tells: more failed jobs are left than the call took
+      expect(r.remaining).toBeGreaterThanOrEqual(failedBefore - 2);
+      expect(r.remaining).toBeGreaterThanOrEqual(1);
+      expect((await auditRows('queue.replay_failed', 'payments'))[0]).toMatchObject({ after: { queue: 'payments', replayed: 2, remaining: r.remaining } });
+      for (const j of r.jobIds as string[]) await jobs[0]!.q.getJob(j).then((x) => x?.remove().catch(() => undefined));
+      // under the maximum: everything is taken, nothing remains
+      svc.replayAllMax = QUEUE_REPLAY_ALL_MAX;
+      const all = (await sa.post('/admin/queues/payments/replay-failed', {}).expect(200)).body.data;
+      expect(all).toMatchObject({ queue: 'payments', max: 1000, remaining: expect.any(Number) });
+      expect(all.replayed).toBeGreaterThanOrEqual(1);
+      for (const j of all.jobIds as string[]) await jobs[0]!.q.getJob(j).then((x) => x?.remove().catch(() => undefined));
+    } finally {
+      svc.replayAllMax = QUEUE_REPLAY_ALL_MAX;
+      await sa.post('/admin/queues/payments/drain-failed', {});
+      await Promise.all(jobs.map((j) => j.q.close()));
+    }
   });
 });
 

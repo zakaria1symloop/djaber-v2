@@ -124,9 +124,26 @@ export const productOrder = (sort: string | undefined): Prisma.Sql => {
   return Prisma.sql`${column} ${dir} NULLS LAST, p."id" DESC`;
 };
 
+/**
+ * Workflow test 20/12, NUM-032: with a search, the rows are ordered by how well they match, before the requested sort — the
+ * product whose name or SKU is the text typed (0), the products that contain it in their name, SKU or keywords (1), then
+ * the look-alikes the typo tolerance adds (2). « Article 007 Numbers » matched 101 names by likeness and the first page,
+ * newest first, did not hold the product of that very name. `null` without a search (min 2 chars): the sort alone.
+ */
+export const productSearchRank = (q: string | undefined): Prisma.Sql | null => {
+  const term = q?.trim() ?? '';
+  if (term.length < 2) return null;
+  const pattern = likePattern(term);
+  return Prisma.sql`(CASE
+    WHEN lower(f_unaccent(btrim(p."name"))) = lower(f_unaccent(${term}::text)) OR lower(btrim(p."sku")) = lower(${term}::text) THEN 0
+    WHEN f_unaccent(p."name") ILIKE f_unaccent(${pattern}) OR p."sku" ILIKE ${pattern} OR f_unaccent(array_to_string(p."keywords", ' ')) ILIKE f_unaccent(${pattern}) THEN 1
+    ELSE 2 END)`;
+};
+
 export const findProductIds = async (q: ProductsQuery, paging?: { skip: number; take: number }): Promise<{ ids: string[]; total: number }> => {
   const where = productWhere(q);
-  const order = productOrder(q.sort);
+  const rank = productSearchRank(q.q);
+  const order = rank ? Prisma.sql`${rank}, ${productOrder(q.sort)}` : productOrder(q.sort);
   const limit = paging ? Prisma.sql`LIMIT ${paging.take} OFFSET ${paging.skip}` : Prisma.sql`LIMIT 50000`;
   const [rows, count] = await Promise.all([
     prisma.$queryRaw<{ id: string }[]>`SELECT p."id" FROM "Product" p WHERE ${where} ORDER BY ${order} ${limit}`,

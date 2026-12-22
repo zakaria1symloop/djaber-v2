@@ -1,6 +1,6 @@
 // DLV-04 / 04 §1.5 / §22 rules of the tracking sync (pure).
 import { encodeShipmentError, isNoMovement, isReturnPending, parseShipmentError, courierFieldErrors } from './shipment.presenter';
-import { attemptsAfter, CREATE_MAX_ATTEMPTS, CREATE_RETRY_DELAYS_MS, decideStatus, isStaleAt, nextSyncAt, orderDeliveryStatusAfter } from './tracking-rules';
+import { attemptsAfter, CREATE_MAX_ATTEMPTS, CREATE_RETRY_DELAYS_MS, decideStatus, isStaleAt, nextSyncAt, orderDeliveryStatusAfter, pickupStep, shipsAtPickup } from './tracking-rules';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -96,5 +96,31 @@ describe('courier error encoding (AT-DLV-02)', () => {
     expect(courierFieldErrors('commune')).toEqual({ communeId: 'validation.commune' });
     expect(courierFieldErrors('phone')).toEqual({ clientPhone: 'validation.phone' });
     expect(courierFieldErrors('other')).toBeNull();
+  });
+});
+
+describe('shop option shippedWhen — when the order of a parcel becomes « Expédiée » (04 §1.2, owner decision 21/12/2026)', () => {
+  const PARCEL = ['pending', 'sent', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'failed', 'returned', 'cancelled', 'stale'] as const;
+  const ORDER = ['new', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled', 'returned'];
+  it('parcel_created (default, today): the creation of a parcel never puts its order to wait; an order that never waited is left alone at every courier status, whatever its status', () => {
+    for (const provider of ['zrexpress', 'ecotrack', 'yalidine', 'manual']) expect(shipsAtPickup('parcel_created', provider)).toBe(false);
+    // also the order put back to « Confirmée » by hand while its parcel lives: today's behaviour
+    for (const orderStatus of ORDER) for (const parcel of PARCEL) expect(pickupStep({ waited: false, orderStatus, parcel })).toBeNull();
+  });
+  it('picked_up: the creation of a courier parcel puts its order to wait; « Livraison propre » is not concerned (no courier reports its pickup)', () => {
+    for (const provider of ['zrexpress', 'ecotrack', 'yalidine']) expect(shipsAtPickup('picked_up', provider)).toBe(true);
+    expect(shipsAtPickup('picked_up', 'manual')).toBe(false);
+  });
+  it('an order put to wait: the pickup — or the first later status when it was never reported — ships it and tells the customer « en route »; the option of the moment is not asked (a shop may have switched back)', () => {
+    for (const orderStatus of ['preparing', 'confirmed']) {
+      for (const parcel of ['picked_up', 'in_transit', 'out_for_delivery'] as const) expect(pickupStep({ waited: true, orderStatus, parcel })).toBe('ship_and_tell');
+    }
+  });
+  it('an order put to wait: delivered / failed attempt / returned reported first ⇒ « Expédiée » too (never behind its parcel), without « en route »', () => {
+    for (const parcel of ['delivered', 'failed', 'returned'] as const) expect(pickupStep({ waited: true, orderStatus: 'preparing', parcel })).toBe('ship');
+  });
+  it('an order put to wait: a parcel only created, cancelled or without news changes nothing; once shipped / closed the order is left alone (one « en route » only)', () => {
+    for (const parcel of ['pending', 'sent', 'cancelled', 'stale'] as const) expect(pickupStep({ waited: true, orderStatus: 'preparing', parcel })).toBeNull();
+    for (const orderStatus of ['new', 'shipped', 'delivered', 'cancelled', 'returned']) for (const parcel of PARCEL) expect(pickupStep({ waited: true, orderStatus, parcel })).toBeNull();
   });
 });

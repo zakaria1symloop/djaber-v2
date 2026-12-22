@@ -4,7 +4,8 @@
 // AT-BIL-11, AT-BIL-13.
 import { asOperator, asOwner, asPlatform } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
-import { eventually, register, setPassword, PASSWORD } from '../support/m1';
+import { eventually, mailsTo, register, setPassword, PASSWORD } from '../support/m1';
+import { drain } from '../support/m2';
 import { forbidNetwork } from '../support/m3';
 import { balanceOf, inTenant } from '../support/m4';
 import { CreditService } from '../../src/modules/credits/credit.service';
@@ -166,6 +167,28 @@ describe('dunning R-J (D49)', () => {
     expect(await db.channel.count({ where: { workspaceId: owner.workspaceId, status: 'active' } })).toBe(2);
     // no credit-note model exists in v2
     expect('creditNote' in db).toBe(false);
+  });
+
+  it('BIL-039 — the J0 reminder writes the amount like every amount: « Facture <number> impayée — 1 900 DA » in the app, as the e-mail subject, and when Djaber sends it again', async () => {
+    const email = `bil039-${Date.now()}@test.djaber.dz`;
+    const owner = await register(app, { email });
+    const workspaceId = owner.workspaceId;
+    const end = new Date(Date.now() + 6 * DAY);
+    await makePaid(app, workspaceId, 'starter', 'monthly', end);
+    await runDunning(app);
+    await runDunning(app, new Date(end.getTime() + 3600_000));
+    const invoice = await db.invoice.findFirstOrThrow({ where: { workspaceId, status: 'unpaid' } });
+    expect(invoice.amount).toBe(1900);
+    await drain(app, workspaceId, ['notification']);
+    const spaces = (t: string) => t.replace(/[\u202f\u00a0]/g, ' ');
+    const title = `Facture ${invoice.number} impayée — 1 900 DA`;
+    const shown = (await owner.get('/notifications?type=invoice_unpaid').expect(200)).body.data;
+    expect(shown.map((n: any) => spaces(n.title))).toEqual([title]);
+    expect(shown[0].title).not.toContain('1900');
+    // the value kept with the notification stays the number (the text is written when it is read)
+    expect((await db.notification.findFirstOrThrow({ where: { workspaceId, type: 'invoice_unpaid' } })).data).toMatchObject({ amount: 1900 });
+    const mails = (await mailsTo(app, email, 'notification')).filter((m) => m.params?.type === 'invoice_unpaid');
+    expect(mails.map((m) => spaces(m.subject))).toEqual([title]);
   });
 
   it('AT-BIL-10 manual payment by finance (D71): over ⇒ 422 fields.amount; partial ⇒ 200 ⚠ INVOICE_PARTIAL_PAYMENT {remaining} and still unpaid; the remaining amount ⇒ paid + immediate reactivation; reason required; roles', async () => {

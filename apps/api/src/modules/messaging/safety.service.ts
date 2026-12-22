@@ -28,6 +28,8 @@ import { AdminNotifier } from '../notifications/admin-notifier.service';
 import { viewerUserId } from '../../core/privacy/mask';
 
 const senderKey = (channelId: string, externalSenderId: string) => `${channelId}:${externalSenderId}`;
+/** A report as the shop lists it (Settings › Sécurité, 21/12): its author and the name of who / what it is about. */
+const reportInclude = { reporter: userRef, client: { select: { name: true } }, conversation: { select: { client: { select: { name: true } } } }, product: { select: { name: true } } } as const satisfies Prisma.ReportInclude;
 const maskPhone = (p: string | null | undefined) => (p && p.length >= 6 ? `${p.slice(0, 2)}•• •• •• ${p.slice(-2)}` : p ? '••' : null);
 
 /** Active blocks of the workspace, indexed the three ways a block applies (04 §13: client, sender identity, phone). */
@@ -245,7 +247,7 @@ export class SafetyService {
   }
 
   // --- reports to Djaber --------------------------------------------------------------------------------------------------
-  private presentReport(r: Prisma.ReportGetPayload<{ include: { reporter: typeof userRef } }>): SafetyReportView {
+  private presentReport(r: Prisma.ReportGetPayload<{ include: typeof reportInclude }>): SafetyReportView {
     return {
       id: r.id,
       type: r.type,
@@ -257,6 +259,7 @@ export class SafetyService {
       clientId: r.clientId,
       messageId: r.messageId,
       productId: r.productId,
+      targetLabel: r.type === 'product' ? (r.product?.name ?? null) : (r.client?.name ?? r.conversation?.client?.name ?? null),
       reporter: r.reporter,
       blockRequested: r.blockRequested,
       createdAt: r.createdAt.toISOString(),
@@ -317,7 +320,7 @@ export class SafetyService {
           excerpt,
           blockRequested: input.blockAlso === true,
         },
-        include: { reporter: userRef },
+        include: reportInclude,
       });
       if (input.blockAlso && conversationId) {
         const c = await tx.conversation.findFirst({ where: { id: conversationId }, include: { client: true } });
@@ -343,14 +346,14 @@ export class SafetyService {
     const t = TenantContext.get();
     const where: Prisma.ReportWhereInput = { workspaceId: t.workspaceId, reporterKind: 'merchant_user', ...(q.scope === 'mine' ? { reporterUserId: viewerUserId() } : {}) };
     const [rows, total] = await Promise.all([
-      prisma.report.findMany({ where, include: { reporter: userRef }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) }),
+      prisma.report.findMany({ where, include: reportInclude, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) }),
       prisma.report.count({ where }),
     ]);
     return page(rows.map((r) => this.presentReport(r)), total, q);
   }
 
   async getReport(id: string): Promise<SafetyReportView> {
-    const r = await prisma.report.findFirst({ where: { id, workspaceId: TenantContext.workspaceId(), reporterKind: 'merchant_user' }, include: { reporter: userRef } });
+    const r = await prisma.report.findFirst({ where: { id, workspaceId: TenantContext.workspaceId(), reporterKind: 'merchant_user' }, include: reportInclude });
     if (!r) throw notFound();
     return this.presentReport(r);
   }
