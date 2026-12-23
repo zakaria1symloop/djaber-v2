@@ -122,7 +122,7 @@ export function BoThumb({ src, name, size = 32, square, product, className }: { 
       data-empty={shown ? undefined : true}
     >
       {shown ? (
-        // eslint-disable-next-line @next/next/no-img-element -- files of the platform's own storage, already sized by the API
+        // a plain <img>: files of the platform's own storage, already sized by the API
         <img src={shown} alt={name} loading="lazy" className="size-full object-cover" onError={() => setFailed(shown)} />
       ) : product ? (
         <ImageOff className="size-[45%] text-text-muted" aria-label={t('bo.thumb.none')} />

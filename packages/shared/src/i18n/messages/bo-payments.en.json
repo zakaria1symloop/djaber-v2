@@ -54,6 +54,7 @@
  "bo.payments.method.manual_cash": "Cash",
  "bo.payments.method.manual_ccp": "CCP",
  "bo.payments.method.manual_transfer": "Transfer",
+ "bo.payments.method.slickpay": "Card (Slick-Pay)",
  "bo.payments.pay.amountHint": "Invoice amount: {amount}.",
  "bo.payments.pay.date": "Received on",
  "bo.payments.pay.proof": "Proof",

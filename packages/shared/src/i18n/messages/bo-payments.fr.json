@@ -54,6 +54,7 @@
  "bo.payments.method.manual_cash": "Espèces",
  "bo.payments.method.manual_ccp": "CCP",
  "bo.payments.method.manual_transfer": "Virement",
+ "bo.payments.method.slickpay": "Carte (Slick-Pay)",
  "bo.payments.pay.amountHint": "Montant de la facture : {amount}.",
  "bo.payments.pay.date": "Reçu le",
  "bo.payments.pay.proof": "Preuve",

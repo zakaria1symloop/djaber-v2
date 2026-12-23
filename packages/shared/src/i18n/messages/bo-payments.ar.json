@@ -54,6 +54,7 @@
  "bo.payments.method.manual_cash": "نقدًا",
  "bo.payments.method.manual_ccp": "CCP",
  "bo.payments.method.manual_transfer": "تحويل",
+ "bo.payments.method.slickpay": "بطاقة (Slick-Pay)",
  "bo.payments.pay.amountHint": "مبلغ الفاتورة: {amount}.",
  "bo.payments.pay.date": "تاريخ الاستلام",
  "bo.payments.pay.proof": "الإثبات",

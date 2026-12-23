@@ -59,8 +59,8 @@ export function usePaymentGroups() {
 /** `manual_ccp` ⇒ « CCP », `cib` ⇒ « Carte CIB », `chargily` ⇒ « Carte (Chargily) »; an unknown code is shown as it is. */
 export const methodLabel = (t: TFunction, method: string | null | undefined): string => (!method ? '—' : t.has(`bo.payments.method.${method}`) ? t(`bo.payments.method.${method}`) : method);
 export const PAYMENT_METHODS = ['cib', 'edahabia', 'manual_transfer', 'manual_ccp', 'manual_cash', 'google_play', 'app_store'] as const;
-/** How a shop pays its subscription: by card on the site, or by hand (transfer, CCP, cash — recorded by an administrator). */
-export const SUBSCRIPTION_PROVIDERS = ['chargily', 'manual'] as const;
+/** How a shop pays its subscription: by card on the site (through one of the two card gateways), or by hand (transfer, CCP, cash — recorded by an administrator). */
+export const SUBSCRIPTION_PROVIDERS = ['slickpay', 'chargily', 'manual'] as const;
 export const INVOICE_STATUSES = ['upcoming', 'unpaid', 'paid', 'void', 'refunded'] as const;
 export const INVOICE_KINDS = ['subscription', 'credit_pack', 'manual'] as const;
 

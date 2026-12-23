@@ -513,7 +513,7 @@ export const AdminInvoicesQuerySchema = z
     /** the administrator who recorded a payment received on the invoice */
     recordedById: id.optional(),
     /** how the shop pays its subscription: by card (`chargily`) or by hand (`manual`: transfer, CCP, cash) */
-    provider: csv(z.enum(['chargily', 'manual', 'none'])).optional(),
+    provider: csv(z.enum(['slickpay', 'chargily', 'manual', 'none'])).optional(),
     /** the term of the invoice between two Africa/Algiers days (`from` / `to` read the day it was issued) */
     dueFrom: day.optional(),
     dueTo: day.optional(),
