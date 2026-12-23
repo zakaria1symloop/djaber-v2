@@ -71,6 +71,32 @@ export const ticketRetryAfter = (opened: readonly Date[], now: Date): number | n
 export const isStaleAnswer = (input: { isInternal?: boolean; expectedStatus?: TicketStatus }, current: TicketStatus) =>
   !input.isInternal && current === 'resolved' && !!input.expectedStatus && input.expectedStatus !== 'resolved';
 
+/**
+ * New back office (15 §5.4, BO-05): the order of `GET /admin/support/tickets` for a `sort` of `AdminTicketSorts` (`-` =
+ * descending). No sort, or `sla`: the urgency order of ADM-12 — `open` first (enum order), the earliest due first.
+ */
+export const ticketOrderBy = (sort: string | undefined): Prisma.SupportTicketOrderByWithRelationInput[] => {
+  const dir: Prisma.SortOrder = sort?.startsWith('-') ? 'desc' : 'asc';
+  switch (sort?.replace(/^-/, '')) {
+    case 'number':
+      return [{ number: dir }, { id: 'desc' }];
+    case 'subject':
+      return [{ subject: dir }, { id: 'desc' }];
+    case 'workspace':
+      return [{ workspace: { name: dir } }, { id: 'desc' }];
+    case 'status':
+      return [{ status: dir }, { slaDueAt: 'asc' }, { id: 'desc' }];
+    case 'priority':
+      return [{ priority: dir }, { slaDueAt: 'asc' }, { id: 'desc' }];
+    case 'createdAt':
+      return [{ createdAt: dir }, { id: 'desc' }];
+    default:
+      return [{ status: dir }, { slaDueAt: dir }, { id: 'desc' }];
+  }
+};
+/** First instant of an `Africa/Algiers` day (UTC+1, no daylight saving). */
+const algiersDayStart = (day: string) => new Date(`${day}T00:00:00+01:00`);
+
 type Attachment = { uploadId: string; name: string; url: string; size: number; mime?: string };
 const ticketInclude = {
   messages: { orderBy: [{ at: 'asc' }, { id: 'asc' }], include: { author: userRefSelect } },
@@ -369,6 +395,8 @@ export class SupportTicketService implements OnModuleInit {
       item('assign', !closed, 'TICKET_CLOSED'),
       item('escalate', !closed, 'TICKET_CLOSED'),
       item('link_incident', !closed, 'TICKET_CLOSED'),
+      // new back office (15 §5.4): « Changer la priorité » (`POST admin/bo/support/tickets/:id/priority`)
+      item('priority', !closed, 'TICKET_CLOSED'),
       // full-test 15/11 ADMIN-05 (UX-060): a status change the ticket's state refuses is not offered (no generic CONFLICT reason)
     ].filter((d) => d.enabled || d.reasonCode !== 'CONFLICT');
   }
@@ -435,6 +463,8 @@ export class SupportTicketService implements OnModuleInit {
     else if (q.assigneeId) and.push({ assigneeId: q.assigneeId });
     if (q.slaBreached === true) and.push({ status: 'open', slaDueAt: { lt: new Date() } });
     if (q.slaBreached === false) and.push({ NOT: { status: 'open', slaDueAt: { lt: new Date() } } });
+    if (q.createdFrom) and.push({ createdAt: { gte: algiersDayStart(q.createdFrom) } });
+    if (q.createdTo) and.push({ createdAt: { lt: new Date(algiersDayStart(q.createdTo).getTime() + 86_400_000) } });
     if (q.planSlug?.length) {
       const subs = await prisma.subscription.findMany({ where: { status: { in: ['trial', 'active', 'dunning'] }, plan: { slug: { in: q.planSlug } } }, select: { workspaceId: true } });
       and.push({ workspaceId: { in: [...new Set(subs.map((s) => s.workspaceId))] } });
@@ -448,7 +478,7 @@ export class SupportTicketService implements OnModuleInit {
       const where = await this.adminWhere(q, actor);
       // overdue first: `open` sorts first (enum order) and the earliest SLA leads
       const [rows, total] = await Promise.all([
-        prisma.supportTicket.findMany({ where, include: ticketInclude, orderBy: [{ status: 'asc' }, { slaDueAt: 'asc' }, { id: 'desc' }], ...toSkipTake(q) }),
+        prisma.supportTicket.findMany({ where, include: ticketInclude, orderBy: ticketOrderBy(q.sort), ...toSkipTake(q) }),
         prisma.supportTicket.count({ where }),
       ]);
       const facts = await this.adminFacts(rows);
@@ -524,7 +554,7 @@ export class SupportTicketService implements OnModuleInit {
     return this.adminGet(id, true);
   }
 
-  private async transition(id: string, actor: PlatformActor, action: string, apply: (row: TicketRow, now: Date) => Prisma.SupportTicketUpdateInput | null, o: { notify?: boolean; reason?: string | null } = {}) {
+  private async transition(id: string, actor: PlatformActor, action: string, apply: (row: TicketRow, now: Date) => Prisma.SupportTicketUpdateInput | null, o: { notify?: boolean; reason?: string | null; after?: (ticket: SupportTicket) => Record<string, unknown> } = {}) {
     // the rule is checked on the ticket as it is under the lock: of two members resolving at once, one wins and the other gets CONFLICT (04 §11)
     const ticket = await sysTx(async (tx) => {
       const row = await this.lockedRow(tx, id);
@@ -536,8 +566,25 @@ export class SupportTicketService implements OnModuleInit {
       await this.emit(tx, updated, now);
       return updated;
     });
-    await auditAdmin(this.audit, actor, { action: `support.${action}`, entity: 'SupportTicket', entityId: id, workspaceId: ticket.workspaceId, after: { status: ticket.status, assigneeId: ticket.assigneeId, incidentId: ticket.incidentId }, reason: o.reason ?? null });
+    await auditAdmin(this.audit, actor, { action: `support.${action}`, entity: 'SupportTicket', entityId: id, workspaceId: ticket.workspaceId, after: { status: ticket.status, assigneeId: ticket.assigneeId, incidentId: ticket.incidentId, ...(o.after?.(ticket) ?? {}) }, reason: o.reason ?? null });
     return this.adminGet(id, true);
+  }
+
+  /**
+   * New back office (15 §5.4, BO-05 / BO-05b): support changes the priority of a ticket after its creation. Same lock and
+   * same audit as the other changes (`support.priority`, the new priority in `after`); a closed ticket ⇒ `TICKET_CLOSED`.
+   */
+  async setPriority(id: string, priority: SupportTicket['priority'], actor: PlatformActor) {
+    return this.transition(
+      id,
+      actor,
+      'priority',
+      (row) => {
+        if (row.status === 'closed') throw new AppException('TICKET_CLOSED');
+        return { priority };
+      },
+      { after: (ticket) => ({ priority: ticket.priority }) },
+    );
   }
 
   async assign(id: string, assigneeId: string | null, actor: PlatformActor) {

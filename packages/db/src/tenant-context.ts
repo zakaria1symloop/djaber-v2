@@ -41,7 +41,11 @@ export type TenantInfo = {
   twoFaExempt?: boolean;
   limits: TenantLimits;
   /** J13r-1: `ownerUserId` = the workspace owner, whose per-user rows (notifications, prefs, saved views…) the session shows */
-  impersonation?: { sessionId: string; adminId: string; ownerUserId?: string };
+  /**
+   * `mode` (specs 15 §4): `read` (default) nothing is changed · `write` the administrator acts as the shop's owner.
+   * `policy`: the switches of the platform setting `impersonation` read when the request came in.
+   */
+  impersonation?: { sessionId: string; adminId: string; ownerUserId?: string; mode?: 'read' | 'write'; policy?: { messageCustomers: boolean; secrets: boolean; members: boolean; exportCustomers: boolean } };
   /** When true the tenant extension lets queries through without a workspace filter (platform/system code only). */
   bypass?: boolean;
 };

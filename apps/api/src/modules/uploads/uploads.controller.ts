@@ -50,8 +50,13 @@ export class UploadsController {
             prisma.membership.findUnique({ where: { workspaceId_userId: { workspaceId: candidate, userId: user.id } } }),
           )
         : null;
-      if (!membership || membership.readOnly || (membership.role === 'operator' && !MEMBER_KINDS.includes(kind))) throw validationError({ kind: 'validation.invalid' });
-      workspaceId = membership.workspaceId;
+      // an administrator who acts inside the shop (write session, specs 15 §4) sends the shop's files as its owner would
+      const acting = TenantContext.maybe()?.impersonation?.mode === 'write' ? TenantContext.maybe()!.workspaceId : null;
+      if (acting) workspaceId = acting;
+      else {
+        if (!membership || membership.readOnly || (membership.role === 'operator' && !MEMBER_KINDS.includes(kind))) throw validationError({ kind: 'validation.invalid' });
+        workspaceId = membership.workspaceId;
+      }
     }
     if (kind === 'ticket_attachment' || kind === 'appeal_attachment') return this.images.storeAttachment(file, kind, user.id, workspaceId, { allowCsv: kind === 'ticket_attachment' });
     return this.images.store(file, kind, user.id, workspaceId);

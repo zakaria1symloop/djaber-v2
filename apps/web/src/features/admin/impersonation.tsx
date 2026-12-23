@@ -25,7 +25,8 @@ export function useStopImpersonation() {
       } catch {
         // an expired or already ended session needs no stop
       }
-      router.replace(`/admin/workspaces?sheet=${s.workspaceId}`);
+      // opened from the new back office: back to where the administrator came from (the shop's record, a ticket)
+      router.replace(s.returnTo ?? `/admin/workspaces?sheet=${s.workspaceId}`);
     } else router.replace('/admin/workspaces');
   };
 }
@@ -46,7 +47,10 @@ export function ImpersonationBanner() {
   useEffect(
     () =>
       impersonation.on((e) => {
-        if (e === 'forbidden') toast({ tone: 'danger', message: t('error.ADMIN_IMPERSONATION_FORBIDDEN_ACTION') });
+        if (e !== 'forbidden') return;
+        // a write session says which rule closed the door (specs 15 §4); a read session keeps its one sentence
+        const rule = impersonation.acting() ? impersonation.lastRule() : null;
+        toast({ tone: 'danger', message: rule && rule !== 'read_only' ? t(`bo.enter.refused.${rule}`) : t('error.ADMIN_IMPERSONATION_FORBIDDEN_ACTION') });
       }),
     [t],
   );
@@ -59,7 +63,7 @@ export function ImpersonationBanner() {
         </Button>
       }
     >
-      {t('admin.impersonation.bar', { workspace: session.workspaceName, minutes: left })}
+      {t(session.mode === 'write' ? 'bo.enter.bar' : 'admin.impersonation.bar', { workspace: session.workspaceName, minutes: left })}
     </ImpersonationBar>
   );
 }
@@ -88,7 +92,9 @@ export function ImpersonationMessages({ children }: { children: ReactNode }) {
   const { session } = useImpersonation();
   const locale = useLocaleCode();
   const messages = useMessages();
-  const overridden = useMemo(() => (session && messages['admin.impersonation.readOnly'] ? { ...messages, 'error.READ_ONLY_MEMBER': messages['admin.impersonation.readOnly'] } : messages), [session, messages]);
+  // write session (specs 15 §4): nothing is read-only — the few controls still greyed are the owner's own (account, notifications)
+  const sentence = session ? messages[session.mode === 'write' ? 'bo.enter.ownerOnly' : 'admin.impersonation.readOnly'] : undefined;
+  const overridden = useMemo(() => (sentence ? { ...messages, 'error.READ_ONLY_MEMBER': sentence, 'admin.impersonation.readOnly': sentence } : messages), [sentence, messages]);
   if (!session) return <>{children}</>;
   return (
     <MessagesProvider locale={locale} messages={overridden}>

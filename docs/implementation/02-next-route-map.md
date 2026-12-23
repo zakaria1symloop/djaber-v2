@@ -175,6 +175,26 @@ Resume rule: `(app)/layout` redirects to `/onboarding/<step>` when `workspace.on
 | `/admin/account`, `/admin/account?tab=security` | no Figma frame (admin user menu « Profil », 22/12) — the Settings › Profil and Settings › Sécurité screens inside the admin shell | `GET/PATCH /me`, `/me/avatar`, `/auth/password`, `/auth/2fa/*`, `/auth/sessions*` (same calls as `/settings/profile`, `/settings/security`) | any `PlatformRole` | as `/settings/profile`, `/settings/security` |
 | `/admin/viewers/conversations/[id]`, `/admin/viewers/products?workspaceId` | ADM-17 — … read-only viewers | `GET /admin/conversations?workspaceId…`, `GET /admin/conversations/:id { reason }`, `GET /admin/products?workspaceId…`, `GET /admin/products/:id`, `POST /admin/conversations/:id/unmask { reason }` | `admin.workspaces.read` (every open ⇒ `AuditLog viewer.open`); unmask `admin.workspaces.unmask` (super_admin) | read-only thread / list, PII masked for every role except super_admin after unmask |
 
+### 3.6 New back office `(backoffice)` — `docs/specs/15-back-office-v3.md` (m12); Figma page « Back office V3 — proposition »
+
+All require `User.platformRole`; shell `AdminShell variant="backoffice"`; one table per page or tab; tab in `?tab=`, filters / sort / page / open record (`?sheet=`) in the URL. « Chercher partout » (Ctrl K) is mounted by the layout. The `(admin)` routes of §3.5 stay until every area is tested, then redirect here (15 §6).
+
+| Route | Figma frame | API | Perm | States |
+|---|---|---|---|---|
+| `/backoffice` | BO-01, BO-01b | `GET /admin/bo/home`, `GET /admin/alerts`, `GET /admin/bo/home/search` | `admin.overview.read` | skeleton · counters · alerts · « À traiter » (empty, filtered by kind) · error · 403 |
+| `/backoffice/shops` (`?tab=accounts`) | BO-02, BO-02c, BO-02d, BO-02e | `GET /admin/workspaces`, `GET /admin/users` + their action routes | `admin.workspaces.read` / `admin.users.read` | GLOBAL list states |
+| `/backoffice/shops/[id]` (`?tab=billing\|team\|ai\|orders\|journal`) | BO-02b, BO-02f … BO-02k, BO-02j, BO-03 | `GET /admin/workspaces/:id`, `/admin/invoices`, `/admin/users`, `/admin/channels`, `GET /admin/bo/shops/:id/orders`, `/admin/audit-logs`, `POST /admin/impersonation/sessions` | `admin.workspaces.read` (+ write keys per action) | skeleton · 404 · error · per-tab list states |
+| `/backoffice/moderation` (`?tab=shops\|reported\|customers\|ai\|appeals\|decisions\|rules`) | BO-04 … BO-04h | `GET /admin/bo/moderation/*`, `GET /admin/reports`, `GET /admin/blacklist` + the decision routes | `admin.moderation.read` / `admin.safety.read` | GLOBAL list states · side sheet |
+| `/backoffice/support` (`?tab=canned\|deletions\|incidents`) | BO-05, BO-05c, BO-05d, BO-05e | `GET /admin/support/tickets`, `GET /admin/bo/support/*` | `admin.support.read` / `admin.deletion.read` / `admin.health.read` | GLOBAL list states |
+| `/backoffice/support/[id]` | BO-05b | `GET /admin/support/tickets/:id`, messages, transitions, `POST /admin/bo/support/tickets/:id/priority` | `admin.support.read` | skeleton · 404 · conflict · error |
+| `/backoffice/payments` (`?tab=invoices\|to-record\|credits\|promos`) | BO-06 … BO-06e | `GET /admin/bo/payments/summary`, `/admin/subscriptions`, `/admin/invoices`, `/admin/credit-packs/purchases`, `/admin/promo-codes` | `admin.billing.read` | GLOBAL list states · invoice sheet |
+| `/backoffice/ai` | BO-09 … BO-09i | `admin/ai/*`, `admin/bo/ai/*` | `admin.ai.read` | per tab |
+| `/backoffice/social`, `/backoffice/social/meta` | BO-10, BO-10b, BO-10c | `admin/channels`, `admin/bo/social/*` | `admin.workspaces.read` | per tab |
+| `/backoffice/reports` | BO-11 … BO-11i | `admin/bo/reports/*` | `admin.overview.read` (+ area keys) | per tab |
+| `/backoffice/journal` | BO-07, BO-07b, BO-07c | `admin/audit-logs`, `admin/bo/journal/*` | `admin.audit.read` | GLOBAL list states · detail sheet |
+| `/backoffice/settings` (`?section=`) | BO-08 … BO-08h | plans, credit packs, CMS, legal, settings, team, health routes, `admin/bo/settings/*` | per section | per section |
+| `/backoffice/account` | (the administrator's own account, unchanged) | `me/*` | signed in | — |
+
 ### 3.6 Reference frames without a route
 
 These frames of page "Web V2" are not screens; they are consumed by the routes and components listed. The coder reads them when the "Where used" entry is built.

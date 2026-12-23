@@ -39,6 +39,8 @@ export function BoTabs<K extends string>({ tabs, value, onChange, label }: { tab
       value={value}
       onChange={(k) => onChange(k as K)}
       tabs={visible.map((x) => ({ key: x.key, label: x.label, count: x.count }))}
+      // on a desktop every tab is in view (a strip that scrolls sideways hid « Règles » behind the edge); a phone keeps the strip
+      className="lg:flex-wrap lg:overflow-x-visible"
     />
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 // Session layer: boot (refresh cookie → GET /me → GET /workspace), current workspace, permissions, logout, switch.
 // The access token lives in memory only (`apiSession`); nothing sensitive is written to web storage.
-import { memberCan, type MemberRole, type MerchantPermission } from '@djaber/shared';
+import { impersonationDenied, memberCan, type MemberRole, type MerchantPermission } from '@djaber/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { endOldCookie, api, ApiError, apiSession, refreshRefused, refreshSession } from './api';
@@ -41,8 +41,10 @@ export type SessionValue = {
   workspaceError: unknown;
   role: MemberRole | null;
   readOnly: boolean;
-  /** read-only impersonation session of a platform admin on this tab (D21-bis) */
+  /** impersonation session of a platform admin on this tab (D21-bis): the shop is shown, « me » is its owner */
   impersonating: boolean;
+  /** …and the administrator acts in it (write session, specs 15 §4); false = the session only looks */
+  acting: boolean;
   /** UI mirror of the API permission table; the API still enforces every key. */
   can: (key: MerchantPermission) => boolean;
   /** stores the tokens returned by login / register / 2FA verify / reset / invitation accept */
@@ -131,11 +133,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  // impersonation = a read-only Admin view of the workspace (every write key off; the API answers 403 to any non-GET)
+  // impersonation, read session = a read-only Admin view of the workspace (every write key off; the API answers 403 to any
+  // non-GET). Write session (specs 15 §4) = the administrator acts as the Owner, minus what `impersonationDenied` closes.
+  const acting = imp?.mode === 'write';
   const membership = useMemo<Membership | null>(
-    () => (imp ? { workspaceId: imp.workspaceId, name: imp.workspaceName, logoUrl: null, role: 'admin', readOnly: true } : (me?.memberships.find((m) => m.workspaceId === workspaceId) ?? null)),
-    [me, workspaceId, imp],
+    () =>
+      imp
+        ? { workspaceId: imp.workspaceId, name: imp.workspaceName, logoUrl: null, role: acting ? 'owner' : 'admin', readOnly: !acting }
+        : (me?.memberships.find((m) => m.workspaceId === workspaceId) ?? null),
+    [me, workspaceId, imp, acting],
   );
+  const denied = useMemo(() => (imp && acting ? impersonationDenied(imp.policy) : null), [imp, acting]);
   const role = membership?.role ?? null;
   const readOnly = membership?.readOnly ?? false;
   const hiddenSections = membership?.hiddenSections;
@@ -213,7 +221,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       role,
       readOnly,
       impersonating: !!imp,
-      can: (key) => memberCan({ role, readOnly, hiddenSections }, key),
+      acting,
+      can: (key) => !denied?.has(key) && memberCan({ role, readOnly, hiddenSections }, key),
       signIn,
       logout,
       logoutAll,
@@ -222,7 +231,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refetchWorkspace: () => wsQ.refetch(),
       bootError: meQ.error,
     }),
-    [status, me, viewer, membership, workspaceId, wsQ, role, readOnly, hiddenSections, imp, signIn, logout, logoutAll, switchWorkspace, meQ],
+    [status, me, viewer, membership, workspaceId, wsQ, role, readOnly, hiddenSections, imp, acting, denied, signIn, logout, logoutAll, switchWorkspace, meQ],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

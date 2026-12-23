@@ -623,7 +623,8 @@ export function ProviderDialog({ provider, onClose }: { provider: PlatformProvid
 
 /* ---------- "Historique" (PFS-07: every change versioned) ---------- */
 const HISTORY_KEYS: SettingKey[] = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'review_links'];
-export function SettingsHistoryDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** `extra`: settings another screen adds to the list with their own label (back office V3 « Règles & limites »: `impersonation`). */
+export function SettingsHistoryDialog({ open, onClose, extra = [] }: { open: boolean; onClose: () => void; extra?: { key: SettingKey; label: string }[] }) {
   const t = useT();
   const locale = useLocaleCode() as 'fr' | 'ar' | 'en';
   const [key, setKey] = useState<SettingKey>('limits');
@@ -636,6 +637,11 @@ export function SettingsHistoryDialog({ open, onClose }: { open: boolean; onClos
           {HISTORY_KEYS.map((k) => (
             <option key={k} value={k}>
               {t(`adminSettings.history.key.${k}`)}
+            </option>
+          ))}
+          {extra.map((x) => (
+            <option key={x.key} value={x.key}>
+              {x.label}
             </option>
           ))}
         </Select>

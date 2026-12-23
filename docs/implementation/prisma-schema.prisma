@@ -4088,12 +4088,19 @@ model AccountDeletionRequest {
   @@index([status, scheduledAt])
 }
 
-/// D21-bis — read-only impersonation session
+enum ImpersonationMode {
+  read
+  write
+}
+
+/// D21-bis — impersonation session. `mode` (specs 15 §4): `read` looks at the shop, `write` acts in it as its owner.
 model ImpersonationSession {
   id              String            @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   adminUserId     String            @db.Uuid
   workspaceId     String            @db.Uuid
-  reason          String            // >= 10 chars; read-only session (D21-bis): every non-GET request => ADMIN_IMPERSONATION_FORBIDDEN_ACTION
+  reason          String            // >= 10 chars
+  /// read: every non-GET request => ADMIN_IMPERSONATION_FORBIDDEN_ACTION · write: refused only by the rules of `impersonationRule`
+  mode            ImpersonationMode @default(read)
   ticketId        String?           @db.Uuid
   startedAt       DateTime          @default(now())
   expiresAt       DateTime          // startedAt + 30 min

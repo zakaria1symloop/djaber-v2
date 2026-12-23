@@ -39,6 +39,7 @@ const PROBES: Record<string, (ws: string) => { method: 'get' | 'post' | 'patch' 
   'admin.workspaces.write': () => ({ method: 'post', url: `/admin/workspaces/${randomUUID()}/reactivate`, body: { reason: REASON } }),
   'admin.workspaces.credits': () => ({ method: 'post', url: `/admin/workspaces/${randomUUID()}/credits`, body: { credits: 10, reason: REASON } }),
   'admin.workspaces.impersonate': () => ({ method: 'get', url: '/admin/impersonation/sessions' }),
+  'admin.workspaces.act': () => ({ method: 'post', url: '/admin/impersonation/sessions', body: { workspaceId: randomUUID(), reason: REASON, mode: 'write' } }),
   'admin.workspaces.unmask': () => ({ method: 'post', url: `/admin/conversations/${randomUUID()}/unmask`, body: { reason: REASON } }),
   'admin.users.write': () => ({ method: 'post', url: `/admin/users/${randomUUID()}/unblock`, body: { reason: REASON } }),
   'admin.billing.write': () => ({ method: 'patch', url: `/admin/promo-codes/${randomUUID()}`, body: { notes: 'x' } }),
@@ -173,8 +174,8 @@ describe('read-only impersonation (D21-bis, AT-IMP-01, AT-IMP-02)', () => {
     for (const r of ['moderator', 'finance', 'read']) {
       expect((await (await asPlatform(app, r)).post('/admin/impersonation/sessions', { workspaceId: owner.workspaceId, reason: REASON }).expect(403)).body.error.code).toBe('FORBIDDEN');
     }
-    // read-only only: a `mode` field is rejected by the DTO whitelist
-    expect((await sa.post('/admin/impersonation/sessions', { workspaceId: owner.workspaceId, reason: REASON, mode: 'write' }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    // `mode` is `read` or `write` (specs 15 §4, tested in m12/impersonation-write); anything else is refused
+    expect((await sa.post('/admin/impersonation/sessions', { workspaceId: owner.workspaceId, reason: REASON, mode: 'admin' }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
     await sa.post('/admin/impersonation/sessions', { workspaceId: randomUUID(), reason: REASON }).expect(404);
 
     const support = await asPlatform(app, 'support');
@@ -183,7 +184,9 @@ describe('read-only impersonation (D21-bis, AT-IMP-01, AT-IMP-02)', () => {
     const session = await db.impersonationSession.findUniqueOrThrow({ where: { id: started.sessionId } });
     expect(session.expiresAt.getTime() - session.startedAt.getTime()).toBe(30 * 60_000);
     expect(new Date(started.expiresAt).getTime()).toBe(session.expiresAt.getTime());
-    expect(Object.keys(session)).not.toContain('mode');
+    // without `mode` the session only looks at the shop
+    expect(session.mode).toBe('read');
+    expect(started.mode).toBe('read');
     expect(await audit('impersonation.start', session.id)).toMatchObject({ reason: REASON, impersonationSessionId: session.id, workspaceId: owner.workspaceId });
 
     const imp = (m: 'get' | 'post' | 'patch' | 'delete' | 'put', url: string, body?: object) => {

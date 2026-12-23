@@ -226,6 +226,18 @@ export class ModerationService {
     });
   }
 
+  /**
+   * New back office (15 §5.3): a page of items for a filter and an order the caller builds (`admin/bo/moderation/products`,
+   * `…/decisions`), presented exactly as the queue presents them. Read only.
+   */
+  async listBy(where: Prisma.ModerationItemWhereInput, orderBy: Prisma.ModerationItemOrderByWithRelationInput[], q: { page: number; pageSize: number }, canWrite: boolean): Promise<Page<ModerationItemDto>> {
+    return sys(async () => {
+      const [rows, total] = await Promise.all([prisma.moderationItem.findMany({ where, include, orderBy, ...toSkipTake(q) }), prisma.moderationItem.count({ where })]);
+      const facts = await this.workspaceFacts(rows.map((r) => r.workspaceId));
+      return page(rows.map((r) => this.present(r, facts, canWrite)), total, q);
+    });
+  }
+
   private async row(id: string) {
     const r = await prisma.moderationItem.findUnique({ where: { id }, include });
     if (!r) throw notFound();
@@ -418,6 +430,14 @@ export class ModerationService {
         prisma.moderationAppeal.findMany({ where, include: this.appealInclude, orderBy: [{ deadlineAt: 'asc' }, { id: 'asc' }], ...toSkipTake(q) }),
         prisma.moderationAppeal.count({ where }),
       ]);
+      return page(rows.map((a) => this.presentAppeal(a, actor, canWrite)), total, q);
+    });
+  }
+
+  /** New back office (15 §5.3, BO-04f): a page of appeals for a filter and an order the caller builds. Read only. */
+  async appealsBy(where: Prisma.ModerationAppealWhereInput, orderBy: Prisma.ModerationAppealOrderByWithRelationInput[], q: { page: number; pageSize: number }, actor: PlatformActor, canWrite: boolean): Promise<Page<ModerationAppealDto>> {
+    return sys(async () => {
+      const [rows, total] = await Promise.all([prisma.moderationAppeal.findMany({ where, include: this.appealInclude, orderBy, ...toSkipTake(q) }), prisma.moderationAppeal.count({ where })]);
       return page(rows.map((a) => this.presentAppeal(a, actor, canWrite)), total, q);
     });
   }

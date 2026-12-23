@@ -14,7 +14,7 @@ import { writeTable, type TableColumn, type TableFormat } from './table-file';
 import { isDateCell, type Cell } from './xlsx';
 import { logoBytes } from '../uploads/logo-bytes';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
-import { impersonating } from '../../core/privacy/mask';
+import { exportForbidden } from '../../core/privacy/mask';
 
 export type ExportTable<T = any> = {
   sheetName: string;
@@ -65,7 +65,8 @@ export class ExportService implements OnModuleInit {
   async request(kind: ExportKind, filters: Record<string, unknown>, format: ExportFormat = 'xlsx', label?: Record<string, unknown>) {
     // 04 §17 (workflow test 22/12, ADW-022): an export starts a job and its file holds names and phones in clear, which the
     // admin never reads under a read-only « Se connecter en tant que » — refused like `GET /me/data-export` and every write
-    if (impersonating()) throw new AppException('ADMIN_IMPERSONATION_FORBIDDEN_ACTION');
+    // a write session exports only when Djaber opened « Exporter les clients » (specs 15 §4)
+    if (exportForbidden()) throw new AppException('ADMIN_IMPERSONATION_FORBIDDEN_ACTION', {}, undefined, { rule: 'export' });
     const job = await this.jobs.create({
       kind: 'export',
       name: 'export',

@@ -5,6 +5,8 @@ import { viewerLocale } from '../../core/i18n/viewer-locale';
 import { autoRejectedIn } from '../catalog/moderation-message';
 import {
   IMPERSONATION_MINUTES,
+  IMPERSONATION_POLICY_DEFAULTS,
+  impersonationPolicyOf,
   textIn,
   type AdminImpersonateInput,
   type AdminViewerConversationDto,
@@ -21,6 +23,7 @@ import { TokenService } from '../../core/auth/token.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { OutboxService } from '../../core/outbox/outbox.service';
+import { canPlatform } from '../../core/rbac/permission-matrix';
 import { loadPersonal, maskPersonal, type Personal } from '../../core/privacy/personal';
 import { DAY, adminLocale, assertUuid, iso, maskLinks, maskName, maskPhone, requireReason, userRef, userSelect, type AdminActor } from './admin.util';
 
@@ -141,7 +144,7 @@ export class AdminViewersService {
 
   // --- impersonation (D21-bis) ---------------------------------------------------------------------------------------------
   private sessionDto(s: Prisma.ImpersonationSessionGetPayload<{ include: { admin: { select: typeof userSelect }; workspace: { select: { id: true; name: true } } } }>): ImpersonationSessionDto {
-    return { id: s.id, admin: userRef(s.admin)!, workspace: s.workspace, reason: s.reason, ticketId: s.ticketId, startedAt: s.startedAt.toISOString(), expiresAt: s.expiresAt.toISOString(), endedAt: iso(s.endedAt), actionsCount: s.actionsCount, active: !s.endedAt && s.expiresAt > new Date() };
+    return { id: s.id, admin: userRef(s.admin)!, workspace: s.workspace, reason: s.reason, ticketId: s.ticketId, startedAt: s.startedAt.toISOString(), expiresAt: s.expiresAt.toISOString(), endedAt: iso(s.endedAt), actionsCount: s.actionsCount, active: !s.endedAt && s.expiresAt > new Date(), mode: s.mode };
   }
 
   async sessions(q: { page: number; pageSize: number; adminUserId?: string; workspaceId?: string; from?: string; to?: string; active?: boolean }): Promise<Page<ImpersonationSessionDto>> {
@@ -166,9 +169,15 @@ export class AdminViewersService {
     return typeof m === 'number' && Number.isInteger(m) && m >= 5 && m <= 240 ? m : IMPERSONATION_MINUTES;
   }
 
-  /** `POST /admin/impersonation/sessions` → `{ sessionId, token, expiresAt }` (read-only, `impersonationMinutes`; no e-mail to the Owner). */
+  /**
+   * `POST /admin/impersonation/sessions` → `{ sessionId, token, expiresAt, mode, policy }` (`impersonationMinutes`; no e-mail to
+   * the Owner). `mode: 'write'` (specs 15 §4) — the administrator acts in the shop as its owner — needs `admin.workspaces.act`;
+   * `policy` = the switches Djaber saved, so the screens can say beforehand what stays closed.
+   */
   async start(input: AdminImpersonateInput, actor: AdminActor): Promise<ImpersonationStartDto> {
     const reason = requireReason(input.reason);
+    const mode = input.mode ?? 'read';
+    if (mode === 'write' && !canPlatform(actor.platformRole, 'admin.workspaces.act')) throw new AppException('FORBIDDEN');
     const ws = await prisma.workspace.findFirst({ where: { id: input.workspaceId, deletedAt: null }, select: { id: true, name: true } });
     if (!ws) throw notFound();
     if (input.ticketId && !(await prisma.supportTicket.findUnique({ where: { id: input.ticketId }, select: { id: true } }))) throw new AppException('VALIDATION_ERROR', {}, { ticketId: 'validation.id' });
@@ -178,14 +187,15 @@ export class AdminViewersService {
     // one open session per admin: a new one ends the previous
     await prisma.impersonationSession.updateMany({ where: { adminUserId: actor.userId, endedAt: null, expiresAt: { gt: startedAt } }, data: { endedAt: startedAt } });
     const s = await prisma.$transaction(async (db) => {
-      const row = await db.impersonationSession.create({ data: { adminUserId: actor.userId, workspaceId: ws.id, reason, ticketId: input.ticketId ?? null, startedAt, expiresAt } });
+      const row = await db.impersonationSession.create({ data: { adminUserId: actor.userId, workspaceId: ws.id, reason, ticketId: input.ticketId ?? null, startedAt, expiresAt, mode } });
       await this.outbox.ws(db as never, 'admin:platform', 'impersonation.started', { sessionId: row.id }, `impersonation.started:${row.id}`);
       await this.outbox.ws(db as never, `ws:${ws.id}`, 'impersonation.started', { sessionId: row.id }, `impersonation.started:ws:${row.id}`);
       return row;
     });
     const { token } = await this.tokens.signAccess({ sub: actor.userId, wid: ws.id, role: 'admin', pr: actor.platformRole, imp: s.id }, minutes * 60);
-    await this.log(actor, ws.id, 'impersonation.start', 'ImpersonationSession', s.id, { expiresAt: expiresAt.toISOString(), ticketId: input.ticketId ?? null, readOnly: true }, reason, s.id);
-    return { sessionId: s.id, token, expiresAt: expiresAt.toISOString(), workspace: ws };
+    await this.log(actor, ws.id, 'impersonation.start', 'ImpersonationSession', s.id, { expiresAt: expiresAt.toISOString(), ticketId: input.ticketId ?? null, readOnly: mode === 'read', mode }, reason, s.id);
+    const policy = mode === 'write' ? impersonationPolicyOf((await prisma.platformSetting.findUnique({ where: { key: 'impersonation' } }))?.value) : IMPERSONATION_POLICY_DEFAULTS;
+    return { sessionId: s.id, token, expiresAt: expiresAt.toISOString(), workspace: ws, mode, policy };
   }
 
   /** `DELETE /admin/impersonation/sessions/:id` — ends the session (own sessions; super_admin may end any). */

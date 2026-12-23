@@ -107,14 +107,26 @@ export function DeclareIncidentDialog({ open, onClose, onDone }: { open: boolean
   );
 }
 
-export function IncidentDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
+export function IncidentDialog({
+  id,
+  onClose,
+  incident: given,
+  onChanged,
+}: {
+  id: string | null;
+  onClose: () => void;
+  /** new back office (support › incidents): the row of a list that is not the first page of `GET /admin/incidents` */
+  incident?: IncidentDto | null;
+  /** new back office: called after an update or a resolution, so the list that gave `incident` reads it again */
+  onChanged?: () => void;
+}) {
   const t = useT();
   const locale = useLocaleCode() as 'fr' | 'ar' | 'en';
   const qc = useQueryClient();
   const pick = useLocalized();
   const incidents = useIncidents();
   const write = useWrite('admin.health.write');
-  const incident = incidents.data?.rows.find((i) => i.id === id) ?? null;
+  const incident = (given && given.id === id ? given : null) ?? incidents.data?.rows.find((i) => i.id === id) ?? null;
   const [status, setStatus] = useState<(typeof UPDATE_STATUSES)[number]>('identified');
   const [body, setBody] = useState<OpsLocalizedText>(EMPTY_LOCALIZED);
   const [postMortem, setPostMortem] = useState('');
@@ -131,7 +143,10 @@ export function IncidentDialog({ id, onClose }: { id: string | null; onClose: ()
     update.setError(null);
     resolve.setError(null);
   });
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: opsKeys.incidents }), qc.invalidateQueries({ queryKey: opsKeys.health })]);
+  const refresh = () => {
+    onChanged?.();
+    return Promise.all([qc.invalidateQueries({ queryKey: opsKeys.incidents }), qc.invalidateQueries({ queryKey: opsKeys.health })]);
+  };
   const sendUpdate = async () => {
     if (!body.fr.trim()) {
       setBodyError(t('validation.required'));

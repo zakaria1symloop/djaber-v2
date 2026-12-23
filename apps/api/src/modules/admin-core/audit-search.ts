@@ -1,4 +1,5 @@
 // ADM-09 audit log — what the search box and the « Quand » header mean, as pure rules (unit-tested; the service adds the lookups).
+import type { AuditOrigin } from '@djaber/shared';
 import type { Prisma } from '@djaber/db';
 
 /** What the search text names outside the audit row itself: the shops and the accounts whose name / e-mail holds it. */
@@ -19,5 +20,45 @@ export const auditSearchWhere = (s: string, found: AuditSearchTargets = NO_TARGE
     ...(found.userIds.length ? [{ entity: 'User', entityId: { in: found.userIds } }] : []),
   ],
 });
-/** `sort=at` oldest first, `-at` (default) newest first — the « Quand » header really sorts both ways (tester 30/11 point 58). */
-export const auditOrderBy = (sort?: string): Prisma.AuditLogOrderByWithRelationInput[] => (sort === 'at' ? [{ at: 'asc' }, { id: 'asc' }] : [{ at: 'desc' }, { id: 'desc' }]);
+/**
+ * `sort=at` oldest first, `-at` (default) newest first — the « Quand » header really sorts both ways (tester 30/11 point 58).
+ * Back office V3 (BO-07, headers marked ↕): `actor` (the person's first then last name), `kind` (the action slug),
+ * `reason` (lines without a reason last) — ties by the newest line. Anything else (`action` included) = `-at`.
+ */
+export const auditOrderBy = (sort?: string): Prisma.AuditLogOrderByWithRelationInput[] => {
+  const dir = sort?.startsWith('-') ? ('desc' as const) : ('asc' as const);
+  const newest: Prisma.AuditLogOrderByWithRelationInput[] = [{ at: 'desc' }, { id: 'desc' }];
+  switch (sort?.replace(/^-/, '')) {
+    case 'at':
+      return dir === 'asc' ? [{ at: 'asc' }, { id: 'asc' }] : newest;
+    case 'actor':
+      return [{ actor: { firstName: dir } }, { actor: { lastName: dir } }, ...newest];
+    case 'kind':
+      return [{ action: dir }, ...newest];
+    case 'reason':
+      return [{ reason: { sort: dir, nulls: 'last' } }, ...newest];
+    default:
+      return newest;
+  }
+};
+/**
+ * Back office V3 (spec 15 §5.9, BO-07 « Origine »): the rows one origin names. A line written during a session of an
+ * administrator inside a shop carries `impersonationSessionId` whatever its actor type (spec 15 §4), so `team` and `shop`
+ * leave those lines to `in_shop`.
+ */
+export const auditOriginWhere = (origin: AuditOrigin): Prisma.AuditLogWhereInput => {
+  switch (origin) {
+    case 'in_shop':
+      return { impersonationSessionId: { not: null } };
+    case 'team':
+      return { actorType: 'admin', impersonationSessionId: null };
+    case 'shop':
+      return { actorType: 'user', impersonationSessionId: null };
+    case 'ai':
+      return { actorType: 'ai' };
+    case 'api':
+      return { actorType: { in: ['api', 'api_key'] } };
+    case 'system':
+      return { actorType: { in: ['system', 'courier'] } };
+  }
+};

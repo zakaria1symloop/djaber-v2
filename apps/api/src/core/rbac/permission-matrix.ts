@@ -89,6 +89,7 @@ export const PLATFORM_PERMISSIONS = {
   'admin.workspaces.write': SA,
   'admin.workspaces.credits': ['super_admin', 'support', 'finance'],
   'admin.workspaces.impersonate': ['super_admin', 'support'],
+  'admin.workspaces.act': ['super_admin', 'support'],
   'admin.workspaces.unmask': SA,
   'admin.users.write': SA,
   'admin.billing.write': ['super_admin', 'finance'],

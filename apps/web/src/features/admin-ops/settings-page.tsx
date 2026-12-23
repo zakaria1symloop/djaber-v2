@@ -43,13 +43,13 @@ import { aiPolicyOf, flagOn, flagTarget, rebaseDraft, sameValues, settingRefusal
 import { AppVersionDialog, FlagDialog, FlagEvaluateDialog, IncidentBannerDialog, MaintenanceDialog, MetaAppDialog, MetaPermissionDialog, ProviderDialog, SettingsHistoryDialog } from './settings-dialogs';
 
 // 21/12: `maxDevices` (devices one account may register, 1–100, default 20) was in the schema but not on the form
-const LIMIT_FIELDS = ['apiRatePerMin', 'webhookRetries', 'trialDays', 'trialCredits', 'deletionGraceDays', 'impersonationMinutes', 'maxDevices'] as const;
-type LimitsForm = Record<(typeof LIMIT_FIELDS)[number], string>;
-type ContactsForm = { accountDeletionUrl: string; dpoEmail: string };
+export const LIMIT_FIELDS = ['apiRatePerMin', 'webhookRetries', 'trialDays', 'trialCredits', 'deletionGraceDays', 'impersonationMinutes', 'maxDevices'] as const;
+export type LimitsForm = Record<(typeof LIMIT_FIELDS)[number], string>;
+export type ContactsForm = { accountDeletionUrl: string; dpoEmail: string };
 
-const settingValue = <T,>(data: AdminSettingsDto, key: string): T | null => (data.settings.find((s) => s.key === key)?.value as T | undefined) ?? null;
+export const settingValue = <T,>(data: AdminSettingsDto, key: string): T | null => (data.settings.find((s) => s.key === key)?.value as T | undefined) ?? null;
 /** The version of a setting as this tab read it (0 = never saved) — sent with the save (optimistic check, PFS-018). */
-const settingVersion = (data: AdminSettingsDto, key: string): number => data.settings.find((s) => s.key === key)?.version ?? 0;
+export const settingVersion = (data: AdminSettingsDto, key: string): number => data.settings.find((s) => s.key === key)?.version ?? 0;
 
 export function SettingsPage() {
   const t = useT();
@@ -502,7 +502,7 @@ function FlagsPanel({ flags }: { flags: FeatureFlagDto[] }) {
 }
 
 /* ---------- Maintenance & incident banner ---------- */
-function MaintenancePanel({ data }: { data: AdminSettingsDto }) {
+export function MaintenancePanel({ data }: { data: AdminSettingsDto }) {
   const t = useT();
   const locale = useLocaleCode() as 'fr' | 'ar' | 'en';
   const pick = useLocalized();
@@ -606,7 +606,7 @@ function LegalPanel({ docs, contacts, onContacts, error, fieldErrors }: { docs: 
 }
 
 /* ---------- Reviews of Djaber (PV-DJABER-02 D12): the links sent with the thank-you of a 4 or 5-star rating ---------- */
-function ReviewLinksPanel({ value, onChange, error, fieldErrors }: { value: ReviewLinks; onChange: (v: ReviewLinks) => void; error?: string; fieldErrors: Record<string, string> }) {
+export function ReviewLinksPanel({ value, onChange, error, fieldErrors }: { value: ReviewLinks; onChange: (v: ReviewLinks) => void; error?: string; fieldErrors: Record<string, string> }) {
   const t = useT();
   const write = useWrite('admin.settings.write');
   return (
@@ -798,10 +798,10 @@ function ProvidersPanel({ providers }: { providers: PlatformProviderDto[] }) {
 }
 
 /* ---------- Limits & defaults ---------- */
-const inRange = (f: (typeof LIMIT_FIELDS)[number], v: number) => Number.isInteger(v) && v >= PLATFORM_LIMITS_RANGES[f][0] && v <= PLATFORM_LIMITS_RANGES[f][1];
-const rangeText = (t: ReturnType<typeof useT>, f: (typeof LIMIT_FIELDS)[number], key: string) => t(key, { min: formatNumber(PLATFORM_LIMITS_RANGES[f][0]), max: formatNumber(PLATFORM_LIMITS_RANGES[f][1]) });
+export const inRange = (f: (typeof LIMIT_FIELDS)[number], v: number) => Number.isInteger(v) && v >= PLATFORM_LIMITS_RANGES[f][0] && v <= PLATFORM_LIMITS_RANGES[f][1];
+export const rangeText = (t: ReturnType<typeof useT>, f: (typeof LIMIT_FIELDS)[number], key: string) => t(key, { min: formatNumber(PLATFORM_LIMITS_RANGES[f][0]), max: formatNumber(PLATFORM_LIMITS_RANGES[f][1]) });
 
-function LimitsPanel({ value, onChange, error, fieldErrors }: { value: LimitsForm; onChange: (v: LimitsForm) => void; error?: string; fieldErrors: Record<string, string> }) {
+export function LimitsPanel({ value, onChange, error, fieldErrors }: { value: LimitsForm; onChange: (v: LimitsForm) => void; error?: string; fieldErrors: Record<string, string> }) {
   const t = useT();
   const write = useWrite('admin.settings.write');
   return (
@@ -823,7 +823,7 @@ function LimitsPanel({ value, onChange, error, fieldErrors }: { value: LimitsFor
 }
 
 /* ---------- Product moderation policy (PV 22/10 PV2; D16 22/12: the two AI switches) ---------- */
-function ModerationPolicyPanel({ value, onChange, ai, onAi, error }: { value: boolean; onChange: (v: boolean) => void; ai: AiPolicy; onAi: (v: AiPolicy) => void; error?: string }) {
+export function ModerationPolicyPanel({ value, onChange, ai, onAi, error }: { value: boolean; onChange: (v: boolean) => void; ai: AiPolicy; onAi: (v: AiPolicy) => void; error?: string }) {
   const t = useT();
   const write = useWrite('admin.settings.write');
   return (

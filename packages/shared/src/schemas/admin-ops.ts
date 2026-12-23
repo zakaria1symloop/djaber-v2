@@ -3,6 +3,7 @@
 // health + incidents (ADM-14, D59). Sources: 06 §8.11 + §9, api-contract §3.13 + §4, 03-events-and-jobs §3.2, 04 §12–§15.
 // One source for the API (nestjs-zod DTOs) and the web. Field names = contract names. Messages = i18n keys.
 import { z } from 'zod';
+import { ImpersonationPolicySchema } from '../impersonation';
 import {
   AppealDecisionValues,
   AppPlatformValues,
@@ -258,6 +259,8 @@ export type BulkItemResult = { id: string; ok: boolean; error?: { code: string; 
 // =============================================================================================================================
 // ADM-11 — abuse reports, platform blacklist, blocked words (D37; 04 §13)
 // =============================================================================================================================
+/** Sort fields of `GET /admin/reports` (new back office, 15 §5.3). */
+export const AdminReportSorts = ['createdAt', 'severity', 'reason', 'status'] as const;
 export const AdminReportsQuerySchema = z
   .object({
     ...paging,
@@ -270,13 +273,24 @@ export const AdminReportsQuerySchema = z
     from: day.optional(),
     to: day.optional(),
     q: z.string().trim().min(2, 'validation.length').max(100).optional(),
+    /** New back office (15 §5.3, BO-04d / BO-04e): the motif the reporter chose. */
+    reason: csv(z.enum(ReportReasonValues)).optional(),
+    /**
+     * New back office (15 §5.3): the headers of the list sort it — one of `AdminReportSorts`, `-` for descending.
+     * Without `sort` the list keeps the order of ADM-11 (most severe first, then oldest).
+     */
+    sort: z.string().refine((s) => (AdminReportSorts as readonly string[]).includes(s.replace(/^-/, '')), 'validation.invalid').optional(),
   })
   .strict();
 export type AdminReportsQuery = z.infer<typeof AdminReportsQuerySchema>;
 /** `POST /admin/reports/:id/decide` — `note` is the audited reason (≥ 10 chars, ADMIN_REASON_REQUIRED). */
 export const ReportDecideSchema = z.object({ decision: z.enum(ReportDecisionValues), note: reason, notifyReporter: z.boolean().default(true) }).strict();
 export type ReportDecideInput = z.infer<typeof ReportDecideSchema>;
-export const BlacklistQuerySchema = z.object({ ...paging, q: z.string().trim().min(2, 'validation.length').max(40).optional(), active: flag.optional() }).strict();
+/** Sort fields of `GET /admin/blacklist` (new back office, 15 §5.3 BO-04h); without `sort`: newest first, as ADM-11. */
+export const AdminBlacklistSorts = ['createdAt', 'phone', 'workspaceCount'] as const;
+export const BlacklistQuerySchema = z
+  .object({ ...paging, q: z.string().trim().min(2, 'validation.length').max(40).optional(), active: flag.optional(), sort: z.string().refine((s) => (AdminBlacklistSorts as readonly string[]).includes(s.replace(/^-/, '')), 'validation.invalid').optional() })
+  .strict();
 export const BlacklistCreateSchema = z.object({ phone: z.string().trim().min(6, 'validation.phone').max(30, 'validation.phone'), reason, reportId: id.optional() }).strict();
 export type BlacklistCreateInput = z.infer<typeof BlacklistCreateSchema>;
 export const BlacklistRevokeSchema = z.object({ reason }).strict();
@@ -326,6 +340,8 @@ export type SafetyAutoRuleDto = { key: 'phone_blocked_by_workspaces' | 'merchant
 // =============================================================================================================================
 // ADM-12 — support tickets (D38; 03 §25 HELP-05)
 // =============================================================================================================================
+/** Sort fields of `GET /admin/support/tickets` (`sla` = the urgency order). */
+export const AdminTicketSorts = ['sla', 'number', 'subject', 'workspace', 'status', 'priority', 'createdAt'] as const;
 export const AdminTicketsQuerySchema = z
   .object({
     ...paging,
@@ -338,6 +354,14 @@ export const AdminTicketsQuerySchema = z
     slaBreached: flag.optional(),
     workspaceId: id.optional(),
     q: z.string().trim().min(2, 'validation.length').max(100).optional(),
+    /**
+     * New back office (15 §5.4, BO-05): the headers of the list sort it — one of `AdminTicketSorts`, `-` for descending.
+     * Without `sort` the list keeps the urgency order of ADM-12 (open first, earliest due first).
+     */
+    sort: z.string().refine((s) => (AdminTicketSorts as readonly string[]).includes(s.replace(/^-/, '')), 'validation.invalid').optional(),
+    /** tickets opened in this period (days of `Africa/Algiers`, both included) */
+    createdFrom: day.optional(),
+    createdTo: day.optional(),
   })
   .strict();
 export type AdminTicketsQuery = z.infer<typeof AdminTicketsQuerySchema>;
@@ -503,7 +527,8 @@ export const reviewLinksSet = (value: unknown): { key: ReviewLinkKey; url: strin
     return url && url.length <= REVIEW_LINK_MAX && isHttpsLink(url) ? [{ key, url }] : [];
   });
 };
-export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'review_links'] as const;
+/** `impersonation` (spec 15 §4): the four switches of what an administrator may do inside a shop — all off until saved. */
+export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'review_links', 'impersonation'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
   limits: PlatformLimitsSchema,
@@ -511,6 +536,7 @@ export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
   sensitive_categories: SensitiveCategoriesSchema,
   moderation_policy: ModerationPolicySchema,
   review_links: ReviewLinksSchema,
+  impersonation: ImpersonationPolicySchema,
 };
 /**
  * Optimistic check of the ADM-13 writes (api-contract §1.8; fix 22/12, PFS-018 — two tabs: the second save undid the first

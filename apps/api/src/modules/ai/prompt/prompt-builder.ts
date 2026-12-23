@@ -5,6 +5,7 @@
 import type { AgentBusinessHours, AgentCapabilities, AgentHandoffRule, AgentOrderField, AgentPolicies } from '@djaber/shared';
 import type { Agent } from '@djaber/db';
 import { algiersClock } from '../../../core/time/algiers';
+import { platformRulesSection } from '../../backoffice/ai/platform-instructions';
 import { DEFAULT_CONTEXT_TOKENS, DESCRIPTION_MAX, DESCRIPTION_TRUNCATED, FAQ_MAX_CHARS, HISTORY_MESSAGES, PROMPT_RESERVE_TOKENS } from '../ai.constants';
 import type { AiMessage } from '../provider/ai.gateway';
 import type { PromptAgent, PromptContext, PromptSection } from './prompt.types';
@@ -45,8 +46,8 @@ export const cachePrefixOf = (sections: PromptSection[]): string => {
   return end < 0 ? '' : sections.slice(0, end + 1).map((s) => s.text).join('\n\n');
 };
 
-/** The 14 sections of §3, in order. */
-export const SECTION_ORDER = ['identity', 'policies', 'custom_instructions', 'faq', 'catalogue', 'delivery', 'order_rules', 'image_rule', 'cross_sell', 'card_template', 'closing', 'handoff', 'language', 'output_contract'] as const;
+/** The 14 sections of §3, in order — plus `platform_rules` (back office V3), present only when Djaber wrote general instructions. */
+export const SECTION_ORDER = ['identity', 'platform_rules', 'policies', 'custom_instructions', 'faq', 'catalogue', 'delivery', 'order_rules', 'image_rule', 'cross_sell', 'card_template', 'closing', 'handoff', 'language', 'output_contract'] as const;
 export type SectionKey = (typeof SECTION_ORDER)[number];
 
 const obj = <T>(v: unknown, fallback: T): T => (v && typeof v === 'object' ? (v as T) : fallback);
@@ -98,6 +99,9 @@ const sectionsOf = (c: PromptContext, faqChars: number): PromptSection[] =>
   (
     [
       ['identity', identitySection(c)],
+      // back office V3 (spec 15 §5.6): Djaber's general instructions, their own delimited block after the rules of the code
+      // and before everything the shop wrote; no text ⇒ '' ⇒ the section is filtered out and the prompt is unchanged
+      ['platform_rules', platformRulesSection(c.platformInstructions)],
       ['policies', policiesSection(c)],
       ['custom_instructions', customInstructionsSection(c)],
       ['faq', faqSection(c, faqChars)],

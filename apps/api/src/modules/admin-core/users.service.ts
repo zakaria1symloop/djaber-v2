@@ -34,6 +34,8 @@ import { TwoFactorService } from '../auth/two-factor.service';
 import { DAY, STATE_REFUSED, assertUuid, iso, offered, requireReason, userRef, userSelect, type AdminActor, processNowBlocker } from './admin.util';
 
 const OPEN_DELETION = ['pending_confirmation', 'grace', 'blocked'] as const;
+/** `sort` of `GET /admin/users` → column of `User` (`name`, `status`, `emailVerified`, `totpEnabled`: back office V3, frame BO-02d) */
+const USER_SORTS: Record<string, string> = { lastLoginAt: 'lastLoginAt', email: 'email', name: 'firstName', status: 'status', emailVerified: 'emailVerifiedAt', totpEnabled: 'totpEnabled' };
 type Blocked = 'ACCOUNT_OWNS_WORKSPACE' | 'WORKSPACE_HAS_DEBT';
 
 @Injectable()
@@ -79,6 +81,8 @@ export class AdminUsersService {
     if (q.emailVerified !== undefined) and.push({ emailVerifiedAt: q.emailVerified ? { not: null } : null });
     if (q.totpEnabled !== undefined) and.push({ totpEnabled: q.totpEnabled });
     if (q.workspaceId) and.push({ memberships: { some: { workspaceId: q.workspaceId } } });
+    // back office V3 (BO-02d « Rôle »): the role held in a shop — in the shop of `workspaceId` when both are given
+    if (q.memberRole?.length) and.push({ memberships: { some: { role: { in: q.memberRole }, ...(q.workspaceId ? { workspaceId: q.workspaceId } : {}) } } });
     if (q.lastLogin) {
       const d = (n: number) => new Date(Date.now() - n * DAY);
       if (q.lastLogin === 'never') and.push({ lastLoginAt: null });
@@ -91,7 +95,7 @@ export class AdminUsersService {
     }
     const where: Prisma.UserWhereInput = { AND: and };
     const sortKey = q.sort?.replace(/^-/, '');
-    const orderBy = [{ [sortKey === 'lastLoginAt' || sortKey === 'email' ? sortKey : 'createdAt']: q.sort && !q.sort.startsWith('-') ? 'asc' : 'desc' }, { id: 'desc' as const }];
+    const orderBy = [{ [(sortKey && Object.hasOwn(USER_SORTS, sortKey) ? USER_SORTS[sortKey] : undefined) ?? 'createdAt']: q.sort && !q.sort.startsWith('-') ? 'asc' : 'desc' }, { id: 'desc' as const }];
     const [total, rows] = await Promise.all([prisma.user.count({ where }), prisma.user.findMany({ where, orderBy: orderBy as never, ...toSkipTake(q), include: { memberships: { include: { workspace: { select: { id: true, name: true } } } } } })]);
     return page(rows.map((u) => this.row(u, actor)), total, q);
   }

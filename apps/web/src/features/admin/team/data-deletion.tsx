@@ -35,7 +35,8 @@ import {
 
 const PATH = '/admin/data-deletion-requests';
 
-async function copyText(text: string, t: ReturnType<typeof useT>) {
+/** Copies a value (status link, code) with the « Copié » toast; exported for the new back office (support › suppressions). */
+export async function copyText(text: string, t: ReturnType<typeof useT>) {
   try {
     await navigator.clipboard.writeText(text);
     toast(t('toast.copied'));

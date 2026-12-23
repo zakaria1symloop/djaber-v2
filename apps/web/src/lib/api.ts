@@ -295,7 +295,7 @@ export async function apiRaw<T>(path: string, o: RequestOptions = {}): Promise<E
     const retryAfter = Number(res.headers.get('retry-after'));
     if (res.status === 429 && body.params.retryAfter === undefined && Number.isFinite(retryAfter) && retryAfter > 0) body.params.retryAfter = retryAfter;
     if (body.code === 'LEGAL_REACCEPT_REQUIRED') emit('legal-required');
-    if (body.code === 'ADMIN_IMPERSONATION_FORBIDDEN_ACTION') impersonation.forbidden();
+    if (body.code === 'ADMIN_IMPERSONATION_FORBIDDEN_ACTION') impersonation.forbidden((json?.error?.details as { rule?: string } | null | undefined)?.rule);
     if (body.code === 'WORKSPACE_DELETION_SCHEDULED') emit('deletion-scheduled');
     // 503 MAINTENANCE_MODE (11 §12.1 "banner + disabled actions"): a refused write ⇒ maintenance banner (read-only);
     // a refused read (scope `all`) ⇒ full-page "Maintenance en cours" retried every 60 s (02 §1 layout hooks)
