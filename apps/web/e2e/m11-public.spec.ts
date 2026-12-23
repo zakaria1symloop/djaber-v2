@@ -169,49 +169,70 @@ test('AT-PUB-07 — vitrine section 3: the AI reads the page post by post and fi
   await calm.close();
 });
 
-test('AT-PUB-08 — vitrine section 2: one parcel from the confirmation call to the door, map, tracking page, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+test('AT-PUB-08 — vitrine section 2: the visitor scrolls, the van takes the parcel from the shop to the door, signs, reduced motion, 5 widths fr / ar', async ({ browser }) => {
   const ctx = await visitor(browser);
   const page = await ctx.newPage();
   await page.goto('/fr');
   await settled(page);
   // delivery stands between the hero and the page analysis, which both show the social networks
   expect(await page.locator('[data-testid^=vitrine-]').evaluateAll((all) => all.map((x) => x.getAttribute('data-testid')))).toEqual(['vitrine-delivery', 'vitrine-page']);
-  const stage = page.getByTestId('delivery-stage');
-  await page.waitForTimeout(1200);
-  await expect(stage).toHaveAttribute('data-step', '0');
-  await stage.evaluate((e) => e.scrollIntoView({ block: 'center' }));
-  await expect(stage).toContainText('Commande confirmée', { timeout: 10_000 });
-  await expect(stage).toContainText('Chaque wilaya a son prix', { timeout: 10_000 });
-  await expect(stage).toContainText('Constantine');
-  await page.getByTestId('delivery-play').click();
-  await expect(stage).toHaveAttribute('data-playing', 'false');
-  const held = await stage.getAttribute('data-step');
-  await page.waitForTimeout(3000);
-  await expect(stage).toHaveAttribute('data-step', held!);
-  await expect(stage.locator('[data-done=true]')).toHaveCount(0);
-  await page.getByTestId('delivery-play').click();
-  await expect(stage).toHaveAttribute('data-step', '8', { timeout: 30_000 });
-  for (const text of ['Colis livré', 'Encaissé', 'Votre colis a été livré. Merci !', 'Jeudi, Tamanrasset']) await expect(stage).toContainText(text);
-  await expect(stage.locator('[data-done=true]')).toHaveCount(5);
-  await expect(page.getByTestId('delivery-panels').getByRole('heading', { level: 3 })).toHaveCount(2);
+  const section = page.getByTestId('vitrine-delivery');
+  const road = page.getByTestId('road');
+  /** Scrolls to a part of the drive (0 = shop, 1 = house) and waits until the van is there. */
+  const drive = async (part: number) => {
+    await section.evaluate((e, p) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY + p * (e.clientHeight - window.innerHeight)), part);
+    await expect.poll(async () => Math.abs(Number(await road.getAttribute('data-progress')) - part)).toBeLessThan(0.01);
+  };
+  const seen = (text: string) => expect(section.getByText(text, { exact: true })).toBeInViewport();
+  await drive(0);
+  await expect(section.getByRole('heading', { level: 2 })).toBeInViewport();
+  await expect(section.locator('[data-parcel=shop]')).toBeVisible();
+  await expect(section.locator('[data-parcel=house]')).toBeHidden();
+  // nothing moves by itself
+  await page.waitForTimeout(1500);
+  await expect(road).toHaveAttribute('data-progress', '0.000');
+  await expect(section.getByRole('listitem')).toHaveCount(4 + 4 + 5);
+  for (const [part, text] of [[0.36, 'Commande confirmée'], [0.48, 'Constantine'], [0.59, 'Un colis ne bouge plus ? Djaber vous le montre'], [0.7, 'En transit']] as const) {
+    await drive(part);
+    await seen(text);
+    await expect(section.locator('[data-parcel]').filter({ visible: true })).toHaveCount(0);
+  }
+  await drive(1);
+  await seen('Livré.');
+  await expect(section.getByText('Encaissé à la porte')).toContainText('7 600');
+  await expect(section.locator('[data-parcel=house]')).toBeVisible();
+  // and back
+  await drive(0.48);
+  await seen('Constantine');
   await expectNoA11yViolations(page);
-  await ctx.close();
-
-  // reduced motion: the parcel is at the door at once, the whole tracking page is written, no button
-  const calm = await browser.newContext({ locale: 'fr-DZ', reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
-  const still = await calm.newPage();
   for (const locale of ['fr', 'ar'])
     for (const width of [360, 390, 768, 1024, 1440]) {
-      await still.setViewportSize({ width, height: 800 });
-      await still.goto(`/${locale}`);
-      await settled(still);
-      const scene = still.getByTestId('delivery-stage');
-      await expect(scene).toHaveAttribute('data-step', '8');
-      await expect(scene.locator('[data-photo=door]')).toBeVisible();
-      await expect(scene.locator('[data-done=true]')).toHaveCount(5);
-      await expect(still.getByTestId('delivery-play')).toBeHidden();
-      await noHorizontalScroll(still);
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`/${locale}`);
+      await settled(page);
+      await drive(1);
+      await seen(locale === 'fr' ? 'Livré.' : 'وصل.');
+      await noHorizontalScroll(page);
     }
+  await ctx.close();
+
+  // reduced motion: the scroll moves nothing, the road is one long picture to push sideways, also with the keyboard
+  const calm = await browser.newContext({ locale: 'fr-DZ', reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
+  const still = await calm.newPage();
+  for (const [locale, width] of [['fr', 360], ['fr', 1440], ['ar', 360], ['ar', 1440]] as const) {
+    await still.setViewportSize({ width, height: 800 });
+    await still.goto(`/${locale}`);
+    await settled(still);
+    const picture = still.getByTestId('road');
+    await expect(picture).toHaveAttribute('data-still', 'true');
+    expect(await still.getByTestId('vitrine-delivery').evaluate((e) => e.clientHeight)).toBeLessThanOrEqual(801);
+    await picture.focus();
+    await still.keyboard.press(locale === 'fr' ? 'ArrowRight' : 'ArrowLeft');
+    await expect.poll(() => picture.evaluate((e) => Math.abs(e.scrollLeft))).toBeGreaterThan(10);
+    await picture.evaluate((e, dir) => e.scrollTo(dir * e.scrollWidth, 0), locale === 'fr' ? 1 : -1);
+    await expect(still.locator('[data-parcel=house]')).toBeInViewport();
+    await noHorizontalScroll(still);
+  }
   await calm.close();
 });
 

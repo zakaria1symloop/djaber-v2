@@ -15,14 +15,14 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 | Section | State |
 |---|---|
 | 1. Header and hero | approved by Houssem 22/12/2026 (second version: black and white, order sheet in place of the dashboard copy, more information) |
-| 2. From the order to the customer's door (orders, delivery) — §4 | built 23/12/2026, waiting for approval |
+| 2. From the order to the customer's door (orders, delivery) — §4 | second version built 23/12/2026, waiting for approval |
 | 3. Your page becomes your shop (Facebook, Instagram) — §3 | approved by Houssem 23/12/2026 (third version) |
 | 4. A stock that is always right (stock, purchases, counter sales, cash) | planned |
 | 5. The AI answers, you stay in control (inbox, agent, customers) | planned |
 | 6. Your figures, clear (statistics, reports, Google Sheets) | planned |
 | 7. Start today (3 steps, plans, last call, footer) | planned |
 
-Order changed on 23/12/2026 (Houssem): the hero and « Votre page devient votre boutique » both show Facebook and Instagram, so delivery stands between them. **Two sections that follow each other never show the same subject; the design stays the same, the idea of the scene changes.**
+Order changed on 23/12/2026 (Houssem): the hero and « Votre page devient votre boutique » both show Facebook and Instagram, so delivery stands between them. **Two sections that follow each other never show the same subject.** And **no section repeats the composition of another one** (Houssem, 23/12/2026): the place of the title, the structure and the way it moves are new each time. Never again a title at the start, a text at the end and three blocks side by side. What stays the same: black, white and greys, the fonts, the quality of the photos.
 
 Plan approved by Houssem on 22/12/2026. Sections 2 to 6 take the place of the 6 CMS feature cards on `/`; the cards stay on `/features`. Until section 6 is built, the cards stay on `/` under the sections already made. Left out: automatic sending to the courier (not proven), product suggestions (services are never suggested, row 55), unfinished orders (row 88), sentiment analysis, loyalty offers. **EcoTrack is not named** until it is tested with a real account (project log §8, 6.4.1).
 
@@ -75,27 +75,27 @@ Test: AT-PUB-07; posts, prices, timeline and curve in `features/public/vitrine/p
 
 ## 4. Section 2 — from the order to the customer's door
 
-Features shown: confirmation call (ORD-04), price by wilaya and free delivery (DLV-01, DLV-02), label (DLV-06), tracking (DLV-04), public tracking page (PUB-08), parcels to act on (DLV-08).
+Features shown: confirmation call (ORD-04), price by wilaya (DLV-01), label (DLV-06), tracking and parcels without movement (DLV-04), public tracking page (PUB-08), cash on delivery (04 §1.4).
 
-**The scene** follows one parcel, from Algiers to Tamanrasset, in three parts (from right to left in Arabic; the map is never mirrored):
-1. the photo of the parcel at each stage: open with the bag inside, closed, labelled, in the van, at the door; under it the lines of the order, written once they are decided;
-2. the map of the 69 wilayas: they light up from Algiers outwards with a few prices, then the parcel follows national road 1 through Ghardaïa and In Salah;
-3. in white, what the customer sees on the tracking page `/s/:code`: the same five steps and the same sentences as the real page.
+Second version, 23/12/2026. The first one (photo of the parcel, map, tracking page, side by side in a frame, two panels under it) was refused by Houssem: same style, same place of the title and same three blocks as section 3.
 
-| Step | Photo | Order | Tracking page |
-|---|---|---|---|
-| call, then confirmed | open carton | Confirmation: by phone | – |
-| prices, then the price of Tamanrasset | closed carton | delivery 1 400 DA, to collect 7 600 DA | – |
-| label | label on the carton | | Créée |
-| leaves Algiers · passes through In Salah · reaches Tamanrasset | in the van | | Ramassée · En transit · En livraison |
-| delivered | at the door | « À encaisser » becomes « Encaissé » (cash on delivery, 04 §1.4) | Livrée |
+**The scene** is one picture as wide as the screen, with no frame, no card and no column. The visitor scrolls; a van drives through the desert from a shop in Algiers to a house in Tamanrasset, and **what Djaber does is written on the road signs**. Right to left in Arabic.
 
-- The prices are the default grid of a new shop (`DEFAULT_FEES`); a unit test compares them.
-- About 24 s, then in a loop. It plays only on screen; button pause / play; with « reduced motion » the delivered parcel is shown at once. Screen readers get one sentence.
-- Under 768 px the photo and the map share one frame: the map is shown for the prices and the road.
-- The map is a drawing made for this page (rounded coordinates, no map service). The 5 photos are original images computed for Djaber, 640 × 800, 29 to 52 KB.
-- Not shown, because not proven with a real account: sending to the courier by itself, asking the courier for a new attempt (only EcoTrack offers it). No courier is named in the scene.
+| On the way | What is seen |
+|---|---|
+| the shop | the title in the sky, in the middle; the parcel in front of the shop; the front of the van is already in the picture, it comes and takes it |
+| sign 1 | Cliente appelée · Commande confirmée · Bordereau prêt |
+| sign 2, like a sign with towns and distances | 69 wilayas, un prix pour chacune: Alger 400 · Oran 600 · Constantine 700 · Tamanrasset 1 400 DA |
+| sign 3, a warning triangle | Un colis ne bouge plus ? Djaber vous le montre (tab « Sans mouvement », more than 5 days) |
+| sign 4 | Votre client suit son colis, with the five steps of the page `/s/:code` |
+| the house | the van leaves the parcel at the door; « Livré. » in the sky, « Encaissé à la porte : 7 600 DA » |
 
-**Two panels under the scene**: the price grid (home, stop desk, free home delivery from an amount) · the parcels that need the merchant (customer unreachable, no movement for more than 5 days, refused), each with what to do.
+- The scroll is the only motor: no timer, no loop, no button; scrolling back drives back. The section is about four screens high and the picture stays in place meanwhile (`position: sticky`). Only `transform` changes, with a little inertia.
+- The parcel changes place only while the van hides it.
+- One metre of the road is `--m` = the smaller of 1/10.5 of the height and 1/5 of the width: a whole sign always fits on a phone. Small phones get more sky (title on two lines), phones held sideways less ground.
+- The words of the signs are real text (a list of four), never part of a picture. With « reduced motion » nothing is moved by the scroll: the road is one long picture, one screen high, that is pushed sideways with the finger or the arrow keys.
+- The prices are the default grid of a new shop (`DEFAULT_FEES`); a unit test compares them. 6 200 DA + 1 400 DA = 7 600 DA.
+- The 9 pictures (van, shop, house, parcel, three signs, ground, mountains) are original images computed for Djaber, black and white, transparent WebP, 220 KB together, loaded when the section comes near.
+- Not shown, because not proven with a real account: sending to the courier by itself, asking the courier for a new attempt. No courier is named.
 
-Test: AT-PUB-08; map, prices and timeline in `features/public/vitrine/parcel.spec.ts`.
+Test: AT-PUB-08; the drive and the prices in `features/public/vitrine/road.spec.ts`.
