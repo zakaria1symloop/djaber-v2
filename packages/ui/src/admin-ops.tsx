@@ -55,7 +55,8 @@ export function OpsKpiTile({
         >
           {value}
         </span>
-        {unit ? <span className="truncate ts-label-micro text-text-muted">{unit}</span> : null}
+        {/* two lines before cutting: a label cut after « 1ER ÉCHA… » says nothing */}
+        {unit ? <span className="line-clamp-2 min-w-0 ts-label-micro text-text-muted">{unit}</span> : null}
       </div>
     </Card>
   );
@@ -63,7 +64,9 @@ export function OpsKpiTile({
 
 export function OpsKpiStrip({ children, label, className }: { children: React.ReactNode; label: string; className?: string }) {
   return (
-    <section aria-label={label} className={cn('grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5', className)}>
+    // five across unless the caller names its own count: two `xl:grid-cols-*` classes do not override each other (the
+    // stylesheet order decides, so « 4 » lost against the default « 5 » and left an empty column)
+    <section aria-label={label} className={cn('grid grid-cols-2 gap-3 md:grid-cols-3', !className?.includes('xl:grid-cols-') && 'xl:grid-cols-5', className)}>
       {children}
     </section>
   );

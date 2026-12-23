@@ -206,9 +206,9 @@ export function AdminListBody<Row>({
     <div className="flex flex-col gap-3" data-testid={testId}>
       {!online && query.data ? <OfflineBanner since={formatDateTime(new Date(query.dataUpdatedAt).toISOString(), locale)} onRetry={() => void query.refetch()} /> : null}
       {rows.length === 0 && !filtered ? (
-        <Card className="py-6" data-testid="list-empty">
+        <div data-testid="list-empty">
           <EmptyState title={empty.title} description={empty.description} action={empty.action ? { label: empty.action.label, onClick: empty.action.onClick, variant: 'primary' } : undefined} />
-        </Card>
+        </div>
       ) : rows.length === 0 ? (
         <ListFilteredEmpty entity={entity} filters={[s.q.trim(), ...activeChips(list, filters ?? []).filter((c) => c.key !== 'q').map((c) => c.label)].filter(Boolean).join(' · ')} onClear={() => clearFilters(list)} />
       ) : (
