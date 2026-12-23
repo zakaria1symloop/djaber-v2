@@ -28,7 +28,9 @@ export class OutboxRelay implements OnModuleDestroy {
   }
 
   start(intervalMs = 500) {
-    this.timer = setInterval(() => void this.tick(), intervalMs);
+    // a tick that cannot reach the database (transaction not started in time, connection lost) must not stop the worker:
+    // the rows stay unprocessed and the next tick takes them (found 23/12/2026: the process ended on one P2028)
+    this.timer = setInterval(() => void this.tick().catch((e) => this.log.error({ err: String(e) }, 'outbox tick failed; the next tick retries')), intervalMs);
   }
   onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
