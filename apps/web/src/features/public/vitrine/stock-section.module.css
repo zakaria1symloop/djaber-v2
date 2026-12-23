@@ -1,0 +1,13 @@
+/* Vitrine, stock section (15-vitrine §6): a wall of shelves. A product that leaves is lifted off the shelf, one that arrives is put
+   down on it. */
+.bay { position: relative; background-size: 100% 100%; }
+.item { position: absolute; bottom: 5%; max-width: none; height: auto; transform: translate(-50%, var(--foot)); transition: translate 0.55s cubic-bezier(0.3, 0, 0.2, 1), opacity 0.35s 0.1s; transition-delay: calc(var(--i) * 0.07s); }
+.item[data-here='false'] { translate: 0 -46%; opacity: 0; }
+.count { display: inline-block; animation: count 0.45s 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+@keyframes count { from { opacity: 0; transform: translateY(-0.5em); } }
+.move { animation: move 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes move { from { opacity: 0; transform: translateY(-1.6em); } }
+/* the label of a shelf blinks twice when its stock gets low */
+.low { animation: low 0.9s 0.4s steps(1) 1 both; }
+@keyframes low { 0%, 50% { background: var(--text-primary); color: var(--ink-base); } 25%, 75%, 100% { background: var(--ink-base); color: var(--text-primary); } }
+@media (prefers-reduced-motion: reduce) { .item { transition: none; } .count, .move, .low { animation: none; } }

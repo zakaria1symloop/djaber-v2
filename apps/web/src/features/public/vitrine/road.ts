@@ -21,6 +21,21 @@ export const TRACKED = 2;
 
 /** Places of the van where something happens: a sign fills in when the front of the van reaches it, the parcel is left behind. */
 const MOMENTS = [STOPS.order - 4, STOPS.price - 4, STOPS.track - 4, STOPS.house + 3] as const;
+/** Share of the scroll before the van comes: the delivery companies turn above the shop, then one of them is taken. */
+export const PICK = 0.2;
+export const PICKED = PICK * 0.72;
+/** They already turn while the section arrives (progress below 0). */
+export const APPROACH = 0.4;
+const TURNS = 2;
+/** Turns left before the company in front is taken. */
+export const turnsAt = (progress: number) => TURNS * (1 - Math.min(1, Math.max(0, (progress + APPROACH) / (PICKED + APPROACH)))) ** 2;
+/** Place of company `i` of `n` on the wheel when `front` is in front: across (-1 to 1) and how near it is (0 to 1). */
+export function plateAt(i: number, n: number, front: number) {
+  const a = ((i - front) / n) * 2 * Math.PI;
+  return { across: Math.sin(a), near: (Math.cos(a) + 1) / 2 };
+}
+/** The shortest way round from one company to another. */
+export const turnTo = (from: number, to: number, n: number) => from + ((((to - from + n / 2) % n) + n) % n) - n / 2;
 export const DONE = MOMENTS.length;
 export const momentsAt = (van: number) => MOMENTS.filter((x) => van >= x).length;
 export const lampsAt = (van: number) => LAMPS.filter((x) => van >= x - 3).length;
@@ -32,10 +47,11 @@ export function between(v: number, a: number, b: number, soft = 2) {
 }
 
 /**
- * The picture at a moment of the scroll (0 to 1), for a picture `width` metres wide: the van comes in on one side, the camera
+ * The picture at a moment of the scroll (0 to 1), for a picture `width` metres wide: once a company is taken its van comes in, the camera
  * follows it from the shop to the house, it goes out on the other side.
  */
-export function pictureAt(progress: number, width: number) {
+export function pictureAt(scroll: number, width: number) {
+  const progress = (scroll - PICK) / (1 - PICK);
   const from = STOPS.shop - width / 2 - OUT;
   const to = STOPS.house + width / 2 + OUT;
   const van = from + Math.min(1, Math.max(0, progress)) * (to - from);

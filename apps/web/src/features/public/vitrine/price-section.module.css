@@ -1,0 +1,18 @@
+/* Vitrine, prices section (15-vitrine §5): a hanging shop sign. The title is the first board, each plan is a board under it. The
+   boards are moved by price-section.tsx (--turn, --out); --gap is the length of the cords between two of them. */
+.sign { --gap: 30px; --cord: 9%; perspective: 1700px; perspective-origin: 50% 30%; }
+.board { position: relative; transform-origin: 50% calc(-1 * var(--gap)); transform: translate3d(0, calc(var(--up, 0) * 1px), calc(var(--out, 0) * 1px)) rotateX(calc(var(--turn, 0) * 1deg)); }
+.board + .board, .list { margin-top: var(--gap); }
+.list { transform-style: preserve-3d; }
+/* the light changes when a board turns */
+.board::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--ink-base); opacity: var(--shade, 0); pointer-events: none; }
+/* two cords, from the eyelets of the board above to the eyelets of this one */
+.cord { position: absolute; z-index: 1; bottom: calc(100% - 13px); width: 2px; height: calc(var(--gap) + 26px); translate: -50% 0; background: #8f8f8f; }
+.cord:nth-child(1) { left: var(--cord); }
+.cord:nth-child(2) { left: calc(100% - var(--cord)); }
+
+.top > span > .cord { height: 190px; background: linear-gradient(to bottom, transparent, #8f8f8f 70%); }
+.eye { position: absolute; width: 13px; height: 13px; translate: -50% 0; border-radius: 50%; border: 3px solid #a8a8a8; background: var(--ink-base); }
+.eye:nth-of-type(odd) { left: var(--cord); }
+.eye:nth-of-type(even) { left: calc(100% - var(--cord)); }
+@media (max-width: 767px) { .sign { --gap: 24px; --cord: 12%; perspective: 1100px; } .top > span > .cord { height: 150px; } }

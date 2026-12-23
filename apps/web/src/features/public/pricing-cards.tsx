@@ -10,9 +10,19 @@ import { useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { cardPrice, isFree, planIntentHref, planLines, signupHref, type PublicPlan } from './logic';
 
-export function PricingCards({ plans, cycle }: { plans: PublicPlan[]; cycle: Cycle }) {
+/** The button of a plan. full-test 15/11 PUBLIC-13: a signed-in member goes to Plan & facturation with this plan (route map /pricing). */
+export function PlanAction({ plan: p, cycle, className }: { plan: PublicPlan; cycle: Cycle; className?: string }) {
   const t = useT();
   const signedIn = useSession().status === 'authenticated';
+  return (
+    <Link href={signedIn ? planIntentHref({ plan: p.slug, cycle }) : signupHref(p, cycle)} className={buttonClass({ variant: 'primary', className })} data-testid={`pricing-cta-${p.slug}`}>
+      {signedIn ? t('public.pricing.cta.member') : isFree(p) || p.trialDays <= 0 ? t('public.pricing.cta.free') : t('public.pricing.cta.trial', { days: p.trialDays })}
+    </Link>
+  );
+}
+
+export function PricingCards({ plans, cycle }: { plans: PublicPlan[]; cycle: Cycle }) {
+  const t = useT();
   if (!plans.length) return <p className="text-center text-[13px] text-text-muted">{t('public.pricing.empty')}</p>;
   return (
     <div className="grid w-full grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3" data-testid="pricing-cards" data-cycle={cycle}>
@@ -32,18 +42,7 @@ export function PricingCards({ plans, cycle }: { plans: PublicPlan[]; cycle: Cyc
             description={p.description || undefined}
             features={planLines(p, t, formatNumber)}
             note={!free && cycle === 'yearly' ? t('public.pricing.billedYearly', { amount: formatNumber(p.priceYearly) }) : undefined}
-            action={
-              signedIn ? (
-                // full-test 15/11 PUBLIC-13: a signed-in member goes to Plan & facturation with this plan (route map /pricing)
-                <Link href={planIntentHref({ plan: p.slug, cycle })} className={buttonClass({ variant: 'primary', className: 'w-full' })} data-testid={`pricing-cta-${p.slug}`}>
-                  {t('public.pricing.cta.member')}
-                </Link>
-              ) : (
-                <Link href={signupHref(p, cycle)} className={buttonClass({ variant: 'primary', className: 'w-full' })} data-testid={`pricing-cta-${p.slug}`}>
-                  {free || p.trialDays <= 0 ? t('public.pricing.cta.free') : t('public.pricing.cta.trial', { days: p.trialDays })}
-                </Link>
-              )
-            }
+            action={<PlanAction plan={p} cycle={cycle} className="w-full" />}
           />
         );
       })}

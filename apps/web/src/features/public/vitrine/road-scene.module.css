@@ -1,18 +1,18 @@
 /* Vitrine, delivery section (15-vitrine §4): a street that comes out of the dark and goes back into it, 80 % of the screen
    wide. The section is as high as what it shows (--box), so that it touches the next one; it stays in the middle of the screen
    while --stay is scrolled. --m is one metre, --base the ground under the street. */
-.section { --stay: 200svh; --side: 80vw; --wide: 15; --base: 1.15; --tall: 7.8; --head: 272px; --m: min(calc(var(--side) / var(--wide)), max(20px, calc((100svh - var(--head)) / var(--tall)))); --box: min(100svh, calc(var(--tall) * var(--m) + var(--head))); --off: calc((100svh - var(--box)) / 2); --dir: 1; position: relative; height: calc(var(--box) + var(--stay)); }
+.section { --stay: 250svh; --side: 80vw; --wide: 15; --base: 1.15; --tall: 7.8; --head: 272px; --m: min(calc(var(--side) / var(--wide)), max(20px, calc((100svh - var(--head)) / var(--tall)))); --box: min(100svh, calc(var(--tall) * var(--m) + var(--head))); --off: calc((100svh - var(--box)) / 2); --dir: 1; position: relative; height: calc(var(--box) + var(--stay)); }
 [dir='rtl'] .section { --dir: -1; }
 /* a tablet held upright: closer to the van */
 @media (max-aspect-ratio: 1/1) { .section { --wide: 11; } }
 /* phones: 80 % would be too small for the van, the street takes the whole width */
-@media (max-width: 767px) { .section { --side: 100vw; --head: 300px; --wide: 6.6; } }
+@media (max-width: 767px) { .section { --side: 100vw; --head: 300px; --wide: 6.6; } .section .wheelhouse { --around: 2.47; } }
 @media (max-height: 540px) { .section { --head: 136px; } }
 .frame { position: sticky; top: var(--off); height: var(--box); padding-top: max(20px, calc(84px - var(--off))); }
 .view { position: relative; width: var(--side); margin-inline: auto; }
 /* the van and the street come in and go out through the dark, on both sides */
 .view::after { content: ''; position: absolute; inset: 0 -1px; background: linear-gradient(to right, var(--ink-base), transparent 17%, transparent 83%, var(--ink-base)); pointer-events: none; }
-.scene { position: relative; height: calc(var(--tall) * var(--m)); overflow: hidden; }
+.scene { position: relative; height: calc(var(--tall) * var(--m)); overflow: clip; }
 .inner { position: absolute; inset: 0; }
 .land { position: absolute; inset-inline-start: 0; bottom: calc((var(--base) - 1.25) * var(--m)); display: flex; width: max-content; height: calc(3.4 * var(--m)); will-change: transform; }
 /* the pictures overlap by 1 px, so that no line shows between them */
@@ -23,6 +23,18 @@
 .thing { position: absolute; inset-inline-start: calc((var(--at) + var(--x)) * var(--m)); bottom: calc((var(--base) + var(--y)) * var(--m)); width: calc(var(--w) * var(--m)); height: calc(var(--t) * var(--m)); }
 .thing > img { display: block; width: 100%; height: 100%; max-width: none; }
 .sky { position: absolute; bottom: calc((var(--base) + var(--y)) * var(--m)); inset-inline-start: calc(var(--at) * var(--m)); width: min(100vw, 900px); translate: calc(var(--dir) * -50%) 0; text-align: center; }
+
+/* the delivery companies turn above the shop; the one in front is taken, the others step back */
+.wheelhouse { position: absolute; bottom: calc((var(--base) + 4.72) * var(--m)); inset-inline-start: calc(var(--at) * var(--m)); width: 0; height: calc(1.72 * var(--m)); --around: 3.35; }
+.pick { position: absolute; top: 0; left: 0; width: calc(8 * var(--m)); translate: -50% 0; font-size: max(15px, calc(0.27 * var(--m))); }
+.plate { position: absolute; left: calc(-1.5 * var(--m)); bottom: 0; width: calc(3 * var(--m)); height: calc(1.1 * var(--m)); color: var(--ink-base); background: var(--text-primary); transform: translate3d(calc(var(--dir) * var(--across) * var(--around) * var(--m)), calc((var(--near) - 1) * 0.16 * var(--m)), 0) scale(calc(0.56 + 0.44 * var(--near))); }
+/* a veil instead of transparency: what is behind must not show through */
+.plate::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--ink-base); opacity: calc(0.62 * (1 - var(--near))); transition: opacity 0.4s; pointer-events: none; }
+.plate:hover::after { opacity: 0; }
+.badge { position: absolute; z-index: 1; top: calc(-0.2 * var(--m)); inset-inline-end: calc(-0.2 * var(--m)); width: calc(0.5 * var(--m)); height: calc(0.5 * var(--m)); border: calc(0.05 * var(--m)) solid var(--text-primary); scale: 0; transition: scale 0.4s cubic-bezier(0.3, 1.7, 0.5, 1); }
+[data-picked='true'] .plate[aria-pressed='true'] .badge { scale: 1; }
+.lettering { animation: lettering 0.5s; }
+@keyframes lettering { from { opacity: 0; } }
 
 /* the van: its wheels turn with the street, its lights are on */
 .van { position: absolute; inset-inline-start: 50%; bottom: 0; transform: translateX(calc(var(--dir) * -60vw)); transform-origin: 0 100%; will-change: transform; }
@@ -70,5 +82,6 @@
   .inner { position: relative; inset: auto; height: 100%; width: calc(var(--side) + (var(--end) + 3) * var(--m)); overflow: hidden; }
   .van { inset-inline-start: calc(var(--side) / 2 + (var(--end) + 6) * var(--m)); transform: none; }
   .light, .line, .tick, .bar, .leaf, .glow { transition: none; }
-  .drop[data-on='true'] { animation: none; }
+  .badge { transition: none; }
+  .drop[data-on='true'], .lettering { animation: none; }
 }

@@ -1,9 +1,11 @@
 // Vitrine, delivery section: the drive from the shop to the customer's door (15-vitrine §4).
 import { describe, expect, it } from 'vitest';
 import { defaultFeeFor } from '../../../../../../packages/db/src/defaults';
-import { COLLECTED, DELIVERY, DONE, LAMPS, OUT, PALMS, PARCEL, STOPS, between, lampsAt, momentsAt, pictureAt } from './road';
+import { COURIERS } from './couriers';
+import { APPROACH, COLLECTED, DELIVERY, DONE, LAMPS, OUT, PALMS, PARCEL, PICK, PICKED, STOPS, between, lampsAt, momentsAt, pictureAt, plateAt, turnTo, turnsAt } from './road';
 
-const drive = (width: number) => Array.from({ length: 2001 }, (_, i) => pictureAt(i / 2000, width));
+// from the moment a delivery company is taken
+const drive = (width: number) => Array.from({ length: 2001 }, (_, i) => pictureAt(PICK + (i / 2000) * (1 - PICK), width));
 
 describe('vitrine section 2: the street from the shop to the door (15-vitrine §4)', () => {
   for (const width of [5, 6.6, 17, 30])
@@ -25,6 +27,21 @@ describe('vitrine section 2: the street from the shop to the door (15-vitrine §
       expect(momentsAt(now.van)).toBeGreaterThanOrEqual(momentsAt(all[i]!.van));
       if (now.van > 2 && now.van < STOPS.house - 2) expect(now.camera).toBeCloseTo(now.van);
     });
+  });
+
+  it('turns the delivery companies, takes one, and only then lets the van in', () => {
+    expect(COURIERS.map((c) => c.name)).toEqual(['ZR Express', 'Yalidine', 'EcoTrack']);
+    const turns = Array.from({ length: 200 }, (_, i) => turnsAt(-APPROACH + (i / 199) * (PICKED + APPROACH)));
+    turns.slice(1).forEach((t, i) => expect(t).toBeLessThan(turns[i]!));
+    expect([turnsAt(-1), turnsAt(PICKED), turnsAt(1)]).toEqual([2, 0, 0]);
+    expect(PICKED).toBeLessThan(PICK);
+    for (const width of [6.6, 17]) expect(pictureAt(PICK, width)).toEqual(pictureAt(0, width));
+    // at the end one company is in front, the two others stand behind it on both sides
+    const [front, left, right] = [0, 1, 2].map((i) => plateAt(i, 3, 0));
+    expect([front!.across, front!.near]).toEqual([0, 1]);
+    expect(left!.across).toBeCloseTo(-right!.across);
+    expect(left!.near).toBeCloseTo(0.25);
+    expect([turnTo(0, 2, 3), turnTo(-1, 1, 3), turnTo(2, 0, 3)]).toEqual([-1, -2, 3]);
   });
 
   it('fills in every sign while it can be read, on a phone too', () => {

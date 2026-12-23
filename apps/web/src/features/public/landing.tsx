@@ -1,21 +1,21 @@
 'use client';
 // `/` landing and `/features` (Figma "PUB — Legal (CMS) · Landing & help · Meta data-deletion status", landing part;
 // PUB-04; vitrine redesign: docs/specs/15-vitrine.md, section by section): hero from `CmsEntry(landing)` ("Votre vendeur IA sur Messenger & Instagram", Essai gratuit · Voir une démo),
-// the 6 feature blocks of `CmsEntry(features)` (one `## ` section each), the plans of `GET /plans`. Full-bleed
-// sections, designed content width (1120 px). States: published · locale fallback banner · section error (Réessayer).
+// delivery, the plans of `GET /plans`, the page analysis, stock, the 6 feature blocks of `CmsEntry(features)` (one `## ` section each). States: published · locale fallback banner · section error (Réessayer).
 import type { CmsEntryDto } from '@djaber/shared';
 import type { HTMLAttributes, ReactNode } from 'react';
 import { FeatureBlock, MarketingHeading, buttonClass } from '@djaber/ui';
-import { formatNumber } from '@djaber/shared';
 import { Link } from '@/i18n/navigation';
 import { useT } from '@/lib/i18n';
 import { markdownSections, type PublicPlan } from './logic';
-import { PricingCards } from './pricing-cards';
-import { CmsBody, FallbackBanner, PreviewBanner, PublicError } from './shared';
+import { CmsBody, FallbackBanner, PreviewBanner } from './shared';
+import { DaySection } from './vitrine/day-section';
 import { Handover } from './vitrine/handover';
 import { Hero } from './vitrine/hero';
 import { PageSection } from './vitrine/page-section';
+import { PriceSection } from './vitrine/price-section';
 import { RoadScene } from './vitrine/road-scene';
+import { StockSection } from './vitrine/stock-section';
 
 import type { Read } from '@/lib/public-fetch';
 
@@ -39,8 +39,6 @@ export function FeatureGrid({ entry }: { entry: CmsEntryDto }) {
 }
 
 export function LandingView({ hero, features, plans }: { hero: CmsEntryDto | null; features: Read<CmsEntryDto | null>; plans: Read<PublicPlan[]> }) {
-  const t = useT();
-  const minPrice = plans.ok && plans.data.length ? Math.min(...plans.data.map((p) => p.priceMonthly)) : 0;
   const fallbackFrom = [hero, features.ok ? features.data : null].find((e) => e?.fallback)?.requestedLocale;
   return (
     <div className="flex w-full flex-col" data-testid="landing">
@@ -50,24 +48,16 @@ export function LandingView({ hero, features, plans }: { hero: CmsEntryDto | nul
           {fallbackFrom ? <FallbackBanner requested={fallbackFrom} /> : null}
         </div>
       ) : null}
-      <Hero hero={hero} />
-      <RoadScene />
+      {/* the space between two sections, that an object crosses (vitrine/handover.tsx) */}
+      <div className="flex w-full flex-col gap-24 pb-24 md:gap-40 md:pb-32">
+        <Hero hero={hero} />
+        <RoadScene />
+        <PriceSection plans={plans} />
+        <PageSection />
+        <StockSection />
+        <DaySection features={features} />
+      </div>
       <Handover />
-      <PageSection />
-      <Section>
-        <MarketingHeading level={2} title={features.ok && features.data ? features.data.title : t('public.landing.features.title')} />
-        {!features.ok ? <PublicError refId={features.ref} /> : features.data ? <FeatureGrid entry={features.data} /> : null}
-        <Link href="/features" className={buttonClass({ variant: 'ghost' })}>
-          {t('public.landing.features.more')}
-        </Link>
-      </Section>
-      <Section>
-        <MarketingHeading level={2} title={t('public.landing.pricing.title', { price: formatNumber(minPrice) })} sub={t('public.pricing.sub')} />
-        {!plans.ok ? <PublicError refId={plans.ref} /> : <PricingCards plans={plans.data} cycle="monthly" />}
-        <Link href="/pricing" className={buttonClass({ variant: 'ghost' })}>
-          {t('public.landing.pricing.cta')}
-        </Link>
-      </Section>
     </div>
   );
 }

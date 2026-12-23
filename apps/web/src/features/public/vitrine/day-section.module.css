@@ -1,0 +1,30 @@
+/* Vitrine, features section (15-vitrine §7): the phone stays in the middle of the screen, the hours pass on both sides of it. */
+.day { --stay: calc((var(--blocks) - 1) * 62svh + 40svh); --em: min(17px, calc((100svh - 152px) / 37.4)); position: relative; height: calc(100svh + var(--stay)); }
+.stage { position: sticky; top: 0; height: 100svh; min-height: 540px; overflow: clip; }
+/* one em of the phone; it is 37.4 em high */
+.phone { font-size: var(--em, 16px); }
+.screen { position: absolute; inset: 2.5em 0 0; display: flex; flex-direction: column; background: var(--ink-base); opacity: 0; translate: 0 1.2em; transition: opacity 0.3s, translate 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.screen[data-on='true'] { opacity: 1; translate: 0 0; }
+.block { transition: opacity 0.35s, translate 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.block[data-on='false'] { opacity: 0; translate: 0 var(--off, 24px); pointer-events: none; }
+/* the things of a screen arrive one after the other */
+.come, .grow { transition: opacity 0.4s, translate 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), scale 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); transition-delay: calc(0.2s + var(--i, 0) * 0.11s); }
+.grow { transform-origin: 50% 100%; }
+[data-on='false'] .come { opacity: 0; translate: 0 0.9em; transition-delay: 0s; }
+[data-on='false'] .grow { scale: 1 0; transition-delay: 0s; }
+@media (max-width: 1023px) {
+  .day { --stay: calc((var(--blocks) - 1) * 55svh + 30svh); }
+  .phone { font-size: clamp(min(15.5px, 100vw / 24), calc((100svh - 540px) / 37.4), 19px); }
+  /* the phone goes down into the dark, the text is written under it */
+  .crop { mask-image: linear-gradient(to bottom, #000 82%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent); }
+}
+@media (max-height: 539px) { .stage { min-height: 0; } }
+/* a phone held sideways: the text on one side, the phone on the other */
+@media (max-height: 539px) and (max-width: 1023px) {
+  .title, .middle, .texts { position: absolute; }
+  .title { top: 88px; inset-inline-start: 16px; text-align: start; }
+  .middle { top: 76px; bottom: 0; inset-inline-end: 16px; width: calc(50% - 32px); }
+  .texts { top: 138px; bottom: 12px; inset-inline-start: 16px; width: calc(50% - 32px); height: auto; }
+  .texts > .block { margin-inline: 0; text-align: start; }
+}
+@media (prefers-reduced-motion: reduce) { .screen, .block, .come, .grow { transition: none; } }

@@ -1,11 +1,13 @@
 'use client';
 // The scene of the delivery section (15-vitrine §4): the visitor scrolls and a van takes a parcel from the shop to the customer's
-// door. What Djaber does is written on three signs that fill in when the van arrives. Real text, in reading order; the pictures
+// door. First the delivery companies turn above the shop and one is taken (the visitor can take another one): its logo is on the
+// van. What Djaber does is written on three signs that fill in when the van arrives. Real text, in reading order; the pictures
 // are decoration. Nothing moves unless the visitor scrolls, apart from the short answers of a sign, a lamp or the door.
 import { cn } from '@djaber/ui';
 import { Check } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useT } from '@/lib/i18n';
+import { COURIERS, CourierLogo } from './couriers';
 import { Dzd } from './parts';
 import alger from './photos/road-alger.webp';
 import board from './photos/road-board.webp';
@@ -16,7 +18,7 @@ import parcel from './photos/road-parcel.webp';
 import shop from './photos/road-shop.webp';
 import street from './photos/road-street.webp';
 import vanPhoto from './photos/road-van.webp';
-import { CHECKS, COLLECTED, DELIVERY, DONE, LAMPS, PALMS, PARCEL, STOPS, TRACK, TRACKED, lampsAt, momentsAt, pictureAt } from './road';
+import { APPROACH, CHECKS, COLLECTED, DELIVERY, DONE, LAMPS, PALMS, PARCEL, PICKED, STOPS, TRACK, TRACKED, lampsAt, momentsAt, pictureAt, plateAt, turnTo, turnsAt } from './road';
 import s from './road-scene.module.css';
 
 const K = 'public.vitrine.delivery';
@@ -36,11 +38,12 @@ const SIZE = {
 const STREET = 16;
 /** The town is very far away: it hardly moves. */
 const FAR = 0.1;
-/** « Delivery » on the two panels of the van, in Arabic and in French, as on the vans of the country. */
-const LETTERS = [
-  { lang: 'ar', word: 'توصيل', at: 3.72, width: 1.41, size: 0.44 },
-  { lang: 'fr', word: 'Livraison', at: 5.31, width: 1.17, size: 0.235 },
-];
+/** How far the companies turn around the middle of the shop, in metres, for a picture `width` metres wide. */
+const around = (width: number) => Math.min(3.35, width * 0.375);
+const plate = (i: number, front: number): CSSProperties => {
+  const { across, near } = plateAt(i, COURIERS.length, front);
+  return { ...vars({ across: Number(across.toFixed(3)), near: Number(near.toFixed(3)) }), zIndex: Math.round(near * 10) };
+};
 
 const vars = (v: Record<string, number>) => Object.fromEntries(Object.entries(v).map(([k, n]) => [`--${k}`, n])) as CSSProperties;
 const metres = (n: number) => `calc(${n} * var(--m))`;
@@ -113,6 +116,11 @@ export function RoadScene() {
   const [still, setStill] = useState(false);
   const [moment, setMoment] = useState(0);
   const [lit, setLit] = useState(0);
+  const [chosen, setChosen] = useState(0);
+  const [picked, setPicked] = useState(false);
+  const wheel = useRef<HTMLDivElement>(null);
+  // what the drawing reads: the company to bring in front, and how to draw again
+  const drive = useRef({ chosen: 0, wake: () => {} });
 
   // all the pictures are loaded one screen before the section
   useEffect(() => {
@@ -130,13 +138,16 @@ export function RoadScene() {
       setStill(true);
       setMoment(DONE);
       setLit(LAMPS.length);
+      setPicked(true);
       return;
     }
     const box = section.current!;
     const view = scene.current!;
     const dir = getComputedStyle(box).direction === 'rtl' ? -1 : 1;
     const waiting = view.querySelector<HTMLElement>('[data-parcel=shop]')!;
-    let shown = -1;
+    const plates = [...wheel.current!.querySelectorAll<HTMLElement>('[data-courier]')];
+    let shown = NaN;
+    let front = drive.current.chosen;
     let id = 0;
     const draw = (progress: number, push: number) => {
       const m = van.current!.firstElementChild!.getBoundingClientRect().width / SIZE.van.w;
@@ -152,6 +163,15 @@ export function RoadScene() {
       move(van.current, p.van - p.camera, ` translateY(${(Math.sin(p.van * 2.3) * Math.sin(p.van * 0.9) * 0.02 * m).toFixed(1)}px) rotate(${(dir * lean).toFixed(2)}deg)`);
       van.current!.style.setProperty('--turn', (p.van / 0.352).toFixed(2));
       waiting.style.visibility = p.van < PARCEL.shop ? 'visible' : 'hidden';
+      wheel.current!.style.setProperty('--around', around(width).toFixed(2));
+      const now = front + turnsAt(progress) * COURIERS.length;
+      plates.forEach((el, i) => {
+        const at = plateAt(i, COURIERS.length, now);
+        el.style.setProperty('--across', at.across.toFixed(3));
+        el.style.setProperty('--near', at.near.toFixed(3));
+        el.style.zIndex = String(Math.round(at.near * 10));
+      });
+      setPicked(progress >= PICKED);
       view.dataset.progress = progress.toFixed(3);
       setMoment(momentsAt(p.van));
       setLit(lampsAt(p.van));
@@ -160,18 +180,23 @@ export function RoadScene() {
       id = 0;
       const r = box.getBoundingClientRect();
       const pinned = box.firstElementChild!;
-      const wanted = Math.min(1, Math.max(0, (parseFloat(getComputedStyle(pinned).top) - r.top) / (r.height - pinned.clientHeight)));
+      const wanted = Math.min(1, Math.max(-APPROACH, (parseFloat(getComputedStyle(pinned).top) - r.top) / (r.height - pinned.clientHeight)));
       // it follows the scroll with a little inertia; far from its place it goes there at once
-      const next = shown < 0 || Math.abs(wanted - shown) > 0.4 ? wanted : shown + (wanted - shown) * 0.14;
+      const first = Number.isNaN(shown);
+      const next = first || Math.abs(wanted - shown) > 0.4 ? wanted : shown + (wanted - shown) * 0.14;
       const done = Math.abs(wanted - next) < 0.0003;
-      const push = shown < 0 || done ? 0 : next - shown;
+      const push = first || done ? 0 : next - shown;
       shown = done ? wanted : next;
+      const turned = turnTo(front, drive.current.chosen, COURIERS.length);
+      const there = Math.abs(turned - front) < 0.002;
+      front = there ? drive.current.chosen : front + (turned - front) * 0.12;
       draw(shown, push);
-      if (!done) id = requestAnimationFrame(tick);
+      if (!done || !there) id = requestAnimationFrame(tick);
     };
     const wake = () => {
       if (!id) id = requestAnimationFrame(tick);
     };
+    drive.current.wake = wake;
     wake();
     window.addEventListener('scroll', wake, { passive: true });
     window.addEventListener('resize', wake);
@@ -183,9 +208,14 @@ export function RoadScene() {
   }, []);
 
   const home = moment >= DONE;
+  const take = (i: number) => {
+    drive.current.chosen = i;
+    drive.current.wake();
+    setChosen(i);
+  };
   return (
     <section ref={section} className={cn(s.section, 'w-full')} style={vars({ end: STOPS.house })} aria-labelledby="vitrine-delivery" data-testid="vitrine-delivery">
-      <div className={cn(s.frame, 'flex flex-col items-center justify-center gap-5 overflow-hidden pb-5 md:gap-6 [@media(max-height:540px)]:gap-1 [@media(max-height:540px)]:pb-1')}>
+      <div className={cn(s.frame, 'flex flex-col items-center justify-center gap-5 overflow-clip pb-5 md:gap-6 [@media(max-height:540px)]:gap-1 [@media(max-height:540px)]:pb-1')}>
         <div className="flex flex-col items-center gap-3 px-4 text-center">
           <h2 id="vitrine-delivery" className="text-balance font-display text-[clamp(1.85rem,calc(1.1rem+2.4vw),3.4rem)] font-bold leading-[1.1] tracking-[-0.025em] [@media(max-height:540px)]:text-[1.4rem] rtl:leading-[1.3] rtl:tracking-normal">
             {t(`${K}.title`)}
@@ -196,7 +226,7 @@ export function RoadScene() {
           <div ref={scene} className={s.scene} data-testid="road" data-moment={moment} {...(still ? { tabIndex: 0, role: 'region', 'aria-label': t(`${K}.region`) } : null)}>
             <div className={s.inner}>
               <div ref={town} aria-hidden className={s.world}>
-                <Thing photo={alger} at={0} size={SIZE.town} className="transition-opacity duration-700" style={{ opacity: home ? 0.1 : 0.2 }} />
+                <Thing photo={alger} at={0} size={SIZE.town} className="transition-opacity duration-700" style={{ opacity: home || !lit ? 0.09 : 0.2 }} />
               </div>
               <div ref={land} aria-hidden className={s.land}>
                 {[0, 1, 2, 3].map((i) => (
@@ -220,6 +250,19 @@ export function RoadScene() {
                   </p>
                 </Thing>
                 <Thing photo={parcel} at={PARCEL.shop} size={SIZE.parcel} data-parcel="shop" />
+                <div ref={wheel} role="group" aria-label={t(`${K}.pick`)} className={s.wheelhouse} style={vars({ at: STOPS.shop })} data-picked={picked} data-testid="couriers">
+                  <p aria-hidden className={cn(s.pick, 'text-center font-medium leading-tight')}>
+                    {t(`${K}.pick`)}
+                  </p>
+                  {COURIERS.map((c, i) => (
+                    <button key={c.id} type="button" className={cn(s.plate, 'rounded-[calc(var(--m)*0.14)]')} style={still ? plate(i, chosen) : plate(i, 0)} aria-label={c.name} aria-pressed={chosen === i} tabIndex={moment > 0 && !still ? -1 : undefined} onClick={() => take(i)} data-courier={c.id}>
+                      <CourierLogo courier={c} className="absolute inset-[calc(var(--m)*0.2)]" />
+                      <span aria-hidden className={cn(s.badge, 'flex items-center justify-center rounded-full bg-ink-base text-text-primary')}>
+                        <Check className="size-[62%]" strokeWidth={3.4} />
+                      </span>
+                    </button>
+                  ))}
+                </div>
                 <ol className="m-0 list-none p-0">
                   <Sign at={STOPS.order} on={moment > 0}>
                     <span className="flex flex-col gap-[calc(var(--m)*0.2)]">
@@ -288,11 +331,9 @@ export function RoadScene() {
                     <Wheel at={4.44} />
                     <Wheel at={7.96} />
                   </span>
-                  {LETTERS.map((x) => (
-                    <span key={x.lang} lang={x.lang} className="absolute flex items-center justify-center whitespace-nowrap font-bold leading-none text-ink-base" style={{ ...size(x.size), insetInlineStart: metres(x.at), width: metres(x.width), bottom: metres(2.02), height: metres(0.8) }}>
-                      {x.word}
-                    </span>
-                  ))}
+                  <span className="absolute text-ink-base" style={{ insetInlineStart: metres(3.78), width: metres(2.66), bottom: metres(2.03), height: metres(0.78) }}>
+                    <CourierLogo key={COURIERS[chosen]!.id} courier={COURIERS[chosen]!} className={cn(s.lettering, 'size-full')} />
+                  </span>
                 </Thing>
               </div>
             </div>

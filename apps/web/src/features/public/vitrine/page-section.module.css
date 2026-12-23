@@ -1,4 +1,4 @@
-/* Vitrine section 3 (15-vitrine §3). A photo leaves the phone, grows in front of the AI, lands in the catalogue: one
+/* Vitrine section 4 (15-vitrine §3). A photo leaves the phone, grows in front of the AI, lands in the catalogue: one
    element that changes place and size (translate + scale only). Everything stops with « reduced motion ». */
 .flyer { position: absolute; top: 0; inset-inline: 0 auto; width: 304px; height: 380px; transform-origin: 0 0; overflow: hidden; border-radius: 14px; pointer-events: none; }
 [dir='rtl'] .flyer { transform-origin: 100% 0; }

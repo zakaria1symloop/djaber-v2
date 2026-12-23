@@ -28,12 +28,11 @@ const Blocks = () => (
 );
 
 export function LandingSkeleton() {
-  const t = useT();
   return (
     <Busy>
       {/* vitrine hero: same blocks as features/public/vitrine/hero.tsx */}
-      <div className="w-full border-b border-line-hairline">
-        <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-8 px-4 pb-14 pt-9 md:px-12 md:pb-16 md:pt-10">
+      <div className="w-full">
+        <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-8 px-4 pb-24 pt-9 md:px-12 md:pb-40 md:pt-10">
           <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-end xl:gap-12">
             <div className="flex flex-col gap-4 md:gap-5">
               <Skeleton className="h-6 w-[min(340px,90%)]" />
@@ -56,23 +55,23 @@ export function LandingSkeleton() {
         <Skeleton className="h-6 w-[min(620px,80%)]" />
         <Skeleton className="h-[60svh] w-full !rounded-[4px] md:w-[80vw]" />
       </div>
-      {/* vitrine section 3: title, scene (vitrine/page-stage.tsx) */}
-      <div className="w-full border-b border-line-hairline">
+      {/* vitrine section 3: the hanging sign (vitrine/price-section.tsx) */}
+      <div className="mx-auto flex w-full max-w-[1344px] flex-col items-center gap-[30px] px-4 pb-24 md:px-12 md:pb-40">
+        <Skeleton className="mb-6 h-16 w-60 !rounded-[18px]" />
+        <Skeleton className="h-[280px] w-full !rounded-[18px]" />
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-[470px] w-full !rounded-[18px] md:h-[240px]" />
+        ))}
+      </div>
+      {/* vitrine section 4: title, scene (vitrine/page-stage.tsx) */}
+      <div className="w-full">
         <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-8 px-4 py-16 md:px-12 md:py-24">
           <Skeleton className="h-[104px] w-[min(520px,90%)]" />
           <Skeleton className="h-[926px] w-full !rounded-[24px] md:h-[961px] lg:h-[1036px] xl:h-[640px]" />
         </div>
       </div>
-      <Band>
-        <Skeleton className="h-8 w-48" />
-        <Blocks />
-      </Band>
-      <Band>
-        <Skeleton className="h-8 w-[min(520px,90%)]" />
-        <div className="w-full">
-          <PlanCardsSkeleton label={t('common.loading')} />
-        </div>
-      </Band>
+      {/* vitrine section 5: the shelves (vitrine/stock-section.tsx) */}
+      <Skeleton className="mx-auto h-[1100px] w-full max-w-[1248px] !rounded-[4px] md:h-[600px]" />
     </Busy>
   );
 }

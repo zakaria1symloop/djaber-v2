@@ -118,7 +118,7 @@ test('AT-PUB-06 — vitrine hero: the order of the chat fills the order sheet of
   await calm.close();
 });
 
-test('AT-PUB-07 — vitrine section 3: the AI reads the page post by post and fills the catalogue, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+test('AT-PUB-07 — vitrine section 4: the AI reads the page post by post and fills the catalogue, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
   const ctx = await visitor(browser);
   const page = await ctx.newPage();
   await page.goto('/fr');
@@ -169,19 +169,19 @@ test('AT-PUB-07 — vitrine section 3: the AI reads the page post by post and fi
   await calm.close();
 });
 
-test('AT-PUB-08 — vitrine section 2: the scroll drives the van from the shop to the door, the signs fill in, an object links each section to the next, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+test('AT-PUB-08 — vitrine section 2: the delivery companies turn and one is taken, the scroll drives its van from the shop to the door, the signs fill in, reduced motion, 5 widths fr / ar', async ({ browser }) => {
   const plain = (text: string | null) => (text ?? '').replace(/[\s\u00a0\u202f]+/g, ' ').replace(/[\u2066-\u2069]/g, '').trim();
   const ctx = await visitor(browser);
   const page = await ctx.newPage();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/fr');
   await settled(page);
-  // delivery stands between the hero and the page analysis, which both show the social networks
-  expect(await page.locator('[data-testid^=vitrine-]').evaluateAll((all) => all.map((x) => x.getAttribute('data-testid')))).toEqual(['vitrine-delivery', 'vitrine-page']);
-  // the sections touch each other, without a line
+  // two neighbours never show the same subject
+  expect(await page.locator('section[data-testid^=vitrine-]').evaluateAll((all) => all.map((x) => x.getAttribute('data-testid')))).toEqual(['vitrine-delivery', 'vitrine-prices', 'vitrine-page', 'vitrine-stock', 'vitrine-day']);
+  // the same space between two sections, without a line
   expect(
-    await page.locator('[data-testid=landing-hero], [data-testid^=vitrine-]').evaluateAll((all) => all.map((e, i) => [getComputedStyle(e).borderBottomWidth, getComputedStyle(e).borderTopWidth, i ? Math.round(e.getBoundingClientRect().top - all[i - 1]!.getBoundingClientRect().bottom) : 0])),
-  ).toEqual([['0px', '0px', 0], ['0px', '0px', 0], ['0px', '0px', 0]]);
+    await page.locator('[data-testid=landing-hero], section[data-testid^=vitrine-]').evaluateAll((all) => all.map((e, i) => [getComputedStyle(e).borderBottomWidth, getComputedStyle(e).borderTopWidth, i ? Math.round(e.getBoundingClientRect().top - all[i - 1]!.getBoundingClientRect().bottom) : 160])),
+  ).toEqual(Array.from({ length: 6 }, () => ['0px', '0px', 160]));
   const section = page.getByTestId('vitrine-delivery');
   const road = page.getByTestId('road');
   const sign = (i: number) => road.locator('ol > li').nth(i).locator('[data-on]');
@@ -207,17 +207,33 @@ test('AT-PUB-08 — vitrine section 2: the scroll drives the van from the shop t
   await expect(parcelAt('shop')).toHaveCSS('opacity', '1');
   await expect(parcelAt('shop')).toBeVisible();
   await expect(road).toHaveAttribute('data-moment', '0');
-  // the van takes it; the signs fill in one after the other
-  await go(0.34);
+  // the companies turn above the shop, one is taken, the visitor can take another one; its logo is on the van
+  const couriers = page.getByTestId('couriers');
+  await expect(couriers).toHaveAttribute('data-picked', 'false');
+  await go(0.18);
+  await expect(couriers).toHaveAttribute('data-picked', 'true');
+  await expect(couriers.getByRole('button')).toHaveCount(3);
+  await expect(couriers.getByRole('button', { name: 'ZR Express' })).toHaveAttribute('aria-pressed', 'true');
+  const onVan = road.locator('[data-logo]').last();
+  await expect(onVan).toHaveAttribute('data-logo', 'zrexpress');
+  const yalidine = couriers.getByRole('button', { name: 'Yalidine' });
+  const small = (await yalidine.boundingBox())!.width;
+  await yalidine.click();
+  await expect(yalidine).toHaveAttribute('aria-pressed', 'true');
+  await expect(onVan).toHaveAttribute('data-logo', 'yalidine');
+  await expect.poll(async () => (await yalidine.boundingBox())!.width).toBeGreaterThan(small * 1.4);
+  await expect(road).toHaveAttribute('data-moment', '0');
+  // the van takes the parcel; the signs fill in one after the other
+  await go(0.47);
   await expect(road).toHaveAttribute('data-moment', '1');
   await expect(parcelAt('shop')).toBeHidden();
   await expect(sign(0)).toHaveAttribute('data-on', 'true');
   await expect(sign(1)).toHaveAttribute('data-on', 'false');
   await expect(sign(0)).toContainText(/Cliente appelée\s*Commande confirmée\s*Bordereau prêt/);
-  await go(0.5);
+  await go(0.6);
   await expect(road).toHaveAttribute('data-moment', '2');
   await expect.poll(async () => plain(await sign(1).textContent())).toBe('Livraison ajoutée600 DA600 DA69 wilayas, un prix pour chacune');
-  await go(0.65);
+  await go(0.72);
   await expect(road).toHaveAttribute('data-moment', '3');
   await expect(sign(2)).toContainText(/Votre client suit son colis\s*En livraison/);
   await expect(parcelAt('house')).toBeHidden();
@@ -226,16 +242,8 @@ test('AT-PUB-08 — vitrine section 2: the scroll drives the van from the shop t
   await expect(parcelAt('house')).toBeVisible();
   await expect.poll(async () => plain(await page.getByTestId('delivery-end').textContent())).toBe('Livré.Encaissé à la porte : 6 800 DA6 800 DA');
   await expectNoA11yViolations(page);
-  // the parcel gives the photo that Djaber reads on the page of the next section
-  await expect(flying('photo')).toHaveAttribute('data-state', /waiting|flying/);
-  await page.getByTestId('vitrine-page').evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.6));
-  await expect(flying('photo')).toHaveAttribute('data-state', 'flying');
-  await expect(flying('photo')).toBeInViewport();
-  await page.getByTestId('vitrine-page').evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.2));
-  await expect(flying('photo')).toHaveAttribute('data-state', 'landed');
-  await expect(flying('photo')).toHaveCSS('opacity', '0');
   // the van drives back when the visitor scrolls up, and nothing moves by itself
-  await go(0.34);
+  await go(0.47);
   await expect(road).toHaveAttribute('data-moment', '1');
   await expect(parcelAt('house')).toBeHidden();
   await expect.poll(async () => { const p = await progress(); await page.waitForTimeout(250); return (await progress()) === p; }).toBe(true);
@@ -258,10 +266,124 @@ test('AT-PUB-08 — vitrine section 2: the scroll drives the van from the shop t
       expect(await street.locator('ol [data-on] > div').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent))).toEqual([]);
       await street.evaluate((e) => e.scrollTo({ left: (getComputedStyle(e).direction === 'rtl' ? -1 : 1) * e.scrollWidth }));
       await expect(still.getByTestId('delivery-end')).toBeInViewport();
-      expect(await still.getByTestId('handover').locator('img').evaluateAll((all) => all.map((e) => getComputedStyle(e).opacity))).toEqual(['0', '0']);
+      expect(await still.locator('[data-handover]').evaluateAll((all) => all.map((e) => getComputedStyle(e).opacity))).toEqual(['0', '0', '0', '0', '0']);
+      // the sections after it: every plan, the shelves at the end of the day, every feature with its screen
+      await expect(still.getByTestId('vitrine-prices').getByTestId('pricing-plan').first()).toBeVisible();
+      expect(await still.locator('[data-shelf]').evaluateAll((all) => all.map((e) => [e.getAttribute('data-stock'), e.querySelectorAll('[data-here=true]').length]))).toEqual([['2', 2], ['3', 3], ['8', 8], ['9', 9]]);
+      expect(await still.getByTestId('feature-block').evaluateAll((all) => all.map((e) => [getComputedStyle(e).opacity, e.querySelectorAll('[data-on=true]').length]))).toEqual(Array.from({ length: 6 }, () => ['1', 1]));
       await noHorizontalScroll(still);
     }
   await calm.close();
+});
+
+test('AT-PUB-09 — vitrine section 3: the plans of the API on a hanging sign that swings with the scroll; the sale comes from the parcel delivered', async ({ browser, request }) => {
+  const plans = await data<Plan[]>(request, '/plans');
+  const ctx = await visitor(browser);
+  const page = await ctx.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/fr');
+  await settled(page);
+  const section = page.getByTestId('vitrine-prices');
+  await expect(section.getByRole('heading', { level: 2 })).toHaveText(/^Un vendeur IA pour votre page, à partir de\s+0\s+DA$/);
+  const boards = section.getByTestId('pricing-plan');
+  await expect(boards).toHaveCount(plans.length);
+  const money = (n: number) => new RegExp(String(n).replace(/\B(?=(\d{3})+$)/g, '\\s'));
+  for (const [i, p] of plans.entries()) {
+    await expect(boards.nth(i).getByRole('heading', { level: 3 })).toContainText(p.name);
+    await expect(boards.nth(i)).toContainText(money(p.priceMonthly));
+    await expect(section.getByTestId(`pricing-cta-${p.slug}`)).toHaveAttribute('href', new RegExp(`/fr/signup\\?plan=${p.slug}&cycle=monthly$`));
+  }
+  await expect(section.getByRole('link', { name: 'Voir les tarifs' })).toHaveAttribute('href', /\/fr\/pricing$/);
+  // the notification leaves the parcel and lands above the title
+  const to = (part: number) => section.evaluate((e, x) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - window.innerHeight * x), part);
+  const flying = page.locator('[data-handover=sale]');
+  await to(0.7);
+  await expect(flying).toHaveAttribute('data-state', 'flying');
+  await expect(section.locator('[data-link=sale]')).toHaveCSS('opacity', '0');
+  await to(0.1);
+  await expect(flying).toHaveAttribute('data-state', 'landed');
+  await expect(section.locator('[data-link=sale]')).toHaveCSS('opacity', '1');
+  await expect(section.locator('[data-link=sale]')).toContainText(/Colis livré\s*CMD-1042 · 6\s800\sDA/);
+  // the sign swings, then hangs straight again
+  const turn = () => boards.last().evaluate((e) => Math.abs(Number(e.style.getPropertyValue('--turn'))));
+  await expect.poll(turn, { intervals: [30] }).toBeGreaterThan(0.2);
+  await expect.poll(turn, { timeout: 9000 }).toBe(0);
+  await expectNoA11yViolations(page);
+  // Instagram goes from the Pro plan into the phone of the next section
+  await page.getByTestId('vitrine-page').evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.6));
+  await expect(page.locator('[data-handover=instagram]')).toHaveAttribute('data-state', 'flying');
+  await expect(page.locator('[data-handover=instagram]')).toBeInViewport();
+  await page.getByTestId('vitrine-page').evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.1));
+  await expect(page.locator('[data-handover=instagram]')).toHaveAttribute('data-state', 'landed');
+  await ctx.close();
+});
+
+test('AT-PUB-10 — vitrine section 5: what stands on the shelves is what the labels say, after an order, a counter sale and a purchase', async ({ browser }) => {
+  const ctx = await visitor(browser);
+  const page = await ctx.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/fr');
+  await settled(page);
+  const section = page.getByTestId('vitrine-stock');
+  const stage = page.getByTestId('stock-stage');
+  await expect(section.getByRole('heading', { level: 2, name: 'Un stock toujours juste' })).toHaveCount(1);
+  await expect(stage).toHaveAttribute('data-step', '0');
+  const to = (part: number) => section.evaluate((e, x) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - window.innerHeight * x), part);
+  await to(0.6);
+  await expect(page.locator('[data-handover=product]')).toHaveAttribute('data-state', 'flying');
+  await to(0.1);
+  await expect(page.locator('[data-handover=product]')).toHaveAttribute('data-state', 'landed');
+  const shelves = () => page.locator('[data-shelf]').evaluateAll((all) => all.map((e) => [e.getAttribute('data-stock'), String(e.querySelectorAll('[data-here=true]').length), e.getAttribute('data-low')]));
+  for (const [step, expected] of [
+    ['1', [['2', '2', 'false'], ['5', '5', 'false'], ['2', '2', 'true'], ['9', '9', 'false']]],
+    ['2', [['2', '2', 'false'], ['3', '3', 'true'], ['2', '2', 'true'], ['9', '9', 'false']]],
+    ['4', [['2', '2', 'false'], ['3', '3', 'true'], ['8', '8', 'false'], ['9', '9', 'false']]],
+  ] as const) {
+    await expect(stage).toHaveAttribute('data-step', step, { timeout: 12_000 });
+    expect(await shelves()).toEqual(expected);
+  }
+  await expect(page.locator('[data-link=stock-phone]')).toContainText(/Achat reçu.*Stock bas.*Vente au comptoir.*Commande en ligne/s);
+  // the visitor can stop it
+  await page.getByTestId('stock-play').click();
+  await expect(stage).toHaveAttribute('data-playing', 'false');
+  await expectNoA11yViolations(page);
+  await ctx.close();
+});
+
+test('AT-PUB-11 — vitrine section 6: the blocks of the CMS pass around the phone, the clock goes from 02:14 to 22:30 with the scroll', async ({ browser, request }) => {
+  const features = await data<{ title: string; body: string }>(request, '/cms/features?lang=fr');
+  const titles = features.body.split('\n').filter((l) => /^##\s/.test(l)).map((l) => l.replace(/^##\s+/, '').trim());
+  const ctx = await visitor(browser);
+  const page = await ctx.newPage();
+  for (const [width, height] of [[1440, 900], [390, 800], [844, 390]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/fr');
+    await settled(page);
+    const section = page.getByTestId('vitrine-day');
+    const day = page.getByTestId('day');
+    await expect(section.getByRole('heading', { level: 2, name: features.title })).toHaveCount(1);
+    expect(await section.getByRole('heading', { level: 3 }).allTextContents()).toEqual(titles);
+    // the phone of the shelves becomes the phone of this section
+    await section.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.5));
+    await expect(page.locator('[data-handover=phone]')).toHaveAttribute('data-state', 'flying');
+    await expect(page.locator('[data-link=stock-phone]')).toHaveCSS('opacity', '0');
+    const go = (part: number) => day.evaluate((e, x) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY + x * (e.clientHeight - e.firstElementChild!.clientHeight)), part);
+    for (const [i, time] of ['02:14', '09:30', '11:05', '15:40', '19:00', '22:30'].entries()) {
+      await go(i / 5);
+      await expect(day).toHaveAttribute('data-time', time);
+      await expect(day).toHaveAttribute('data-block', String(i));
+      const block = page.getByTestId('feature-block').nth(i);
+      await expect(block).toHaveCSS('opacity', '1');
+      await expect(block).toBeInViewport({ ratio: 1 });
+      // the text is not on the phone, and no other block shows
+      expect(await page.locator('[data-testid=feature-block][data-on=true]').count()).toBe(1);
+    }
+    await expect(page.locator('[data-handover=phone]')).toHaveAttribute('data-state', 'landed');
+    await noHorizontalScroll(page);
+  }
+  await expectNoA11yViolations(page);
+  await expect(page.getByTestId('landing-trial-end')).toHaveAttribute('href', /\/fr\/signup$/);
+  await ctx.close();
 });
 
 test('AT-PUB-01 — pricing lists the visible plans only, yearly toggle −17 %, FAQ, CTA → sign-up with the trial', async ({ browser, request }) => {

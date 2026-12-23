@@ -1,5 +1,5 @@
 'use client';
-// The scene of section 3 (15-vitrine §3): the Instagram page of a shop in a phone, the AI that reads one post after the
+// The scene of section 4 (15-vitrine §3): the Instagram page of a shop in a phone, the AI that reads one post after the
 // other, the catalogue that fills up. The photo of the post being read is one element that travels: `boxes` holds the
 // places it goes to, measured in the page. The drawing is hidden from screen readers, which get one sentence.
 import { formatNumber } from '@djaber/shared';
@@ -64,7 +64,7 @@ function Phone({ step }: { step: number }) {
           </span>
           <span className="flex items-center gap-2.5">
             <FacebookGlyph className="size-[19px] text-text-secondary" />
-            <PlatformGlyph platform="instagram" className="size-[19px]" />
+            <PlatformGlyph platform="instagram" className="size-[19px]" data-link="instagram" />
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-4 px-3.5 pb-2.5 pt-1">

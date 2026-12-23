@@ -2,7 +2,7 @@ import { MESSAGES } from '@djaber/shared';
 import { describe, expect, it } from 'vitest';
 import { IMPORT_STEP, IMPRESSIONS, PAGE_FIGURES, POSTS, PRODUCTS, READY, SCENE_STEPS, TOTAL_STEP, captionParts, foundAt, postAt } from './posts';
 
-describe('vitrine section 3: the page becomes the shop (15-vitrine §3)', () => {
+describe('vitrine section 4: the page becomes the shop (15-vitrine §3)', () => {
   it('reads the posts one at a time and fills the catalogue as it goes', () => {
     expect(SCENE_STEPS).toHaveLength(IMPORT_STEP + 1);
     for (let step = 1; step <= POSTS.length; step++) expect(POSTS.filter((_, i) => postAt(i, step) === 'read')).toHaveLength(1);
