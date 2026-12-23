@@ -61,6 +61,8 @@ Pour changer de statut, utilisez l'action dédiée (« Préparer », « Marquer 
 3. Étape « APPEL » : appelez le client et choisissez le résultat : « Confirmée », « Sans réponse », « Occupé », « Messagerie », « Rappeler plus tard » (avec la date), « Faux numéro » ou « Refusée ». Validez avec « Confirmer la commande » (ou « Enregistrer l'appel »).
 4. Étape « RÉSULTAT » : Djaber propose la suite, « Préparer » ou « Envoyer au transporteur ».
 
+À l'étape « APPEL », le champ « Société de livraison souhaitée par le client » (affiché quand vous avez au moins deux sociétés de livraison actives) permet de noter la société que le client demande au téléphone, de la changer ou de choisir « Aucune préférence ». Elle est enregistrée avec l'appel. C'est une information : à l'envoi, vous choisissez librement le transporteur.
+
 Avant de confirmer, Djaber contrôle l'adresse, la wilaya, le téléphone, le stock et, si le produit a reçu des variantes depuis la prise de commande, la variante de chaque ligne (« Choisir la variante »).
 
 - « Refusée » et « Faux numéro » annulent la commande tant qu'aucun colis n'est parti ; « Faux numéro » marque aussi le client « risque ».
@@ -97,11 +99,12 @@ Chaque ligne valide devient une commande « Nouvelle », source Import ; le clie
 
 ## La page d'une commande
 
-En haut : la date, l'auteur (un membre, ou l'agent suivi de « (IA) »), la source, la page d'origine, et les boutons « Imprimer », « Annuler », « Appeler & confirmer » (« Appeler le client » une fois confirmée) et « Actions ».
+En haut : la date, l'auteur (un membre, ou l'agent suivi de « (IA) »), la source, la page d'origine, et les boutons « Imprimer », « Annuler », « Appeler & confirmer » (« Appeler le client » une fois confirmée : il ouvre « Résultat de l'appel » pour noter l'appel, plus la confirmation) et « Actions ».
 
 - **CLIENT** : nom, téléphones, adresse, liens vers la fiche client et la conversation.
 - **ARTICLES** : produits, variantes, quantités, prix, remise, frais et total. Modifiables tant que le colis n'est pas parti (prix, remise et frais : admins).
-- **LIVRAISON** : mode, frais client, coût transporteur et marge, colis et suivi.
+- **LIVRAISON** : mode, frais client, coût transporteur et marge, ce que la livraison vous coûte de votre poche (« DE VOTRE POCHE » = coût transporteur moins frais client, ou « VOUS GARDEZ » si le client paie plus ; affiché quand le coût du transporteur est connu), colis et suivi.
+- **SOCIÉTÉ DE LIVRAISON SOUHAITÉE** : la société que le client préfère et qui l'a choisie — « choisie par le client » (il l'a écrite à l'agent ou dite au téléphone), « choisie par vous » (un membre de l'équipe l'a notée) ou « la moins chère pour cette livraison » (livraison à domicile, d'après les prix de vos transporteurs). Vous pouvez la noter, la changer ou choisir « Aucune préférence » tant que la commande n'est pas close ; chaque changement apparaît dans l'historique. Pour information seulement : elle ne choisit jamais le transporteur du colis.
 - **PAIEMENT** : payé, reste à payer ; « Enregistrer un paiement » pour un acompte.
 - **HISTORIQUE** : chaque changement (statut, confirmation, paiement, livraison, articles, adresse…) avec son auteur — un membre, l'IA ou « Système » — et l'heure ; « effective le … » pour un changement antidaté.
 - **Avis du client**, **APPELS** (résultat, auteur, note de chaque appel) et **NOTES** (internes, jamais envoyées au client).
@@ -115,7 +118,7 @@ Quand la commande vient d'une conversation Messenger ou Instagram, Djaber prévi
 | Moment | Message envoyé (version française) |
 |---|---|
 | Commande confirmée | « Votre commande #… est confirmée ✓ Nous vous appelons pour confirmer la livraison. » |
-| Colis créé | « Votre commande #… est en route · suivi … », avec le transporteur et le lien de suivi |
+| Colis créé | « Votre commande #… est en route · suivi … », avec le transporteur (son « Nom affiché » dans « Transporteurs ») et le lien de suivi |
 | Colis en cours de livraison | « Votre colis #… est en cours de livraison aujourd'hui. » |
 | Échec de livraison | « La livraison de #… n'a pas abouti (motif). Nous vous recontactons. » |
 | Commande livrée | « Votre commande #… a été livrée. Merci ! », puis la demande d'avis |
@@ -128,7 +131,7 @@ Quand la commande vient d'une conversation Messenger ou Instagram, Djaber prévi
 
 ## L'avis du client
 
-Juste après le message « livrée », Djaber demande au client « Comment s'est passée votre expérience ? », avec cinq boutons de 1 à 5 ; il peut aussi répondre par un chiffre. La note s'affiche dans le bloc « Avis du client » (par exemple « ★★★★☆ 4 / 5 · le … »). Le client est remercié et l'IA ne répond pas à cette note.
+Juste après le message « livrée », Djaber demande au client « Comment s'est passée votre expérience ? », avec cinq boutons de 1 à 5 ; il peut aussi répondre par un chiffre. La note s'affiche dans le bloc « Avis du client » (par exemple « ★★★★☆ 4 / 5 · le … »). Le client est remercié et l'IA ne répond pas à cette note. Après une note de 4 ou 5, le remerciement peut aussi l'inviter à donner son avis sur Djaber (liens réglés par l'équipe Djaber).
 
 - « Sera demandé au prochain message du client » : la fenêtre de 24 heures était fermée à la livraison. La question partira une fois, après la réponse à son prochain message, dans les 30 jours.
 - « Demandé le … · pas encore de réponse » : le client n'a pas encore noté.

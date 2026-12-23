@@ -10,7 +10,8 @@ import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { algiersDay, algiersDayEnd, algiersDayStart, algiersStamp } from '../../core/time/algiers';
 import { AdminJobsService, sha256 } from './admin-jobs.service';
 import { DAY, assertUuid, entityName, type AdminActor } from './admin.util';
-import { auditTargetNames } from './audit-targets';
+import { auditTargetNames, entityWord } from './audit-targets';
+import { AUDIT_SEARCH_TARGETS, NO_TARGETS, auditOrderBy, auditSearchWhere, type AuditSearchTargets } from './audit-search';
 
 const EXPORT_MAX_ROWS = 100_000;
 const PERIOD_DAYS: Record<string, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 };
@@ -28,7 +29,7 @@ export class AuditQueryService implements OnModuleInit {
     this.jobs.handle('admin-invoices-export', (job) => this.runInvoicesExport(job));
   }
 
-  private where(q: Partial<AdminAuditQuery>): Prisma.AuditLogWhereInput {
+  private where(q: Partial<AdminAuditQuery>, found: AuditSearchTargets = NO_TARGETS): Prisma.AuditLogWhereInput {
     const and: Prisma.AuditLogWhereInput[] = [];
     if (q.actorId) and.push({ actorId: q.actorId });
     if (q.action?.length) and.push({ OR: q.action.map((a) => (a.endsWith('*') || !a.includes('.') ? { action: { startsWith: a.replace(/\*$/, '') } } : { action: a })) });
@@ -41,10 +42,7 @@ export class AuditQueryService implements OnModuleInit {
     if (q.from) and.push({ at: { gte: algiersDayStart(q.from) } });
     if (q.to) and.push({ at: { lt: algiersDayEnd(q.to) } });
     if (q.period && !q.from) and.push({ at: { gte: new Date(Date.now() - PERIOD_DAYS[q.period]! * DAY) } });
-    if (q.q) {
-      const s = q.q.trim();
-      and.push({ OR: [{ action: { contains: s, mode: 'insensitive' } }, { reason: { contains: s, mode: 'insensitive' } }, { ip: { startsWith: s } }, { entityId: s }, { actor: { OR: [{ firstName: { contains: s, mode: 'insensitive' } }, { lastName: { contains: s, mode: 'insensitive' } }, { email: { contains: s, mode: 'insensitive' } }] } }] });
-    }
+    if (q.q?.trim()) and.push(auditSearchWhere(q.q.trim(), found));
     return and.length ? { AND: and } : {};
   }
 
@@ -55,9 +53,11 @@ export class AuditQueryService implements OnModuleInit {
     const targets = users.length ? await prisma.user.findMany({ where: { id: { in: users } }, select: { id: true, email: true } }) : [];
     const locale = viewerLocale();
     const names = await this.targetNames(rows, locale);
+    // workflow test 22/12: the kind of record in the reader's words (« Invitation plateforme · a…@djaber.ai »), never the stored name
+    const kind = (entity: string) => entityWord(entity, locale === 'ar' || locale === 'en' ? locale : 'fr');
     return rows.map((r) => {
       const ws = wss.find((w) => w.id === r.workspaceId);
-      const name = r.actor ? `${r.actor.firstName} ${r.actor.lastName}`.trim() : r.actorType === 'system' ? 'Système' : r.actorType;
+      const name = r.actor ? `${r.actor.firstName} ${r.actor.lastName}`.trim() : r.actorType === 'system' ? 'Système' : r.actorType === 'ai' ? 'IA' : r.actorType;
       const named = names.get(`${r.entity}:${r.entityId}`) ?? names.get(`row:${r.id}`);
       // J13-6: a readable target (plan name + slug, pack, preset, product / agent name with its shop…), the short id only when the record is gone
       const label =
@@ -66,8 +66,8 @@ export class AuditQueryService implements OnModuleInit {
           : r.entity === 'User'
             ? targets.find((t) => t.id === r.entityId)?.email ?? r.entityId ?? '—'
             : named
-              ? `${r.entity} · ${named}${ws ? ` — ${ws.name}` : ''}`
-              : `${r.entity}${r.entityId ? ` ${r.entityId.slice(0, 8)}` : ''}${ws ? ` — ${ws.name}` : ''}`;
+              ? `${kind(r.entity)} · ${named}${ws ? ` — ${ws.name}` : ''}`
+              : `${kind(r.entity)}${r.entityId ? ` ${r.entityId.slice(0, 8)}` : ''}${ws ? ` — ${ws.name}` : ''}`;
       return {
         id: r.id,
         at: r.at.toISOString(),
@@ -91,9 +91,23 @@ export class AuditQueryService implements OnModuleInit {
   // full-test 15/11 ADMIN-02: « 2FA ✓ » only for an actor whose account has 2FA on (a sign-in of such an account always asks for the code) — it was claimed for every admin row
   private readonly include = { actor: { select: { id: true, firstName: true, lastName: true, totpEnabled: true } } } as const;
 
+  /** The shops (name) and accounts (e-mail, first / last name) the search text names — ids only, bounded. */
+  private async searchTargets(text?: string): Promise<AuditSearchTargets> {
+    const t = text?.trim();
+    if (!t || t.length < 2) return NO_TARGETS;
+    const has = { contains: t, mode: 'insensitive' as const };
+    const [wss, users] = await TenantContext.runSystem(() =>
+      Promise.all([
+        prisma.workspace.findMany({ where: { name: has }, select: { id: true }, take: AUDIT_SEARCH_TARGETS, orderBy: { createdAt: 'desc' } }),
+        prisma.user.findMany({ where: { OR: [{ email: has }, { firstName: has }, { lastName: has }] }, select: { id: true }, take: AUDIT_SEARCH_TARGETS, orderBy: { createdAt: 'desc' } }),
+      ]),
+    );
+    return { workspaceIds: wss.map((w) => w.id), userIds: users.map((u) => u.id) };
+  }
+
   async list(q: AdminAuditQuery): Promise<Page<AuditLogDto>> {
-    const where = this.where(q);
-    const [total, rows] = await Promise.all([prisma.auditLog.count({ where }), prisma.auditLog.findMany({ where, include: this.include, orderBy: [{ at: 'desc' }, { id: 'desc' }], ...toSkipTake(q) })]);
+    const where = this.where(q, await this.searchTargets(q.q));
+    const [total, rows] = await Promise.all([prisma.auditLog.count({ where }), prisma.auditLog.findMany({ where, include: this.include, orderBy: auditOrderBy(q.sort), ...toSkipTake(q) })]);
     return page(await this.dtos(rows), total, q);
   }
 

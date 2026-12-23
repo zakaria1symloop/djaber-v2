@@ -18,8 +18,12 @@ export const creditsText = (c: Pick<AdminWorkspaceRowDto['credits'], 'used' | 'l
   return `${plan} · ${t('admin.ws.credits.packs', { used: num(total - c.pack), count: num(total) })}`;
 };
 
-/** « boutique-de-qa-2 · owner@mail.dz » — what tells two workspaces of the same name apart (the slug is unique). */
-export const workspaceIdentity = (ws: { slug: string; owner?: { email: string } | null }): string => [ws.slug, ws.owner?.email].filter(Boolean).join(' · ');
+/**
+ * What tells two workspaces of the same name apart under the name: the owner's e-mail (an account owns one shop, so name +
+ * owner is unique). UX-149 (tester 07/12 point 27, workflow test 22/12 AUD-007): the slug is no longer shown — it is a
+ * technical id that keeps the shop's first name (« over-s-shop-614fea9b »). Only a shop without an owner falls back to it.
+ */
+export const workspaceIdentity = (ws: { slug: string; owner?: { email: string } | null }): string => ws.owner?.email || ws.slug;
 
 export const workspacePill = (ws: Pick<AdminWorkspaceRowDto, 'status' | 'subscriptionStatus'>): { group: string; value: string; key: string } =>
   ws.status !== 'active'

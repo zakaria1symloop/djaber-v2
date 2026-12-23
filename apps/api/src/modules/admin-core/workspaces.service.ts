@@ -394,13 +394,15 @@ export class AdminWorkspacesService {
   async suspend(id: string, input: AdminSuspendInput, actor: AdminActor) {
     const note = requireReason(input.note, 'note');
     const w = await this.wsOr404(id);
+    // workflow test 22/12 (ADW-013): the reason the menu gives for the greyed action, not « Modifié entre-temps »
+    if (w.status === 'deletion_scheduled') throw new AppException('WORKSPACE_DELETION_SCHEDULED', { at: w.deletionScheduledAt?.toISOString() ?? '' });
     if (w.status !== 'active') throw new AppException('CONFLICT', {}, {}, { status: w.status });
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
       await this.lockStatus(tx, id, 'active');
       await tx.workspace.update({ where: { id }, data: { status: 'suspended', suspendedAt: new Date(), suspendReason: input.reason, suspendNote: note } });
       if (input.notifyOwner) {
-        await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'workspace_suspended', workspaceId: id, target: { owner: true }, key: `workspace_suspended:${id}:${Date.now()}`, data: { reason: input.reason } }));
+        await TenantContext.runAs(id, () => this.notifications.emit(tx, { type: 'workspace_suspended', workspaceId: id, target: { owner: true }, key: `workspace_suspended:${id}:${Date.now()}`, data: { reason: input.reason, note } }));
       }
       await this.afterChange(tx, id);
     });
@@ -540,7 +542,9 @@ export class AdminWorkspacesService {
           endsAt: free ? null : (later ? addCycle(cur!.currentPeriodEnd, input.cycle) : trial ? cur!.currentPeriodEnd : addCycle(now, input.cycle)).toISOString(),
           credits: trial ? (before?.credits ?? 0) : plan.monthlyCredits,
         } as AdminPlanPreviewDto['after'];
-        return { mode, before, after, packs: Math.max(0, b.pack), lostPaidUntil: mode === 'now' ? paidUntil : null };
+        // a trial keeps its limits until it ends; « now » and « next period » apply the limits of the plan (LimitService.apply)
+        const paused = mode === 'trial' ? [] : await this.limits.preview(tx, plan);
+        return { mode, before, after, packs: Math.max(0, b.pack), lostPaidUntil: mode === 'now' ? paidUntil : null, paused };
       }),
     );
   }

@@ -73,11 +73,43 @@ test('AT-DLG-73 Nouveau préréglage "Vide" ⇒ draft v1 in the editor; Publier 
   await expect(page).toHaveURL(/locale=ar/);
   await editor.locator('[data-locale="fr"]').click();
   await page.getByTestId('preset-publish').click();
-  await expect(editor.getByRole('alert').or(editor.locator('[role=alert]')).first()).toContainText(/PRESET_LOCALE_INCOMPLETE|incompl/);
+  await expect(editor.getByRole('alert').or(editor.locator('[role=alert]')).first()).toContainText(/Publication bloquée : prompt vide en FR, AR/); // French and Arabic are required since 22/12 (04 §18)
   // filling the FR prompt and testing updates the publication checks
   await editor.getByLabel(/Prompt système \(FR\)/).fill('Tu es le vendeur de {{shop_name}}. Réponds dans la langue du client ({{language}}).');
   await page.getByTestId('preset-test').click();
   await expect(page.getByTestId('preset-checks').locator('[data-check="variables"]')).toHaveAttribute('data-state', 'ok');
+});
+
+// 22/12: both previews opened the admin's OWN shop in a new tab (its home page, the real « Nouvel agent » wizard). They are a
+// read-only dialog of the cards a merchant is shown at onboarding step 4; no tab opens and nothing is created.
+test('ADM-07 « Aperçu onboarding » and the row « Aperçu » open a read-only preview in place: no new tab, the merchant\'s cards, the status of the preset', async () => {
+  await page.goto('/fr/admin/presets');
+  const tabs: string[] = [];
+  page.context().on('page', (p) => tabs.push(p.url()));
+  await page.getByTestId('preset-preview-onboarding').click();
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toContainText('Aperçu onboarding — étape « Agent »');
+  await expect(dlg).toContainText('Choisissez votre agent IA');
+  await expect(dlg).toContainText('Lecture seule : rien n’est créé.');
+  const cards = dlg.getByTestId('preset-preview-cards').locator('> li');
+  expect(await cards.count()).toBeGreaterThan(0);
+  expect(await cards.count()).toBeLessThanOrEqual(4);
+  // the draft of the previous test is not offered to merchants, so it is not among the cards
+  await expect(dlg.locator(`[data-preset="resto_${tag}"]`)).toHaveCount(0);
+  // the merchant's button is text here: nothing in the preview can create an agent
+  await expect(dlg.getByTestId('preset-preview').getByRole('button')).toHaveCount(0);
+  await dlg.getByRole('button', { name: 'Fermer' }).last().click();
+  await expect(dlg).toBeHidden();
+  // row menu « Aperçu » of the draft: its own card and the sentence that says merchants are not offered it yet
+  const row = page.locator(`[data-preset="resto_${tag}"]`).first();
+  await row.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Aperçu', exact: true }).click();
+  await expect(dlg).toContainText(`Aperçu — Restauration ${tag}`);
+  await expect(dlg.getByTestId('preset-preview-status')).toHaveText('Brouillon : pas encore proposé aux marchands.');
+  await expect(dlg.getByTestId('preset-preview-cards').locator('> li')).toHaveCount(1);
+  await dlg.getByRole('button', { name: 'Fermer' }).last().click();
+  expect(tabs, 'no new tab is opened by the two previews').toEqual([]);
+  await expect(page).toHaveURL(/\/fr\/admin\/presets/);
 });
 
 test('AT-DLG-73 / AT-ERR-10 Nouvelle entrée CMS: CMS_SLUG_INVALID, CMS_SLUG_TAKEN inline; publish ⇒ CMS_LOCALE_MISSING until "replier sur FR"', async () => {
@@ -110,10 +142,16 @@ test('AT-DLG-73 / AT-ERR-10 Nouvelle entrée CMS: CMS_SLUG_INVALID, CMS_SLUG_TAK
   await editor.getByLabel('Contenu (FR)').fill('Comment acheter un pack de crédits depuis Facturation.');
   await page.getByTestId('cms-save').click();
   await expect(page.getByText('Brouillon enregistré.')).toBeVisible();
-  await page.getByTestId('cms-publish').click();
-  await expect(page.getByTestId('cms-locale-missing')).toContainText('CMS_LOCALE_MISSING');
+  // publishing asks the reason that is logged (J13-4), then the refusal shows in the editor
+  const publishWithReason = async () => {
+    await page.getByTestId('cms-publish').click();
+    await page.getByTestId('dlg-cms-publish').getByLabel('Raison').fill('Guide publié pour le test e2e');
+    await page.getByTestId('dlg-cms-publish-submit').click();
+  };
+  await publishWithReason();
+  await expect(page.getByTestId('cms-locale-missing')).toContainText('Publication bloquée : langue vide (AR, EN).'); // the sentence, no code inside the text (22/12)
   await page.getByRole('checkbox', { name: 'Replier sur FR pour les langues vides' }).check();
-  await page.getByTestId('cms-publish').click();
+  await publishWithReason();
   await expect(page.getByText('Entrée publiée.')).toBeVisible();
   // the row shows FR PUBLIÉ; then unpublished again (nothing left online)
   const row = page.getByRole('row', { name: new RegExp(`Aide e2e ${tag}`) });

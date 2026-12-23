@@ -14,7 +14,7 @@ import { OutboxService } from '../../core/outbox/outbox.service';
 import { liveWorkspaceStatus, TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { creditPeriod, CreditService } from '../credits/credit.service';
 import { NotificationProducer } from '../notifications/notification.producer';
-import { addCycle, addMonths, currentSub, isFreePlan, isPaid, iso, lockBilling, priceOf, type SubWithPlan } from './billing.util';
+import { addCycle, addMonths, currentSub, isFreePlan, isPaid, iso, lockBilling, paidProvider, priceOf, type SubWithPlan } from './billing.util';
 import { InvoiceService, type InvoiceLine } from './invoice.service';
 import { LimitService } from './limit.service';
 import { PaymentService, type PaidInfo, type PaymentIntent } from './payment.service';
@@ -283,7 +283,9 @@ export class SubscriptionService implements OnModuleInit {
     const renewalOk = intent.mode === 'renewal' && cur && isPaid(cur) && cur.planId === plan.id && cur.billingCycle === intent.cycle;
     if (upgradeOk) {
       const oldPlan = cur!.plan;
-      sub = await tx.subscription.update({ where: { id: cur!.id }, data: { planId: plan.id, planVersion: plan.version, appliedPrice, ...over, ...(promo?.kind === 'percent_discount' ? { discountPct: promo.value } : {}), nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
+      // workflow test 22/12 (ADW-024, tester point 29): the subscription says how it is paid NOW — a subscription set by hand,
+      // then upgraded by card, read « Paiement manuel » for ever (UX-145 reads `provider`)
+      sub = await tx.subscription.update({ where: { id: cur!.id }, data: { provider: paidProvider(paid.provider), planId: plan.id, planVersion: plan.version, appliedPrice, ...over, ...(promo?.kind === 'percent_discount' ? { discountPct: promo.value } : {}), nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
       lines.push({ key: 'billingDoc.line.upgrade', label: '', params: { plan: this.plans.name(plan, 'fr'), days: intent.prorataDays ?? 0 }, amount: intent.amountBeforePromo, planId: plan.id, cycle: intent.cycle });
       // "credits immediate" (03 §37 BIL): the difference of monthly credits joins the current period
       const diff = plan.monthlyCredits >= 0 && oldPlan.monthlyCredits >= 0 ? plan.monthlyCredits - oldPlan.monthlyCredits : 0;
@@ -321,7 +323,7 @@ export class SubscriptionService implements OnModuleInit {
       if (cur) await tx.subscription.update({ where: { id: cur.id }, data: { status: 'cancelled', cancelledAt: now, cancelReason: 'replaced', dunningStage: cur.status === 'dunning' ? cur.dunningStage : null } });
       const redemptionId = promo ? await this.promos.record(tx, promo, workspaceId, intent.userId ?? (await this.ownerId(tx, workspaceId)), null, paid.paidAt) : null;
       sub = await tx.subscription.create({
-        data: { workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: intent.cycle, provider: paid.provider, appliedPrice, discountPct: promo?.kind === 'percent_discount' ? promo.value : null, promoRedemptionId: redemptionId, currentPeriodStart: now, currentPeriodEnd: addCycle(now, intent.cycle) },
+        data: { workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: intent.cycle, provider: paidProvider(paid.provider), appliedPrice, discountPct: promo?.kind === 'percent_discount' ? promo.value : null, promoRedemptionId: redemptionId, currentPeriodStart: now, currentPeriodEnd: addCycle(now, intent.cycle) },
       });
       lines.push({ key: 'billingDoc.line.plan', label: '', params: { plan: this.plans.name(plan, 'fr'), cycle: intent.cycle }, amount: fullPrice, planId: plan.id, cycle: intent.cycle });
       if (intent.prorataDays && intent.amountBeforePromo < fullPrice) lines.push({ key: 'billingDoc.line.unused', label: '', params: { days: intent.prorataDays }, amount: intent.amountBeforePromo - fullPrice });
@@ -361,12 +363,12 @@ export class SubscriptionService implements OnModuleInit {
     const inv = await tx.invoice.findFirstOrThrow({ where: { id: invoiceId } });
     if (inv.status === 'paid') return { invoiceId: inv.id };
     await tx.invoice.update({ where: { id: inv.id }, data: { status: 'paid', paidAt: paid.paidAt, method: paid.method, dunningStage: null } });
-    if (inv.kind === 'subscription' && inv.subscriptionId) await this.renewFromInvoice(tx, workspaceId, inv, now);
+    if (inv.kind === 'subscription' && inv.subscriptionId) await this.renewFromInvoice(tx, workspaceId, inv, now, paid);
     else await this.emitWorkspace(tx, workspaceId);
     return { invoiceId: inv.id };
   }
 
-  private async renewFromInvoice(tx: Tx, workspaceId: string, inv: Invoice, now: Date) {
+  private async renewFromInvoice(tx: Tx, workspaceId: string, inv: Invoice, now: Date, paid: PaidInfo) {
     const sub = await tx.subscription.findFirstOrThrow({ where: { id: inv.subscriptionId! } });
     const line = ((inv.lines as unknown as InvoiceLine[]) ?? []).find((l) => l.planId);
     const plan = (await this.plans.byId(line?.planId ?? sub.nextPlanId ?? sub.planId))!;
@@ -376,12 +378,12 @@ export class SubscriptionService implements OnModuleInit {
       const early = sub.status === 'active' && sub.currentPeriodEnd > now;
       const start = early ? sub.currentPeriodStart : now;
       const end = early ? addCycle(sub.currentPeriodEnd, cycle) : addCycle(now, cycle);
-      row = await tx.subscription.update({ where: { id: sub.id }, data: { status: 'active', dunningStage: null, planId: plan.id, planVersion: plan.version, billingCycle: cycle, appliedPrice: inv.amount, currentPeriodStart: start, currentPeriodEnd: end, nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
+      row = await tx.subscription.update({ where: { id: sub.id }, data: { status: 'active', dunningStage: null, provider: paidProvider(paid.provider), planId: plan.id, planVersion: plan.version, billingCycle: cycle, appliedPrice: inv.amount, currentPeriodStart: start, currentPeriodEnd: end, nextPlanId: null, nextBillingCycle: null, cancelAtPeriodEnd: false, cancelledAt: null, cancelReason: null } });
     } else {
       // expired at J+7: the free subscription created by the expiry rule ends now, a new paid period starts
       const cur = await currentSub(tx, workspaceId);
       if (cur) await tx.subscription.update({ where: { id: cur.id }, data: { status: 'cancelled', cancelledAt: now, cancelReason: 'replaced' } });
-      row = await tx.subscription.create({ data: { workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: cycle, provider: sub.provider === 'none' ? this.payments.gateway.provider : sub.provider, appliedPrice: inv.amount, currentPeriodStart: now, currentPeriodEnd: addCycle(now, cycle) } });
+      row = await tx.subscription.create({ data: { workspaceId, planId: plan.id, planVersion: plan.version, status: 'active', billingCycle: cycle, provider: paidProvider(paid.provider), appliedPrice: inv.amount, currentPeriodStart: now, currentPeriodEnd: addCycle(now, cycle) } });
       await tx.invoice.update({ where: { id: inv.id }, data: { subscriptionId: row.id } });
     }
     await this.limits.apply(tx, workspaceId, plan, row.id);

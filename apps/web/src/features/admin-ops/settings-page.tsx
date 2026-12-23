@@ -11,6 +11,8 @@ import {
   formatNumber,
   PLATFORM_LIMITS_DEFAULTS,
   PLATFORM_LIMITS_RANGES,
+  REVIEW_LINK_KEYS,
+  REVIEW_LINK_MAX,
   type AdminSettingsDto,
   type AppVersionDto,
   type FeatureFlagDto,
@@ -20,6 +22,7 @@ import {
   type PlatformLimits,
   type PlatformProviderDto,
   type ProviderTestResultDto,
+  type ReviewLinks,
 } from '@djaber/shared';
 import { ActionsMenu, Button, ConfirmDialog, DataTable, Dialog, EmailInput, Field, Input, Ltr, NumberInput, OpsPanel, Skeleton, StatePill, Switch, toast, UrlInput, type Column, type OpsState } from '@djaber/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,11 +33,13 @@ import { ADMIN_KEY } from '@/features/admin/platform';
 import { billingApi } from '@/features/billing/api';
 import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
+import { conflictOf } from '@/lib/conflict';
 import { errorMessage, fieldError, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
+import { relativeTime } from '@/lib/time';
 import { opsApi, opsKeys, useAdminSettings, useMetaApp } from './api';
 import { useLocalized, useWrite } from './common';
-import { flagOn, flagTarget, settingRefusal } from './logic';
+import { aiPolicyOf, flagOn, flagTarget, rebaseDraft, sameValues, settingRefusal, staleSaveParams, withAiAutoDecide, withAiReview, type AiPolicy } from './logic';
 import { AppVersionDialog, FlagDialog, FlagEvaluateDialog, IncidentBannerDialog, MaintenanceDialog, MetaAppDialog, MetaPermissionDialog, ProviderDialog, SettingsHistoryDialog } from './settings-dialogs';
 
 // 21/12: `maxDevices` (devices one account may register, 1–100, default 20) was in the schema but not on the form
@@ -43,6 +48,8 @@ type LimitsForm = Record<(typeof LIMIT_FIELDS)[number], string>;
 type ContactsForm = { accountDeletionUrl: string; dpoEmail: string };
 
 const settingValue = <T,>(data: AdminSettingsDto, key: string): T | null => (data.settings.find((s) => s.key === key)?.value as T | undefined) ?? null;
+/** The version of a setting as this tab read it (0 = never saved) — sent with the save (optimistic check, PFS-018). */
+const settingVersion = (data: AdminSettingsDto, key: string): number => data.settings.find((s) => s.key === key)?.version ?? 0;
 
 export function SettingsPage() {
   const t = useT();
@@ -53,7 +60,16 @@ export function SettingsPage() {
   const [history, setHistory] = useState(false);
   const [limits, setLimits] = useState<LimitsForm | null>(null);
   const [contacts, setContacts] = useState<ContactsForm | null>(null);
+  // PFS-018 (fix 22/12): the values each draft started from — when the server values move under it, the fields the admin
+  // did not touch follow them and the touched ones stay
+  const [limitsRead, setLimitsRead] = useState<LimitsForm | null>(null);
+  const [contactsRead, setContactsRead] = useState<ContactsForm | null>(null);
   const [manualReview, setManualReview] = useState<boolean | null>(null);
+  // D16 (22/12): the two AI switches of the same setting — « lecture par l'IA », « l'IA décide seule » (never without the reading)
+  const [aiPolicy, setAiPolicy] = useState<AiPolicy | null>(null);
+  // PV-DJABER-02 D12 (22/12): the three links of « review Djaber » (setting `review_links`), saved with the same button
+  const [reviewLinks, setReviewLinks] = useState<ReviewLinks | null>(null);
+  const [reviewLinksRead, setReviewLinksRead] = useState<ReviewLinks | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [reasonOpen, setReasonOpen] = useState(false);
@@ -64,30 +80,74 @@ export function SettingsPage() {
     if (!settings.data) return null;
     const l = { ...PLATFORM_LIMITS_DEFAULTS, ...(settingValue<Partial<PlatformLimits>>(settings.data, 'limits') ?? {}) };
     const c = settingValue<Partial<ContactsForm>>(settings.data, 'legal_contacts') ?? {};
+    const r = settingValue<Partial<ReviewLinks>>(settings.data, 'review_links') ?? {};
     return {
       limitsValue: l,
       limits: Object.fromEntries(LIMIT_FIELDS.map((f) => [f, String(l[f])])) as LimitsForm,
       contacts: { accountDeletionUrl: c.accountDeletionUrl ?? '', dpoEmail: c.dpoEmail ?? '' },
+      reviewLinks: Object.fromEntries(REVIEW_LINK_KEYS.map((k) => [k, typeof r[k] === 'string' ? r[k] : ''])) as ReviewLinks,
       // PV 09/11: no setting ⇒ manual review (as the API)
       manualReview: settingValue<Partial<ModerationPolicy>>(settings.data, 'moderation_policy')?.manualReviewAll !== false,
+      aiPolicy: aiPolicyOf(settingValue<Partial<ModerationPolicy>>(settings.data, 'moderation_policy')),
     };
   }, [settings.data]);
+  useEffect(() => {
+    if (!base) return;
+    if (limits && limitsRead && !sameValues(limitsRead, base.limits)) {
+      setLimits(rebaseDraft(limits, limitsRead, base.limits));
+      setLimitsRead(base.limits);
+    }
+    if (contacts && contactsRead && !sameValues(contactsRead, base.contacts)) {
+      setContacts(rebaseDraft(contacts, contactsRead, base.contacts));
+      setContactsRead(base.contacts);
+    }
+    if (reviewLinks && reviewLinksRead && !sameValues(reviewLinksRead, base.reviewLinks)) {
+      setReviewLinks(rebaseDraft(reviewLinks, reviewLinksRead, base.reviewLinks));
+      setReviewLinksRead(base.reviewLinks);
+    }
+  }, [base, limits, limitsRead, contacts, contactsRead, reviewLinks, reviewLinksRead]);
+  const editLimits = (l: LimitsForm) => {
+    if (!limits && base) setLimitsRead(base.limits);
+    setLimits(l);
+  };
+  const editContacts = (c: ContactsForm) => {
+    if (!contacts && base) setContactsRead(base.contacts);
+    setContacts(c);
+  };
+  const editReviewLinks = (r: ReviewLinks) => {
+    if (!reviewLinks && base) setReviewLinksRead(base.reviewLinks);
+    setReviewLinks(r);
+  };
   const formLimits = limits ?? base?.limits ?? null;
   const formContacts = contacts ?? base?.contacts ?? null;
   const limitsDirty = !!limits && !!base && LIMIT_FIELDS.some((f) => limits[f] !== base.limits[f]);
   const contactsDirty = !!contacts && !!base && (contacts.accountDeletionUrl !== base.contacts.accountDeletionUrl || contacts.dpoEmail !== base.contacts.dpoEmail);
   const formManualReview = manualReview ?? base?.manualReview ?? false;
-  const policyDirty = manualReview !== null && !!base && manualReview !== base.manualReview;
-  const dirty = limitsDirty || contactsDirty || policyDirty;
+  const formAiPolicy = aiPolicy ?? base?.aiPolicy ?? { aiReview: true, aiAutoDecide: false };
+  const policyDirty = !!base && ((manualReview !== null && manualReview !== base.manualReview) || (aiPolicy !== null && (aiPolicy.aiReview !== base.aiPolicy.aiReview || aiPolicy.aiAutoDecide !== base.aiPolicy.aiAutoDecide)));
+  const formReviewLinks = reviewLinks ?? base?.reviewLinks ?? null;
+  const reviewLinksDirty = !!reviewLinks && !!base && REVIEW_LINK_KEYS.some((k) => reviewLinks[k].trim() !== base.reviewLinks[k]);
+  const dirty = limitsDirty || contactsDirty || policyDirty || reviewLinksDirty;
   const { guard } = useLeaveGuard(dirty, t('nav.admin.settings'));
 
   const save = async (why: string) => {
-    if (!base || !formLimits || !formContacts) return;
+    if (!base || !formLimits || !formContacts || !formReviewLinks || !settings.data) return;
+    const read = settings.data;
     setSaving(true);
     setErrors({});
     const next: Record<string, string> = {};
+    // PFS-018 (fix 22/12): another member saved this setting since the tab read it (`409 CONFLICT`) — said under its panel
+    // with the name and the age; the draft stays, the page reads the values again (see the effect above)
+    let stale = false;
+    const staleRefused = (e: unknown, panel: string): boolean => {
+      const c = conflictOf(e);
+      if (!c) return false;
+      stale = true;
+      next[panel] = t('adminSettings.conflict.form', staleSaveParams(c, t('adminSettings.conflict.someone'), (iso) => relativeTime(iso, locale)));
+      return true;
+    };
     // each section is its own setting: a saved one leaves the dirty state even when the other one is refused
-    const ok = { limits: false, contacts: false, policy: false };
+    const ok = { limits: false, contacts: false, policy: false, reviewLinks: false };
     // 21/12: a refusal of the motive is written under the « Motif » field (the dialog stays open); `true` when it was one
     const reasonRefused = (e: unknown): boolean => {
       const r = e instanceof ApiError ? settingRefusal(e.code, e.body.fields).reason : undefined;
@@ -102,18 +162,18 @@ export function SettingsPage() {
         if (outside.length) for (const f of outside) next[`limit.${f}`] = rangeText(t, f, 'adminSettings.limits.outOfRange');
         else
           try {
-            await opsApi.putSetting('limits', value, why);
+            await opsApi.putSetting('limits', value, why, settingVersion(read, 'limits'));
             ok.limits = true;
           } catch (e) {
             const fields = e instanceof ApiError ? (e.body.fields ?? {}) : {};
             const named = LIMIT_FIELDS.filter((f) => fields[`value.${f}`]);
             for (const f of named) next[`limit.${f}`] = rangeText(t, f, 'adminSettings.limits.outOfRange');
-            if (!named.length && !reasonRefused(e)) next.limits = errorMessage(e, t);
+            if (!named.length && !staleRefused(e, 'limits') && !reasonRefused(e)) next.limits = errorMessage(e, t);
           }
       }
       if (contactsDirty) {
         try {
-          await opsApi.putSetting('legal_contacts', { accountDeletionUrl: formContacts.accountDeletionUrl.trim(), dpoEmail: formContacts.dpoEmail.trim().toLowerCase() }, why);
+          await opsApi.putSetting('legal_contacts', { accountDeletionUrl: formContacts.accountDeletionUrl.trim(), dpoEmail: formContacts.dpoEmail.trim().toLowerCase() }, why, settingVersion(read, 'legal_contacts'));
           ok.contacts = true;
         } catch (e) {
           // 21/12: the refused contact is named under its own field (URL / e-mail), not only under the panel
@@ -122,22 +182,47 @@ export function SettingsPage() {
           const mail = fieldError(t, refused.dpoEmail, { max: ADMIN_TEXT_MAX.email });
           if (url) next['contact.accountDeletionUrl'] = url;
           if (mail) next['contact.dpoEmail'] = mail;
-          if (!url && !mail && !reasonRefused(e)) next.contacts = errorMessage(e, t);
+          if (!url && !mail && !staleRefused(e, 'contacts') && !reasonRefused(e)) next.contacts = errorMessage(e, t);
         }
       }
       if (policyDirty) {
         try {
-          await opsApi.putSetting('moderation_policy', { manualReviewAll: formManualReview }, why);
+          await opsApi.putSetting('moderation_policy', { manualReviewAll: formManualReview, ...formAiPolicy }, why, settingVersion(read, 'moderation_policy'));
           ok.policy = true;
         } catch (e) {
-          if (!reasonRefused(e)) next.policy = errorMessage(e, t);
+          if (!staleRefused(e, 'policy') && !reasonRefused(e)) next.policy = errorMessage(e, t);
+        }
+      }
+      if (reviewLinksDirty) {
+        try {
+          await opsApi.putSetting('review_links', Object.fromEntries(REVIEW_LINK_KEYS.map((k) => [k, formReviewLinks[k].trim()])), why, settingVersion(read, 'review_links'));
+          ok.reviewLinks = true;
+        } catch (e) {
+          // each refused link is named under its own field
+          const refused = e instanceof ApiError ? settingRefusal(e.code, e.body.fields).fields : {};
+          const named = REVIEW_LINK_KEYS.filter((k) => refused[k]);
+          for (const k of named) next[`reviewLink.${k}`] = fieldError(t, refused[k], { max: REVIEW_LINK_MAX }) ?? '';
+          if (!named.length && !staleRefused(e, 'reviewLinks') && !reasonRefused(e)) next.reviewLinks = errorMessage(e, t);
         }
       }
       setErrors(next);
-      if (ok.limits || ok.contacts || ok.policy) await qc.invalidateQueries({ queryKey: opsKeys.settings });
-      if (ok.limits) setLimits(null);
-      if (ok.contacts) setContacts(null);
-      if (ok.policy) setManualReview(null);
+      if (ok.limits || ok.contacts || ok.policy || ok.reviewLinks || stale) await qc.invalidateQueries({ queryKey: opsKeys.settings });
+      if (ok.limits) {
+        setLimits(null);
+        setLimitsRead(null);
+      }
+      if (ok.contacts) {
+        setContacts(null);
+        setContactsRead(null);
+      }
+      if (ok.policy) {
+        setManualReview(null);
+        setAiPolicy(null);
+      }
+      if (ok.reviewLinks) {
+        setReviewLinks(null);
+        setReviewLinksRead(null);
+      }
       if (!Object.keys(next).length) toast({ tone: 'success', message: t('adminSettings.saved') });
     } finally {
       setSaving(false);
@@ -174,7 +259,7 @@ export function SettingsPage() {
         </div>
       ) : settings.isError && !settings.data ? (
         <AdminQueryError error={settings.error} onRetry={() => void settings.refetch()} />
-      ) : settings.data && formLimits && formContacts ? (
+      ) : settings.data && formLimits && formContacts && formReviewLinks ? (
         // grid-cols-1 / min-w-0: the panels' tables scroll inside their card instead of widening the page on phones
         <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-5">
@@ -183,11 +268,12 @@ export function SettingsPage() {
             <MaintenancePanel data={settings.data} />
           </div>
           <div className="flex min-w-0 flex-col gap-5">
-            <ModerationPolicyPanel value={formManualReview} onChange={setManualReview} error={errors.policy} />
-            <LegalPanel docs={settings.data.legal} contacts={formContacts} onContacts={(c) => setContacts(c)} error={errors.contacts} fieldErrors={errors} />
+            <ModerationPolicyPanel value={formManualReview} onChange={setManualReview} ai={formAiPolicy} onAi={setAiPolicy} error={errors.policy} />
+            <LegalPanel docs={settings.data.legal} contacts={formContacts} onContacts={editContacts} error={errors.contacts} fieldErrors={errors} />
+            <ReviewLinksPanel value={formReviewLinks} onChange={editReviewLinks} error={errors.reviewLinks} fieldErrors={errors} />
             <MetaPanel permissions={settings.data.metaPermissions} />
             <ProvidersPanel providers={settings.data.providers} />
-            <LimitsPanel value={formLimits} onChange={(l) => setLimits(l)} error={errors.limits} fieldErrors={errors} />
+            <LimitsPanel value={formLimits} onChange={editLimits} error={errors.limits} fieldErrors={errors} />
           </div>
         </div>
       ) : null}
@@ -519,6 +605,28 @@ function LegalPanel({ docs, contacts, onContacts, error, fieldErrors }: { docs: 
   );
 }
 
+/* ---------- Reviews of Djaber (PV-DJABER-02 D12): the links sent with the thank-you of a 4 or 5-star rating ---------- */
+function ReviewLinksPanel({ value, onChange, error, fieldErrors }: { value: ReviewLinks; onChange: (v: ReviewLinks) => void; error?: string; fieldErrors: Record<string, string> }) {
+  const t = useT();
+  const write = useWrite('admin.settings.write');
+  return (
+    <OpsPanel title={t('adminSettings.reviewLinks.title')} sub={t('adminSettings.reviewLinks.sub')} data-testid="review-links">
+      <div className="grid gap-3">
+        {REVIEW_LINK_KEYS.map((k) => (
+          <Field key={k} label={t(`adminSettings.reviewLinks.${k}`)} htmlFor={`review-link-${k}`} error={fieldErrors[`reviewLink.${k}`]}>
+            <UrlInput id={`review-link-${k}`} autoComplete="off" maxLength={REVIEW_LINK_MAX} value={value[k]} readOnly={!write.allowed} onChange={(e) => onChange({ ...value, [k]: e.target.value })} aria-invalid={!!fieldErrors[`reviewLink.${k}`] || undefined} />
+          </Field>
+        ))}
+      </div>
+      {error ? (
+        <p role="alert" className="mt-2 text-[12px] text-accent-alert">
+          {error}
+        </p>
+      ) : null}
+    </OpsPanel>
+  );
+}
+
 /* ---------- Meta app ---------- */
 const META_STATE: Record<MetaPermissionDto['status'], OpsState> = { approved: 'ok', in_review: 'warning', not_requested: 'neutral', rejected: 'incident' };
 function MetaPanel({ permissions }: { permissions: MetaPermissionDto[] }) {
@@ -714,18 +822,34 @@ function LimitsPanel({ value, onChange, error, fieldErrors }: { value: LimitsFor
   );
 }
 
-/* ---------- Product moderation policy (PV 22/10 PV2) ---------- */
-function ModerationPolicyPanel({ value, onChange, error }: { value: boolean; onChange: (v: boolean) => void; error?: string }) {
+/* ---------- Product moderation policy (PV 22/10 PV2; D16 22/12: the two AI switches) ---------- */
+function ModerationPolicyPanel({ value, onChange, ai, onAi, error }: { value: boolean; onChange: (v: boolean) => void; ai: AiPolicy; onAi: (v: AiPolicy) => void; error?: string }) {
   const t = useT();
   const write = useWrite('admin.settings.write');
   return (
     <OpsPanel title={t('adminSettings.moderation.title')} sub={t('adminSettings.moderation.sub')} data-testid="moderation-policy">
-      <div className="flex items-start justify-between gap-4">
-        <span className="flex min-w-0 flex-col gap-1">
-          <span className="text-[14px]">{t('adminSettings.moderation.manualReviewAll')}</span>
-          <span className="text-[12px] text-text-muted">{t('adminSettings.moderation.manualReviewAllHint')}</span>
-        </span>
-        <Switch checked={value} onCheckedChange={onChange} disabled={!write.allowed} label={t('adminSettings.moderation.manualReviewAll')} />
+      <div className="flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-4">
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className="text-[14px]">{t('adminSettings.moderation.manualReviewAll')}</span>
+            <span className="text-[12px] text-text-muted">{t('adminSettings.moderation.manualReviewAllHint')}</span>
+          </span>
+          <Switch checked={value} onCheckedChange={onChange} disabled={!write.allowed} label={t('adminSettings.moderation.manualReviewAll')} />
+        </div>
+        <div className="flex items-start justify-between gap-4" data-testid="moderation-ai-review">
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className="text-[14px]">{t('adminSettings.moderation.aiReview')}</span>
+            <span className="text-[12px] text-text-muted">{t('adminSettings.moderation.aiReviewHint')}</span>
+          </span>
+          <Switch checked={ai.aiReview} onCheckedChange={(on) => onAi(withAiReview(ai, on))} disabled={!write.allowed} label={t('adminSettings.moderation.aiReview')} />
+        </div>
+        <div className="flex items-start justify-between gap-4" data-testid="moderation-ai-auto-decide">
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className="text-[14px]">{t('adminSettings.moderation.aiAutoDecide')}</span>
+            <span className="text-[12px] text-text-muted">{t(ai.aiReview ? 'adminSettings.moderation.aiAutoDecideHint' : 'adminSettings.moderation.aiAutoDecideNeedsReview')}</span>
+          </span>
+          <Switch checked={ai.aiAutoDecide} onCheckedChange={(on) => onAi(withAiAutoDecide(ai, on))} disabled={!write.allowed || !ai.aiReview} label={t('adminSettings.moderation.aiAutoDecide')} />
+        </div>
       </div>
       {error ? (
         <p role="alert" className="mt-2 text-[12px] text-accent-alert">

@@ -36,6 +36,69 @@ beforeAll(async () => {
 afterAll(async () => app.close());
 
 describe('reports', () => {
+  it('fix 22/12 (03 §24 SAFE-03, run SAF-012): a reported AI message opens Report(type=ai_message) AND leaves an insight of type error for its agent, with the question and the answer; a reported conversation leaves none', async () => {
+    const owner = await asOwner(app);
+    const { conversation } = await thread(owner, newPhone());
+    const agent = await testAgent(owner.workspaceId, 'Vendeuse');
+    const model = await db.aiModel.findUniqueOrThrow({ where: { id: agent.modelId! } });
+    const run = await db.aiRun.create({ data: { workspaceId: owner.workspaceId, agentId: agent.id, conversationId: conversation.id, kind: 'reply', status: 'ok', modelId: model.id, providerId: model.providerId } as never });
+    const answer = await db.message.create({ data: { workspaceId: owner.workspaceId, conversationId: conversation.id, direction: 'out', author: 'ai', text: 'La livraison est gratuite partout.', aiRunId: run.id, sentAt: new Date() } });
+    const reported = (await owner.post('/safety/reports', { type: 'ai_message', messageId: answer.id, reason: 'ai_incorrect', details: 'la livraison est payante' }).expect(201)).body.data;
+    expect(await db.report.findUniqueOrThrow({ where: { id: reported.id } })).toMatchObject({ type: 'ai_message', messageId: answer.id, aiRunId: run.id, status: 'open' });
+    const insights = await db.agentInsight.findMany({ where: { agentId: agent.id } });
+    expect(insights).toHaveLength(1);
+    expect(insights[0]).toMatchObject({ type: 'error', status: 'pending', workspaceId: owner.workspaceId, conversationId: conversation.id, messageId: answer.id, aiRunId: run.id, detail: 'reported_by_team:ai_incorrect', aiResponse: 'La livraison est gratuite partout.', customerMessage: 'envoyez sans payer sinon je vous insulte' });
+    // the agent's badge of pending insights moves (WS `agent.updated`), and the list of the merchant shows the insight
+    const listed = (await owner.get(`/agent-insights?agentId=${agent.id}&type=error`).expect(200)).body.data as { id: string; type: string }[];
+    expect(listed.map((i) => i.id)).toContain(insights[0]!.id);
+    // the same message reported again while the first report is open: refused, and no second insight
+    await owner.post('/safety/reports', { type: 'ai_message', messageId: answer.id, reason: 'ai_incorrect' }).expect(409);
+    // a reported conversation is not an AI error
+    await owner.post('/safety/reports', { type: 'conversation', conversationId: conversation.id, reason: 'harassment' }).expect(201);
+    expect(await db.agentInsight.count({ where: { agentId: agent.id } })).toBe(1);
+  });
+
+  it('fix 22/12 (04 §13 « Evidence », run SAF-007): a reported conversation carries its 10 last messages, phone masked in each; a reported message carries the 4 that followed and those before, 10 in all', async () => {
+    const owner = await asOwner(app);
+    const phone = newPhone();
+    const { conversation } = await thread(owner, phone);
+    await db.message.deleteMany({ where: { conversationId: conversation.id } });
+    const typed = '0770 11 22 33'; // a number written in a message, not the one on the customer's file
+    const texts = Array.from({ length: 14 }, (_, i) => (i === 5 ? `message 6 : mon numéro ${phone}` : i === 10 ? `message 11 : ou au ${typed}` : `message ${i + 1}`));
+    const rows = [] as { id: string }[];
+    for (const [i, text] of texts.entries()) {
+      rows.push(await db.message.create({ data: { workspaceId: owner.workspaceId, conversationId: conversation.id, direction: i % 2 ? 'out' : 'in', author: i % 2 ? 'ai' : 'customer', text, sentAt: new Date(Date.now() - (14 - i) * 60_000) } }));
+    }
+    const whole = (await owner.post('/safety/reports', { type: 'conversation', conversationId: conversation.id, reason: 'harassment', details: 'dix derniers messages' }).expect(201)).body.data;
+    const stored = (await db.report.findUniqueOrThrow({ where: { id: whole.id } })).excerpt as { messages: { text: string; reported: boolean }[] };
+    expect(stored.messages.map((m) => m.text)).toEqual([`message 5`, `message 6 : mon numéro ${phone.slice(0, 2)}•• •• •• ${phone.slice(-2)}`, ...texts.slice(6)]);
+    expect(stored.messages).toHaveLength(10);
+    expect(stored.messages.some((m) => m.reported)).toBe(false);
+    const seen = (await mod.get(`/admin/reports/${whole.id}`).expect(200)).body.data;
+    expect(seen.excerpt).toHaveLength(10);
+    // a number typed in a message is masked too for the platform (it is not the number on file)
+    expect(JSON.stringify(seen.excerpt)).not.toContain(typed);
+    expect(seen.excerpt.map((m: { text: string }) => m.text)).toContain('message 11 : ou au 07•• •• •• 33');
+    // the audited viewer of the conversation is one click away (« Afficher » lives there: super admin, reason, viewer.unmask)
+    expect(seen.target.meta).toMatchObject({ conversationId: conversation.id });
+    await mod.post(`/admin/conversations/${conversation.id}/unmask`, { reason: 'vérification du numéro signalé' }).expect(403);
+    const shown = (await sa.post(`/admin/conversations/${conversation.id}/unmask`, { reason: 'vérification du numéro signalé' }).expect(200)).body.data;
+    expect(JSON.stringify(shown)).toContain(phone);
+    expect(await db.auditLog.count({ where: { action: 'viewer.unmask', entityId: conversation.id } })).toBe(1);
+    expect(JSON.stringify(seen)).not.toContain(phone);
+
+    // the 8th message reported: 6 up to it + the 4 that followed
+    const one = (await owner.post('/safety/reports', { type: 'ai_message', messageId: rows[7]!.id, reason: 'ai_incorrect', details: 'huitième message' }).expect(201)).body.data;
+    const around = (await db.report.findUniqueOrThrow({ where: { id: one.id } })).excerpt as { messages: { text: string; reported: boolean }[] };
+    expect(around.messages.map((m) => m.text.split(' :')[0])).toEqual(['message 3', 'message 4', 'message 5', 'message 6', 'message 7', 'message 8', 'message 9', 'message 10', 'message 11', 'message 12']);
+    expect(around.messages.filter((m) => m.reported).map((m) => m.text)).toEqual(['message 8']);
+    // the last message reported: nothing follows, the 10 up to it
+    const last = (await owner.post('/safety/reports', { type: 'ai_message', messageId: rows[13]!.id, reason: 'ai_incorrect', details: 'dernier message' }).expect(201)).body.data;
+    const tail = (await db.report.findUniqueOrThrow({ where: { id: last.id } })).excerpt as { messages: { text: string; reported: boolean }[] };
+    expect(tail.messages).toHaveLength(10);
+    expect(tail.messages.at(-1)).toMatchObject({ text: 'message 14', reported: true });
+  });
+
   it('AT-SAFE-03 report + "bloquer aussi" ⇒ masked extract in the admin queue; "liste noire plateforme" ⇒ CustomerBlock(source=platform) in every workspace, merchant unblock refused, reporter notified', async () => {
     const owner = await asOwner(app);
     const op = await asOperator(app, owner.workspaceId);

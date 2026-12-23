@@ -31,7 +31,7 @@ Les jours sont comptés à l'heure d'Algérie. La période est gardée quand vou
 | « Canaux » | Pages actives, abonnés, conversations Facebook et Instagram, messages reçus, messages non envoyés hors fenêtre 24 h ; tableau par page |
 | « Produits » | Unités vendues, meilleur produit, marge moyenne (mode avancé), stock dormant, ventes par catégorie, produits demandés à l'IA, « Demandé mais absent » |
 | « Commandes » | Commandes par source, taux de confirmation, livrées, annulées (dont faux numéros), retournées, paniers abandonnés, motifs d'annulation, moyens de paiement, carte par wilaya |
-| « Livraison » | Colis expédiés, délai moyen de livraison, livrées à la 1re tentative, échecs ouverts, frais transporteur comparés aux frais facturés ; tableau par transporteur |
+| « Livraison » | Colis expédiés, délai moyen de livraison, livrées à la 1re tentative, échecs ouverts, frais transporteur comparés aux frais facturés, « DA payés de votre poche » (différence des colis facturés moins cher que le transporteur, avec leur nombre, et ce que vous gardez sur les colis facturés plus cher) ; tableau par transporteur |
 
 Beaucoup de chiffres et de lignes sont cliquables : ils ouvrent la liste filtrée (commandes, produits…) qui se cache derrière, sur la même période.
 

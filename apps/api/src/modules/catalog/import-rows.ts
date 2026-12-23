@@ -1,6 +1,7 @@
 // CAT-06 / FL-12 — pure part of the catalogue import: header aliases (FR / EN / AR, as V1), cell parsing, row validation,
 // preview. No database here: the service passes what the rows must be checked against.
 import { CATALOG_MAX_MONEY, CATALOG_MAX_QTY, formatNumber, IMPORT_FIELDS, IMPORT_REQUIRED_FIELDS, VARIANTS_MAX, type ImportField, type ImportPreviewResult, type ImportPreviewRow } from '@djaber/shared';
+import { planLimitCode } from '../../core/errors/plan-limit';
 
 /** Lowercase, accents dropped, letters and digits only: "Prix d’achat" → "prixdachat". Arabic letters are kept. */
 export const normalizeHeader = (value: unknown): string =>
@@ -353,7 +354,7 @@ export const buildPreview = (input: {
   for (const r of parsed) {
     if (!r.isProduct || r.action !== 'create' || groupBad.has(r.i)) continue;
     if (slots <= 0) {
-      r.errors.push({ field: null, code: 'PLAN_LIMIT', params: { resource: 'products', limit: ctx.limit, current: ctx.current } });
+      r.errors.push({ field: null, code: planLimitCode(ctx.limit, ctx.current), params: { resource: 'products', limit: ctx.limit, current: ctx.current } });
       groupBad.set(r.i, line(r.i));
       overPlanLimit++;
     } else slots--;

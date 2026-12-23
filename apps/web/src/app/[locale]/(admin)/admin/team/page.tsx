@@ -16,11 +16,12 @@ import { AdminDialog, NO_ERRORS, ReasonField, reasonOk, toServerErrors, useOnOpe
 import { usePlatform } from '@/features/admin/platform';
 import { DELETION_LIST } from '@/features/admin/specs';
 import { DataDeletionSection } from '@/features/admin/team/data-deletion';
+import { blockedReasonsText } from '@/features/admin/team/deletion-logic';
 import { ChangeRoleDialog, InviteMemberDialog } from '@/features/admin/team/dialogs';
 import { AdminPill, fullName, useFormats } from '@/features/admin/ui';
 import { useRouter } from '@/i18n/navigation';
 import { toMenuActions } from '@/lib/actions';
-import { errorMessage } from '@/lib/forms';
+import { errorCode, errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
 
@@ -100,7 +101,7 @@ export default function AdminTeamPage() {
     />
   );
   const delState = (r: DeletionRequestAdminDto) => {
-    const extra = r.status === 'grace' ? (r.exportSentAt ? t('admin.team.del.exportSent') : r.membershipsRemoved ? t('admin.team.del.removed') : '') : r.status === 'blocked' ? (r.blockedReasons.length ? r.blockedReasons : [r.blockedReason]).filter(Boolean).join(' + ') : '';
+    const extra = r.status === 'grace' ? (r.exportSentAt ? t('admin.team.del.exportSent') : r.membershipsRemoved ? t('admin.team.del.removed') : '') : r.status === 'blocked' ? blockedReasonsText(t, r.blockedReasons.length ? r.blockedReasons : [r.blockedReason]) : '';
     return <AdminPill group="Deletion.status" value={r.status}>{`${t(`admin.deletion.status.${r.status}`)}${extra ? ` · ${extra}` : ''}`}</AdminPill>;
   };
   const delColumns: Column<DeletionRequestAdminDto>[] = [
@@ -254,7 +255,7 @@ function DeletionDialog({ req, action, onClose }: { req: DeletionRequestAdminDto
   const invalidate = useAdminInvalidate();
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
-  const m = useMutation({ mutationFn: (b: { id: string; a: DelAction; reason: string }) => adminWrite(`/admin/deletion-requests/${b.id}/${b.a.replace('_', '-')}`, 'POST', { reason: b.reason }) });
+  const m = useMutation({ mutationFn: (b: { id: string; a: DelAction; reason: string }) => adminWrite<DeletionRequestAdminDto>(`/admin/deletion-requests/${b.id}/${b.a.replace('_', '-')}`, 'POST', { reason: b.reason }) });
   useOnOpen(!!action, () => {
     setReason('');
     setErrors(NO_ERRORS);
@@ -263,12 +264,16 @@ function DeletionDialog({ req, action, onClose }: { req: DeletionRequestAdminDto
   const submit = async () => {
     setErrors(NO_ERRORS);
     try {
-      await m.mutateAsync({ id: req.id, a: action, reason: reason.trim() });
+      const after = await m.mutateAsync({ id: req.id, a: action, reason: reason.trim() });
       void invalidate('/admin/deletion-requests', '/admin/users');
-      toast(t(`admin.team.del.${action}.done`));
+      // « Résoudre » only checks again (DEL-02): a request that stays BLOQUÉE says so, with the reason in words
+      const still = action === 'resolve' && after?.status === 'blocked' ? blockedReasonsText(t, after.blockedReasons?.length ? after.blockedReasons : [after.blockedReason]) : '';
+      toast(still ? t('admin.team.del.resolve.still', { reason: still }) : t(`admin.team.del.${action}.done`));
       onClose();
     } catch (e) {
-      setErrors(toServerErrors(e, t, ['reason'], { ADMIN_REASON_REQUIRED: 'reason' }));
+      // workflow test 22/12 (PRL-008): « Traiter maintenant » refused while the account still owns a shop — said in the admin's words
+      if (action === 'process_now' && errorCode(e) === 'ACCOUNT_OWNS_WORKSPACE') setErrors({ form: t('admin.team.del.process_now.blocked'), fields: {} });
+      else setErrors(toServerErrors(e, t, ['reason'], { ADMIN_REASON_REQUIRED: 'reason' }));
     }
   };
   return (

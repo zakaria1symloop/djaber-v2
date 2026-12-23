@@ -136,6 +136,8 @@ export class WorkspaceService {
       systemMessages,
       status: ws.status,
       suspendReason: ws.suspendReason,
+      // 04 §16: the detail typed by the admin is « visible to the merchant » (workflow test 22/12, ADW-005)
+      suspendNote: ws.status === 'suspended' ? ws.suspendNote : null,
       deletionScheduledAt: ws.deletionScheduledAt ? ws.deletionScheduledAt.toISOString() : null,
       trustLevel: ws.trustLevel,
       safetyRules: completeSafetyRules(ws.safetyRules),
@@ -172,6 +174,7 @@ export class WorkspaceService {
         readOnly: membership.readOnly,
         status: ws.status,
         suspendReason: ws.suspendReason,
+        suspendNote: ws.status === 'suspended' ? ws.suspendNote : null,
         deletionScheduledAt: ws.deletionScheduledAt ? ws.deletionScheduledAt.toISOString() : null,
         locale: ws.locale,
         timezone: ws.timezone,

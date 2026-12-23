@@ -59,7 +59,7 @@ export function BlockedWordsSheet({ open, onClose, canWrite }: { open: boolean; 
       closeLabel={t('action.close')}
       footer={
         canWrite ? (
-          <Button variant="primary" onClick={() => void submit()} loading={save.isPending} disabled={!dirty} data-testid="words-save">
+          <Button variant="primary" onClick={() => void submit()} loading={save.isPending} disabledReason={dirty ? undefined : t('adminSettings.noChanges')} data-testid="words-save">
             {t('action.save')}
           </Button>
         ) : undefined
@@ -81,7 +81,7 @@ export function BlockedWordsSheet({ open, onClose, canWrite }: { open: boolean; 
                 }}
               >
                 <Input aria-label={t('adminSafety.words.add')} placeholder={t('adminSafety.words.add')} value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={60} data-testid="word-input" />
-                <Button type="submit" disabled={!draft.trim()}>
+                <Button type="submit" disabledReason={draft.trim() ? undefined : t('adminSafety.words.addEmpty')} data-testid="word-add">
                   {t('action.add')}
                 </Button>
               </form>
@@ -114,14 +114,13 @@ export function BlockedWordsSheet({ open, onClose, canWrite }: { open: boolean; 
 }
 
 /* ---------- Règles automatiques + liste noire + export ---------- */
-export function AutoRulesSheet({ open, onClose, canWrite }: { open: boolean; onClose: () => void; canWrite: boolean }) {
+/**
+ * « Export mensuel pour les stores » of the sheet. It is a write of the screen (`GET /admin/safety/export` asks
+ * `admin.safety.write`): a role that only reads does not see it — like « + Ajouter » and the ✕ of the blacklist above —
+ * instead of a button that answered « accès refusé » (run of 22/12, SAF-011).
+ */
+export function ComplianceExport({ canWrite }: { canWrite: boolean }) {
   const t = useT();
-  const locale = useLocaleCode() as AppLocale;
-  const rules = useAutoRules(open);
-  const [page, setPage] = useState(1);
-  const blacklist = useBlacklist({ page, pageSize: 25, active: true }, open);
-  const [adding, setAdding] = useState(false);
-  const [revoking, setRevoking] = useState<BlacklistRowDto | null>(null);
   const [month, setMonth] = useState(previousMonth());
   const [exporting, setExporting] = useState(false);
   /** 202 job → polls `GET /admin/safety/export/:jobId` with a progress toast, then the download link (24 h). */
@@ -151,7 +150,29 @@ export function AutoRulesSheet({ open, onClose, canWrite }: { open: boolean; onC
       setExporting(false);
     }
   };
+  if (!canWrite) return null;
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="ts-label-section uppercase text-text-muted">{t('adminSafety.export.title')}</h3>
+      <div className="flex items-end gap-2">
+        <Input type="month" aria-label={t('adminSafety.export.month')} value={month} onChange={(e) => setMonth(e.target.value)} className="w-44" />
+        <Button onClick={() => void exportMonth()} loading={exporting} disabledReason={/^\d{4}-\d{2}$/.test(month) ? undefined : t('adminSafety.export.noMonth')} data-testid="safety-export">
+          {t('action.export')}
+        </Button>
+      </div>
+      <p className="ts-label-micro text-text-muted">{t('adminSafety.export.note')}</p>
+    </section>
+  );
+}
 
+export function AutoRulesSheet({ open, onClose, canWrite }: { open: boolean; onClose: () => void; canWrite: boolean }) {
+  const t = useT();
+  const locale = useLocaleCode() as AppLocale;
+  const rules = useAutoRules(open);
+  const [page, setPage] = useState(1);
+  const blacklist = useBlacklist({ page, pageSize: 25, active: true }, open);
+  const [adding, setAdding] = useState(false);
+  const [revoking, setRevoking] = useState<BlacklistRowDto | null>(null);
   return (
     <SideSheet open={open} onClose={onClose} title={t('adminSafety.header.rules')} subtitle={t('adminSafety.rules.subtitle')} width={460} closeLabel={t('action.close')}>
       <div className="flex flex-col gap-6" data-testid="auto-rules">
@@ -219,16 +240,7 @@ export function AutoRulesSheet({ open, onClose, canWrite }: { open: boolean; onC
           ) : null}
         </section>
 
-        <section className="flex flex-col gap-2">
-          <h3 className="ts-label-section uppercase text-text-muted">{t('adminSafety.export.title')}</h3>
-          <div className="flex items-end gap-2">
-            <Input type="month" aria-label={t('adminSafety.export.month')} value={month} onChange={(e) => setMonth(e.target.value)} className="w-44" />
-            <Button onClick={() => void exportMonth()} loading={exporting} disabled={!/^\d{4}-\d{2}$/.test(month)} data-testid="safety-export">
-              {t('action.export')}
-            </Button>
-          </div>
-          <p className="ts-label-micro text-text-muted">{t('adminSafety.export.note')}</p>
-        </section>
+        <ComplianceExport canWrite={canWrite} />
       </div>
       <BlacklistAddDialog open={adding} onClose={() => setAdding(false)} />
       <BlacklistRevokeDialog row={revoking} onClose={() => setRevoking(null)} />

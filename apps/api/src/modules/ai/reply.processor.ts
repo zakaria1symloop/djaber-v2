@@ -437,11 +437,13 @@ export class ReplyProcessor implements OnModuleInit {
     // full-test 15/11 AI-CHAT-01: create_order needs a recap of an earlier turn and a phone the customer typed
     const [orderHistory, customerRows] = await Promise.all([
       orderHistoryOf({ conversationId: conv.id, id: { not: run.id } }),
-      prisma.message.findMany({ where: { conversationId: conv.id, author: 'customer' }, orderBy: { createdAt: 'desc' }, take: 200, select: { text: true, transcript: true } }),
+      prisma.message.findMany({ where: { conversationId: conv.id, author: 'customer' }, orderBy: { createdAt: 'desc' }, take: 200, select: { text: true, transcript: true, createdAt: true } }),
     ]);
     // oldest first, as in the playground (journey retest R4-6: a later message choosing one of two phones counts after them)
     // journey re-run J04r-1 (18/11): a message's text and its voice transcript are two lines too — no number runs from one into the other
     const customerHistory = [...customerRows].reverse().map((m) => [m.text ?? '', m.transcript ?? ''].filter((x) => x.trim()).join('\n')).join('\n');
+    // PV-DJABER-03 D6: the same messages with their time — the delivery company the customer prefers is read from the ones written after the recap asked
+    const customerSaid = [...customerRows].reverse().map((m) => ({ text: [m.text ?? '', m.transcript ?? ''].filter((x) => x.trim()).join('\n'), at: m.createdAt })).filter((m) => m.text);
 
     mark('prompt');
     // --- model loop ------------------------------------------------------------------------------------------------------------
@@ -449,7 +451,7 @@ export class ReplyProcessor implements OnModuleInit {
       runId: run.id,
       prompt,
       // retest 12/11: a handoff is checked against the customer's words of this batch (handoff-judge)
-      toolCtx: { workspaceId: conv.workspaceId, agent, conversationId: conv.id, clientId: conv.clientId, channelId: conv.channelId, runId: run.id, dryRun: false, shopOptions: turnCtx.prompt.workspace.options, customerText: batch.plain, unclearStreak: ctx.unclearStreak ?? 0, orderHistory, customerHistory, ordering: !!ctx.chosen?.length || !!latestRecap(orderHistory), takenIds: [...(ctx.chosen ?? []).map((c) => c.productId), ...matchedIds, ...(ctx.lastProductIds ?? [])] },
+      toolCtx: { workspaceId: conv.workspaceId, agent, conversationId: conv.id, clientId: conv.clientId, channelId: conv.channelId, runId: run.id, dryRun: false, shopOptions: turnCtx.prompt.workspace.options, customerText: batch.plain, unclearStreak: ctx.unclearStreak ?? 0, orderHistory, customerHistory, customerSaid, ordering: !!ctx.chosen?.length || !!latestRecap(orderHistory), takenIds: [...(ctx.chosen ?? []).map((c) => c.productId), ...matchedIds, ...(ctx.lastProductIds ?? [])] },
       temperature: turnCtx.temperature,
       maxTokens: turnCtx.maxTokens,
       deadline,

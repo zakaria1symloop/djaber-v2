@@ -10,6 +10,7 @@ import { AuditService } from '../../core/audit/audit.service';
 import { ConfigService } from '../../core/config/config.service';
 import { CryptoService } from '../../core/crypto/crypto.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
+import { planLimitCode } from '../../core/errors/plan-limit';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { RedisService } from '../../core/redis/redis.provider';
 import { can } from '../../core/rbac/permission-matrix';
@@ -294,7 +295,7 @@ export class ConnectService {
       const keepsPause = !!own && own.status === 'paused' && (own.pausedReason === 'plan' || own.pausedReason === 'moderation');
       if (p.parentChannelId === null && !heldSlot && !keepsPause) {
         const slots = await pageSlots(tx);
-        if (slots.free < 1) return { skipped: slots.limit >= 0 && slots.current > slots.limit ? 'PLAN_LIMIT_GRANDFATHERED' : 'PLAN_LIMIT' };
+        if (slots.free < 1) return { skipped: planLimitCode(slots.limit, slots.current) };
       }
       const data = {
         name: p.name,

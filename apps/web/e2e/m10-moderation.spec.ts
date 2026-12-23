@@ -122,7 +122,7 @@ test('ADM-10 filters live in the URL; Mots & catégories interdits; read-only fo
   await expect(page.locator('[data-tab=urgent]')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText('Confiance marchand : STANDARD', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Confiance marchand/ }).first().click();
-  await page.getByRole('checkbox', { name: 'TRUSTED' }).click();
+  await page.getByRole('checkbox', { name: 'DE CONFIANCE' }).click();
   await expect(page).toHaveURL(/trustLevel=standard%2Ctrusted|trustLevel=standard,trusted/);
   await page.keyboard.press('Escape');
 

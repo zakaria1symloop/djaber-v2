@@ -552,6 +552,14 @@ function DeliveryTab() {
               <Kpi k={k.firstAttemptPct} name="firstAttemptPct" label={t('analytics.unit.firstAttempt')} meta={t('analytics.delivery.secondAttempt', { pct: fig(hintNum(k.firstAttemptPct, 'secondAttemptPct'), 'pct') })} />
               <Kpi k={k.openFailures} name="openFailures" label={t('analytics.unit.openFailures')} meta={t('analytics.delivery.over48h', { count: n(hintNum(k.openFailures, 'over48h')) })} onClick={() => router.push('/delivery?tab=failed')} />
               <Kpi k={k.courierFees} name="courierFees" label={t('analytics.unit.courierFees')} meta={t('analytics.delivery.customerFees', { value: n(hintNum(k.courierFees, 'customerFees')) })} />
+              {/* PV-DJABER-03 D10: what the shop paid out of its pocket (courier cost above the fee charged) + what it kept elsewhere */}
+              <Kpi
+                k={k.outOfPocket}
+                name="outOfPocket"
+                label={t('analytics.unit.outOfPocket')}
+                meta={t('analytics.delivery.outOfPocket', { count: hintNum(k.outOfPocket, 'parcels') ?? 0 })}
+                sub={(hintNum(k.outOfPocket, 'keptParcels') ?? 0) > 0 ? t('analytics.delivery.feeKept', { amount: n(hintNum(k.outOfPocket, 'kept')), count: hintNum(k.outOfPocket, 'keptParcels') ?? 0 }) : undefined}
+              />
             </KpiRow>
             <ChartAndTable>
               {/* journey J08r-7 #3: deliveries made the same day average « 0 j » — the bars are flat, the period is not empty */}

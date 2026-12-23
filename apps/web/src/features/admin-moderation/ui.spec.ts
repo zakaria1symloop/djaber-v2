@@ -4,7 +4,7 @@
 import { getMessages } from '@djaber/shared';
 import { describe, expect, it } from 'vitest';
 import { makeT } from '@/lib/format-message';
-import { aiReason, rowVerdict } from './ui';
+import { aiFoundText, aiOpinionLine, aiReason, aiVerdictLabel, rowVerdict } from './ui';
 
 const fr = makeT('fr', getMessages('fr'));
 const ar = makeT('ar', getMessages('ar'));
@@ -56,5 +56,29 @@ describe('MOD-032: the pre-screen is not presented as an AI', () => {
     for (const l of ['fr', 'ar', 'en'] as const) for (const k of ['urgency', 'newest', 'oldest', 'label']) expect(getMessages(l)[`adminMod.sort.${k}`], `${l} ${k}`).toBeTruthy();
     expect(fr('adminMod.sort.newest')).toBe('Tri : plus récents d’abord');
     expect(fr('adminMod.sort.oldest')).toBe('Tri : plus anciens d’abord');
+  });
+});
+
+describe('D16 « Avis de l\'IA »: what the AI model answered, in plain words', () => {
+  const opinion = { verdict: 'forbidden' as const, reason: '« dr0gue » n\'est pas autorisé sur Djaber.', found: [{ kind: 'forbidden_word' as const, text: 'dr0gue', field: 'name' }], at: '2026-12-22T10:00:00.000Z', model: 'Claude', decided: null };
+  it('the queue row: « Avis de l\'IA : verdict — reason »; « Décidé par l\'IA » when it decided alone; nothing without an opinion', () => {
+    expect(aiOpinionLine(fr, opinion)).toBe("Avis de l'IA : Interdit — « dr0gue » n'est pas autorisé sur Djaber.");
+    expect(aiOpinionLine(fr, { ...opinion, decided: 'rejected' })).toBe("Décidé par l'IA (Interdit)");
+    expect(aiOpinionLine(fr, { ...opinion, verdict: 'ok', decided: 'approved' })).toBe("Décidé par l'IA (Rien d'interdit)");
+    expect(aiOpinionLine(fr, null)).toBeNull();
+    expect(aiOpinionLine(fr, undefined)).toBeNull();
+    expect(aiOpinionLine(ar, opinion)).toContain(ar('adminMod.ai.verdict.forbidden'));
+    expect(aiOpinionLine(en, opinion)).toBe("AI opinion: Forbidden — « dr0gue » n'est pas autorisé sur Djaber.");
+  });
+  it('the three verdicts and what was found, with its place', () => {
+    expect((['ok', 'doubt', 'forbidden'] as const).map((v) => aiVerdictLabel(fr, v))).toEqual(["Rien d'interdit", 'Doute', 'Interdit']);
+    expect(aiFoundText(fr, { kind: 'forbidden_word', text: 'dr0gue', field: 'name' })).toBe('Mot interdit : « dr0gue » (titre)');
+    expect(aiFoundText(fr, { kind: 'protected_brand', text: 'Nike' })).toBe('Marque protégée : « Nike »');
+    expect(aiFoundText(fr, { kind: 'forbidden_category', text: 'armes', field: 'category' })).toBe('Catégorie interdite : « armes » (catégorie)');
+    // a place the screen does not know is left out, never shown as a key
+    expect(aiFoundText(fr, { kind: 'other', text: 'x', field: 'variants' })).toBe('Autre : « x »');
+  });
+  it('every label exists in the three languages', () => {
+    for (const t of [fr, ar, en]) for (const k of ['title', 'verdict.ok', 'verdict.doubt', 'verdict.forbidden', 'kind.forbidden_word', 'kind.forbidden_category', 'kind.protected_brand', 'kind.sensitive_category', 'kind.other', 'field.name', 'field.description', 'field.category', 'decided.approved', 'decided.rejected', 'advice', 'by']) expect(t.has(`adminMod.ai.${k}`)).toBe(true);
   });
 });

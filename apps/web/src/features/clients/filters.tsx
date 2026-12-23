@@ -187,6 +187,7 @@ export function ClientsFilterPanel({ open, onClose, list, tags, total }: { open:
       summary={total === null ? t('clients.filter.summaryLoading', { count: list.activeCount }) : t('clients.filter.summary', { count: list.activeCount, n: total, results: formatNumber(total) })}
       resetLabel={t('clients.filter.reset')}
       onReset={list.clear}
+      resetDisabledReason={list.filtered ? undefined : t('filters.reset.nothing')}
       applyLabel={total === null ? t('action.apply') : t('clients.filter.show', { count: total })}
       closeLabel={t('action.close')}
     >

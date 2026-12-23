@@ -40,11 +40,18 @@ export const SUBSCRIPTIONS_LIST: ListSpec = {
 
 export const PROMO_LIST: ListSpec = { filters: { state: 'list', kind: 'list' }, sorts: ['createdAt', 'code'], defaultSort: '-createdAt' };
 
+/**
+ * Types of `/admin/cms`: the tabs AND the « Nouvelle entrée » dialog read this one list, so that every type that can be
+ * created has its tab (22/12: « Pages » could be created, then was listed under no tab).
+ */
+export const CMS_TYPES = ['announcement', 'legal', 'help', 'email', 'plan_text', 'system_message_default', 'page'] as const;
+export type CmsTypeKey = (typeof CMS_TYPES)[number];
+
 export const CMS_LIST: ListSpec = {
   filters: { status: 'list', missingLocale: 'text', target: 'text', updatedById: 'text' },
   sorts: ['updatedAt', 'key', 'startsAt'],
   defaultSort: '-updatedAt',
-  tabs: ['announcement', 'legal', 'help', 'email', 'plan_text', 'system_message_default', 'page'],
+  tabs: [...CMS_TYPES],
 };
 
 export const AUDIT_LIST: ListSpec = {

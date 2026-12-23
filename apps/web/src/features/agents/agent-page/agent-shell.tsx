@@ -10,6 +10,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { AppPage } from '@/components/app-page';
 import { QueryError } from '@/components/global-states';
 import { Link, usePathname, useRouter } from '@/i18n/navigation';
+import { opensCurrentPage } from '@/lib/actions';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { relativeTime } from '@/lib/time';
@@ -105,12 +106,13 @@ export function AgentShell({ id, children }: { id: string; children: ReactNode }
                 <Switch checked={a.status === 'active'} label={t('agents.card.activeToggle', { name: a.name })} disabled={actions.busy === `resume:${a.id}`} onCheckedChange={(on) => (on ? void actions.resume(a) : actions.pause(a))} />
               </span>
             ) : null}
-            {actions.canTest ? (
+            {/* sweep 22/12: the header button of the tab the reader is on is not shown (it opened the tab itself) */}
+            {actions.canTest && !opensCurrentPage(`${base}/playground`, pathname) ? (
               <Link href={`${base}/playground`} className={buttonClass()}>
                 {t('action.test')}
               </Link>
             ) : null}
-            {actions.manage ? (
+            {actions.manage && !opensCurrentPage(`${base}/configuration`, pathname) ? (
               <Link href={`${base}/configuration`} className={buttonClass({ variant: 'primary' })}>
                 {t('action.edit')}
               </Link>

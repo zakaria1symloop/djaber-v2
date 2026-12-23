@@ -103,13 +103,14 @@ export function Page404({ homeHref }: { homeHref: string }) {
   );
 }
 
-export function PageSuspended({ reason, supportHref }: { reason: string; supportHref: string }) {
+/** `note` = the detail typed by the platform admin (04 §16: visible to the merchant): the page says WHY, in the admin's words. */
+export function PageSuspended({ reason, note, supportHref }: { reason: string; note?: string | null; supportHref: string }) {
   const t = useT();
   return (
     <SystemPage>
       <SuspendedState
         title={t('state.page.suspended.title')}
-        description={t('state.page.suspended.description', { reason })}
+        description={note?.trim() ? t('state.page.suspended.descriptionNote', { reason, note: note.trim() }) : t('state.page.suspended.description', { reason })}
         action={{ label: t('action.contactSupport'), href: supportHref }}
       />
     </SystemPage>

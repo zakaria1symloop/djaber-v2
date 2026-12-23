@@ -1,0 +1,3 @@
+# Only the screenshots of the failed cases and of the known points (Part A) are kept in git (drive space).
+# The others are rebuilt by `pnpm test:workflow` and stay on the disk of the PC that ran the suite.
+*.png

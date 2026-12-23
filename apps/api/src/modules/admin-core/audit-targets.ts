@@ -39,13 +39,47 @@ const wilayaLabel = (w: { code: string; nameFr: string; nameAr: string }, locale
 const jobKind = (kind: string, locale: Locale) => words(`notification.value.jobKind.${kind}`, locale) ?? words('notification.value.jobKind.other', locale);
 const userName = (u: { firstName: string; lastName: string; email: string } | null | undefined) => (u ? `${u.firstName} ${u.lastName}`.trim() || maskEmail(u.email) : null);
 
+const localName = (v: unknown): string | null => str(obj(v).fr) ?? str(obj(v).en) ?? str(obj(v).ar);
+
+/** `AccountDeletionRequest` ⇒ `admin.audit.entity.account_deletion_request` — the kind of record, in the reader's words. */
+export const entityKey = (entity: string) => `admin.audit.entity.${entity.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()}`;
+/** `PlatformInvitation` ⇒ « Platform invitation »: what is shown for a kind no text names yet — never the stored name. */
+export const humanEntity = (entity: string) => {
+  const w = entity.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  return w.charAt(0).toUpperCase() + w.slice(1);
+};
+/**
+ * The kind of an audited record as the reader's language says it (« Demande de suppression de compte », never
+ * `AccountDeletionRequest` — workflow test 22/12, AUD-002 / AUD-007).
+ */
+export const entityWord = (entity: string, locale: Locale): string => words(entityKey(entity), locale) ?? humanEntity(entity);
+
+/**
+ * Records that are gone, named by the newest row of their own history that still holds a name (the `before` of the row that
+ * deleted an AI model or a preset — tester 15/12 point 57: every earlier row of a deleted model read « AiModel 01a26fb6 »).
+ * `history` is sorted newest first.
+ */
+export const namesFromHistory = (history: { entity: string; entityId: string | null; before: unknown; after: unknown }[]): Map<string, string> => {
+  const out = new Map<string, string>();
+  for (const h of history) {
+    const key = `${h.entity}:${h.entityId}`;
+    if (!h.entityId || out.has(key)) continue;
+    const n = snapshotName(h.before, h.after);
+    if (n) out.set(key, n);
+  }
+  return out;
+};
+/** the most rows read to name the gone records of one page */
+export const HISTORY_ROWS = 400;
+
 /**
  * The name a before / after snapshot gives a record that is gone (deleted webhook, removed member…): its name / title /
  * label, a code or number, a masked e-mail / phone, a URL host. Null when the snapshot holds none.
  */
 export const snapshotName = (before: unknown, after: unknown): string | null => {
   for (const s of [obj(after), obj(before)]) {
-    const n = str(s.displayName) ?? str(s.name) ?? str(s.title) ?? str(s.label) ?? str(s.key) ?? str(s.code) ?? str(s.number) ?? str(s.word) ?? str(s.planName);
+    // a name stored in the three languages (`{ fr, ar, en }`: preset, plan, incident) reads by its French text
+    const n = str(s.displayName) ?? str(s.name) ?? localName(s.name) ?? str(s.title) ?? localName(s.title) ?? str(s.label) ?? str(s.key) ?? str(s.code) ?? str(s.number) ?? str(s.word) ?? str(s.planName);
     if (n) return n.slice(0, 80);
     if (str(s.email)) return maskEmail(str(s.email)!);
     if (str(s.url)) return host(str(s.url)!);
@@ -230,6 +264,13 @@ export async function auditTargetNames(rows: AuditRowLike[], locale: Locale): Pr
     if (!spec || spec.kind !== 'named') continue;
     const n = ((await spec.fromRow?.(r, locale)) ?? snapshotName(r.before, r.after))?.trim();
     if (n) out.set(`row:${r.id}`, n);
+  }
+  // still unnamed: the record is gone and this row holds no name — the other rows of the same record may (its deletion does)
+  const gone = rows.filter((r) => isUuid(r.entityId) && AUDIT_TARGETS[r.entity]?.kind === 'named' && !out.has(`${r.entity}:${r.entityId}`) && !out.has(`row:${r.id}`));
+  if (gone.length) {
+    const pairs = [...new Map(gone.map((r) => [`${r.entity}:${r.entityId}`, { entity: r.entity, entityId: r.entityId! }])).values()];
+    const history = await prisma.auditLog.findMany({ where: { OR: pairs }, orderBy: [{ at: 'desc' }, { id: 'desc' }], take: HISTORY_ROWS, select: { entity: true, entityId: true, before: true, after: true } });
+    for (const [k, n] of namesFromHistory(history)) out.set(k, n);
   }
   return out;
 }

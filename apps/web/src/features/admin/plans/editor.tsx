@@ -14,6 +14,7 @@ import { adminWrite, useAdminGet, useAdminInvalidate } from '../api';
 import { NO_ERRORS, ReasonField, reasonOk, toServerErrors, type ServerErrors } from '../dialog-kit';
 import { useFormats } from '../ui';
 import { draftOf, FeatureChips, MoneyField, SignedField, toPlanInput, yearlyDiscount, type PlanDraft } from './form';
+import { impactLimitLabelKey } from './impact';
 
 const GRID = ['monthlyCredits', 'maxPages', 'maxAgents', 'maxMembers', 'maxProducts', 'maxApiKeys'] as const;
 // full-test 15/11 ADMIN-11: the editor changes what the create form sets (names AR / EN, description, order, every limit,
@@ -136,7 +137,7 @@ export function PlanEditor({ plan, onClose, onArchive, canWrite }: { plan: PlanA
           ) : im ? (
             <>
               {t('admin.plans.edit.impact', { count: im.subscribers })}{' '}
-              {im.overLimit.map((o) => t('admin.plans.edit.overLimit', { limit: t(`admin.plans.edit.${o.limit}`), count: o.count })).join(' ')}{' '}
+              {im.overLimit.map((o) => t('admin.plans.edit.overLimit', { limit: t(impactLimitLabelKey(o.limit)), count: o.count })).join(' ')}{' '}
               {im.priceChangeAt ? t('admin.plans.edit.priceNotice', { date: f.date(im.priceChangeAt) }) : im.subscribers > 0 ? t('admin.plans.edit.priceRule') : null}
             </>
           ) : null}

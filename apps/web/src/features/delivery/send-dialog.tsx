@@ -11,6 +11,7 @@ import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DialogFooter, useOnOpen } from '@/features/orders/dialogs/common';
 import type { Order } from '@/features/orders/contracts';
+import { PreferredCourierNote } from '@/features/orders/preferred-courier';
 import { Link } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
@@ -280,6 +281,8 @@ export function SendToCourierDialog({
                 </>
               ) : null}
             </p>
+            {/* PV-DJABER-03 D6 / D9: the company the customer prefers is recalled — it preselects nothing (the default courier stays proposed) */}
+            <PreferredCourierNote order={order} />
             {/* row 109 (client list 29/11): several couriers connected — which one is proposed, and that it can be changed here */}
             <Field label={t('common.courier')} error={shown('courier')} hint={active.length > 1 ? courierHint(t, active) : undefined}>
               <RadioCards

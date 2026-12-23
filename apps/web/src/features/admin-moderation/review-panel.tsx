@@ -15,7 +15,7 @@ import { errorMessage, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { modApi, useModerationItem, useModerationRefresh, type DecisionKind } from './api';
 import { AGENT_NAME_REASONS, decisionState, flaggedFields, formatScore, formatWaiting, normaliseField, priceGapPct, refusableFields } from './logic';
-import { decisionLabel, flagText, itemTitle, trustLabel, waitUnits } from './ui';
+import { aiFoundText, aiVerdictLabel, decisionLabel, flagText, itemTitle, trustLabel, waitUnits } from './ui';
 
 const FIELD_KEYS: Record<string, string> = { name: 'adminMod.panel.title', title: 'adminMod.panel.title', description: 'adminMod.panel.description', price: 'adminMod.panel.price', category: 'adminMod.panel.category', categoryId: 'adminMod.panel.category' };
 /** Journey J13r-10: a refused field by its label (« Titre », « Image 2 »), never the stored key (`name`, `image:2`). */
@@ -244,12 +244,35 @@ function PanelBody({
           ) : item.aiScore === null ? <FormAlert tone="warning">{t('adminMod.flag.prescreen_unavailable')}</FormAlert> : (
             <p className="ts-label-micro text-text-muted">{t('adminMod.panel.score', { score: formatScore(item.aiScore, locale) })}</p>
           )}
+          {item.aiOpinion ? (
+            // client point D16 (22/12): what the AI model answered about this product — the moderator decides with it in view
+            <div className="rounded-card border border-line-hairline px-3 py-2.5 text-[13px]" data-testid="mod-ai-opinion" data-verdict={item.aiOpinion.verdict}>
+              <div className="ts-label-micro uppercase text-text-muted">{t('adminMod.ai.title')}</div>
+              <p className="mt-1">
+                <span className={item.aiOpinion.verdict === 'forbidden' ? 'font-medium text-accent-alert' : item.aiOpinion.verdict === 'ok' ? 'font-medium text-accent-money' : 'font-medium text-accent-starred'}>{aiVerdictLabel(t, item.aiOpinion.verdict)}</span>
+                {' — '}
+                {item.aiOpinion.reason}
+              </p>
+              {item.aiOpinion.found.length ? (
+                <ul className="mt-1 flex flex-col gap-0.5 text-text-secondary" data-testid="mod-ai-found">
+                  {item.aiOpinion.found.map((x, i) => (
+                    <li key={`${x.kind}-${x.text}-${i}`}>{aiFoundText(t, x)}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {item.aiOpinion.decided ? (
+                <p className="mt-1 ts-label-micro text-text-muted" data-testid="mod-ai-decided">{t(`adminMod.ai.decided.${item.aiOpinion.decided}`)}</p>
+              ) : item.status === 'pending' ? (
+                <p className="mt-1 ts-label-micro text-text-muted">{t('adminMod.ai.advice')}</p>
+              ) : null}
+            </div>
+          ) : null}
           {item.history?.length ? (
             <FlaggedField label={t('adminMod.panel.history')}>
               <ul className="flex flex-col gap-0.5 text-[13px] text-accent-starred" data-testid="mod-history">
                 {item.history.map((h) => (
                   <li key={h.id}>
-                    {[t(`adminMod.status.${h.status}`), h.decision ? decisionLabel(t, h.decision, item.type) : null, formatDateTime(h.decidedAt ?? h.submittedAt, locale), h.reviewer ? `${h.reviewer.firstName} ${h.reviewer.lastName}`.trim() : null].filter(Boolean).join(' · ')}
+                    {[t(`adminMod.status.${h.status}`), h.decision ? decisionLabel(t, h.decision, item.type) : null, formatDateTime(h.decidedAt ?? h.submittedAt, locale), h.reviewer ? `${h.reviewer.firstName} ${h.reviewer.lastName}`.trim() : h.byAi ? t('adminMod.ai.by') : null].filter(Boolean).join(' · ')}
                   </li>
                 ))}
               </ul>
@@ -324,7 +347,7 @@ function PanelBody({
           <div className="mt-5 rounded-card border border-line-hairline px-3 py-2.5 text-[13px]" data-testid="mod-decided">
             <div className="ts-label-micro uppercase text-text-muted">{t('adminMod.panel.decided')}</div>
             <p className="mt-1">
-              {[statusLabel, item.decision ? decisionLabel(t, item.decision, item.type) : null, item.decidedAt ? formatDateTime(item.decidedAt, locale) : null, item.reviewer ? `${item.reviewer.firstName} ${item.reviewer.lastName}`.trim() : null]
+              {[statusLabel, item.decision ? decisionLabel(t, item.decision, item.type) : null, item.decidedAt ? formatDateTime(item.decidedAt, locale) : null, item.reviewer ? `${item.reviewer.firstName} ${item.reviewer.lastName}`.trim() : item.aiOpinion?.decided ? t('adminMod.ai.by') : null]
                 .filter(Boolean)
                 .join(' · ')}
             </p>

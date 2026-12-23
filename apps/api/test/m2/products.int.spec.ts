@@ -406,7 +406,9 @@ describe('variants endpoints', () => {
     const p = await createProduct(owner);
     await db.product.createMany({ data: Array.from({ length: 50 }, (_, i) => ({ workspaceId: owner.workspaceId, sku: `OVER-${i}`, name: `Over ${i}`, price: 100, stock: 1 })) });
     const res = await owner.post(`/products/${p.id}/variants`, { name: 'S', price: 100 }).expect(403);
-    expect(res.body.error).toMatchObject({ code: 'PLAN_LIMIT', params: { resource: 'products', limit: 50, current: 51 } });
+    // 22/12 (04 §14, AT-BIL-08): above the limit the answer is PLAN_LIMIT_GRANDFATHERED — « l'existant est conservé », nothing can be added
+    expect(res.body.error).toMatchObject({ code: 'PLAN_LIMIT_GRANDFATHERED', params: { resource: 'products', limit: 50, current: 51 } });
+    expect((await owner.post('/products', { name: 'Un de plus', price: 100, stock: 1 }).expect(403)).body.error.code).toBe('PLAN_LIMIT_GRANDFATHERED');
   });
 });
 

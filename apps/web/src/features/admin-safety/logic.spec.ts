@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { decisionOffered, decisionOffKey, excerptTime, isOpenReport, periodRange, previousMonth, reportsApiQuery, reportTabCount, reportTabOf, reportTabQuery } from './logic';
+import { decisionOffered, decisionOffKey, excerptTime, isOpenReport, periodRange, previousMonth, reportsApiQuery, reportTabCount, reportTabOf, reportTabQuery, systemReportDetails } from './logic';
+import { blockedWordOfReport } from './logic';
 
 const stats = { open: 4, over24h: 1, handled30d: 38, merchantBlocks7d: 12, merchantsReported30d: 3, blockedWords: 41, autoFiltered7d: 9, tabs: { todo: 4, customers: 2, merchants: 1, aiContent: 1, done: 38 } };
 
@@ -63,5 +64,32 @@ describe('ADM-11 treatment panel', () => {
     expect(excerptTime('2026-10-13T09:41:00Z')).toBe('10:41');
     expect(previousMonth(new Date('2026-10-13T10:00:00Z'))).toBe('2026-09');
     expect(previousMonth(new Date('2026-01-05T10:00:00Z'))).toBe('2025-12');
+  });
+});
+
+describe('system reports (04 §13 platform auto-rules): the stored line is said in words', () => {
+  it('reads the rule, its count and its window from the line the auto-rule stores', () => {
+    expect(systemReportDetails({ reporterKind: 'system', details: 'blocked_by_workspaces:3:7d — blacklist proposed' })).toEqual({ rule: 'blocked_by_workspaces', count: 3, days: 7 });
+    expect(systemReportDetails({ reporterKind: 'system', details: 'merchant_reported_by_customers:12:30d — workspace review' })).toEqual({ rule: 'merchant_reported_by_customers', count: 12, days: 30 });
+    expect(systemReportDetails({ reporterKind: 'system', details: ' blocked_by_workspaces:5:7d ' })).toEqual({ rule: 'blocked_by_workspaces', count: 5, days: 7 });
+  });
+
+  it('leaves everything else as written: a reporter’s own words, another line, no details', () => {
+    // a merchant or a customer who types the same characters keeps their text
+    expect(systemReportDetails({ reporterKind: 'merchant_user', details: 'blocked_by_workspaces:3:7d — blacklist proposed' })).toBeNull();
+    expect(systemReportDetails({ reporterKind: 'end_customer', details: 'Ne livre jamais' })).toBeNull();
+    expect(systemReportDetails({ reporterKind: 'system', details: 'unknown_rule:3:7d' })).toBeNull();
+    expect(systemReportDetails({ reporterKind: 'system', details: 'blocked_by_workspaces:3:7days' })).toBeNull();
+    expect(systemReportDetails({ reporterKind: 'system', details: null })).toBeNull();
+  });
+
+  it('reads the word of a report opened for a platform blocked word in an AI reply', () => {
+    expect(blockedWordOfReport({ reporterKind: 'system', details: 'blocked_word:arnaque' })).toBe('arnaque');
+    expect(blockedWordOfReport({ reporterKind: 'system', details: ' blocked_word: carte bancaire ' })).toBe('carte bancaire');
+    // a person who types the same characters keeps their text; an empty word or another line is left as written
+    expect(blockedWordOfReport({ reporterKind: 'merchant_user', details: 'blocked_word:arnaque' })).toBeNull();
+    expect(blockedWordOfReport({ reporterKind: 'system', details: 'blocked_word:' })).toBeNull();
+    expect(blockedWordOfReport({ reporterKind: 'system', details: 'blocked_by_workspaces:3:7d' })).toBeNull();
+    expect(blockedWordOfReport({ reporterKind: 'system', details: null })).toBeNull();
   });
 });

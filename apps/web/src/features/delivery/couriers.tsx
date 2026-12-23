@@ -4,8 +4,8 @@
 // default / active, test: en cours ≤ 10 s / OK latency + wilayas / refusé COURIER_CREDENTIALS_INVALID / injoignable
 // COURIER_UNAVAILABLE — save allowed) and "Supprimer le transporteur" (blocked COURIER_HAS_ACTIVE_SHIPMENTS → Désactiver).
 // States: skeleton · [E] no account (provider cards with "+ Ajouter") · cards · 403 without `delivery.manage`.
-import { completeShopOptions, formatNumber, formatPhoneDz, type AppLocale, type CourierPlatform, type YalidinePlatform } from '@djaber/shared';
-import { Button, Card, Checkbox, ConfirmDialog, CourierCard, CourierTestResult, Dialog, EmptyState, Field, FormAlert, Input, Ltr, PhoneInput, SegmentedControl, Skeleton, Switch, toast, type CourierTestState, type Tone } from '@djaber/ui';
+import { completeShopOptions, ECOTRACK_COMPANIES, ecotrackCompanyOf, formatNumber, formatPhoneDz, type AppLocale, type CourierPlatform, type YalidinePlatform } from '@djaber/shared';
+import { Button, Card, Checkbox, ConfirmDialog, CourierCard, CourierTestResult, Dialog, EmptyState, Field, FormAlert, Input, Ltr, PhoneInput, SegmentedControl, Select, Skeleton, Switch, toast, type CourierTestState, type Tone } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Truck } from 'lucide-react';
 import { conflictOf, usePatchWorkspace, useWorkspaceCache } from '@/features/workspace/api';
@@ -26,6 +26,7 @@ import { relativeTime } from '@/lib/time';
 import { COURIER_ACTION } from './action-keys';
 import { deliveryApi, deliveryKeys, useCourierProviders, useCouriers, useGeoWilayas } from './api';
 import type { CourierAccount, CourierInput, CourierPatch, CourierProvider, CourierProviderInfo, CourierTestResult as TestResult } from './contracts';
+import { ECOTRACK_OTHER, ecotrackPickOf, pickEcotrackCompany } from './ecotrack';
 import { WilayaCombobox, wilayaLabel } from './geo';
 import { courierName, credentialErrors, isDuplicateCourier, otherHostHint } from './logic';
 import { formatPhoneOnBlur, phonePreviewLine } from '@/lib/phone';
@@ -332,7 +333,10 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
   const [error, setError] = useState<string | null>(null);
   const [serverFields, setServerFields] = useState<Record<string, string>>({});
   const [test, setTest] = useState<{ state: CourierTestState; label: string; detail?: string } | null>(null);
+  // PV-DJABER-02 D8, the EcoTrack company list: « Autre » picked while no address is typed yet, and the name the last pick proposed
+  const [eco, setEco] = useState({ other: false, proposed: '' });
   useOnOpen(open, () => {
+    setEco({ other: false, proposed: '' });
     setProvider(account?.provider ?? initial);
     setPlatform(account?.platform ?? defaultPlatform(account?.provider ?? initial));
     setF(formOf(account, existing));
@@ -350,6 +354,11 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
   const credErr = provider === 'manual' ? {} : credentialErrors(fields.map((x) => ({ name: x.key, secret: x.type === 'secret', url: x.type === 'url' })), f.creds, editing);
   const err = (k: string) => (touched ? (credErr[k] ? t(credErr[k]!) : undefined) : undefined) ?? (serverFields[k] ? (t.has(serverFields[k]!) ? t(serverFields[k]!, { max: '', min: '' }) : serverFields[k]) : undefined);
   const set = (p: Partial<Form>) => setF((x) => ({ ...x, ...p }));
+  // PV-DJABER-02 D8 (22/12): EcoTrack groups many delivery companies — the company of the address typed (or saved), and the
+  // entry of the list that address stands for; the address field below stays editable
+  const ecoUrl = f.creds.baseUrl ?? '';
+  const ecoCompany = provider === 'ecotrack' ? ecotrackCompanyOf(ecoUrl.trim() ? ecoUrl : current?.baseUrl) : null;
+  const ecoPick = ecotrackPickOf(ecoUrl, eco.other);
   // Yalidine ⇄ Guepex on an existing account: the saved keys move to the other host (sent with the next save / test)
   const hostChanged = !!current && current.provider === 'yalidine' && !!current.platform && platform !== current.platform;
   const taken = !current && provider !== 'manual' && provider !== 'ecotrack' && existing.some((c) => c.provider === provider && (!plat || (c.platform ?? 'procolis') === platform));
@@ -460,7 +469,9 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
             onChange={(p) => {
               setProvider(p);
               setPlatform(defaultPlatform(p));
-              set({ creds: {} });
+              // the name proposed for an EcoTrack company does not follow to another courier
+              set({ creds: {}, ...(eco.proposed && f.displayName.trim() === eco.proposed ? { displayName: '' } : {}) });
+              setEco({ other: false, proposed: '' });
               setTouched(false);
               setTest(null);
               setServerFields({});
@@ -498,6 +509,40 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
             {plat ? <FormAlert tone="info">{t(`couriers.platform.${plat.key}.hint`)}</FormAlert> : null}
             {taken ? <FormAlert tone="warning">{t('couriers.taken', { name: plat ? t(`couriers.platform.${platform}`) : t(`couriers.provider.${provider}`) })}</FormAlert> : null}
             <p className="ts-label-micro !normal-case text-text-muted">{t('couriers.fieldsHint')}</p>
+            {provider !== 'ecotrack' ? null : current ? (
+              ecoCompany ? (
+                <p className="ts-label-micro !normal-case text-text-muted" data-testid="ecotrack-company-current">
+                  {t('couriers.ecotrack.company.current', { name: ecoCompany.name })}
+                </p>
+              ) : null
+            ) : (
+              // D8: picking a company fills the address and proposes its name as the displayed name; both stay editable
+              <Field label={t('couriers.ecotrack.company')} htmlFor="cr-eco-company" hint={t(ecoPick === ECOTRACK_OTHER ? 'couriers.ecotrack.company.otherHint' : 'couriers.ecotrack.company.hint')}>
+                <Select
+                  id="cr-eco-company"
+                  value={ecoPick}
+                  data-testid="ecotrack-company"
+                  onChange={(e) => {
+                    const next = pickEcotrackCompany(e.target.value, { baseUrl: ecoUrl, displayName: f.displayName, proposed: eco.proposed });
+                    setEco({ other: e.target.value === ECOTRACK_OTHER, proposed: next.proposed });
+                    set({ creds: { ...f.creds, baseUrl: next.baseUrl }, displayName: next.displayName });
+                    setTest(null);
+                    setServerFields({});
+                    setError(null);
+                  }}
+                >
+                  <option value="" disabled>
+                    {t('couriers.ecotrack.company.choose')}
+                  </option>
+                  {ECOTRACK_COMPANIES.map((c) => (
+                    <option key={c.slug} value={c.slug}>
+                      {c.name}
+                    </option>
+                  ))}
+                  <option value={ECOTRACK_OTHER}>{t('couriers.ecotrack.company.other')}</option>
+                </Select>
+              </Field>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               {fields.map((x) => (
                 <Field key={x.key} label={`${t(`couriers.field.${x.key}`)} *`} htmlFor={`cr-${x.key}`} error={err(x.key)} hint={x.type === 'secret' ? (current?.credentialHints[x.key] ? t('couriers.field.keep', { hint: current.credentialHints[x.key]! }) : t('couriers.field.encrypted')) : undefined}>
@@ -513,8 +558,9 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
                   />
                 </Field>
               ))}
-              <Field label={t('couriers.field.displayName')} htmlFor="cr-name" error={err('displayName')}>
-                <Input id="cr-name" maxLength={60} value={f.displayName} placeholder={info?.name} onChange={(e) => set({ displayName: e.target.value })} />
+              {/* PV-DJABER-03 D7: this is the name the customers read (AI answers, « en route » message, tracking page) */}
+              <Field label={t('couriers.field.displayName')} htmlFor="cr-name" error={err('displayName')} hint={t('couriers.field.displayName.hint')}>
+                <Input id="cr-name" maxLength={60} value={f.displayName} placeholder={ecoCompany?.name ?? info?.name} onChange={(e) => set({ displayName: e.target.value })} />
               </Field>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

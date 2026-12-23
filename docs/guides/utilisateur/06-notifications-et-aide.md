@@ -47,7 +47,9 @@ Un guide qui n'existe pas encore dans votre langue s'affiche en français. Les d
 5. Ajoutez des captures d'écran ou un fichier CSV avec « Joindre un fichier ».
 6. Vérifiez le « Contexte joint (modifiable) », puis cliquez sur « Envoyer ».
 
-Le message « Demande … envoyée » confirme l'envoi : le support vous répond dans l'application et par e-mail.
+Le message « Demande … envoyée » confirme l'envoi, et vous recevez l'e-mail « #T-… reçu » avec le numéro de la demande et la date prévue de la première réponse : le support vous répond dans l'application et par e-mail.
+
+Une boutique peut envoyer dix demandes par heure. Au-delà, le formulaire affiche « Trop de tentatives, réessayez dans … s. » et garde votre message.
 
 ## Suivre vos demandes
 

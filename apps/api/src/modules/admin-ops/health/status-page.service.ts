@@ -36,6 +36,9 @@ export const coveredMs = (intervals: { start: number; end: number }[], from: num
   return total;
 };
 
+/** The post-mortem is public with the RESOLVED incident only (a text saved on an incident still open stays with the team). */
+export const publicPostMortem = (i: Pick<Incident, 'status' | 'postMortem'>): string | null => (i.status === 'resolved' ? i.postMortem?.trim() || null : null);
+
 /** OPS-06 uptime: 100 × (1 − downtime / 90 d) where downtime = major / critical incidents listing the component. */
 export const uptime90d = (incidents: Pick<Incident, 'components' | 'severity' | 'startedAt' | 'resolvedAt'>[], key: string, now = Date.now()) => {
   const down = incidents.filter((i) => i.components.includes(key) && (i.severity === 'major' || i.severity === 'critical')).map((i) => ({ start: i.startedAt.getTime(), end: i.resolvedAt?.getTime() ?? now }));
@@ -101,6 +104,8 @@ export class StatusPageService {
           startedAt: i.startedAt.toISOString(),
           resolvedAt: i.resolvedAt?.toISOString() ?? null,
           durationMinutes: i.resolvedAt ? Math.round((i.resolvedAt.getTime() - i.startedAt.getTime()) / 60_000) : null,
+          // OPS-05 « resolution with post-mortem » (fix 22/12, OPS-005): « publié avec l'incident résolu » — as typed, one text for the three languages
+          postMortem: publicPostMortem(i),
           updates: i.updates.map((u) => ({ at: u.at.toISOString(), status: u.status, body: pick(u.body, locale) })),
         })),
         banner: b?.visible && b.text ? pick(b.text, locale) || null : null,

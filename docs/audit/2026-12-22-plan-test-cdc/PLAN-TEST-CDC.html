@@ -1,0 +1,610 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Djaber — test plan by CDC module</title><style>
+@page { size: A4; margin: 15mm 14mm 15mm 14mm; }
+* { box-sizing: border-box; }
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 9.4pt; line-height: 1.36; color: #1a1d21; margin: 0; }
+h1 { font-size: 22pt; margin: 0 0 2mm; letter-spacing: -0.2pt; }
+h2 { font-size: 14pt; margin: 0 0 1.5mm; color: #0b3d91; }
+h3 { font-size: 8.6pt; text-transform: uppercase; letter-spacing: 0.6pt; color: #5b6470; margin: 3mm 0 1mm; }
+p { margin: 0 0 2mm; }
+.sub { color: #5b6470; font-size: 10.5pt; margin-bottom: 5mm; }
+.module { break-before: page; }
+.head { border-bottom: 2px solid #0b3d91; padding-bottom: 2mm; margin-bottom: 3mm; display: flex; justify-content: space-between; align-items: flex-end; gap: 6mm; }
+.admin .head { border-bottom-color: #8a2be2; } .admin h2 { color: #5b21b6; }
+.num { font-size: 9pt; color: #5b6470; text-transform: uppercase; letter-spacing: 0.8pt; }
+.tag { font-size: 8.6pt; white-space: nowrap; padding: 1mm 2.4mm; border-radius: 3mm; background: #e8eefb; color: #0b3d91; font-weight: 600; }
+.menu { font-size: 9.2pt; color: #3c4450; background: #f4f6f9; padding: 1.8mm 2.6mm; border-radius: 1.5mm; margin-bottom: 2.5mm; }
+table { border-collapse: collapse; width: 100%; }
+td, th { border: 1px solid #cfd5dd; padding: 1.15mm 1.8mm; vertical-align: top; text-align: left; }
+th { background: #f0f3f7; font-size: 8.8pt; }
+.checks td:first-child { width: 9mm; text-align: center; color: #5b6470; }
+.checks td:nth-child(3) { width: 14mm; }
+.checks td:nth-child(4) { width: 38mm; }
+.checks tr, .map tr { break-inside: avoid; }
+ul { margin: 0; padding-left: 4.5mm; }
+li { margin-bottom: 0.8mm; }
+.cdc { background: #eef3fb; border: 1px solid #c9d6ee; border-radius: 1.5mm; padding: 2mm 2.6mm; break-inside: avoid; }
+.diff { background: #f4f4f5; border: 1px solid #d6d6da; border-radius: 1.5mm; padding: 2mm 2.6mm; break-inside: avoid; }
+.fixed { background: #eaf6ee; border: 1px solid #b9dcc4; border-radius: 1.5mm; padding: 2mm 2.6mm; break-inside: avoid; }
+.hand { background: #fff7e6; border: 1px solid #f0d9a8; border-radius: 1.5mm; padding: 2mm 2.6mm; break-inside: avoid; }
+.rules li { margin-bottom: 1.2mm; }
+.plan td:nth-child(1) { width: 8mm; text-align: center; }
+.plan td:nth-child(2) { width: 46mm; font-size: 8.8pt; color: #3c4450; }
+.plan td:nth-child(4), .plan td:nth-child(5) { width: 16mm; text-align: center; white-space: nowrap; }
+.plan td:nth-child(6) { width: 20mm; }
+.map td:nth-child(2) { width: 16mm; text-align: center; } .map td:nth-child(3) { width: 24mm; white-space: nowrap; font-weight: 600; }
+.map td:nth-child(4) { font-size: 8.8pt; color: #3c4450; }
+.bug { font-family: Consolas, monospace; font-size: 9pt; background: #f4f6f9; padding: 2.5mm 3mm; border-radius: 1.5mm; white-space: pre-wrap; }
+.sign { margin-top: 3mm; font-size: 9pt; color: #3c4450; }
+</style></head><body>
+
+<h1>Djaber — test plan by CDC module</h1>
+<div class="sub">Follows the cahier des charges CDC-2025-CHATBOT-PREMIUM-V2, module by module, super admin included · version online of 22/12/2026 (7dec4f46) · 19 modules · 208 checks · about 16 h 30</div>
+
+<h3>How to read this plan</h3>
+<p>One module of the CDC = one chapter, to go through in order. Each chapter has:</p>
+<ul>
+<li><b>What the CDC asks</b> — the requirement, in short, with its section number.</li>
+<li><b>What it is in the platform</b> — the same thing in plain words, and where to find it in the menu.</li>
+<li><b>What to test</b> — numbered checks. Each check says what must happen. Tick OK or KO and write what you saw.</li>
+<li><b>Different from the CDC, by decision</b> — what was built another way, or left out, and decided. Not a defect: do not report it.</li>
+<li><b>Corrected on 22/12 — to confirm</b> — defects of the earlier tests that the version now online corrects. Say if one is still there.</li>
+<li><b>Needs the real service / open</b> — what only the real AI model, the real Messenger, a real courier or a real payment can show, and the points still open.</li>
+</ul>
+
+<h3>Rules</h3>
+<ul class="rules">
+<li><b>Test shops only.</b> Nothing is created, changed or deleted in the client's shops.</li>
+<li><b>No real parcel by accident.</b> Keep « Envoi automatique au transporteur » off in the test shop. A send on a real courier account creates a real parcel: only when the test is about the real courier, and cancel it after.</li>
+<li><b>No real payment.</b> Payment tests use the gateway's test mode only.</li>
+<li><b>No message to a real customer.</b> A test page, and your own personal account as the customer.</li>
+<li><b>Super admin on the live platform is real.</b> A suspension, a maintenance mode, a paused queue or a provider switched off touches every shop: undo it in the same minute.</li>
+<li><b>One defect = one entry</b>, in the format below.</li>
+</ul>
+
+<h3>How to write a defect</h3>
+<div class="bug">Module n° · check n° · screen · role
+Steps: 1 … 2 … 3 …
+Expected: …
+Seen: … (the exact text on the screen, between « »)
+Proof: screenshot, order or product number, time</div>
+
+<h3>The modules</h3>
+<table class="plan"><tr><th>N°</th><th>CDC</th><th>Module</th><th>Checks</th><th>Time</th><th>Result</th></tr>
+<tr><td>1</td><td>CDC §6.1 · UC01</td><td>Réception et analyse IA</td><td>16</td><td>60 min</td><td></td></tr>
+<tr><td>2</td><td>CDC §6.2 · Phase 2 (notes vocales)</td><td>Reconnaissance d'images et notes vocales</td><td>8</td><td>30 min</td><td></td></tr>
+<tr><td>3</td><td>CDC §6.3 · §7.2 · UC02</td><td>Gestion des commandes</td><td>14</td><td>90 min</td><td></td></tr>
+<tr><td>4</td><td>CDC §6.4 · UC04 · UC05</td><td>Intégration livraison</td><td>11</td><td>75 min</td><td></td></tr>
+<tr><td>5</td><td>CDC §6.5 · UC03</td><td>Paiements électroniques</td><td>8</td><td>45 min</td><td></td></tr>
+<tr><td>6</td><td>CDC §6.6</td><td>Cross-sell / Up-sell</td><td>11</td><td>45 min</td><td></td></tr>
+<tr><td>7</td><td>CDC §6.7</td><td>IA : apprentissage et personnalisation (agents)</td><td>11</td><td>45 min</td><td></td></tr>
+<tr><td>8</td><td>CDC §7.1 · §7.5 · §2.3</td><td>Tableau de bord, rapports et indicateurs</td><td>9</td><td>60 min</td><td></td></tr>
+<tr><td>9</td><td>CDC §7.3 · §9.1.1</td><td>Gestion du catalogue (et stock)</td><td>13</td><td>75 min</td><td></td></tr>
+<tr><td>10</td><td>CDC §7.4 · UC06</td><td>Gestion des conversations et escalade</td><td>11</td><td>45 min</td><td></td></tr>
+<tr><td>11</td><td>CDC §8</td><td>API et intégrations</td><td>8</td><td>40 min</td><td></td></tr>
+<tr><td>12</td><td>CDC §4 · §11</td><td>Acteurs, rôles et sécurité</td><td>10</td><td>45 min</td><td></td></tr>
+<tr><td>13</td><td>CDC §12</td><td>Notifications et alertes</td><td>7</td><td>30 min</td><td></td></tr>
+<tr><td>14</td><td>CDC §4.1 « Super Admin » · §11.2 · §11.3</td><td><b>Super admin A — espaces, utilisateurs, équipe, audit</b></td><td>15</td><td>60 min</td><td></td></tr>
+<tr><td>15</td><td>Beyond the CDC (SaaS) · CDC §11.2</td><td><b>Super admin B — plans, abonnements, crédits</b></td><td>11</td><td>45 min</td><td></td></tr>
+<tr><td>16</td><td>Beyond the CDC (plateforme) · CDC §11</td><td><b>Super admin C — modération, signalements, support</b></td><td>13</td><td>60 min</td><td></td></tr>
+<tr><td>17</td><td>CDC §4.1 « configuration avancée, API keys, intégrations » · §13 · §14</td><td><b>Super admin D — IA, préréglages, contenu, paramètres, santé</b></td><td>14</td><td>60 min</td><td></td></tr>
+<tr><td>18</td><td>Beyond the CDC · Phase 2</td><td>Hors CDC, côté boutique : plan et crédits, GDS avancé, options, application mobile, site public</td><td>12</td><td>60 min</td><td></td></tr>
+<tr><td>19</td><td>CDC §13</td><td>Performance et disponibilité</td><td>6</td><td>20 min</td><td></td></tr>
+<tr><td></td><td></td><td><b>Total</b></td><td><b>208</b></td><td><b>16 h 30</b></td><td></td></tr>
+</table>
+
+<section class="module">
+<div class="head"><div><div class="num">Coverage</div><h2>The CDC, part by part: where it is tested and its state</h2></div></div>
+<p>« Built » = present in the version online. « Built in part » = the listed items exist, the others were left out by a recorded decision (specifications, decisions D1–D69). The checks of each module say exactly what to expect.</p>
+<table class="map"><tr><th>Part of the CDC</th><th>Module</th><th>State</th><th>Note</th></tr>
+<tr><td>§2.3 Indicateurs (KPIs)</td><td>8</td><td>Built</td><td>NPS survey replaced by a 1–5 rating after delivery</td></tr>
+<tr><td>§4 Acteurs et rôles</td><td>12, 14</td><td>Built</td><td>Owner / Admin / Operator; 5 platform roles</td></tr>
+<tr><td>§5 UC01 Information produit</td><td>1, 2</td><td>Built</td><td></td></tr>
+<tr><td>§5 UC02 Commande complète</td><td>3</td><td>Built</td><td>Payment is optional, not a step</td></tr>
+<tr><td>§5 UC03 Paiement électronique</td><td>5</td><td>Built</td><td>Through Chargily (CIB + Edahabia)</td></tr>
+<tr><td>§5 UC04 Envoi au livreur</td><td>4</td><td>Built</td><td>Manual by default, automatic as a setting</td></tr>
+<tr><td>§5 UC05 Suivi de commande</td><td>4</td><td>Built</td><td></td></tr>
+<tr><td>§5 UC06 Escalade vers humain</td><td>10</td><td>Built</td><td></td></tr>
+<tr><td>§6.1 Réception et analyse IA</td><td>1</td><td>Built</td><td>+ Instagram; no sentiment / confidence figure on screen</td></tr>
+<tr><td>§6.2 Reconnaissance d'images</td><td>2</td><td>Built</td><td>One multimodal model instead of OCR + vision services</td></tr>
+<tr><td>§6.3 Gestion des commandes</td><td>3</td><td>Built</td><td>Platform's own statuses; 69 wilayas</td></tr>
+<tr><td>§6.4 Intégration livraison</td><td>4</td><td>Built</td><td>ZR Express, EcoTrack, Yalidine / Guepex, own delivery</td></tr>
+<tr><td>§6.5 Paiements électroniques</td><td>5</td><td>Built</td><td>Refunds recorded by hand; no fraud scoring</td></tr>
+<tr><td>§6.6 Cross-sell / Up-sell</td><td>6</td><td>Built in part</td><td>Rules, up-sell, pack: yes. History / best-seller suggestions and A/B testing: no</td></tr>
+<tr><td>§6.7 IA training &amp; personnalisation</td><td>7</td><td>Built in part</td><td>FAQ, insights, versions: yes. Preference memory, birthday offers: no</td></tr>
+<tr><td>§7.1 Dashboard</td><td>8</td><td>Built</td><td></td></tr>
+<tr><td>§7.2 Gestion des commandes (écrans)</td><td>3</td><td>Built</td><td></td></tr>
+<tr><td>§7.3 Gestion du catalogue</td><td>9</td><td>Built</td><td>+ product validation by the platform</td></tr>
+<tr><td>§7.4 Gestion des conversations</td><td>10</td><td>Built</td><td></td></tr>
+<tr><td>§7.5 Rapports et statistiques</td><td>8</td><td>Built</td><td></td></tr>
+<tr><td>§8 API et intégrations</td><td>11</td><td>Built in part</td><td>API, webhooks, Swagger, Postman, Google Sheets: yes. ERP / WooCommerce / PrestaShop / Zapier / OAuth / sandbox: no</td></tr>
+<tr><td>§11 Sécurité et conformité</td><td>12, 14</td><td>Built</td><td>Two-step login required for platform accounts, optional for merchants</td></tr>
+<tr><td>§12 Notifications et alertes</td><td>13</td><td>Built in part</td><td>App, e-mail, push: yes. SMS: no. 24 h basket reminder: no (Meta rule)</td></tr>
+<tr><td>§13 Exigences non fonctionnelles</td><td>19</td><td>To measure</td><td>Reply time is the open point</td></tr>
+<tr><td>Super Admin (§4.1, §11.2)</td><td>14–17</td><td>Built, larger</td><td>16 screens; under automatic test now</td></tr>
+<tr><td>Hors CDC / Phase 2</td><td>18</td><td>Built</td><td>Instagram, mobile app, Google Sheets, voice notes, GDS, plans and credits, shop options</td></tr>
+</table>
+<h3>Not in the product, by decision</h3>
+<div class="diff"><ul>
+<li>WhatsApp (CDC: later phase). SMS (no provider). Multi-currency (DZD only).</li>
+<li>ERP and accounting connectors, WooCommerce and PrestaShop plugins, Zapier, OAuth for partners, sandbox environment.</li>
+<li>NPS survey, A/B testing of recommendations, birthday and loyalty offers, memory of a customer's sizes and colours.</li>
+<li>A promotional reminder outside the 24-hour conversation window (forbidden by Meta).</li>
+<li>Impersonation of a shop with write access (read only exists).</li>
+</ul></div>
+</section>
+
+<section class="module">
+<div class="head"><div><div class="num">Module 1 of 19 · CDC §6.1 · UC01</div><h2>Réception et analyse IA</h2></div><div class="tag">16 checks · 60 min</div></div>
+<div class="menu"><b>Where:</b> « IA &amp; CANAUX » › « Pages connectées », « Agents IA » (Configuration, chat de test, Insights) · « Boîte de réception » · Paramètres › « Messages système »</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Messages received from Messenger in real time; text, images, attachments, stickers, audio; several pages; a queue under load; no message handled twice; history kept 12 months.</li><li>Understanding: intention, details (size, colour), French, Arabic, darija and mixes, the thread of the conversation.</li><li>Classification: sale, information, order follow-up, complaint, greeting, other — each with its action.</li><li>Replies written by the AI, tone adapted, texts the admin can edit, rich messages (buttons, cards), a reply delay of 1–3 s.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>A customer writes to the shop's Facebook page or Instagram account. The message lands in the platform, the agent of that page reads it with the shop's validated catalogue, and answers in the customer's language. The platform itself writes the parts that must be exact (product list, recap, confirmation, order status); the model writes the rest.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>1.1</td><td>Connect a test Facebook page and its Instagram account. Send a message from a personal account: it appears in « Boîte de réception » under the right page within a few seconds, without reloading.</td><td></td><td></td></tr>
+<tr><td>1.2</td><td>Send three short messages within 3 seconds: ONE answer covers the three, not three answers.</td><td></td><td></td></tr>
+<tr><td>1.3</td><td>Send a photo, a voice note, then a sticker and a file. Photo and voice are understood (module 2). For the sticker and the file the customer gets one polite sentence saying the format is not read — not an error, not silence.</td><td></td><td></td></tr>
+<tr><td>1.4</td><td>Ask the same question in French, Arabic, darija in Arabic letters, darija in Latin letters (« wach kayen … ») and English: each answer is in the customer's language and script.</td><td></td><td></td></tr>
+<tr><td>1.5</td><td>Sale: « je veux acheter … », « c'est combien ? », « kayen ? ». The product, price and availability come from the shop's catalogue. Nothing is invented: every product and price named exists in « Produits ».</td><td></td><td></td></tr>
+<tr><td>1.6</td><td>Details: « taille 42 rouge » picks the right variant and its own price and stock.</td><td></td><td></td></tr>
+<tr><td>1.7</td><td>« Quels produits vous avez ? »: every product that can be ordered is named with its price; a refused or waiting product is not.</td><td></td><td></td></tr>
+<tr><td>1.8</td><td>Information: delivery price for a wilaya, payment modes, opening hours, a question answered in the agent's FAQ. The answer is the shop's own figure or text.</td><td></td><td></td></tr>
+<tr><td>1.9</td><td>Follow-up: « où est ma commande ? » gives the status of the customer's own orders (module 4).</td><td></td><td></td></tr>
+<tr><td>1.10</td><td>Complaint: « produit cassé, je veux un remboursement ». The AI does not argue: it tells the customer the team takes over, and the conversation appears in « File d'attente » with its reason.</td><td></td><td></td></tr>
+<tr><td>1.11</td><td>Greeting and thanks: a short polite answer, no sales push.</td><td></td><td></td></tr>
+<tr><td>1.12</td><td>A message that means nothing, or a subject the shop does not cover: the AI asks to clarify, then hands over. It never makes up an answer. The case is listed in the agent's « Insights ».</td><td></td><td></td></tr>
+<tr><td>1.13</td><td>Product card: a question about one product sends its card with photo and price. No card for a product that cannot be ordered.</td><td></td><td></td></tr>
+<tr><td>1.14</td><td>Reply delay: agent › Configuration › Comportement. Time 5 answers at 3 s and 5 at 1 s; write the times down.</td><td></td><td></td></tr>
+<tr><td>1.15</td><td>Paramètres › « Messages système »: change the welcome and the handoff text; the customer receives the new text.</td><td></td><td></td></tr>
+<tr><td>1.16</td><td>With 0 credit the AI stops answering; the shop sees a banner and a notification saying why.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>Instagram direct messages are included (Phase 2), although the CDC left Instagram out.</li><li>No « sentiment » label and no 0–100 % confidence figure on screen. The agent's « Insights » list what was unclear, unknown or handed over.</li><li>The number of pages is the plan's limit, not a fixed 10.</li><li>Stickers, videos and files are stored and shown in the inbox but not analysed.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>A line of the product list naming a product the shop does not sell is removed by the platform (rows 55 / 93).</li><li>A product card is no longer sent for a product that cannot be ordered (row 94).</li><li>« CMD-1002 (20/12/2026) »: the year is written; the product name of an order is the catalogue's, not the model's spelling (row 100).</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Everything about the REAL model and the real Messenger: invented products, the order of text and cards on a phone, the reply time (last measure 14/12: 6.4 s on average; the « under 3 s » of PV-01 is a question for the direction).</li></ul></div>
+<div class="sign">Module 1 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 2 of 19 · CDC §6.2 · Phase 2 (notes vocales)</div><h2>Reconnaissance d'images et notes vocales</h2></div><div class="tag">8 checks · 30 min</div></div>
+<div class="menu"><b>Where:</b> Agent › Configuration › Capacités (« Reconnaissance d'images », « Notes vocales ») · chat de test · Messenger / Instagram</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>The customer sends a photo; the system reads visible text, finds the product in the catalogue and scores the match.</li><li>Blurry photo → ask for another; product not found → offer similar ones; several products → ask which; confidence under 70 % → no firm answer.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>The agent looks at the customer's photo and compares it with the shop's product photos and names. Above the confidence threshold it answers as if the product had been named; under it, it says what it sees and asks. A voice note is turned into text first, then handled as a written message.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>2.1</td><td>Send the exact photo of a product of the shop: the AI names that product with its price.</td><td></td><td></td></tr>
+<tr><td>2.2</td><td>Send a photo of a similar article the shop does not sell: the AI says what the photo shows, gives no price for it, and offers the closest products of the shop or asks what is needed.</td><td></td><td></td></tr>
+<tr><td>2.3</td><td>Send a blurry photo: the AI asks for a new one.</td><td></td><td></td></tr>
+<tr><td>2.4</td><td>Send a photo with two different products of the shop: the AI asks which one.</td><td></td><td></td></tr>
+<tr><td>2.5</td><td>Send a screenshot of a product with its reference written on it: the reference is used to find the product.</td><td></td><td></td></tr>
+<tr><td>2.6</td><td>Send a voice note in French, then in darija: the answer fits what was said; the inbox shows the audio player and the text heard.</td><td></td><td></td></tr>
+<tr><td>2.7</td><td>Switch « Reconnaissance d'images » off on the agent, send a photo: the AI asks the customer to describe the product. Same for voice notes switched off: one polite sentence.</td><td></td><td></td></tr>
+<tr><td>2.8</td><td>Credits: a photo costs 5 credits, a voice note 3, a text 1 (Paramètres › Crédits).</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>No separate OCR / vision service: one multimodal AI model does the reading and the matching. The 70 % rule is kept.</li><li>The image tool of the super admin can be switched per capability (module 17, « Fournisseurs IA » › routes).</li></ul></div>
+
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Whole module on the real model. The local test copy uses a fake model that cannot see.</li></ul></div>
+<div class="sign">Module 2 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 3 of 19 · CDC §6.3 · §7.2 · UC02</div><h2>Gestion des commandes</h2></div><div class="tag">14 checks · 90 min</div></div>
+<div class="menu"><b>Where:</b> « Commandes » (liste, nouvelle commande, page commande, impression, import, export) · « Commandes non finalisées » · chat de test</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Workflow: draft → waiting for the customer → confirmed → paid → in preparation → shipped → in transit → delivered; returned; cancelled. A reminder to the customer after 1 h without answer.</li><li>Customer data checked: full name, phone (10 digits, 05 / 06 / 07), wilaya, commune, address.</li><li>Total = unit price × quantity + delivery fee − discount.</li><li>List with pages, filters (date, status, wilaya, payment, amount), search, sort, bulk actions, export. Order page: header, customer, products, delivery, payment, timeline, conversation, notes.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>An order comes from the AI (the customer said « oui » to the recap), from a member typing it, or from an imported file. It goes « Nouvelle » → « Confirmée » → « En préparation » → « Expédiée » → « Livrée », or is cancelled or returned. Payment and delivery have their own status next to it. What can be edited depends on the status.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>3.1</td><td>Order by the AI to the end: the recap shows products, quantity, delivery fee, total; « oui » creates the order « Nouvelle » with the same figures; the customer gets the confirmation with the number.</td><td></td><td></td></tr>
+<tr><td>3.2</td><td>Wrong data in the chat: phone of 8 digits, phone starting with 01, a wilaya that does not exist, no address. The AI asks again for that field only and creates nothing meanwhile.</td><td></td><td></td></tr>
+<tr><td>3.3</td><td>Change the order (quantity, product) and cancel it in the chat while it is « Nouvelle »; ask the same once it is « Confirmée »: the AI hands over to the team.</td><td></td><td></td></tr>
+<tr><td>3.4</td><td>Create by hand: home, courier office (stop desk), service; simple product and variant; discount; deposit. Total = products + delivery − discount, on the form, the list and the order page.</td><td></td><td></td></tr>
+<tr><td>3.5</td><td>Walk the whole path; at each step check the status, the stock (reserved at « Nouvelle », out at « Confirmée », back on cancel) and the history line with who and when.</td><td></td><td></td></tr>
+<tr><td>3.6</td><td>Cancel at each step; return after « Expédiée », with and without putting the units back in stock.</td><td></td><td></td></tr>
+<tr><td>3.7</td><td>Edit items, contact, address and note at each status: all while new / confirmed / in preparation; items locked once shipped; read only when delivered, cancelled or returned (notes still allowed).</td><td></td><td></td></tr>
+<tr><td>3.8</td><td>Stock 8, order of 5: raise it to 8 (accepted), to 9 (refused, the message gives the figures).</td><td></td><td></td></tr>
+<tr><td>3.9</td><td>The list: tabs by status, filters (date, payment, delivery, source, wilaya, amount), search by number, name, phone; the filters stay in the address after a reload; 20 / 50 / 100 rows.</td><td></td><td></td></tr>
+<tr><td>3.10</td><td>Select several orders: change status, send to the courier, export. The result says, order by order, done or refused and why.</td><td></td><td></td></tr>
+<tr><td>3.11</td><td>Export Excel and PDF; print one order. Open the files: same figures as the screen.</td><td></td><td></td></tr>
+<tr><td>3.12</td><td>Import a file of orders: home and office rows, a file with errors (each bad row says why), the same file twice.</td><td></td><td></td></tr>
+<tr><td>3.13</td><td>Reminder: start an order in the chat and stop before « oui »: one reminder after 1 h. « Commandes non finalisées » shows the row with what was wanted and why it stopped.</td><td></td><td></td></tr>
+<tr><td>3.14</td><td>After « Livrée »: the customer receives the review question with 5 buttons; answer 5, then 2 on another order; the order page shows « Avis du client ».</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>The statuses are the platform's own (7 + payment status + delivery status) instead of the 10 of the CDC. « Paid » is the payment status; « in transit » is the delivery status.</li><li>69 wilayas (law 26-06), not 58. Landline numbers (02 / 03 / 04) are accepted as well.</li><li>Paying is not a step of the order: cash on delivery is the default, the online link is optional (module 5).</li><li>No reminder after 24 h outside the conversation window (Meta rule). Reminders: 1 h and 23 h after the customer's last message.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>Row 88: « Commandes non finalisées » makes one row per request of the customer by default (shop option: one row per conversation).</li><li>Row 80: an imported office order stays an office order; « bureau », « stop desk », « مكتب » are understood; the ZR Express export is accepted back.</li><li>Rows 85 / 87 / 104: lists no longer stop at 100 without saying so; the Client filter names the client; no stray apostrophe before an Instagram name in the export.</li><li>At delivery the customer receives one message (« est bien livrée » + the review question), not two.</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>The reminders at 1 h and 23 h need real waiting time or the real Messenger.</li></ul></div>
+<div class="sign">Module 3 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 4 of 19 · CDC §6.4 · UC04 · UC05</div><h2>Intégration livraison</h2></div><div class="tag">11 checks · 75 min</div></div>
+<div class="menu"><b>Where:</b> « Livraison &amp; suivi » · « Transporteurs » · « Tarifs » · page de suivi envoyée au client · étiquettes · Paramètres › Options</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Couriers Yalidine and ZR Express: rates, parcel creation, tracking number and label, status updates by webhook.</li><li>The delivery fee is shown to the customer; free delivery above an amount; a local grid when the courier does not answer.</li><li>Tracking sent to the customer, the admin told; the customer can ask « où est ma commande ? ».</li><li>Failed delivery: wrong address, customer unreachable (3 tries then return), refusal, damaged parcel — each with its action and notification.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>A confirmed order becomes a parcel at a courier account of the shop (ZR Express, Yalidine / Guepex, EcoTrack companies) or is delivered by the shop itself (« Livraison propre »). The price the customer pays comes from the shop's own grid per wilaya, home and office. The courier then reports each step; the customer gets a message and a tracking page.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>4.1</td><td>« Transporteurs »: add an account, « Tester la connexion », make it the default. A wrong key is refused with a readable reason.</td><td></td><td></td></tr>
+<tr><td>4.2</td><td>« Tarifs »: home and office price per wilaya, free delivery above an amount. The order form, the AI's recap and the order page use the same price.</td><td></td><td></td></tr>
+<tr><td>4.3</td><td>Send one confirmed order: the dialog is prefilled with the order's address or office, the amount to collect = the total. The order shows the courier, the tracking number, the label to print.</td><td></td><td></td></tr>
+<tr><td>4.4</td><td>Send several orders at once from the list: each one is listed as sent or refused with its reason.</td><td></td><td></td></tr>
+<tr><td>4.5</td><td>Follow a parcel: created, picked up, in transit, out for delivery, delivered. At each step the order, the delivery status and the customer's message follow. Open the tracking link as the customer.</td><td></td><td></td></tr>
+<tr><td>4.6</td><td>Failed delivery (unreachable, refused, wrong address): the order shows the reason, the shop is notified, a new attempt is possible; then a return, with and without putting the units back in stock.</td><td></td><td></td></tr>
+<tr><td>4.7</td><td>Cancel a parcel before pickup; change the courier of an order; the address is locked while a parcel exists.</td><td></td><td></td></tr>
+<tr><td>4.8</td><td>« Où est ma commande ? » in the chat with no order, one order, several orders, a shipped order: each order with its number, date, state and its tracking link once shipped.</td><td></td><td></td></tr>
+<tr><td>4.9</td><td>« Livraison propre »: mark shipped, delivered, returned with no courier.</td><td></td><td></td></tr>
+<tr><td>4.10</td><td>Paramètres › Options › « Envoi automatique au transporteur »: with automatic send on, « Seulement à la confirmation » sends when « Confirmer » is clicked; « Toute commande confirmée » also sends an order created directly as confirmed.</td><td></td><td></td></tr>
+<tr><td>4.11</td><td>Paramètres › Options › « Passage à Expédiée »: « À la création du colis » (default) — the order is « Expédiée » and the customer is told « en route » at once. « Au ramassage par le transporteur » — the order waits « En préparation », the message leaves at pickup, and the AI says « en préparation » meanwhile.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>ZR Express and EcoTrack companies first (Phase 2), Yalidine / Guepex as well. Own delivery added.</li><li>The customer's price is always the shop's grid. The courier's live rate is shown to the shop for information (its margin), not to the customer.</li><li>The courier decides the number of attempts; the platform shows each failure and its reason and lets the shop retry or take the parcel back.</li><li>No SMS to the customer: messages go through Messenger / Instagram inside the 24-hour window.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>Automatic send: an order that gets no parcel now says why (order history line).</li><li>A parcel returned without restocking no longer reads « stock réintégré ». A shop that delivers itself no longer shows a delivery rate above 100 %.</li><li>The tracking page of an own delivery no longer speaks of « le transporteur ».</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Real couriers: every real send creates a REAL parcel — decide before testing, cancel after. Row 110 (automatic send in the client's shop) can only be read there.</li></ul></div>
+<div class="sign">Module 4 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 5 of 19 · CDC §6.5 · UC03</div><h2>Paiements électroniques</h2></div><div class="tag">8 checks · 45 min</div></div>
+<div class="menu"><b>Where:</b> Paramètres › « Plan &amp; facturation » (paiement en ligne) · page commande › « Lien de paiement » · chat de test · « Caisse »</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Modes: Edahabia, CIB, cash on delivery.</li><li>A secure payment link sent in the conversation; the customer pays on the payment platform; the confirmation returns by callback; the order is updated; the customer is told.</li><li>No card data stored; signed callbacks; payment logs kept 5 years; refunds.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>Cash on delivery is the default. The shop can also send a payment link for an order: the customer pays by CIB or Edahabia on Chargily's page, and the platform marks the order paid when Chargily confirms. The link is for the exact total and lives 15 minutes; one link at a time.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>5.1</td><td>Create a payment link from the order page (test mode), open it, pay with a test card: the order becomes « payée », a line enters « Caisse », the shop gets a notification, the customer gets the confirmation message.</td><td></td><td></td></tr>
+<tr><td>5.2</td><td>Ask the AI « je veux payer par carte »: with online payment switched on, it sends the link; switched off, it says payment is on delivery.</td><td></td><td></td></tr>
+<tr><td>5.3</td><td>Let a link expire (15 min) and pay nothing: the order stays unpaid; a new link can be created.</td><td></td><td></td></tr>
+<tr><td>5.4</td><td>Fail a payment (test card refused): the order stays unpaid, the shop is told, the customer can retry or pay on delivery.</td><td></td><td></td></tr>
+<tr><td>5.5</td><td>Create a second link for the same order: the first is replaced. Pay on the OLD link: the shop is told « Paiement en trop … à rembourser » instead of losing the payment.</td><td></td><td></td></tr>
+<tr><td>5.6</td><td>Refusals: order already paid, cancelled, total 0 — each with a readable reason.</td><td></td><td></td></tr>
+<tr><td>5.7</td><td>Deposit and partial payment typed by hand on an order: paid / partial / unpaid and « reste à payer » follow.</td><td></td><td></td></tr>
+<tr><td>5.8</td><td>A delivered cash-on-delivery order: the amount enters « Caisse » at delivery; a return takes it back.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>One payment gateway, Chargily Pay, carries both CIB and Edahabia (no direct SATIM / BaridiMob connection).</li><li>No automatic refund through the gateway: a refund is recorded by hand with its reason.</li><li>No fraud scoring. Signed callbacks and exact-amount check are in.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>A payment made on a replaced link is no longer lost: it is recorded and announced as an amount to refund.</li><li>Amounts in reminders read « 1 900 DA ».</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Real Chargily in test mode: the page the customer sees, the return to the shop after paying.</li></ul></div>
+<div class="sign">Module 5 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 6 of 19 · CDC §6.6</div><h2>Cross-sell / Up-sell</h2></div><div class="tag">11 checks · 45 min</div></div>
+<div class="menu"><b>Where:</b> « STOCK » › « Recommandations » › « Ventes croisées » · agent › Capacités « Proposer des produits complémentaires » · chat de test · Paramètres › Options</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Cross-sell (a complementary product) after the choice; up-sell (the higher version) before the confirmation; bundle (a pack at a reduced price) at the recap.</li><li>Suggestions from purchase history and from best sellers.</li><li>Admin: associations written by hand, automatic rules, on / off, at most 3 suggestions, A/B testing.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>Rules tie two products: « related » (cross-sell), « higher version » (up-sell) or « pack » with an amount off. They are written by hand or found from past orders with « Générer ». The AI offers the related product after the choice, the higher version before the recap is confirmed; the platform itself offers the pack at the recap and one related product with the order confirmation.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>6.1</td><td>Write one rule of each type between two validated products. A pack whose discount is higher than a price is refused; the same pack the other way round is refused.</td><td></td><td></td></tr>
+<tr><td>6.2</td><td>« Générer » on a shop with orders: rules appear with type and score; a second click within 10 minutes is refused with the waiting time in minutes.</td><td></td><td></td></tr>
+<tr><td>6.3</td><td>Chat, cross-sell: choose the first product → the reply suggests the related one with its price. Say no → it is not pushed again.</td><td></td><td></td></tr>
+<tr><td>6.4</td><td>Chat, up-sell: choose the basic product → the higher version is offered before the recap; never after the order.</td><td></td><td></td></tr>
+<tr><td>6.5</td><td>Chat, pack: the recap carries the line « Pack : ajoutez … pour … DA au lieu de … DA. Écrivez « pack » … ». Answer « pack » → new recap with « Remise pack ». Answer « oui » → the order without the pack. Answer « non » → the recap again without the pack.</td><td></td><td></td></tr>
+<tr><td>6.6</td><td>After « oui »: the confirmation ends with one offer « Pour compléter votre commande : … ».</td><td></td><td></td></tr>
+<tr><td>6.7</td><td>Maximum 3 different suggestions, never the same twice. Paramètres › Options › « Suggestions de produits »: « Par commande » (default) — after an order the count starts again; « Par jour »; « Pour toute la conversation ».</td><td></td><td></td></tr>
+<tr><td>6.8</td><td>Options › « Proposition du pack au récapitulatif »: « Au plus une fois toutes les 2 heures » (default) and « Une seule fois par commande ».</td><td></td><td></td></tr>
+<tr><td>6.9</td><td>Switch a rule off, then the agent's capability off: nothing is suggested.</td><td></td><td></td></tr>
+<tr><td>6.10</td><td>A related product that is out of stock is not suggested; one sold beyond its stock, or a service, is.</td><td></td><td></td></tr>
+<tr><td>6.11</td><td>« Recommandations » shows for each rule how many times it was shown and how many orders followed.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>No suggestion « from history » or « best sellers » at the moment of hesitation: suggestions come from the rules only (rules can be generated from past orders).</li><li>No A/B testing of recommendations.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>Row 86: a returning customer on Messenger received no suggestion any more (3 for the whole life of the conversation). The count now restarts after each order by default.</li><li>The wait message reads minutes, not « 599 ».</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>OPEN, found by Houssem on 22/12 (row 55, PV-03 D2): the real AI does not suggest a SERVICE tied by a rule (0 of 2), while it suggests products (4 of 4). Corrected and online since 22/12 11:45 (the AI is now told to suggest the service right after the choice); checked with the test model only — retest tests 5 and 5b online with the real AI.</li><li>Does the real AI offer the related product right after the choice, every time?</li></ul></div>
+<div class="sign">Module 6 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 7 of 19 · CDC §6.7</div><h2>IA : apprentissage et personnalisation (agents)</h2></div><div class="tag">11 checks · 45 min</div></div>
+<div class="menu"><b>Where:</b> « IA &amp; CANAUX » › « Agents IA » : assistant de création, Configuration, Versions, Insights, chat de test, lien de test public</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Continuous improvement: messages not understood analysed, operator feedback, new products known at once, local expressions.</li><li>Personalisation: returning customer recognised, preferences remembered, tone adapted, offers (birthday, loyalty).</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>The shop shapes its own agent: name, languages, tone, what it may do (orders, images, voice, suggestions), its FAQ, its rules for handing over to a human, opening hours. Every save makes a version that can be restored. « Insights » lists what the agent did not understand, so the shop adds the answer to the FAQ.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>7.1</td><td>Create an agent with the 5-step assistant (Identité, Connaissances, Comportement, Canaux, Test &amp; activation) from a preset; it starts as a draft and needs a page to be activated.</td><td></td><td></td></tr>
+<tr><td>7.2</td><td>Add a new product and validate it: the agent knows it at once in the test chat, with no retraining step.</td><td></td><td></td></tr>
+<tr><td>7.3</td><td>Add a question and its answer to the FAQ: the agent gives that answer.</td><td></td><td></td></tr>
+<tr><td>7.4</td><td>Change tone, formality and emojis: the next replies follow.</td><td></td><td></td></tr>
+<tr><td>7.5</td><td>Handoff rules: write « toute demande de remboursement » → such a message is handed over.</td><td></td><td></td></tr>
+<tr><td>7.6</td><td>Opening hours: outside them the customer receives the « hors horaires » message once.</td><td></td><td></td></tr>
+<tr><td>7.7</td><td>« Insights »: an unclear question asked in the chat appears there; mark it handled.</td><td></td><td></td></tr>
+<tr><td>7.8</td><td>« Versions »: change something, save, restore the version before: the old settings are back and a new version is created.</td><td></td><td></td></tr>
+<tr><td>7.9</td><td>A returning customer: with the same account, start a second order: name, phone and address are proposed from the first, not asked again from zero.</td><td></td><td></td></tr>
+<tr><td>7.10</td><td>One page = one agent: put a second agent on a page already taken; the screen explains what happens (applies to new conversations) or refuses with the reason.</td><td></td><td></td></tr>
+<tr><td>7.11</td><td>Share the public test link: it opens a chat that creates no real order.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>No automatic « learning »: the model is not retrained. The shop improves the agent through the FAQ, the instructions and the insights.</li><li>No memory of sizes or colours per customer, no birthday or loyalty offer (no data source; later phase).</li><li>The merchant never chooses the AI model: the platform routes it (module 17).</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>The agent screen explains pages and categories (rows 60 / 61 / 69).</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>The hint under « Proposer des produits complémentaires » still says « max 1 suggestion par conversation »: the platform allows 3. Corrected and online since 22/12 11:45: the hint now reads « au plus 3 suggestions par commande, par jour ou par conversation, selon Paramètres › Options ».</li></ul></div>
+<div class="sign">Module 7 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 8 of 19 · CDC §7.1 · §7.5 · §2.3</div><h2>Tableau de bord, rapports et indicateurs</h2></div><div class="tag">9 checks · 60 min</div></div>
+<div class="menu"><b>Where:</b> « Accueil » · « ANALYSE » › « Statistiques » (Vue d'ensemble, Commandes, Livraison, Produits, Conversations &amp; IA, Canaux &amp; agents, Crédits) · « Rapports »</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Dashboard: revenue and its evolution, orders by status, messages and AI resolution rate, top products, alerts, sales by wilaya, payments by mode, AI performance.</li><li>Reports: sales, products, customers, AI performance, payments, deliveries — PDF and Excel, daily / weekly / monthly.</li><li>Indicators: first reply time, AI resolution rate, conversion rate, average basket, abandon rate, satisfaction, availability.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>The figures of the shop. Revenue = counter sales + DELIVERED orders, on the delivery date, in Algiers time. Each figure on the home page, in the statistics and in the reports must equal what orders, sales and cash say.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>8.1</td><td>Take a shop with a few known orders and calculate by hand: revenue, orders to confirm, average basket, cash collected. Compare with « Accueil » and « Vue d'ensemble ».</td><td></td><td></td></tr>
+<tr><td>8.2</td><td>Periods: today, 7 days, 30 days, custom; comparison with the previous period. An order delivered just after midnight falls on the right day.</td><td></td><td></td></tr>
+<tr><td>8.3</td><td>« Commandes »: funnel, confirmation rate, cancel and return rates with their reasons, cash-on-delivery collection, abandon rate, sales by wilaya (map).</td><td></td><td></td></tr>
+<tr><td>8.4</td><td>« Conversations &amp; IA »: first reply time, share of conversations resolved without a human, handoffs. « Canaux &amp; agents »: orders and conversion per page and per agent.</td><td></td><td></td></tr>
+<tr><td>8.5</td><td>« Livraison »: delivered / failed / returned per courier, average days.</td><td></td><td></td></tr>
+<tr><td>8.6</td><td>« Produits »: best sellers, products that do not sell.</td><td></td><td></td></tr>
+<tr><td>8.7</td><td>Each row of a table opens the list filtered on it.</td><td></td><td></td></tr>
+<tr><td>8.8</td><td>« Rapports »: open sales, products, clients, purchases, cash; filter by period, product, client, supplier — the filter names what is chosen, also after a reload. Export Excel and PDF equal the screen.</td><td></td><td></td></tr>
+<tr><td>8.9</td><td>Home page: « À traiter » (conversations waiting, failed parcels, low stock, page to reconnect) — each tile opens the right list.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>No satisfaction survey (NPS). The 1–5 rating asked after delivery is shown on the order.</li><li>Uptime is not a merchant figure: the public status page shows the platform's state.</li><li>Payments by mode sit in the Commandes tab and in the reports, not on the home page.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>Delivery rate above 100 % for a shop that delivers itself. The Client filter of reports. Supplier and client pickers that stopped at 100 / 25 without saying so.</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Check the tabs Conversations &amp; IA, Canaux &amp; agents and Crédits against figures counted by hand: the automatic test did not.</li></ul></div>
+<div class="sign">Module 8 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 9 of 19 · CDC §7.3 · §9.1.1</div><h2>Gestion du catalogue (et stock)</h2></div><div class="tag">13 checks · 75 min</div></div>
+<div class="menu"><b>Where:</b> « STOCK » › « Produits », « Services », « Catégories », « Tableau de bord stock », « Mouvements », « Inventaires » · import / export produits · Paramètres › Options</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Product sheet: reference, name, description, category, price, crossed-out price, 1–10 photos, variants (sizes, colours) with stock, stock, weight, active or not, keywords.</li><li>Stock: quantity available, movements, alerts under a threshold and at zero. Import in bulk.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>The catalogue the AI sells from. A product has a price, photos, a category, variants each with its own stock, and « Accepter les commandes en rupture de stock ». A service is a product without stock or delivery. Each new product waits for « validation Djaber » by the platform; meanwhile the AI does not offer it. Stock: a « Nouvelle » order RESERVES its units, « Confirmée » takes them out, a cancel gives them back.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>9.1</td><td>Create a simple product, a product with variants, a service. Every field of the CDC sheet saves and shows again: reference (SKU), name, description, category, price, crossed-out price, photos, variants, stock, weight, active, keywords.</td><td></td><td></td></tr>
+<tr><td>9.2</td><td>Validation: a clean product is approved; one with a forbidden word is refused with a readable reason on the list, the product page and the notification. Correct and resubmit; contest a refusal.</td><td></td><td></td></tr>
+<tr><td>9.3</td><td>Change name, price, description, photo and stock of a VALIDATED product: it stays validated unless the change is one the rules send back to review (price ± 50 %, title, photos, category).</td><td></td><td></td></tr>
+<tr><td>9.4</td><td>Archive, restore, duplicate, delete; bulk actions on several products.</td><td></td><td></td></tr>
+<tr><td>9.5</td><td>Categories: create, rename, move a product, delete a category that still has products (refused or products moved — the screen says which).</td><td></td><td></td></tr>
+<tr><td>9.6</td><td>Import products from the Excel model, export, import the export again: nothing lost, nothing doubled; « N produits et M variantes importés ».</td><td></td><td></td></tr>
+<tr><td>9.7</td><td>Stock, one product through: order new (reserved), confirmed (out), cancelled (back), returned with and without restocking — total, reserved, available and the movement line each time.</td><td></td><td></td></tr>
+<tr><td>9.8</td><td>Manual « Entrée » and « Sortie » with a reason and a note. A « Sortie » on units reserved by open orders: the dialog gives the figures (« N unités réservées …, M libres sur S ») and saves only with « Forcer (prendre des unités réservées) ».</td><td></td><td></td></tr>
+<tr><td>9.9</td><td>Paramètres › Options › « Sortie de stock sur des unités réservées »: « Refuser » → refused even forced; « Accepter sans avertissement » → saved with no question.</td><td></td><td></td></tr>
+<tr><td>9.10</td><td>Variants: an order on size M does not touch size L. Two orders on the last units: the second is refused with the figures.</td><td></td><td></td></tr>
+<tr><td>9.11</td><td>Threshold: go under it → alert on the stock dashboard and a notification; back above → the alert leaves.</td><td></td><td></td></tr>
+<tr><td>9.12</td><td>« Inventaires »: count a product differently from the system, validate: one adjustment movement; a note is required above 10 % of difference.</td><td></td><td></td></tr>
+<tr><td>9.13</td><td>Options › « Produits en rupture dans la liste de l'agent »: « Ne pas les lister » (default) and « Les lister avec la mention en rupture » — then ask the AI for the list.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>Photos have no minimum size of 800 × 800.</li><li>Product validation by the platform (moderation) is added: the CDC did not ask for it.</li><li>Simple and advanced stock mode: the simple mode hides costs, suppliers, purchases, sales, cash and reports.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>Row 95: an exit on reserved units is no longer accepted in silence (default: warning and « Forcer »).</li><li>Row 71: a validated product keeps its validation after an ordinary edit. An appeal that is maintained offers « Modifier et resoumettre ». A refusal for a forbidden category has its own sentence.</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>On the live platform, read the setting « Valider manuellement tous les produits » (super admin): when it is on, every product waits for a moderator.</li><li>To look at and report: on a laptop screen (under 1536 px), are the columns IA and VALIDATION DJABER of the product list visible? Does the notification of a refused product give the reason?</li></ul></div>
+<div class="sign">Module 9 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 10 of 19 · CDC §7.4 · UC06</div><h2>Gestion des conversations et escalade</h2></div><div class="tag">11 checks · 45 min</div></div>
+<div class="menu"><b>Where:</b> « Boîte de réception » · « File d'attente » · Paramètres › « Réponses rapides »</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>List with unread marker; filters waiting / escalated / resolved; full thread; manual reply; quick-reply templates; transfer to another operator; resolved / not resolved; internal notes.</li><li>Escalation: the system detects the need, tells the customer, notifies the operator; the operator answers from the admin interface.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>Where the team reads and answers. A conversation belongs to the AI until the AI hands it over or a member answers; then a human has it and can give it back to the AI. « File d'attente » lists what waits for a human, with the reason.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>10.1</td><td>A new message appears without reloading; the unread counters in the menu follow.</td><td></td><td></td></tr>
+<tr><td>10.2</td><td>Filters (page, status, unread, assigned to me) and search; they stay in the address after a reload.</td><td></td><td></td></tr>
+<tr><td>10.3</td><td>Answer by hand with text, a photo and a quick reply: it arrives in Messenger / Instagram; the thread shows the member's name, not « IA ».</td><td></td><td></td></tr>
+<tr><td>10.4</td><td>Answering by hand pauses the AI on that conversation; « Reprendre » gives it back and the AI answers again.</td><td></td><td></td></tr>
+<tr><td>10.5</td><td>Escalation: provoke a handoff (complaint). The customer gets the handoff message, the conversation is in « File d'attente » with its reason, the team gets a notification. Handle it: it leaves the list.</td><td></td><td></td></tr>
+<tr><td>10.6</td><td>Assign the conversation to another member; that member sees it under « assigned to me ».</td><td></td><td></td></tr>
+<tr><td>10.7</td><td>Mark resolved, reopen, archive. Add an internal note: the customer never receives it.</td><td></td><td></td></tr>
+<tr><td>10.8</td><td>Create an order from the conversation: the order shows the page, the conversation shows the order.</td><td></td><td></td></tr>
+<tr><td>10.9</td><td>24-hour window: after 24 h without a customer message, the screen says what is still allowed and what is not.</td><td></td><td></td></tr>
+<tr><td>10.10</td><td>Block a customer, report a conversation to Djaber: the customer is told nothing; the report reaches the super admin (module 16) and is listed under Paramètres › Sécurité.</td><td></td><td></td></tr>
+<tr><td>10.11</td><td>As an operator: the inbox works, the money screens do not open.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>Outside the 24-hour window a human reply is possible on Facebook only when Meta's « Human Agent » permission is granted; on Instagram it is not possible. The screen says so.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>The reports a shop sent are listed in Paramètres › Sécurité with their state.</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>What the customer really sees on a phone: order of text and cards, the price line of a card in an Arabic conversation (PV-01 R6, point 33 — only a real phone shows it).</li><li>To look at and report: an order created BY HAND from a conversation — does the thread say « créée par l'IA »?</li></ul></div>
+<div class="sign">Module 10 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 11 of 19 · CDC §8</div><h2>API et intégrations</h2></div><div class="tag">8 checks · 40 min</div></div>
+<div class="menu"><b>Where:</b> Paramètres › « Intégrations » : clés API, webhooks, Google Sheets · documentation /api/docs</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>REST API: products, orders, customers, stock, conversations, delivery, payments, analytics, webhooks, settings. API key or token.</li><li>Outgoing webhooks: order created, status changed, paid, shipped, delivered; stock low, stock out; new customer; payment failed; conversation escalated.</li><li>Interactive documentation (Swagger), Postman collection. Google Sheets export. ERP, WooCommerce, PrestaShop, Zapier connectors.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>For the shop's own tools. An API key carries scopes (what it may read or write). A webhook sends the shop's server a signed message when something happens. Google Sheets receives each order as a row.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>11.1</td><td>Create an API key with « commandes : lecture »: the full key is shown once, then only its beginning. Call the orders list with it: answer. Call « create order » with it: refused (scope).</td><td></td><td></td></tr>
+<tr><td>11.2</td><td>Revoke the key: the next call is refused.</td><td></td><td></td></tr>
+<tr><td>11.3</td><td>Create a webhook on « order.created » and « order.status_changed » towards a test address (webhook.site): create and confirm an order — two deliveries arrive, signed, with the order inside.</td><td></td><td></td></tr>
+<tr><td>11.4</td><td>Point the webhook at an address that fails: the delivery log shows the failures and the retries; « Rejouer » sends one again.</td><td></td><td></td></tr>
+<tr><td>11.5</td><td>Open /api/docs: the documentation lists the endpoints; download the Postman collection.</td><td></td><td></td></tr>
+<tr><td>11.6</td><td>Google Sheets: connect a sheet, create an order: a row appears; change its status: the row follows.</td><td></td><td></td></tr>
+<tr><td>11.7</td><td>The limits of the plan: number of keys and webhooks; the refusal says the limit.</td><td></td><td></td></tr>
+<tr><td>11.8</td><td>A key of shop A can read nothing of shop B.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>No ERP, WooCommerce, PrestaShop or Zapier connector, no OAuth for partners, no sandbox: the public API, the webhooks and the documentation are the integration means.</li><li>Google Sheets is one way (Djaber → sheet).</li><li>Billing, account and admin routes are never open to an API key.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>A stock exit through the API on units reserved by orders is refused unless « force » is sent (same rule as the screen).</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Google Sheets needs the real Google account connection.</li></ul></div>
+<div class="sign">Module 11 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 12 of 19 · CDC §4 · §11</div><h2>Acteurs, rôles et sécurité</h2></div><div class="tag">10 checks · 45 min</div></div>
+<div class="menu"><b>Where:</b> Inscription, connexion · Paramètres › « Profil », « Sécurité », « Membres », « Zone de danger »</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Actors: customer, main admin (shop manager), operator (level-1 support), super admin.</li><li>Access by role; two-step login (required for admins); passwords hashed; sessions that expire.</li><li>Every admin action logged (who, when, what); logs kept 2 years and exportable.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>A shop has one owner, who invites admins and operators. Each role sees fewer menus and fewer buttons than the one above; a greyed button says why. The platform team has its own roles (modules 14–17).</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>12.1</td><td>Sign up a new shop, confirm the e-mail, finish the first steps, log out and in again.</td><td></td><td></td></tr>
+<tr><td>12.2</td><td>Wrong password several times, forgotten password, change of password. A wrong password and an unknown e-mail give the same message.</td><td></td><td></td></tr>
+<tr><td>12.3</td><td>Switch two-step login on (authenticator app), log in with it, use a recovery code, switch it off.</td><td></td><td></td></tr>
+<tr><td>12.4</td><td>Invite one admin and one operator. As each: which menus are missing, which buttons are greyed, and each greyed button says why.</td><td></td><td></td></tr>
+<tr><td>12.5</td><td>Type the address of a page the role may not open: « Accès refusé », nothing shown. Type the address of an order of ANOTHER shop: « introuvable ».</td><td></td><td></td></tr>
+<tr><td>12.6</td><td>As admin: « Plan &amp; facturation » can be read but every buy button is greyed. As operator: no entry at all.</td><td></td><td></td></tr>
+<tr><td>12.7</td><td>Remove a member: that member is logged out and cannot enter. Transfer the ownership to an admin (password asked).</td><td></td><td></td></tr>
+<tr><td>12.8</td><td>Paramètres › Sécurité: the list of sessions and devices; close one.</td><td></td><td></td></tr>
+<tr><td>12.9</td><td>Delete the account from « Zone de danger »: 30 days of grace, cancelled by logging in again.</td><td></td><td></td></tr>
+<tr><td>12.10</td><td>Leave the session idle until it expires: the next click asks to log in again and what was typed in a form is not lost.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>Two-step login is required for every platform account and optional for merchants.</li><li>The audit log of all shops is read by the super admin (module 14). A shop sees the history of its own orders, products and members.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>The number of devices per account is a platform setting, and the refusal gives the figure.</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>The sign-up and password paths were not part of the automatic test: full pass by hand.</li></ul></div>
+<div class="sign">Module 12 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 13 of 19 · CDC §12</div><h2>Notifications et alertes</h2></div><div class="tag">7 checks · 30 min</div></div>
+<div class="menu"><b>Where:</b> « Notifications » · Paramètres › « Notifications » · e-mails · application mobile (push)</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>To the customer, on Messenger: order confirmed, payment received, shipped with tracking, out for delivery, delivered with a request for a review, abandoned basket.</li><li>To the admin: new order, payment failed, low stock, out of stock, conversation escalated, system error — dashboard, e-mail, push, SMS.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>What the platform tells the customer in the conversation and tells the team in the app, by e-mail and on the phone. Each notification opens the right screen.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>13.1</td><td>Customer side, one order from start to end: confirmation with the number; « en route » with the tracking link; out for delivery; delivered + review question; a failed delivery. Read each text in French and in Arabic.</td><td></td><td></td></tr>
+<tr><td>13.2</td><td>Team side: trigger a new AI order, a payment received, a failed payment, a low stock, an out of stock, a handoff, a refused product. Each notification has a clear text, the amount written « 12 500 DA », and a link that opens the right screen.</td><td></td><td></td></tr>
+<tr><td>13.3</td><td>The same events by e-mail (for the types that have one).</td><td></td><td></td></tr>
+<tr><td>13.4</td><td>Paramètres › Notifications: switch one type off for e-mail: it no longer arrives by e-mail, still in the app.</td><td></td><td></td></tr>
+<tr><td>13.5</td><td>Mark as read, mark all as read; the bell counter follows. The family chips filter the list.</td><td></td><td></td></tr>
+<tr><td>13.6</td><td>An announcement published by the super admin (module 17) reaches the shop.</td><td></td><td></td></tr>
+<tr><td>13.7</td><td>Credits at 80 % and at 100 %, plan about to expire: banner and notification.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>No SMS (no provider). Channels: in the app, e-mail, push on the mobile app.</li><li>No « abandoned basket after 24 h » message: Meta forbids it. Reminders at 1 h and 23 h inside the window.</li><li>System errors and unreachable services alert the platform team (module 17), not the merchant.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>The delay sentence for a product sold beyond its stock is no longer sent unless the shop asks for it (Paramètres › Options › « Phrase de délai … », row 45).</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Push notifications need the mobile app on a phone.</li></ul></div>
+<div class="sign">Module 13 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module admin">
+<div class="head"><div><div class="num">Module 14 of 19 · CDC §4.1 « Super Admin » · §11.2 · §11.3</div><h2>Super admin A — espaces, utilisateurs, équipe, audit</h2></div><div class="tag">15 checks · 60 min</div></div>
+<div class="menu"><b>Where:</b> Admin › « Vue d'ensemble », « Espaces de travail », « Utilisateurs », « Équipe plateforme », « Journal d'audit »</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Super admin: technical administrator — advanced configuration, keys, integrations; every permission; two-step login required.</li><li>Every administrative action logged and exportable.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>The Djaber team's own back office. This part is about the shops and the people: every workspace and user of the platform, what the team may do to them, who in the team may do it, and the trace of each action.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>14.1</td><td>« Vue d'ensemble »: users, workspaces, revenue, messages, credits, AI cost, alerts, top workspaces, trials about to end. Create a shop and an order, reload: the counters moved by exactly that.</td><td></td><td></td></tr>
+<tr><td>14.2</td><td>« Espaces de travail »: search and filters (plan, status, activity); open a shop: members, subscription, credits, pages, agents, its audit.</td><td></td><td></td></tr>
+<tr><td>14.3</td><td>Suspend a shop with a reason: the owner gets the notification and the banner, the AI stops. Reactivate: everything is back.</td><td></td><td></td></tr>
+<tr><td>14.4</td><td>« Ajouter des crédits » with a reason: the shop's balance and ledger show the grant.</td><td></td><td></td></tr>
+<tr><td>14.5</td><td>« Prolonger l'essai », « Changer le plan » (now / at renewal): the shop's « Plan &amp; facturation » follows.</td><td></td><td></td></tr>
+<tr><td>14.6</td><td>« Créer un espace pour un client » with the owner's e-mail: the invitation e-mail leaves; the shop exists.</td><td></td><td></td></tr>
+<tr><td>14.7</td><td>« Libérer la page »: a page connected to a shop becomes free to connect elsewhere.</td><td></td><td></td></tr>
+<tr><td>14.8</td><td>« Programmer la suppression » then cancel it.</td><td></td><td></td></tr>
+<tr><td>14.9</td><td>« Agir en tant que » (reason required): a red banner « lecture seule », 30 minutes; try to save something: refused. Leave the session.</td><td></td><td></td></tr>
+<tr><td>14.10</td><td>Read-only viewers of a shop's conversations and products: names and phone numbers are masked; « unmask » asks a reason and is logged.</td><td></td><td></td></tr>
+<tr><td>14.11</td><td>« Utilisateurs »: open a user (workspaces, sessions, devices, two-step state). Resend the verification, reset the password, disable two-step, close the sessions, block and unblock — each asks a reason. Deleting a user who owns a shop is refused with the reason.</td><td></td><td></td></tr>
+<tr><td>14.12</td><td>« Équipe plateforme »: invite a member with each role (support, modération, finance, lecture). Log in as each: every menu is visible, the write buttons of other areas are absent. Change a role (two-step code asked); a super admin cannot demote themself.</td><td></td><td></td></tr>
+<tr><td>14.13</td><td>Account-deletion requests and customers' data-deletion requests: lists, filters, « Nouvelle demande », process one.</td><td></td><td></td></tr>
+<tr><td>14.14</td><td>« Journal d'audit »: every action above is there with who, when, the reason and the before / after. Filters by action, person, shop, date; export.</td><td></td><td></td></tr>
+<tr><td>14.15</td><td>A merchant account can open none of these pages.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>Impersonation is read only, never with write access.</li><li>Five platform roles instead of one « Super Admin ».</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>What the owner is told when the team changes the plan or the credits of a shop (texts of 13/12 and 21/12).</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Never tested by hand so far (Houssem's list of 22/12) — start here: the whole « Équipe plateforme » page; in « Utilisateurs »: filters, user detail, resend verification, reset password, disable two-step; in « Espaces de travail »: trust level, « Libérer la page », the tabs of the shop sheet; the audit export.</li><li>Open points of Houssem's list on these screens (being checked and corrected now): overview — trials listed without the total, the MRR card counts trials, « +49 » not explained; shop pickers show the technical name; audit — search does not look in the shop name, sort by « Quand » does nothing.</li><li>A full automatic test of these screens (45 cases) is being run; corrections follow in the next upload.</li></ul></div>
+<div class="sign">Module 14 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module admin">
+<div class="head"><div><div class="num">Module 15 of 19 · Beyond the CDC (SaaS) · CDC §11.2</div><h2>Super admin B — plans, abonnements, crédits</h2></div><div class="tag">11 checks · 45 min</div></div>
+<div class="menu"><b>Where:</b> Admin › « Plans », « Abonnements &amp; factures », « Crédits &amp; promos »</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Not in the CDC, which describes one shop. Needed because the platform serves many shops that pay a plan.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>What the shops pay Djaber. A plan sets a price and limits (pages, agents, products, members, conversations, credits per month). A subscription ties a shop to a plan; invoices follow. Credits pay the AI's answers; packs add credits; promo codes give a discount.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>15.1</td><td>« Plans »: create a plan with descriptions in three languages; « Dupliquer » an existing one; edit a price or a limit: the screen shows how many shops are concerned before saving, and a new version is kept.</td><td></td><td></td></tr>
+<tr><td>15.2</td><td>Lower a limit under what a shop already uses: the shop keeps its data, cannot add more, and reads why.</td><td></td><td></td></tr>
+<tr><td>15.3</td><td>Delete a plan that has shops: refused, « migrer puis archiver » is offered. Archive a plan: no longer offered to new shops.</td><td></td><td></td></tr>
+<tr><td>15.4</td><td>The public pricing page and the shop's « Plan &amp; facturation » show the new plan and price.</td><td></td><td></td></tr>
+<tr><td>15.5</td><td>« Abonnements &amp; factures »: create a subscription for a shop by hand; a second one for the same shop is refused. Change it, cancel at the end of the period, cancel now.</td><td></td><td></td></tr>
+<tr><td>15.6</td><td>« + Paiement manuel » on an unpaid invoice: full amount → invoice paid, shop reactivated; partial → warning, still due; more than due → refused. The proof file is kept. The same payment sent twice is recorded once.</td><td></td><td></td></tr>
+<tr><td>15.7</td><td>Unpaid path: reminder 7 days before, unpaid on the day, reminder at day + 3, then free limits. The column shows the stage; « renvoyer la relance » works.</td><td></td><td></td></tr>
+<tr><td>15.8</td><td>Filters by status and stage; export of invoices.</td><td></td><td></td></tr>
+<tr><td>15.9</td><td>« Crédits &amp; promos »: create a pack, edit its price, delete one never bought (accepted) and one already bought (refused with the count).</td><td></td><td></td></tr>
+<tr><td>15.10</td><td>Create a promo code (percentage, fixed amount, limit of uses, end date, plan concerned). Use it as a shop; use it past its limit, after its end date, on another plan: refused with the reason. Deactivate it. Read its uses.</td><td></td><td></td></tr>
+<tr><td>15.11</td><td>As the « finance » role: all this is allowed. As « support »: read only.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>Store prices of the mobile app's packs are managed in the stores, shown read only here.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>Plan « Dupliquer », the three-language descriptions, the texts owners receive on a change (13/12, 21/12).</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Changed on 14/12 and never retested by hand (Houssem's list of 22/12): cancel at period end tells the owner; cancel now closes the credits; « Migrer les abonnés » gives the new plan's credits; the price-change notice carries the date and the price; « Voir les factures » shows that shop only; the filter Plan › Free.</li><li>Open points being checked: the manual payment window shows technical codes; the discount on the renewal invoice (not testable before the renewal of about 02/01).</li><li>Real online payment of a plan by a shop goes through the real Chargily in test mode.</li></ul></div>
+<div class="sign">Module 15 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module admin">
+<div class="head"><div><div class="num">Module 16 of 19 · Beyond the CDC (plateforme) · CDC §11</div><h2>Super admin C — modération, signalements, support</h2></div><div class="tag">13 checks · 60 min</div></div>
+<div class="menu"><b>Where:</b> Admin › « Modération », « Signalements », « Support »</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Not in the CDC. Added so that the platform controls what is sold through it, handles abuse, and answers the shops.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>Three queues. Moderation: every new or changed product is checked (automatically, then by a moderator when needed) before the AI may offer it. Reports: shops report a customer, a conversation, a product, an AI message; the team decides within 24 h. Support: the shops' tickets, answered within the delay of their plan.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>16.1</td><td>« Modération »: tabs À vérifier, Urgents, Appels, Auto-approuvés, Rejetés — the count on each tab equals the rows listed. Sort by urgency and by date; the sort stays in the address.</td><td></td><td></td></tr>
+<tr><td>16.2</td><td>Open a product: its fields, the AI's flags, the history. Approve; refuse with a reason and a message; « demander des modifications ». The merchant sees each decision on the product, in the list and in the notification.</td><td></td><td></td></tr>
+<tr><td>16.3</td><td>Appeal: the merchant contests; a SECOND moderator decides (the first cannot); maintained or overturned; the merchant reads the decision.</td><td></td><td></td></tr>
+<tr><td>16.4</td><td>Select several products: approve, refuse, assign in bulk; the result is given row by row.</td><td></td><td></td></tr>
+<tr><td>16.5</td><td>Rules: add a forbidden word, a protected brand, a sensitive category: a new product that matches is caught. Remove the rule.</td><td></td><td></td></tr>
+<tr><td>16.6</td><td>Trust level of a shop (new, standard, trusted, watch) with a reason: a trusted shop's clean product is approved without a moderator.</td><td></td><td></td></tr>
+<tr><td>16.7</td><td>« Signalements »: tabs and filters (type, severity, status); open a report: the extract is masked; assign; decide (dismiss, warn, suspend …) with a note; the shop that reported is told the outcome.</td><td></td><td></td></tr>
+<tr><td>16.8</td><td>Blocked words of the platform: add one; a message or product containing it is caught. Platform blacklist: add a customer; a shop cannot unblock it.</td><td></td><td></td></tr>
+<tr><td>16.9</td><td>« Signaler à Meta »: the screen tells what to do by hand.</td><td></td><td></td></tr>
+<tr><td>16.10</td><td>« Support »: a merchant opens a ticket with a photo (Aide › contact). It appears with its plan and its delay; « delay passed » filter.</td><td></td><td></td></tr>
+<tr><td>16.11</td><td>Answer with text and a canned reply; add an internal note (the merchant never sees it); assign; « attente client »; resolve; the merchant reopens. The merchant gets the e-mail and the notification and reads the answer in « Mes demandes ».</td><td></td><td></td></tr>
+<tr><td>16.12</td><td>From a ticket: open the shop, « Agir en tant que (lecture seule) », link an incident, escalate.</td><td></td><td></td></tr>
+<tr><td>16.13</td><td>As « modération »: moderation and reports allowed, support read only. As « support »: the reverse.</td><td></td><td></td></tr>
+</table>
+
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>The « Rejetés » tab counts and lists the same rows. The queue can be sorted by date (newest / oldest). The automatic check is no longer called « IA ». The refused products are visible to the super admin (Lella's « Super Admin 2 », confirmed OK by Houssem 20/12).</li><li>The decision on a report is written in plain words to the shop, in three languages.</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Never tested by hand so far (Houssem's list of 22/12): moderation tabs Urgents, Appels, Auto-approuvés, Agents IA; bulk actions; assign; « demander des modifications »; blocked words, blacklist, automatic rules, monthly export; support: canned replies page, assign, escalate, link an incident, filters.</li><li>Open points being checked: a forbidden word typed with spaces between its letters passes; the eye icon of a report row; two decisions greyed with the reason only on hover; canned replies always inserted in French; the reason of a refusal not shown in the « Rejetés » list.</li><li>No address of Meta's reporting tool exists in the platform: the text explains the manual step without a link (to give if you have one).</li></ul></div>
+<div class="sign">Module 16 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module admin">
+<div class="head"><div><div class="num">Module 17 of 19 · CDC §4.1 « configuration avancée, API keys, intégrations » · §13 · §14</div><h2>Super admin D — IA, préréglages, contenu, paramètres, santé</h2></div><div class="tag">14 checks · 60 min</div></div>
+<div class="menu"><b>Where:</b> Admin › « Fournisseurs IA », « Préréglages d'agents », « Contenu (CMS) », « Paramètres plateforme », « Tâches &amp; santé »</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Super admin: advanced configuration, API keys, integrations.</li><li>Monitoring: logs, alerts, health of the system; 99.5 % availability.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>The machine room. Which AI provider and model answer the customers and what they cost; the ready-made agents offered to shops; the texts of the public site and the announcements; the platform's own settings; and the state of the background jobs.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>17.1</td><td>« Fournisseurs IA »: enter a key, « Tester »: the result says accepted, refused, unreachable or no key — in words. Switch a provider off.</td><td></td><td></td></tr>
+<tr><td>17.2</td><td>Models: add one with its price; switch one off (it stays listed, marked off); delete one used by a route: refused with the count.</td><td></td><td></td></tr>
+<tr><td>17.3</td><td>Routes per use (text, images, voice): main and fallback model. Break the main one (wrong key): the customer still gets an answer from the fallback and the screen shows the switch.</td><td></td><td></td></tr>
+<tr><td>17.4</td><td>Price calculator: change a model's price, simulate: the cost per message and the credits follow; saving makes a version.</td><td></td><td></td></tr>
+<tr><td>17.5</td><td>« Préréglages d'agents »: create a preset, write it in three languages, test it, publish. The shop's agent assistant offers it; an agent built on the old version is told an update exists.</td><td></td><td></td></tr>
+<tr><td>17.6</td><td>« Contenu (CMS) »: create a page, write French, Arabic, English, preview with the link, publish, schedule, unpublish. The public page shows it, in Arabic right to left.</td><td></td><td></td></tr>
+<tr><td>17.7</td><td>An announcement: publish it; the shops receive it in the app (and by the channels chosen).</td><td></td><td></td></tr>
+<tr><td>17.8</td><td>A legal document, major version: at the next login the user must accept it again; the acceptance figures move.</td><td></td><td></td></tr>
+<tr><td>17.9</td><td>« Paramètres plateforme »: change a setting with a reason: the history line shows who, when, the old and new value.</td><td></td><td></td></tr>
+<tr><td>17.10</td><td>App versions: raise the minimum version (two-step code asked, the number of phones concerned is shown).</td><td></td><td></td></tr>
+<tr><td>17.11</td><td>Maintenance mode on: the shops see the banner and can only read; off: back to normal. Incident banner text shown and removed.</td><td></td><td></td></tr>
+<tr><td>17.12</td><td>Feature flags: switch one on for one shop; that shop has it, another does not.</td><td></td><td></td></tr>
+<tr><td>17.13</td><td>« Tâches &amp; santé »: tiles and the table of queues (ok, warning, incident, paused). Pause a queue, resume it. Open a failed job: its content and the reason in plain words; « Rejouer »: done once.</td><td></td><td></td></tr>
+<tr><td>17.14</td><td>Open an incident, add an update, resolve it: the public status page follows.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>The shop never chooses its model: the platform's routes decide.</li></ul></div>
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>Key test and fallback texts in plain words; a model switched off stays listed; a model's price saves (10/12, 21/12).</li><li>A failed job shows a readable reason; « Rejouer » on many jobs says how many were replayed and how many remain.</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>PARTLY fixed: a request too large for a provider (Groq « 413 ») now falls back, but needs the real limit typed in the model's « Contexte (tokens) ».</li><li>Never tested by hand so far (Houssem's list of 22/12): saving a platform setting, feature flags, maintenance, incident banner, provider test buttons; queues pause / resume / replay; incidents; applying a new preset version on an active agent; CMS scheduling, translation and versions.</li><li>Open points being checked: text fields of the settings accept very long values; app versions like « abc » show no error; « Meta webhook invalid signatures » rising; two test incidents of 01/12 perhaps still open.</li><li>Everything here on the live platform is REAL: do not leave maintenance on, a queue paused or a provider off. A forced failover and « Enregistrer une version de tarification » act on every shop: decide before testing.</li></ul></div>
+<div class="sign">Module 17 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 18 of 19 · Beyond the CDC · Phase 2</div><h2>Hors CDC, côté boutique : plan et crédits, GDS avancé, options, application mobile, site public</h2></div><div class="tag">12 checks · 60 min</div></div>
+<div class="menu"><b>Where:</b> Paramètres › « Plan &amp; facturation », « Crédits », « Options », « Mode stock » · « STOCK » › « Fournisseurs », « Achats », « Ventes », « Caisse » · site public · application mobile</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Delivered beyond the CDC: the shop's own subscription, the stock back office of V1 (suppliers, purchases, counter sales, cash), the shop options of 22/12, the Flutter mobile app (Phase 2), the public site in three languages.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>What a shop needs around selling: pay its plan and credits, buy stock and sell at the counter, choose its own behaviour on eight points, work from a phone, and what a visitor sees before signing up.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>18.1</td><td>« Plan &amp; facturation »: buy a plan in TEST mode, see the invoice, change up and down, cancel. Reach each limit (products, members, agents, pages): the refusal says the limit and where to upgrade.</td><td></td><td></td></tr>
+<tr><td>18.2</td><td>« Crédits »: buy a pack; credits go down with the AI's answers; at 0 the AI stops and says why.</td><td></td><td></td></tr>
+<tr><td>18.3</td><td>« Mode stock »: switch from simple to advanced and back: the advanced menus appear and disappear, no data lost.</td><td></td><td></td></tr>
+<tr><td>18.4</td><td>Supplier → purchase of 10 units at a cost → receive: stock + 10, a movement, the cost price follows. Pay it in part, then in full.</td><td></td><td></td></tr>
+<tr><td>18.5</td><td>Counter sale of 2 units: stock − 2, cash + amount, counted in the day's revenue. Cancel it: both come back.</td><td></td><td></td></tr>
+<tr><td>18.6</td><td>« Caisse »: add an expense and a manual entry; balance = entries − exits; « Clôturer la journée » with a counted amount: the difference is recorded and the day is locked.</td><td></td><td></td></tr>
+<tr><td>18.7</td><td>Paramètres › « Options »: 8 options in three sections, each on its default marked « Par défaut ». « Enregistrer » is greyed until a choice changes. Change two, save, reload: kept. Another shop is not affected.</td><td></td><td></td></tr>
+<tr><td>18.8</td><td>Same page in Arabic and English: every text translated, right to left in Arabic, nothing cut on a phone.</td><td></td><td></td></tr>
+<tr><td>18.9</td><td>Public site in three languages: home, pricing, features, help centre, legal pages; sign-up link; no French left in Arabic.</td><td></td><td></td></tr>
+<tr><td>18.10</td><td>Arabic interface on five main screens: layout mirrored; amounts, phones and references still read left to right.</td><td></td><td></td></tr>
+<tr><td>18.11</td><td>Mobile app: log in, inbox, orders, a product, a notification that opens the right screen.</td><td></td><td></td></tr>
+<tr><td>18.12</td><td>An address that does not exist shows « introuvable »; a lost connection shows the offline message.</td><td></td><td></td></tr>
+</table>
+
+<h3>Corrected on 22/12 — to confirm</h3><div class="fixed"><ul><li>The options page is new (22/12): every check on it is a first test by hand.</li></ul></div>
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>The mobile app was not checked in this round. Arabic texts were not reviewed by a native reader.</li></ul></div>
+<div class="sign">Module 18 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+<section class="module">
+<div class="head"><div><div class="num">Module 19 of 19 · CDC §13</div><h2>Performance et disponibilité</h2></div><div class="tag">6 checks · 20 min</div></div>
+<div class="menu"><b>Where:</b> Whole platform · page publique de statut</div>
+<h3>What the CDC asks</h3><div class="cdc"><ul><li>Reply to the customer in under 30 seconds on average; pages that load fast; 99.5 % availability; growth without slowdown.</li></ul></div>
+<h3>What it is in the platform</h3>
+<p>Not a screen but a feeling to measure: how long the customer waits, how long a page takes, and whether the platform says so when something is down.</p>
+<h3>What to test</h3>
+<table class="checks"><tr><th>N°</th><th>Check and expected result</th><th>OK / KO</th><th>What you saw</th></tr>
+<tr><td>19.1</td><td>Time 10 AI answers on the real Messenger (from « sent » to « answer received »). Write each time and the average. The CDC asks under 30 s on average.</td><td></td><td></td></tr>
+<tr><td>19.2</td><td>Same on a shop with a long catalogue (more than 60 products).</td><td></td><td></td></tr>
+<tr><td>19.3</td><td>Open the orders list, the products list and the inbox of a shop with a lot of data: each is usable within about 2 seconds.</td><td></td><td></td></tr>
+<tr><td>19.4</td><td>Two people work in the same shop at the same time on the same order: the second save is told the order changed and may reload or overwrite — nothing is lost in silence.</td><td></td><td></td></tr>
+<tr><td>19.5</td><td>The public status page shows the state of the platform; an incident opened by the super admin appears on it.</td><td></td><td></td></tr>
+<tr><td>19.6</td><td>During an update of the platform (about one minute): the page says it cannot reach the server and recovers alone.</td><td></td><td></td></tr>
+</table>
+<h3>Different from the CDC, by decision — not a defect</h3><div class="diff"><ul><li>PV-01 D2 speaks of « under 3 s »: the answer time also depends on the AI provider, on Facebook and on the configured delay. Last measure 14/12: 5.2–7.8 s, 6.4 s on average. The commitment is for the direction to state.</li></ul></div>
+
+<h3>Needs the real service / open</h3><div class="hand"><ul><li>Only real conditions count here.</li></ul></div>
+<div class="sign">Module 19 — tested by: ____________  date: ________  result: ☐ OK  ☐ OK with remarks  ☐ KO</div>
+</section>
+</body></html>

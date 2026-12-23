@@ -763,5 +763,8 @@
  "notification.channel.needs_reconnect.released.title": "{page} : page retirée de votre espace par Djaber",
  "notification.channel.needs_reconnect.released.body": "L'IA ne répond plus sur cette page. Écrivez au support si ce n'était pas prévu.",
  "notification.payment.received.surplus.title": "Paiement en trop #{number} : {surplus} à rembourser",
- "notification.payment.received.surplus.body": "Ce paiement en ligne est arrivé alors que la commande ne devait plus ce montant (ancien lien de paiement, commande déjà payée ou clôturée). Remboursez {surplus} au client, puis enregistrez le remboursement sur la commande."
+ "notification.payment.received.surplus.body": "Ce paiement en ligne est arrivé alors que la commande ne devait plus ce montant (ancien lien de paiement, commande déjà payée ou clôturée). Remboursez {surplus} au client, puis enregistrez le remboursement sur la commande.",
+ "state.page.suspended.descriptionNote": "Motif : {reason}. Précision de Djaber : « {note} ». Vos données sont conservées. Contactez le support pour lever la suspension.",
+ "notification.workspace.suspended.detail.title": "Espace suspendu par Djaber : {reason}",
+ "notification.workspace.suspended.detail.body": "Précision : {note}. Vos données sont conservées ; contactez le support pour lever la suspension."
 }

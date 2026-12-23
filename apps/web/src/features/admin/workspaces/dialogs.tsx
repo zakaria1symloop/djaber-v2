@@ -246,6 +246,7 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
       context={`${ws.name} · ${ws.plan.name}`}
       submitLabel={t('action.save')}
       disabled={!planId || same || !reasonOk(reason) || !preview.data}
+      disabledReason={same ? t('admin.ws.plan.same') : undefined}
       pending={s.pending}
       error={s.errors.form}
       onSubmit={() => void s.run(() => adminWrite(`/admin/workspaces/${ws.id}/plan`, 'POST', { planId, cycle, when, reason: reason.trim() }), ['planId', 'reason'], t('admin.ws.plan.done'), { ADMIN_REASON_REQUIRED: 'reason' })}
@@ -277,7 +278,6 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
         ))}
       </div>
       {preview.isError ? <FormAlert>{errorMessage(preview.error, t)}</FormAlert> : null}
-      {same ? <FormAlert tone="info">{t('admin.ws.plan.same')}</FormAlert> : null}
       {p && !same ? (
         <dl className="flex flex-col gap-1.5 rounded-card border border-border-default p-3 text-[13px]" data-testid="plan-preview">
           <div>{t('admin.ws.plan.preview.plan', { from: p.before ? line(p.before) : '—', to: line(p.after) })}</div>
@@ -286,6 +286,15 @@ export function ChangePlanDialog({ ws, open, onClose }: { ws: Ws | null; open: b
           {/* QA 13/12 Q5: a plan given by the platform makes no invoice — said before saving */}
           {p.mode === 'now' && p.after.cycle !== 'none' && p.after.endsAt ? <div data-testid="plan-preview-no-invoice">{t('admin.ws.plan.preview.noInvoice', { amount: f.money(p.after.price), date: f.date(p.after.endsAt) })}</div> : null}
           {p.lostPaidUntil ? <div className="text-accent-alert" data-testid="plan-preview-lost">{t('admin.ws.plan.preview.lost', { date: f.date(p.lostPaidUntil) })}</div> : null}
+          {/* workflow test 22/12 (ADW-023, tester point 28): what the smaller plan puts on hold, said before saving — as in the merchant's own window */}
+          {(['channel', 'agent', 'member'] as const).map((kind) => {
+            const names = (p.paused ?? []).filter((x) => x.type === kind).map((x) => x.name);
+            return names.length ? (
+              <div key={kind} className="text-accent-starred" data-testid={`plan-preview-paused-${kind}`}>
+                {t(`admin.ws.plan.preview.paused.${kind}`, { count: names.length, names: names.join(', ') })}
+              </div>
+            ) : null;
+          })}
           <div className="text-text-muted">{t('admin.ws.plan.preview.told')}</div>
         </dl>
       ) : null}
@@ -381,6 +390,7 @@ export function ScheduleDeletionDialog({ ws, open, onClose }: { ws: Ws | null; o
       destructive
       submitLabel={t('admin.ws.delete.submit')}
       disabled={!reasonOk(reason) || name.trim() !== ws.name}
+      disabledReason={reasonOk(reason) && name.trim() !== ws.name ? t('admin.ws.delete.why.name', { name: ws.name }) : undefined}
       pending={s.pending}
       error={s.errors.form}
       onSubmit={() => void s.run(() => adminWrite(`/admin/workspaces/${ws.id}/schedule-deletion`, 'POST', { confirmName: name.trim(), reason: reason.trim() }), ['reason', 'confirmName'], t('admin.ws.delete.done'), { ADMIN_REASON_REQUIRED: 'reason' })}
@@ -416,6 +426,7 @@ export function TrustLevelDialog({ ws, open, onClose }: { ws: Ws | null; open: b
       context={`${ws.name} · ${t(`enum.Workspace.trustLevel.${ws.trustLevel}`)}`}
       submitLabel={t('action.apply')}
       disabled={!reasonOk(reason) || level === ws.trustLevel}
+      disabledReason={level === ws.trustLevel ? t('admin.ws.trust.why.same') : undefined}
       pending={s.pending}
       error={s.errors.form}
       onSubmit={() => void s.run(() => adminWrite(`/admin/workspaces/${ws.id}/trust-level`, 'POST', { trustLevel: level, reason: reason.trim() }), ['trustLevel', 'reason'], t('admin.ws.trust.done'), { ADMIN_REASON_REQUIRED: 'reason' })}

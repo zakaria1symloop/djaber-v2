@@ -19,6 +19,9 @@ import { useStickToBottom } from '@/lib/stick-to-bottom';
 import { opsApi, opsKeys, useCannedReplies, useTicket } from './api';
 import { userName, useWrite } from './common';
 import { cannedQuery, insertCanned } from './logic';
+import { answerGuard, ticketConflictKey, ticketConflictStatus } from './ticket-conflict';
+import { cannedBody, ticketReplyLocale, ticketStoredLocale } from './ticket-locale';
+import { labelContextLines } from '@/features/help/logic';
 import { uploadWithProgress } from '@/lib/upload';
 
 const ATTACHMENTS_MAX = 5;
@@ -85,7 +88,8 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
 
   const closed = ticket.status === 'closed';
   const resolved = ticket.status === 'resolved';
-  const ticketLocale = (ticket.context.locale as 'fr' | 'ar' | 'en' | undefined) ?? 'fr';
+  // Houssem open point 50 (22/12): the language of the shop owner, written by the API at the creation of the ticket
+  const ticketLocale = ticketReplyLocale(ticket.context);
   const partial = cannedQuery(text, caret);
   const suggestions = useMemo<CannedReplyDto[]>(() => (partial ? (canned.data ?? []).filter((c) => c.key.startsWith(partial)).slice(0, 6) : []), [partial, canned.data]);
   const placeholderKeys = (canned.data ?? []).slice(0, 3).map((c) => c.key).join(', ');
@@ -104,8 +108,18 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
       toast({ tone: 'success', message: t(okKey, { number: ticket.number }) });
       return r;
     } catch (e) {
+      // two members on one ticket (run of 22/12, SUP-013): the colleague's change is said in words, nothing was sent, the
+      // text stays in the composer and the sheet re-reads the ticket (below)
+      const changed = e instanceof ApiError ? ticketConflictStatus({ status: e.status, code: e.code, details: e.body.details }) : null;
+      const changedKey = changed ? ticketConflictKey(changed) : null;
       // a refused attachment says so (it was the generic « Vérifiez les champs », UX-012)
-      setError(e instanceof ApiError && e.body.fields?.attachments ? t('adminSupport.composer.attachmentRefused') : e instanceof ApiError ? `${errorMessage(e, t)} (${e.code})` : errorMessage(e, t));
+      setError(
+        e instanceof ApiError && e.body.fields?.attachments
+          ? t('adminSupport.composer.attachmentRefused')
+          : e instanceof ApiError
+            ? `${changedKey && t.has(changedKey) ? t(changedKey) : errorMessage(e, t)} (${e.code})`
+            : errorMessage(e, t),
+      );
       if (e instanceof ApiError && (e.code === 'TICKET_CLOSED' || e.status === 409)) void qc.invalidateQueries({ queryKey: opsKeys.ticket(ticket.id) });
       return null;
     } finally {
@@ -117,7 +131,7 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
     if (!body) return;
     const key = /^\/[a-z0-9-]+$/.test(body.split(/\s/)[0] ?? '') ? body.split(/\s/)[0] : undefined;
     thread.follow();
-    const r = await run(internal ? 'note' : 'wait', () => opsApi.reply(ticket.id, { body, isInternal: internal, attachments: files.map((f) => f.id), ...(internal ? {} : { waitCustomer: true }), ...(key ? { cannedReplyKey: key } : {}) }), internal ? 'adminSupport.toast.note' : 'adminSupport.toast.sent');
+    const r = await run(internal ? 'note' : 'wait', () => opsApi.reply(ticket.id, { body, isInternal: internal, attachments: files.map((f) => f.id), ...(internal ? {} : { waitCustomer: true }), ...(key ? { cannedReplyKey: key } : {}), ...answerGuard(ticket, internal) }), internal ? 'adminSupport.toast.note' : 'adminSupport.toast.sent');
     if (r) {
       setText('');
       setFiles([]);
@@ -125,7 +139,9 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
   };
   const resolve = async () => {
     if (text.trim()) {
-      const sent = await run('resolve', () => opsApi.reply(ticket.id, { body: text.trim(), isInternal: false, attachments: files.map((f) => f.id) }), 'adminSupport.toast.sent');
+      // the draft goes first, with the status this sheet shows: if a colleague resolved the ticket meanwhile the server
+      // refuses it (CONFLICT) — it is not posted as an answer that reopens the ticket, and « Résoudre » is not sent either
+      const sent = await run('resolve', () => opsApi.reply(ticket.id, { body: text.trim(), isInternal: false, attachments: files.map((f) => f.id), ...answerGuard(ticket, false) }), 'adminSupport.toast.sent');
       if (!sent) return;
       setText('');
       setFiles([]);
@@ -133,7 +149,7 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
     await run('resolve', () => opsApi.ticketAction(ticket.id, 'resolve'), 'adminSupport.toast.resolved');
   };
   const pickCanned = (c: CannedReplyDto) => {
-    const body = c.body[ticketLocale] || c.body.fr;
+    const body = cannedBody(c, ticketLocale);
     const next = insertCanned(text, caret, body);
     setText(next);
     requestAnimationFrame(() => {
@@ -168,7 +184,8 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
               className={m.isInternal ? 'rounded-card border border-accent-starred/40 px-3 py-2.5' : 'rounded-card border border-line-edge px-3 py-2.5'}
             >
               <div className="ts-label-micro text-text-muted">{authorLine(m)}</div>
-              <p className="mt-1 whitespace-pre-wrap text-[14px] text-text-primary">{m.body}</p>
+              {/* the context message is stored as `key: value` lines: support reads the labels of the contact form, as the merchant does (fix 22/12) */}
+              <p className="mt-1 whitespace-pre-wrap text-[14px] text-text-primary">{m.authorKind === 'system' ? labelContextLines(m.body, (k) => t(`help.contact.context.${k}`)) : m.body}</p>
               {m.attachments.length ? (
                 <ul className="mt-2 flex flex-wrap gap-2">
                   {m.attachments.map((a) => (
@@ -269,6 +286,12 @@ function TicketView({ ticket, label, fill }: { ticket: AdminTicketDto; label: st
             { label: t('adminSupport.context.workspace'), value: workspace ? [workspace.name, workspace.plan, t(`adminSupport.workspaceStatus.${workspace.status}`)].join(' · ') : '—', testId: 'ctx-workspace' },
             { label: t('adminSupport.context.user'), value: [`${ticket.user.firstName} ${ticket.user.lastName}`.trim(), ticket.user.role ? t(`enum.Membership.role.${ticket.user.role}`) : null, ticket.user.platform].filter(Boolean).join(' · ') },
             ...(ticket.context.integration ? [{ label: t('adminSupport.context.integration'), value: ticket.context.integration }] : []),
+            // point 50: the language canned replies are inserted in, and where it comes from
+            {
+              label: t('adminSupport.context.language'),
+              value: t(ticketStoredLocale(ticket.context) ? 'adminSupport.context.languageOwner' : 'adminSupport.context.languageDefault', { language: t(`adminSupport.language.${ticketLocale}`) }),
+              testId: 'ctx-language',
+            },
             {
               label: t('adminSupport.context.previous'),
               value: ticket.previousTickets.count

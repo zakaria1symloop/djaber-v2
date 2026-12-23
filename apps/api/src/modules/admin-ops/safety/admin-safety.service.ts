@@ -15,6 +15,7 @@ import { StorageService } from '../../../core/storage/storage.service';
 import { algiersDay, algiersDayEnd, algiersDayStart } from '../../../core/time/algiers';
 import { NotificationProducer } from '../../notifications/notification.producer';
 import { auditAdmin, iso, maskEmail, maskPhone, requireReason, sys, sysTx, toUserRef, userRefSelect, type PlatformActor } from '../admin-ops.util';
+import { maskText } from '../../../core/privacy/mask';
 import { AdminNotifier } from '../../notifications/admin-notifier.service';
 
 const DAY = 86400_000;
@@ -92,10 +93,13 @@ export class AdminSafetyService implements OnModuleInit {
   private target(r: Row): ReportAdminDto['target'] {
     if (r.type === 'merchant') return { kind: 'workspace', id: r.targetWorkspace?.id ?? '', label: r.targetWorkspace?.name ?? '—' };
     if (r.type === 'product' && r.product) return { kind: 'product', id: r.product.id, label: r.product.name, ...(r.workspace ? { meta: { workspace: r.workspace.name } } : {}) };
-    if (r.type === 'ai_message') return { kind: 'agent', id: r.aiRun?.agent?.id ?? r.messageId ?? '', label: r.aiRun?.agent?.name ?? '—', meta: { messageId: r.messageId ?? '' } };
+    // `conversationId`: the address of the audited read-only viewer (04 §13 « Evidence »: « Afficher » — super admin, reason,
+    // `viewer.unmask` — is offered there, never in the report panel; run of 22/12, SAF-007)
+    const thread: Record<string, string> = r.conversationId ? { conversationId: r.conversationId } : {};
+    if (r.type === 'ai_message') return { kind: 'agent', id: r.aiRun?.agent?.id ?? r.messageId ?? '', label: r.aiRun?.agent?.name ?? '—', meta: { messageId: r.messageId ?? '', ...thread } };
     const client = r.client ?? r.conversation?.client ?? null;
     const phone = this.phoneOf(r);
-    return { kind: 'customer', id: client?.id ?? r.conversationId ?? '', label: client?.name ?? maskPhone(phone) ?? '—', meta: { phone: maskPhone(phone) ?? '' } };
+    return { kind: 'customer', id: client?.id ?? r.conversationId ?? '', label: client?.name ?? maskPhone(phone) ?? '—', meta: { phone: maskPhone(phone) ?? '', ...thread } };
   }
 
   private excerpt(r: Row): ReportAdminDto['excerpt'] {
@@ -103,7 +107,9 @@ export class AdminSafetyService implements OnModuleInit {
     const phone = this.phoneOf(r);
     return (e?.messages ?? []).map((m) => ({
       author: m.author ?? (m.direction === 'inbound' ? 'customer' : 'shop'),
-      text: phone && m.text ? m.text.split(phone).join(maskPhone(phone) ?? '') : (m.text ?? ''),
+      // 04 §13 « Evidence »: the customer's number is masked — the one on file, and any number typed in a message (a Messenger
+      // customer without a phone on file writes « appelez-moi au 06… »: it was shown whole; read-through of 22/12, SAF-007)
+      text: maskText(phone && m.text ? m.text.split(phone).join(maskPhone(phone) ?? '') : (m.text ?? '')) ?? '',
       at: m.sentAt ?? r.createdAt.toISOString(),
       ...(m.reported ? { reported: true } : {}),
     }));

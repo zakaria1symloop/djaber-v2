@@ -86,3 +86,27 @@ export function previousMonth(now = new Date()): string {
   const py = m === 1 ? y - 1 : y;
   return `${py}-${String(pm).padStart(2, '0')}`;
 }
+
+/**
+ * A report opened by a platform auto-rule (04 §13) stores one technical line — `blocked_by_workspaces:3:7d — blacklist
+ * proposed`, `merchant_reported_by_customers:4:30d — workspace review`. The screens say it in words (fix 22/12): the
+ * rule, its count and its window, or null for anything else (a reporter's own words are shown as written).
+ */
+export const SYSTEM_REPORT_RULES = ['blocked_by_workspaces', 'merchant_reported_by_customers'] as const;
+export type SystemReportDetails = { rule: (typeof SYSTEM_REPORT_RULES)[number]; count: number; days: number };
+export function systemReportDetails(r: Pick<ReportAdminDto, 'reporterKind' | 'details'>): SystemReportDetails | null {
+  if (r.reporterKind !== 'system') return null;
+  const m = /^(blocked_by_workspaces|merchant_reported_by_customers):(\d+):(\d+)d(?![\p{L}\p{N}])/u.exec(r.details?.trim() ?? '');
+  return m ? { rule: m[1] as SystemReportDetails['rule'], count: Number(m[2]), days: Number(m[3]) } : null;
+}
+
+/**
+ * The other line a system report stores: `blocked_word:<word>`, written when an AI reply carried a word of the platform
+ * list and was not sent (04 §13, `reply.processor`). The screens name the word in a sentence (it read
+ * « BLOCKED_WORD:ARNAQUE », fix 22/12); null for anything else.
+ */
+export function blockedWordOfReport(r: Pick<ReportAdminDto, 'reporterKind' | 'details'>): string | null {
+  if (r.reporterKind !== 'system') return null;
+  const m = /^blocked_word:(.+)$/su.exec(r.details?.trim() ?? '');
+  return m?.[1]?.trim() || null;
+}

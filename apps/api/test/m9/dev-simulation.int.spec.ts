@@ -30,6 +30,9 @@ describe('fake checkout page /dev-payments/:id', () => {
     // the 303 after a choice goes to the web: the page's CSP must allow the web origin as a form target
     expect(page.headers['content-security-policy']).toMatch(/form-action 'self' [^;]*http/);
     for (const id of ['dev-pay-paid', 'dev-pay-failed', 'dev-pay-expired', 'dev-pay-pending', 'dev-pay-amount', 'dev-pay-reason']) expect(page.text).toContain(`data-testid="${id}"`);
+    // the page's own policy refuses inline handlers: the failure reason travels with the « Échoué » form, with no script
+    expect(page.text).not.toMatch(/\son[a-z]+="/);
+    expect(page.text).toContain('name="reason" form="dev-pay-failed-form"');
     expect(page.text).toContain('1 900 DA');
     const post = await request(app.http()).post(path).type('form').send({ outcome: 'paid' }).expect(303);
     expect(String(post.headers.location).endsWith(`/fr/settings/billing/return?ref=${r.ref}`)).toBe(true);

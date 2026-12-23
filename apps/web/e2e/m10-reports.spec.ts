@@ -27,7 +27,8 @@ test('AT-SAFE-03 platform blacklist from the treatment panel ⇒ PLATEFORME 🔒
 
   const panel = page.getByTestId('report-panel');
   await expect(panel).toContainText('Traitement — Client signalé(e) par');
-  await expect(panel).toContainText('EXTRAIT (lecture seule');
+  // a customer report joins no message: the block is titled as the report's detail (22/12; it read « EXTRAIT (… 0 messages …) »)
+  await expect(panel).toContainText('DÉTAIL DU SIGNALEMENT (lecture seule · aucun message joint');
 
   // the audited note is required (≥ 10 chars): the error stays in the panel
   await panel.getByRole('radio', { name: /Liste noire plateforme/ }).check();

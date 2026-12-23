@@ -69,7 +69,7 @@ const facts = (customerText: string, o: Partial<Parameters<typeof buildGuardFact
 const offered = (gateway: FakeAiGateway, step = 0) => (gateway.calls[step]!.tools ?? []).map((t) => t.name);
 /** The catalogue of the shop, as the tools read it (search, ids, the R13-1 catalogue check). */
 const catalogueStub = () => ({
-  search: async () => [{ ...SAC, sku: 'PRD-6WNTCKD9', price: 6900, oldPrice: null, hasVariants: true, variants: [{ id: 'noir', name: 'Noir', price: 6900, stock: 3 }, { id: 'marron', name: 'Marron', price: 6900, stock: 2 }], stock: 5, sellOutOfStock: false, imageUrl: null, category: 'Mode J03', description: null, also: [] }],
+  searchPage: async () => ({ products: [{ ...SAC, sku: 'PRD-6WNTCKD9', price: 6900, oldPrice: null, hasVariants: true, variants: [{ id: 'noir', name: 'Noir', price: 6900, stock: 3 }, { id: 'marron', name: 'Marron', price: 6900, stock: 2 }], stock: 5, sellOutOfStock: false, imageUrl: null, category: 'Mode J03', description: null, also: [] }], total: 1 }),
   productNamed: async (_a: unknown, text: string) => productNamedIn(text, SHOP),
 });
 const registryWith = (catalogue: Record<string, unknown>) => new ToolRegistry(catalogue as never, {} as never, { enabledFor: async () => false } as never, {} as never, {} as never);

@@ -12,6 +12,7 @@ describe('shop options (owner decision 21/12/2026)', () => {
       outOfStockInList: 'hidden',
       shippedWhen: 'parcel_created',
       autoSendScope: 'confirm_action',
+      courierQuestion: 'office', // PV-03 D6 / D9
     });
   });
 

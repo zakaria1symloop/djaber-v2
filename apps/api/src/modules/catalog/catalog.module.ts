@@ -9,6 +9,7 @@ import { CategoryService, UnitService } from './category.service';
 import { ExpenseService } from './expense.service';
 import { ImportService } from './import.service';
 import { LowStockEvaluator } from './low-stock.evaluator';
+import { ModerationAiService } from './moderation-ai.service';
 import { ModerationHookService } from './moderation-hook.service';
 import { ModerationPrescreenService } from './moderation-prescreen.service';
 import { PlanLimitService } from './plan-limit.service';
@@ -34,6 +35,8 @@ import { VariantService } from './variant.service';
     StockService,
     ModerationPrescreenService,
     ModerationHookService,
+    // D16 (22/12): the AI reading of the products that wait (`jobs / moderation-ai-review`)
+    ModerationAiService,
     VariantService,
     ProductService,
     ProductImageService,

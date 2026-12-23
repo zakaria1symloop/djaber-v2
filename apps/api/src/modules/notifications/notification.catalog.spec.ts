@@ -232,4 +232,28 @@ describe('journeys 18/11 J13r-2 / J13r-7 / J13r-11', () => {
     expect(renderNotification('credits_granted', { credits: 20, reason: 'x' }, 'ar').title).toBe('أضاف Djaber 20 رصيدًا');
     expect(renderNotification('credits_granted', { credits: 1500, reason: 'x' }, 'en').title).toMatch(/^1\s500 credits added by Djaber$/u);
   });
+  // workflow test 22/12 (ADW-005): the e-mail subject read « Espace suspendu : content » (the stored value)
+  it('workspace.suspended names the reason by its label in the reader language, never by the stored value', () => {
+    expect(renderNotification('workspace_suspended', { reason: 'unpaid' }, 'fr').title).toBe('Espace suspendu : Facture impayée');
+    expect(renderNotification('workspace_suspended', { reason: 'unpaid' }, 'en').title).toBe('Workspace suspended: Unpaid invoice');
+    expect(renderNotification('workspace_suspended', { reason: 'unpaid' }, 'ar').title).toContain('فاتورة غير مدفوعة');
+    for (const locale of ['fr', 'ar', 'en'] as const) {
+      // the title ends with the label of the reason (`shell.suspendReason.*`), whatever the stored value
+      for (const reason of ['fraud', 'unpaid', 'content', 'owner_request', 'other']) {
+        const label = getMessages(locale)[`shell.suspendReason.${reason}`]!;
+        expect(label).toBeTruthy();
+        expect(renderNotification('workspace_suspended', { reason }, locale).title.endsWith(label)).toBe(true);
+      }
+      expect(renderNotification('workspace_suspended', { reason: 'owner_request' }, locale).title).not.toContain('owner_request');
+      // a value this build does not know reads « Autre motif », never the raw value
+      expect(renderNotification('workspace_suspended', { reason: 'new_value' }, locale).title).not.toContain('new_value');
+    }
+  });
+  // 04 §16 « suspendNote (detail visible to the merchant) »: the admin's own words are in the notice and its e-mail
+  it('workspace.suspended carries the detail typed by the admin when there is one', () => {
+    const fr = renderNotification('workspace_suspended', { reason: 'content', note: 'Trois produits contrefaits.' }, 'fr');
+    expect(fr.title).toBe('Espace suspendu par Djaber : Contenu non conforme');
+    expect(fr.body).toContain('Trois produits contrefaits.');
+    expect(renderNotification('workspace_suspended', { reason: 'content', note: '  ' }, 'fr').title).toBe('Espace suspendu : Contenu non conforme');
+  });
 });

@@ -106,11 +106,16 @@ export function RulesSheet({ open, onClose, canWrite }: { open: boolean; onClose
               <Input aria-label={t('adminMod.rules.value')} placeholder={t('adminMod.rules.value')} value={value} onChange={(e) => setValue(e.target.value)} maxLength={200} className="min-w-40 flex-1" data-testid="mod-rule-value" />
             )}
             {kind === 'price_reference' ? <MoneyInput aria-label={t('adminMod.rules.price')} value={price} onValueChange={setPrice} className="w-36" /> : null}
-            <Button type="submit" variant="primary" loading={create.isPending} disabled={!entries.length}>
+            <Button type="submit" variant="primary" loading={create.isPending} disabledReason={entries.length ? undefined : t('adminMod.rules.addEmpty')} data-testid="mod-rule-add">
               {t('action.add')}
             </Button>
           </form>
-        ) : null}
+        ) : (
+          // the switches of the entries are greyed for a role that only reads: the sheet says why (12 « Disabled reasons »)
+          <p className="ts-label-meta text-text-muted" data-testid="mod-rules-read-only">
+            {t('adminMod.rules.readOnly')}
+          </p>
+        )}
         {error ? <FormAlert>{error}</FormAlert> : null}
         {q.isPending ? (
           <div className="flex flex-col gap-2">

@@ -29,7 +29,7 @@ Un nouveau prix s'applique à chaque abonné à son prochain renouvellement. Cha
 
 ### Archiver, migrer ou supprimer
 
-- « Archiver » cache le plan aux nouvelles souscriptions. Les abonnés le gardent. « Restaurer » l'annule. Une raison est demandée à chaque fois.
+- « Archiver » cache le plan aux nouvelles souscriptions. Les abonnés le gardent. « Restaurer » le sort des archives, mais il reste masqué : pour le proposer de nouveau, ouvrez « Modifier » et recochez « Visible sur la page tarifs ». Une raison est demandée à chaque fois.
 - « Migrer les abonnés » fait passer tous les abonnés vers un autre plan, tout de suite ou à leur prochaine période. La fenêtre explique ce qui se passe. « Immédiatement » garde la période déjà payée et remplace les crédits du plan. Vers le plan gratuit, les abonnés payants gardent leur plan jusqu'à la fin de leur période. Chaque propriétaire est prévenu.
 - « Supprimer » n'est possible que si le plan n'a aucun abonné actif. Sinon, archivez-le ou utilisez « Migrer puis archiver » (les abonnés changent de plan à leur prochaine période). Une raison est demandée.
 - Le plan gratuit ne peut être ni archivé ni supprimé : c'est le plan de repli de toutes les boutiques.
@@ -71,13 +71,13 @@ Le marchand paie chaque renouvellement en ligne (carte CIB ou Edahabia), ou hors
 - « Renvoyer la relance » : renvoie au propriétaire le rappel de la facture impayée (seulement en relance).
 - « Prolonger la période (+3 j / +7 j, motif) » : mêmes règles qu'au chapitre 3.
 - « Changer de plan / cycle » : Super admin, voir le chapitre 3.
-- « Accorder une remise » : en % ou en DA, sur 1 à 12 périodes, avec un code promo facultatif. La remise s'applique aux prochaines factures.
+- « Accorder une remise » : en % (de 1 à 100) ou en DA, sur 1 à 12 périodes, avec un code promo facultatif. Une valeur hors limites est signalée sous « Valeur » avec la limite, et le bouton reste grisé. La remise s'applique aux prochaines factures.
 - « Résilier à la fin de période » : la boutique garde son accès jusqu'au terme, puis passe au plan gratuit. Le propriétaire est prévenu et peut garder son plan.
 - « Résilier immédiatement » : la boutique passe au plan gratuit et à ses crédits tout de suite, rien n'est supprimé. Le propriétaire est prévenu. Un éventuel remboursement se fait hors de l'outil.
 
 ### Exporter la comptabilité
 
-« Exporter comptabilité » produit les factures d'une période en CSV ou XLSX. L'export tourne en arrière-plan, puis un lien de téléchargement valable 24 heures s'affiche. Les dates sont à l'heure d'Algérie.
+« Exporter comptabilité » produit les factures d'une période en CSV ou XLSX. Le bouton est réservé aux rôles Finance et Super admin : les autres rôles lisent les listes sans pouvoir exporter. L'export tourne en arrière-plan, puis un lien de téléchargement valable 24 heures s'affiche. Les dates sont à l'heure d'Algérie.
 
 ## Gérer les crédits d'une boutique
 
@@ -101,7 +101,7 @@ L'onglet « Crédits » de la fiche liste chaque mouvement avec son étiquette :
 
 Dans « Crédits & promos » :
 
-- **Packs** : « + Pack » crée un pack (slug, nom, crédits, « Prix web (DA) », « Actif », « Visible sur le web », « Populaire »). « Modifier le pack » le change. « Supprimer le pack » n'est possible que si le pack n'a jamais été acheté : sinon, désactivez-le. Les achats apparaissent dans l'onglet « Packs de crédits » de « Abonnements & factures ».
+- **Packs** : « + Pack » crée un pack (slug, nom en français, arabe et anglais — un nom arabe ou anglais laissé vide est affiché en français —, crédits, « Prix web (DA) », « Actif », « Visible sur le web », « Populaire »). « Modifier le pack » le change. « Supprimer le pack » n'est possible que si le pack n'a jamais été acheté : sinon, désactivez-le. Les achats apparaissent dans l'onglet « Packs de crédits » de « Abonnements & factures ».
 - **Codes promo** : « + Code promo » crée un code. Choisissez l'« Effet » (« % remise », « Remise DA », « Crédits offerts », « Jours d'essai »), la « Valeur », les « Périodes », les plans, la « Cible » (« Tous », « Nouveaux espaces », « Espaces existants », « Un espace précis »), la « Limite », l'usage « Par espace » et la « Validité ». « Utilisations » montre qui a utilisé le code. « Désactiver » l'arrête définitivement.
 - « Historique des grilles » montre les versions successives de la tarification des crédits (chapitre 5).
 

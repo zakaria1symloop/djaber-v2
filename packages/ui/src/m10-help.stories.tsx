@@ -92,6 +92,13 @@ export const IncidentHistory: Story = {
       <div className="divide-y divide-line-hairline rounded-card border border-line-edge">
         <IncidentEntry open meta="06 OCT. 11:20 — EN COURS" title="Google Sheets : synchronisation en pause" details="Identifié 11:21 · Mise à jour 11:40 : quota Google plateforme atteint, file en attente, aucune donnée perdue" />
         <IncidentEntry open={false} meta="05 OCT. 18:40 → 19:05 — RÉSOLU" title="Latence des réponses IA" details="Fournisseur dégradé · bascule automatique vers le fournisseur secondaire" />
+        <IncidentEntry
+          open={false}
+          meta="02 OCT. 09:10 → 09:42 — RÉSOLU"
+          title="Notifications ralenties"
+          details="Signalé 09:10 : envois retardés · Résolu 09:42 : Incident résolu."
+          note={'Cause : file d’envoi saturée après une campagne.\nImpact : notifications reçues avec 20 min de retard.\nMesure : limite par espace abaissée.'}
+        />
       </div>
     </Frame>
   ),

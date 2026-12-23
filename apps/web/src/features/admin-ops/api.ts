@@ -67,7 +67,8 @@ export const opsApi = {
 
   /* ---------- ADM-13 platform settings ---------- */
   settings: () => api<AdminSettingsDto>('/admin/settings'),
-  putSetting: (key: SettingKey, value: unknown, reason?: string) => api<PlatformSettingDto>(`/admin/settings/${key}`, { method: 'PUT', body: { value, ...(reason ? { reason } : {}) } }),
+  // `version` = what the tab read (optimistic check, PFS-018): a save on an older reading answers `409 CONFLICT`
+  putSetting: (key: SettingKey, value: unknown, reason?: string, version?: number) => api<PlatformSettingDto>(`/admin/settings/${key}`, { method: 'PUT', body: { value, ...(reason ? { reason } : {}), ...(version === undefined ? {} : { version }) } }),
   settingVersions: (key: SettingKey) => api<PlatformSettingVersionDto[]>(`/admin/settings/${key}/versions`),
   putAppVersion: (platform: AppVersionDto['platform'], b: AppVersionUpdateInput) => api<AppVersionDto>(`/admin/app-versions/${platform}`, { method: 'PUT', body: b }),
   createFlag: (b: FeatureFlagCreateInput) => api<FeatureFlagDto>('/admin/feature-flags', { method: 'POST', body: b }),

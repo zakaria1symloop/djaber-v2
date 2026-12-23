@@ -155,6 +155,17 @@ describe('checkout → Chargily → activation (BIL-02, FL-28)', () => {
     expect(await eventually(() => db.auditLog.count({ where: { workspaceId: owner.workspaceId, action: 'payment.amount_mismatch' } }))).toBe(1);
   });
 
+  // workflow test 22/12 (ADW-024, tester point 29): the admin shop panel read « Paiement manuel » after the card payment
+  it('a subscription set by hand, then upgraded by card, is a card subscription from that payment on', async () => {
+    const owner = await asOwner(app);
+    const sub = await makePaid(app, owner.workspaceId, 'starter', 'monthly');
+    await db.subscription.update({ where: { id: sub.id }, data: { provider: 'manual' } });
+    const r = (await checkout(owner, { planId: await planId('pro'), cycle: 'monthly' }).expect(200)).body.data;
+    expect(r.preview.mode).toBe('upgrade');
+    await payFake(app, r.checkoutUrl, 'paid');
+    expect(await currentSubOf(owner.workspaceId)).toMatchObject({ id: sub.id, planId: await planId('pro'), provider: 'chargily' });
+  });
+
   it('upgrade mid-period: prorata paid, same period end, credits difference added now; renewal extends the period by one cycle', async () => {
     const owner = await asOwner(app);
     const sub = await makePaid(app, owner.workspaceId, 'starter', 'monthly');

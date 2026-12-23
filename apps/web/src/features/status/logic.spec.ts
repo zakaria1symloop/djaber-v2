@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusPage } from './api';
-import { clock, dayClock, formatUptime, maintenanceWindow, minutesSince, openIncidents, sortIncidents, uptimeDays } from './logic';
+import { clock, dayClock, formatUptime, incidentBannerText, maintenanceWindow, minutesSince, openIncidents, postMortemOf, sortIncidents, uptimeDays } from './logic';
 
 const page = (patch: Partial<StatusPage> = {}): StatusPage => ({ overall: 'operational', components: [], incidents: [], banner: null, maintenance: null, updatedAt: '2026-10-06T10:00:00Z', ...patch });
 const inc = (id: string, startedAt: string, resolvedAt: string | null) => ({ id, title: id, status: resolvedAt ? 'resolved' : 'open', severity: 'minor', components: [], startedAt, resolvedAt, durationMinutes: null, updates: [] });
@@ -38,5 +38,29 @@ describe('status page rules (OPS-06)', () => {
     expect(maintenanceWindow(m(false, '2026-10-11T01:00:00Z', '2026-10-11T03:00:00Z'), now)).toBeNull();
     expect(maintenanceWindow(m(false, null, null), now)).toBeNull();
     expect(maintenanceWindow(page(), now)).toBeNull();
+  });
+
+  it('incident banner of the merchant app: the text while the platform shows it, nothing once hidden', () => {
+    expect(incidentBannerText(page({ banner: 'Retards sur les notifications' }))).toBe('Retards sur les notifications');
+    expect(incidentBannerText(page({ banner: '  تأخر الإشعارات  ' }))).toBe('تأخر الإشعارات');
+    // hidden by the admin (`visible: false` ⇒ `banner: null`), an empty text, no status yet
+    expect(incidentBannerText(page({ banner: null }))).toBeNull();
+    expect(incidentBannerText(page({ banner: '   ' }))).toBeNull();
+    expect(incidentBannerText(undefined)).toBeNull();
+    // an open incident declared WITHOUT its banner shows nothing in the app (the banner is optional, AT-OPS-03)
+    expect(incidentBannerText(page({ overall: 'degraded', incidents: [inc('a', '2026-10-06T09:00:00Z', null)] }))).toBeNull();
+  });
+});
+
+describe('post-mortem of an incident in the public history (OPS-05, fix 22/12)', () => {
+  it('shown with a resolved incident, as typed (outer spaces dropped, line breaks kept)', () => {
+    expect(postMortemOf({ status: 'resolved', resolvedAt: '2026-12-22T13:39:00Z', postMortem: '  Cause : file saturée.\nCorrectif appliqué.  ' })).toBe('Cause : file saturée.\nCorrectif appliqué.');
+    expect(postMortemOf({ status: 'resolved', resolvedAt: '2026-12-22T13:39:00Z', postMortem: 'السبب: امتلاء الطابور' })).toBe('السبب: امتلاء الطابور');
+  });
+  it('nothing for an open incident, an empty text, or an API that does not send the field', () => {
+    expect(postMortemOf({ status: 'identified', resolvedAt: null, postMortem: 'brouillon interne' })).toBeNull();
+    expect(postMortemOf({ status: 'resolved', resolvedAt: '2026-12-22T13:39:00Z', postMortem: '   ' })).toBeNull();
+    expect(postMortemOf({ status: 'resolved', resolvedAt: '2026-12-22T13:39:00Z', postMortem: null })).toBeNull();
+    expect(postMortemOf({ status: 'resolved', resolvedAt: '2026-12-22T13:39:00Z' })).toBeNull();
   });
 });

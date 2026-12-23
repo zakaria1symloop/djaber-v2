@@ -112,7 +112,8 @@ it('a member removed: the read-only one gets the seat, the monthly reports to th
   const u = await db.user.findUniqueOrThrow({ where: { id: first.userId } });
   await db.reportSchedule.create({ data: { workspaceId: owner.workspaceId, reportKey: 'sales_by_period', email: u.email.toLowerCase(), createdById: owner.userId } });
   const inv = await db.invitation.create({ data: { workspaceId: owner.workspaceId, email: `x${Date.now()}@test.dz`, role: 'operator', tokenHash: `h${Date.now()}`, invitedById: owner.userId, expiresAt: new Date(Date.now() - DAY), lastSentAt: new Date(Date.now() - DAY) } });
-  expect((await owner.post(`/workspace/invitations/${inv.id}/resend`)).body.error?.code).toBe('PLAN_LIMIT');
+  // 4 members for 3 seats: above the limit ⇒ PLAN_LIMIT_GRANDFATHERED (04 §14, 22/12); at the limit it is PLAN_LIMIT
+  expect((await owner.post(`/workspace/invitations/${inv.id}/resend`)).body.error).toMatchObject({ code: 'PLAN_LIMIT_GRANDFATHERED', params: { resource: 'members', limit: 3, current: 4 } });
   const m = await db.membership.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, userId: first.userId } });
   await owner.delete(`/workspace/members/${m.id}`).expect((r) => expect([200, 204]).toContain(r.status));
   expect((await db.membership.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, userId: third.userId } })).readOnly).toBe(false);

@@ -22,6 +22,11 @@ export const SHOP_OPTION_CHOICES = {
   shippedWhen: ['parcel_created', 'picked_up'],
   /** « Envoi automatique »: only the « Confirmer » action (as before), or every order that reaches « Confirmée » / « En préparation ». */
   autoSendScope: ['confirm_action', 'all_confirmed'],
+  /**
+   * PV-DJABER-03 D6 / D9 (owner decision 22/12/2026): does the AI ask the customer which delivery company they prefer? For an
+   * order delivered to an office only (the default — a home delivery then takes the cheapest company), never, or for every order.
+   */
+  courierQuestion: ['office', 'off', 'always'],
 } as const;
 
 export type ShopOptionKey = keyof typeof SHOP_OPTION_CHOICES;
@@ -35,7 +40,7 @@ export const DEFAULT_SHOP_OPTIONS = Object.fromEntries(SHOP_OPTION_KEYS.map((k) 
 export const SHOP_OPTION_SECTIONS: { section: 'stock' | 'orders' | 'ai'; keys: ShopOptionKey[] }[] = [
   { section: 'stock', keys: ['reservedStockRemoval'] },
   { section: 'orders', keys: ['unfinishedOrderRows', 'shippedWhen', 'autoSendScope'] },
-  { section: 'ai', keys: ['delayNotice', 'suggestionCount', 'packOffer', 'outOfStockInList'] },
+  { section: 'ai', keys: ['delayNotice', 'suggestionCount', 'packOffer', 'outOfStockInList', 'courierQuestion'] },
 ];
 
 const choice = <K extends ShopOptionKey>(k: K) => z.enum(SHOP_OPTION_CHOICES[k] as unknown as [string, ...string[]], { errorMap: () => ({ message: 'validation.invalid' }) });

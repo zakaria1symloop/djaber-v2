@@ -16,6 +16,12 @@ export const priceOf = (plan: Pick<Plan, 'priceMonthly' | 'priceYearly'>, cycle:
 /** A paid running period (a renewal / dunning target): Chargily or manual, with a cycle. */
 export const isPaid = (s: Pick<Subscription, 'billingCycle' | 'provider'> | null | undefined) => !!s && s.billingCycle !== 'none' && s.provider !== 'none';
 export const isFreePlan = (p: Pick<Plan, 'priceMonthly' | 'priceYearly'>) => p.priceMonthly === 0 && p.priceYearly === 0;
+/**
+ * How a subscription is paid after a payment activated, upgraded or renewed it: by hand when an admin recorded the payment,
+ * by card otherwise (workflow test 22/12, ADW-024: an upgrade or a renewal kept the method of the FIRST payment).
+ * Since Slick-Pay replaced Chargily Pay (owner decision 22/12) the card gateway is the one that took THIS payment.
+ */
+export const paidProvider = <P extends 'chargily' | 'slickpay' | 'manual'>(payment: P): P => payment;
 
 /** Serialises every billing write of a workspace (checkout activation, dunning, expiry, cancel) inside a transaction. */
 export const lockBilling = (tx: Tx, workspaceId: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceId} || ':billing', 0))`;

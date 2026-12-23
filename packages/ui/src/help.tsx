@@ -193,12 +193,18 @@ export function StatusComponentRow({
 }
 
 /* ---------- Incident history entry: "06 OCT. 11:20 — EN COURS" / title / updates ---------- */
-export function IncidentEntry({ meta, title, details, open, className }: { meta: string; title: string; details?: React.ReactNode; open: boolean; className?: string }) {
+/** `note` = a longer text shown as written under the updates (the post-mortem of a resolved incident): own direction (`dir="auto"`), line breaks kept. */
+export function IncidentEntry({ meta, title, details, note, open, className }: { meta: string; title: string; details?: React.ReactNode; note?: string | null; open: boolean; className?: string }) {
   return (
     <article data-testid="incident" data-open={open} className={cn('px-4 py-3', className)}>
       <p className={cn('ts-label-micro', open ? 'text-accent-alert' : 'text-text-muted')}>{meta}</p>
       <h3 className="mt-1 text-[15px] font-medium text-text-primary">{title}</h3>
       {details ? <div className="mt-1 ts-label-micro text-text-muted">{details}</div> : null}
+      {note ? (
+        <p dir="auto" data-testid="incident-note" className="mt-2 whitespace-pre-line break-words text-start text-[13px] leading-5 text-text-secondary">
+          {note}
+        </p>
+      ) : null}
     </article>
   );
 }

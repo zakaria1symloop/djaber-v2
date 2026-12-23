@@ -11,7 +11,9 @@ import { leftTheShop, OWN_DELIVERY, OWN_DELIVERY_COD } from '../delivery/own-del
 // 4: `products.*.unknownCost` = line amounts sold without a cost price (journeys 16/11 J11-3, out of the average margin)
 // 5: parcel figures count the orders the shop delivered itself without a parcel as « Livraison propre » parcels; `orders.shipped`
 //    is gone — the delivery rate is read live over one set of orders, `shippedCohort` (workflow test 20/12, NUM-005 / NUM-008)
-export const METRICS_VERSION = 5;
+// 6: `ship.outOfPocket*` / `ship.feeKept*` — the difference between the courier's cost and the fee charged to the customer
+//    (PV-DJABER-03 D10)
+export const METRICS_VERSION = 6;
 
 type Num = Record<string, number>;
 export type ChannelDay = { conv: number; handoffs: number; in: number; out: number; orders: number; aiOrders: number; aiRevenue: number; aiReplies: number };
@@ -50,7 +52,11 @@ export type DayMetrics = {
   agents: Record<string, AgentDay>;
   wilayas: Record<string, WilayaDay>;
   products: Record<string, ProductDay>;
-  ship: { created: number; customerFees: number; courierFees: number; delivered: number; returned: number; failed: number; firstAttempt: number; secondAttempt: number; daysSum: number; daysCount: number; cod: number };
+  /**
+   * `outOfPocket` / `outOfPocketParcels` (D10): Σ and count of the parcels whose courier cost is known and higher than the fee
+   * charged to the customer (`deliveryOutOfPocket` > 0); `feeKept` / `feeKeptParcels`: the parcels charged more than they cost
+   */
+  ship: { created: number; customerFees: number; courierFees: number; outOfPocket: number; outOfPocketParcels: number; feeKept: number; feeKeptParcels: number; delivered: number; returned: number; failed: number; firstAttempt: number; secondAttempt: number; daysSum: number; daysCount: number; cod: number };
   shipDays: number[];
   couriers: Record<string, CourierDay>;
 };
@@ -110,7 +116,7 @@ export const emptyDay = (): DayMetrics => ({
   reactions: { like: 0, dislike: 0 },
   credits: { total: 0, text: 0, image: 0, voice: 0, textN: 0, imageN: 0, voiceN: 0 },
   models: {}, channels: {}, agents: {}, wilayas: {}, products: {},
-  ship: { created: 0, customerFees: 0, courierFees: 0, delivered: 0, returned: 0, failed: 0, firstAttempt: 0, secondAttempt: 0, daysSum: 0, daysCount: 0, cod: 0 },
+  ship: { created: 0, customerFees: 0, courierFees: 0, outOfPocket: 0, outOfPocketParcels: 0, feeKept: 0, feeKeptParcels: 0, delivered: 0, returned: 0, failed: 0, firstAttempt: 0, secondAttempt: 0, daysSum: 0, daysCount: 0, cod: 0 },
   shipDays: zeros(HIST.shipDays.edges.length + 1),
   couriers: {},
 });
@@ -275,8 +281,13 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
       GROUP BY 1,2,3,4`),
     // parcels of the day + (04 §22, NUM-008) the orders the shop delivered itself without a parcel: one « Livraison propre »
     // parcel each, shipped and delivered on `deliveredAt`, no courier cost
-    q<{ d: string; provider: string; acc: string | null; c: number; fees: bigint; customer: bigint }>(Prisma.sql`
-      SELECT x.d, x.provider, x.acc, count(*)::int c, coalesce(sum(x.fees),0)::bigint fees, coalesce(sum(x.customer),0)::bigint customer
+    // D10 `x.fees - x.customer` = what the shop pays out of its pocket on a parcel (`deliveryOutOfPocket`): NULL while the
+    // courier cost is unknown (a parcel of the shop itself, a courier without rates; a cost of 0 is not a cost) — such a
+    // parcel is in neither total
+    q<{ d: string; provider: string; acc: string | null; c: number; fees: bigint; customer: bigint; paid: bigint; paidc: number; kept: bigint; keptc: number }>(Prisma.sql`
+      SELECT x.d, x.provider, x.acc, count(*)::int c, coalesce(sum(x.fees),0)::bigint fees, coalesce(sum(x.customer),0)::bigint customer,
+             coalesce(sum(x.fees - x.customer) FILTER (WHERE x.fees > x.customer),0)::bigint paid, count(*) FILTER (WHERE x.fees > x.customer)::int paidc,
+             coalesce(sum(x.customer - x.fees) FILTER (WHERE x.fees > 0 AND x.fees < x.customer),0)::bigint kept, count(*) FILTER (WHERE x.fees > 0 AND x.fees < x.customer)::int keptc
       FROM (
         SELECT ${D('s."createdAt"')} d, s."provider"::text provider, s."courierAccountId" acc, s."courierCost" fees, o."deliveryFee" customer
         FROM "Shipment" s JOIN "Order" o ON o."id" = s."orderId"
@@ -469,6 +480,10 @@ export async function computeDays(s: ComputeScope): Promise<Map<string, DayMetri
     m.ship.created += r.c;
     m.ship.courierFees += n(r.fees);
     m.ship.customerFees += n(r.customer);
+    m.ship.outOfPocket += n(r.paid);
+    m.ship.outOfPocketParcels += r.paidc;
+    m.ship.feeKept += n(r.kept);
+    m.ship.feeKeptParcels += r.keptc;
     const co = entry(m.couriers, courierKey(r.provider, r.acc), co0);
     co.parcels += r.c;
     co.fees += n(r.fees);

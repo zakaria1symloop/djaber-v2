@@ -153,6 +153,8 @@ export function DataTable<Row>({
                 <tr
                   key={id}
                   data-row={id}
+                  data-active={activeRowKey === id || undefined}
+                  aria-current={activeRowKey === id ? 'true' : undefined}
                   data-selected={on || undefined}
                   aria-selected={selection ? on : undefined}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}

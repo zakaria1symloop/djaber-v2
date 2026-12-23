@@ -58,11 +58,13 @@ Les services ne sont jamais concernés : ils n'ont pas de stock.
 4. Saisissez la quantité et le motif (obligatoire). Pour une entrée : Alimentation (réception), Stock initial, Inventaire, Correction ou Autre. Pour une sortie : Casse, Perte, Inventaire, Correction ou Autre.
 5. Ajoutez une note si besoin, vérifiez la ligne « Résultat : … passe de … à … », puis « Enregistrer l’ajustement ».
 
+Avec le motif « Perte » ou « Casse » (mode avancé), la fenêtre affiche avant l'enregistrement ce que ces unités vous coûtent : « Valeur qui sort du stock : 1 500 DA (3 × 500 DA, prix d'achat). » La ligne n'apparaît pas si le produit n'a pas de prix d'achat.
+
 Une sortie plus grande que le stock est refusée (« Stock insuffisant ») : réduisez la quantité, choisissez « Définir », ou cochez « Forcer (stock négatif) ». Pour un produit qui accepte les commandes en rupture, la sortie passe sous zéro directement.
 
 ## Suivre les mouvements
 
-La page « Mouvements » (mode avancé) est le journal de toutes les entrées et sorties : date, quantité, stock avant et après, référence (commande, vente, achat, inventaire), motif et auteur. Elle se filtre et s'exporte (« Exporter CSV »). « Voir le stock à cette date », dans le menu d'une ligne, affiche tout votre stock à la fin de cette journée.
+La page « Mouvements » (mode avancé) est le journal de toutes les entrées et sorties : date, quantité, stock avant et après, référence (commande, vente, achat, inventaire), motif et auteur. La colonne « VALEUR » donne le montant de chaque mouvement : quantité × prix d'achat d'une unité au moment du mouvement (« — » si le produit n'avait pas de prix d'achat). La tuile « pertes et casse » additionne, pour la période et les filtres choisis, la valeur des unités sorties avec le motif « Perte » ou « Casse », et rappelle le nombre d'unités ; si certaines n'avaient pas de prix d'achat, elle le dit (« dont 2 sans prix d'achat, non comptées »). Elle se filtre et s'exporte (« Exporter CSV », avec les colonnes « Prix d'achat unitaire (DA) » et « Valeur (DA) »). « Voir le stock à cette date », dans le menu d'une ligne, affiche tout votre stock à la fin de cette journée.
 
 Un mouvement ne se modifie ni ne se supprime. « Contre-passer » crée le mouvement inverse d'un ajustement manuel ou d'un import ; les autres se corrigent depuis leur document ou par un nouvel ajustement.
 
@@ -89,12 +91,17 @@ Un mouvement ne se modifie ni ne se supprime. « Contre-passer » crée le mouve
 - Un seul inventaire à la fois. Le propriétaire et les admins le lancent, le valident ou l'annulent ; tout membre peut saisir les quantités.
 - Pendant un inventaire, le stock théorique suit les commandes et ventes du moment : l'écart calculé à la validation est réel. Une ligne non comptée ne change pas, et « Annuler l'inventaire » ne crée aucun mouvement.
 - La valeur du stock ne compte que les produits suivis ; un article sans prix de revient est exclu de la valeur au coût.
+- La valeur d'un mouvement est figée : elle garde le prix d'achat du jour du mouvement, même si vous changez ce prix ensuite. Une perte contre-passée ne compte plus dans « pertes et casse ». Les mouvements d'avant le 22/12/2026 ont reçu le prix d'achat que le produit avait ce jour-là.
 
 ## Questions fréquentes
 
 ### Pourquoi « Disponible pour l'IA » est-il plus bas que mon stock ?
 
 Des commandes nouvelles réservent des unités. Confirmez-les ou annulez-les pour que le chiffre se mette à jour.
+
+### Combien m'ont coûté mes pertes et ma casse ?
+
+Dans « Mouvements », choisissez la période : la tuile « pertes et casse » affiche le total en DA. Pour le détail, filtrez sur le motif « Perte » ou « Casse » : chaque ligne affiche sa valeur.
 
 ### J'ai fait une erreur d'ajustement, comment la corriger ?
 

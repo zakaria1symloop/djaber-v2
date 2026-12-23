@@ -20,7 +20,7 @@ const count = (html: string, re: RegExp) => (html.match(re) ?? []).length;
 /** The values of the checked radios (attribute order is React's). */
 const checked = (html: string) => (html.match(/<input[^>]*>/g) ?? []).filter((i) => i.includes(' checked=""')).map((i) => /value="([^"]+)"/.exec(i)?.[1]);
 const TAG = { fr: 'Par défaut', ar: 'افتراضي', en: 'Default' } as const;
-const WITH_HELP: ShopOptionKey[] = ['reservedStockRemoval', 'autoSendScope', 'delayNotice', 'suggestionCount'];
+const WITH_HELP: ShopOptionKey[] = ['reservedStockRemoval', 'autoSendScope', 'delayNotice', 'suggestionCount', 'courierQuestion'];
 
 describe('ShopOptionField', () => {
   it.each(['fr', 'ar', 'en'] as const)('%s: every option is one group — a legend, one radio per choice, the saved one checked, one « Par défaut »', (locale) => {

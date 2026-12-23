@@ -1,6 +1,6 @@
 # Modération, signalements et visionneuses
 
-Avant d'être proposés aux clients par l'IA, les produits des boutiques et les noms de leurs agents IA sont contrôlés. Un produit qui contient un mot interdit est refusé automatiquement. Les autres attendent la décision d'un modérateur. La page « Signalements » traite les plaintes contre des clients, des marchands ou des réponses IA. Les visionneuses permettent de lire une conversation ou un produit d'une boutique sans rien pouvoir modifier. Les décisions et les listes de mots sont réservées aux rôles **Modérateur** et **Super admin**. Les autres rôles consultent.
+Avant d'être proposés aux clients par l'IA, les produits des boutiques et les noms de leurs agents IA sont contrôlés. Un produit qui contient un mot interdit est refusé automatiquement, même si le mot est écrit lettre par lettre (« d r o g u e », « d.r.o.g.u.e »). Les autres attendent la décision d'un modérateur. La page « Signalements » traite les plaintes contre des clients, des marchands ou des réponses IA. Les visionneuses permettent de lire une conversation ou un produit d'une boutique sans rien pouvoir modifier. Les décisions et les listes de mots sont réservées aux rôles **Modérateur** et **Super admin**. Les autres rôles consultent.
 
 ## Où le trouver
 
@@ -36,9 +36,11 @@ Les onglets sont « À vérifier », « Urgents », « Appels du marchand », «
 4. Écrivez le « Message au marchand ».
 5. Cliquez « Rejeter », « Demander une modification » ou « Approuver ».
 
+Quand la lecture par l'IA est activée (chapitre 9), la ligne et le panneau d'un produit affichent l'« Avis de l'IA » : « Rien d'interdit », « Doute » ou « Interdit », une phrase d'explication, et ce que l'IA a trouvé (mot interdit, marque protégée, catégorie) avec l'endroit (titre, description, catégorie). C'est un avis : la décision vous revient, sauf si « Laisser l'IA décider seule » est activé.
+
 Raccourcis : ✓ sur une ligne approuve tout de suite, ✕ ouvre la fenêtre de rejet. Cochez plusieurs lignes pour « Approuver », « Rejeter (motif commun) » ou « Assigner » d'un coup : chaque élément a son propre résultat.
 
-Pour un **nom d'agent**, le panneau montre le nom demandé et le nom validé utilisé aujourd'hui. Pour un **prompt d'agent**, il montre le texte qui contient un mot interdit ou une marque protégée.
+Pour un **nom d'agent**, le panneau montre le nom demandé et le nom validé utilisé aujourd'hui. Pour un **prompt d'agent**, il montre les instructions écrites par le marchand, qui contiennent un mot interdit ou une marque protégée.
 
 ## Décider d'un appel
 
@@ -52,12 +54,12 @@ Un marchand peut contester un refus une fois, dans les 7 jours, avec un message 
 
 Les onglets de « Signalements & sécurité » sont « À traiter », « Clients signalés », « Marchands signalés », « Contenu IA signalé (hallucination / inapproprié) » et « Traités ».
 
-1. Ouvrez un signalement (« Traiter »), ou prenez-le avec « M'assigner ».
-2. Lisez l'extrait des messages joints. Les données du client y sont partiellement masquées.
+1. Ouvrez un signalement (« Traiter », l'icône œil de sa ligne) : le panneau de traitement s'affiche sous la liste et la ligne traitée reste marquée. Vous pouvez aussi le prendre avec « M'assigner ».
+2. Lisez l'extrait des messages joints (dix messages au plus). Les données du client y sont partiellement masquées, y compris un numéro écrit dans un message. « Ouvrir la conversation (lecture seule) » mène à la visionneuse de la conversation : une raison est demandée, et seul le Super admin peut y afficher le numéro complet avec « Afficher ».
 3. Choisissez la décision : « Confirmer le blocage pour ce marchand », mettre le numéro sur la « Liste noire plateforme », « À signaler à Meta à la main (outil de signalement Messenger) », « Rejeter le signalement (pas de violation) » ou « Demander plus d'infos ». Une décision impossible est grisée et sa raison est écrite sous son libellé : « Confirmer le blocage » ne s'applique pas à un signalement qui vise une boutique, et la « Liste noire plateforme » demande un numéro de téléphone. « À signaler à Meta à la main » ne fait que noter la décision : Djaber n'envoie rien à Meta, le signalement reste à faire dans l'outil de Meta, et l'auteur lit « à signaler à Meta par nos soins ».
-4. Écrivez la note (10 caractères au moins), puis « Clore & notifier » l'auteur, ou « Clore ».
+4. Écrivez la note (10 caractères au moins), puis « Clore & notifier » l'auteur, ou « Clore ». Si un autre modérateur a traité le signalement entre-temps, le panneau l'indique, montre sa décision et garde votre note pour que vous puissiez la relire.
 
-« Règles automatiques » montre les règles qui créent des signalements tout seuls, la « Liste noire plateforme » (« Ajouter un numéro », « Retirer de la liste noire ») et l'export mensuel des signalements. « Mots bloqués » gère la liste plateforme : toute modification demande une raison.
+« Règles automatiques » montre les règles qui créent des signalements tout seuls, la « Liste noire plateforme » (« Ajouter un numéro », « Retirer de la liste noire ») et, pour les rôles qui peuvent modifier (Super admin, Modérateur), l'export mensuel des signalements. « Mots bloqués » gère la liste plateforme : toute modification demande une raison.
 
 ## Lire une conversation ou un produit (visionneuses)
 
@@ -68,6 +70,7 @@ Les onglets de « Signalements & sécurité » sont « À traiter », « Clients
 ## Règles de fonctionnement
 
 - Par défaut, le réglage « Valider manuellement tous les produits » est activé (chapitre 9) : chaque nouveau produit attend un modérateur. S'il est désactivé, les produits sans aucune alerte des boutiques « STANDARD » ou « DE CONFIANCE », hors catégories sensibles, sont validés automatiquement et listés dans « Auto-approuvés ».
+- Avec « Laisser l'IA décider seule » (chapitre 9), l'IA valide les produits où elle ne trouve rien d'interdit et refuse ceux où elle trouve un contenu interdit ; les cas douteux, les produits déjà signalés par les règles de la plateforme et ceux des boutiques en « SURVEILLANCE » restent dans « À vérifier ». Une décision prise par l'IA est marquée « IA » dans le panneau, dans l'historique et dans le journal d'audit, jamais au nom d'une personne. Un produit validé par l'IA est listé dans « Auto-approuvés », où vous pouvez encore le retirer ; un produit refusé par l'IA est dans « Rejetés », et la boutique peut contester : n'importe quel modérateur décide alors de l'appel. Si l'IA ne répond pas, le produit attend simplement un modérateur.
 - Un produit est vérifié une seule fois, à sa création. Les modifications d'un produit déjà validé s'appliquent tout de suite et apparaissent dans « Auto-approuvés » pendant 7 jours. Repassent en revue : un produit jamais validé, refusé, ou renvoyé pour modification. Un mot interdit refuse toujours le produit automatiquement.
 - Délai cible : 2 heures ouvrées (du dimanche au jeudi, de 9 h à 18 h, heure d'Algérie). Au-delà, l'élément passe dans « Urgents » et une alerte apparaît.
 - Pendant l'attente, le marchand voit « En attente de validation ». L'IA ne propose pas un nouveau produit tant qu'il n'est pas validé. La vente au comptoir reste possible.

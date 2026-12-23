@@ -2,7 +2,7 @@
 // entity names written by the code are listed from the sources, and a type without an `AUDIT_TARGETS` entry fails here.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { AUDIT_TARGETS, AuditRowLike, auditTargetNames, snapshotName } from './audit-targets';
+import { AUDIT_TARGETS, AuditRowLike, auditTargetNames, entityKey, humanEntity, namesFromHistory, snapshotName } from './audit-targets';
 
 const ROOTS = [resolve(__dirname, '../../../src'), resolve(__dirname, '../../../../worker/src')];
 const walk = (dir: string): string[] => {
@@ -80,5 +80,46 @@ describe('audit log targets (journey J13v-5)', () => {
     expect(snapshotName(null, { email: 'nadia@boutique.dz', role: 'operator' })).toBe('n•••@boutique.dz');
     expect(snapshotName({ name: 'Vue « à livrer »' }, null)).toBe('Vue « à livrer »');
     expect(snapshotName(null, { failureCount: 3 })).toBeNull();
+  });
+
+  // workflow test 22/12 (tester 15/12 point 57): a deleted AI model or preset keeps its name on every row of its history
+  it('a gone record is named by the newest row of its history that still holds a name', () => {
+    const id = '0b6f1c1e-5a53-4a0e-9a53-0d8f6f7d1a11';
+    const names = namesFromHistory([
+      { entity: 'AiModel', entityId: id, before: { displayName: 'GPT QA 1512', enabled: false }, after: null },
+      { entity: 'AiModel', entityId: id, before: { enabled: true }, after: { enabled: false } },
+      { entity: 'AiModel', entityId: id, before: null, after: { displayName: 'GPT QA (ancien nom)' } },
+      { entity: 'AgentPreset', entityId: 'p1', before: { name: { fr: 'Vendeur mode', ar: 'بائع أزياء', en: 'Fashion seller' }, key: 'fashion' }, after: null },
+      { entity: 'Unit', entityId: 'u1', before: { factor: 2 }, after: { factor: 3 } },
+      { entity: 'Unit', entityId: null, before: { name: 'Carton' }, after: null },
+    ]);
+    expect(names.get(`AiModel:${id}`)).toBe('GPT QA 1512');
+    expect(names.get('AgentPreset:p1')).toBe('Vendeur mode');
+    expect(names.has('Unit:u1')).toBe(false);
+    expect(names.size).toBe(2);
+  });
+  it('a name stored in the three languages reads by its text, never as an object', () => {
+    expect(snapshotName({ name: { fr: 'Pro', ar: 'برو', en: 'Pro' }, slug: 'pro' }, null)).toBe('Pro');
+    expect(snapshotName(null, { title: { fr: '', ar: '', en: 'Outage' } })).toBe('Outage');
+  });
+
+  // workflow test 22/12 (AUD-002 / AUD-007): « PlatformInvitation · a…@djaber.ai », « AccountDeletionRequest · … » — the kind of
+  // record is read in the reader's language, never by the name it has in the database
+  it('the kind of a record has a text key, and a kind without text is never shown as it is stored', () => {
+    expect(entityKey('AccountDeletionRequest')).toBe('admin.audit.entity.account_deletion_request');
+    expect(entityKey('Plan')).toBe('admin.audit.entity.plan');
+    expect(humanEntity('PlatformInvitation')).toBe('Platform invitation');
+    expect(humanEntity('Job')).toBe('Job');
+  });
+  it('every audited kind of record has its word in French, Arabic and English', () => {
+    const dir = resolve(__dirname, '../../../../../packages/shared/src/i18n/messages');
+    for (const l of ['fr', 'ar', 'en']) {
+      const texts = JSON.parse(readFileSync(join(dir, `admin-core.${l}.json`), 'utf8')) as Record<string, string>;
+      const missing = Object.keys(AUDIT_TARGETS).filter((e) => !texts[entityKey(e)]?.trim());
+      expect({ l, missing }).toEqual({ l, missing: [] });
+      // a word, not the stored name
+      const raw = Object.keys(AUDIT_TARGETS).filter((e) => /[a-z][A-Z]/.test(texts[entityKey(e)] ?? ''));
+      expect({ l, raw }).toEqual({ l, raw: [] });
+    }
   });
 });

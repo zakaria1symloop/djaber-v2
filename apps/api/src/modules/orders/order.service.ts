@@ -19,6 +19,7 @@ import { customerBlockedResult, type CreateOrderRequest, type OrderToolContext, 
 import { fold } from '../ai/tools/wilaya-aliases';
 import { holdsStock, reservedQuantities } from '../catalog/stock.service';
 import { ClientService } from '../clients/client.service';
+import { cheapestApplies, cheapestCourier, loadChoiceData } from '../delivery/courier-choice';
 import { feeExplanation, FeeService, quoteFee } from '../delivery/fee.service';
 import { GeoService } from '../delivery/geo.service';
 import { stopdeskLabels, stopdeskText } from '../delivery/stopdesk-names';
@@ -28,6 +29,7 @@ import { exportDateTime, exportLabel } from '../jobs/export-cells';
 import { ExportService } from '../jobs/export.service';
 import { contextOf, type ConversationContext } from '../messaging/messaging.presenter';
 import { SafetyService } from '../messaging/safety.service';
+import { shopOptionsOf } from '../workspace/shop-options';
 import { queueAutoSend } from './auto-send';
 import { OrderEffects, type Actor } from './order-effects.service';
 import { checkOrderedAt, checkPaymentPatch, isTerminal, itemsChange, itemsHistoryText, orderTotals, remainingOf, type Refusal, type StockLine } from './order-rules';
@@ -412,6 +414,8 @@ export class OrderService implements OnModuleInit {
         const discount = req.discount ?? 0;
         const totals = orderTotals(lines, { discount, deliveryFee: req.deliveryFee });
         const number = await this.counter.next(tx, 'order');
+        // PV-DJABER-03 D6 / D9: the delivery company the customer named, else the cheapest one for a home delivery (information only)
+        const preferred = await this.aiPreferredCourier(tx, ctx.workspaceId, req);
         const order = await tx.order.create({
           data: {
             workspaceId: ctx.workspaceId,
@@ -419,6 +423,7 @@ export class OrderService implements OnModuleInit {
             clientId: client.id,
             conversationId: conversation?.id ?? null,
             channelId: ctx.channelId ?? conversation?.channelId ?? null,
+            ...preferred,
             source: 'ai',
             agentId: ctx.agentId,
             status: 'new',
@@ -470,6 +475,39 @@ export class OrderService implements OnModuleInit {
       if (e instanceof AppException && (e.code === 'VARIANT_REQUIRED' || e.code === 'VARIANT_NOT_FOUND' || e.code === 'VALIDATION_ERROR')) return { ok: false, error: { code: e.code, fields: e.fields } };
       throw e;
     }
+  }
+
+  /**
+   * PV-DJABER-03 D6 / D9 (owner decision 22/12/2026) — the delivery company recorded with an order the AI takes:
+   *   - the one the customer named when the recap asked (`preferredCourierBy = customer`), if that courier account is still active;
+   *   - else, for a home delivery under the shop option « ask for a delivery to an office » (`courierQuestion = office`), the cheapest
+   *     company for the wilaya from the couriers' own cached prices (`cheapest`) — only when that is certain (`cheapestCourier`);
+   *   - else nothing: the team chooses. It never picks the company the parcel is sent with.
+   */
+  private async aiPreferredCourier(tx: Tx, workspaceId: string, req: CreateOrderRequest): Promise<{ preferredCourierId?: string; preferredCourierBy?: 'customer' | 'cheapest' }> {
+    if (!req.wilayaId) return {};
+    if (req.preferredCourierId) {
+      const named = await tx.courierAccount.findFirst({ where: { id: req.preferredCourierId, isActive: true }, select: { id: true } });
+      if (named) return { preferredCourierId: named.id, preferredCourierBy: 'customer' };
+    }
+    if (!cheapestApplies((await shopOptionsOf(tx, workspaceId)).courierQuestion, req.isStopdesk)) return {};
+    const { accounts, rates } = await loadChoiceData(tx, req.wilayaId);
+    const cheapest = cheapestCourier(accounts, rates);
+    return cheapest ? { preferredCourierId: cheapest.id, preferredCourierBy: 'cheapest' } : {};
+  }
+
+  /**
+   * PV-DJABER-03 D6: the team records, changes or clears (`null`) the delivery company wished for an order — on the confirmation call
+   * or on the order page (`preferredCourierBy = merchant`). Returns the columns to write (null: nothing changes) and writes the
+   * history line. A company that is not an active courier account of the shop, or any company for an order that is not delivered ⇒ 422.
+   */
+  async preferredCourierChange(tx: Tx, o: Pick<Order, 'id' | 'preferredCourierId' | 'noDelivery'>, courierId: string | null | undefined, actor: Actor): Promise<{ preferredCourierId: string | null; preferredCourierBy: 'merchant' | null } | null> {
+    if (courierId === undefined || courierId === (o.preferredCourierId ?? null)) return null;
+    const after = courierId ? await tx.courierAccount.findFirst({ where: { id: courierId, isActive: true }, select: { displayName: true } }) : null;
+    if (courierId && (!after || o.noDelivery)) throw new AppException('VALIDATION_ERROR', {}, { preferredCourierId: 'validation.invalid' });
+    const before = o.preferredCourierId ? await tx.courierAccount.findFirst({ where: { id: o.preferredCourierId }, select: { displayName: true } }) : null;
+    await tx.orderStatusHistory.create({ data: { orderId: o.id, field: 'preferredCourier', from: before?.displayName ?? null, to: after?.displayName ?? '', actorType: actor.type, actorId: actor.id } });
+    return { preferredCourierId: courierId, preferredCourierBy: courierId ? 'merchant' : null };
   }
 
   private toolResult(o: Pick<Order, 'id' | 'number' | 'subtotal' | 'discount' | 'deliveryFee' | 'total'>, items: { productName: string; variantName: string | null; quantity: number; unitPrice: number }[], duplicateOf: string | null): ToolResult {
@@ -554,7 +592,9 @@ export class OrderService implements OnModuleInit {
       }
       const paid = await this.effects.recomputePaid(tx, { id, total });
       if (paid.amountPaid > total) throw new AppException('VALIDATION_ERROR', {}, { amountPaid: 'validation.range' });
-      const updated = await tx.order.update({ where: { id }, data: { ...data, ...paid, version: { increment: 1 } } });
+      // PV-DJABER-03 D6: the delivery company wished for the order, set / changed / cleared by the team (its own history line)
+      const preferred = await this.preferredCourierChange(tx, o, input.preferredCourierId, actor);
+      const updated = await tx.order.update({ where: { id }, data: { ...data, ...paid, ...(preferred ?? {}), version: { increment: 1 } } });
       for (const field of changed) {
         if (field === 'items' && !itemsLine) continue;
         await tx.orderStatusHistory.create({ data: { orderId: id, field, from: field === 'items' ? itemsLine!.from : String((o as Record<string, unknown>)[field] ?? ''), to: field === 'items' ? itemsLine!.to : String((updated as Record<string, unknown>)[field] ?? ''), actorType: actor.type, actorId: actor.id } });
@@ -564,6 +604,7 @@ export class OrderService implements OnModuleInit {
         if (paid.paymentStatus === 'paid') await this.effects.webhook(tx, 'order.paid', id, { amountPaid: paid.amountPaid, method: updated.paymentMethod }, ':paid');
       }
       if (lines || input.amountPaid !== undefined) await this.effects.recomputeClient(tx, o.clientId);
+      if (preferred) changed.push('preferredCourier');
       await this.effects.emitUpdated(tx, updated, changed);
       await this.effects.sheets(tx, updated);
     }, locale);

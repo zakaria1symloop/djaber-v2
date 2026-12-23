@@ -14,7 +14,7 @@ import { PublishCmsDialog, UnpublishCmsDialog } from '@/features/admin/reason-co
 import { AdminDialog, NO_ERRORS, toServerErrors, useOnOpen, type ServerErrors } from '@/features/admin/dialog-kit';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
 import { usePlatform } from '@/features/admin/platform';
-import { CMS_LIST } from '@/features/admin/specs';
+import { CMS_LIST, CMS_TYPES, type CmsTypeKey } from '@/features/admin/specs';
 import { AdminPill, useFormats } from '@/features/admin/ui';
 import { toMenuActions } from '@/lib/actions';
 import { withAdminReasons } from '@/features/admin/reasons';
@@ -23,8 +23,9 @@ import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
 
-const TYPES = ['announcement', 'legal', 'help', 'email', 'plan_text', 'system_message_default'] as const;
-type CmsType = (typeof TYPES)[number] | 'page';
+// one list for the tabs and the create dialog (22/12: « Pages » had no tab)
+const TYPES = CMS_TYPES;
+type CmsType = CmsTypeKey;
 
 export default function AdminCmsPage() {
   const t = useT();
@@ -158,7 +159,7 @@ function NewCmsDialog({ open, type, onClose, onCreated }: { open: boolean; type:
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('admin.cms.dialog.type')} htmlFor="nc-type">
           <Select id="nc-type" value={ty} onChange={(e) => setTy(e.target.value as CmsType)}>
-            {[...TYPES, 'page' as const].map((k) => (
+            {TYPES.map((k) => (
               <option key={k} value={k}>
                 {t(`admin.cms.typeOne.${k}`)}
               </option>

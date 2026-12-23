@@ -19,7 +19,7 @@ import { useDocumentTitle } from '@/lib/document-title';
 import { applyServerErrors, fieldError } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { statusApi, useStatus, type StatusPage } from './api';
-import { clock, dayClock, formatUptime, minutesSince, openIncidents, sortIncidents, uptimeDays } from './logic';
+import { clock, dayClock, formatUptime, minutesSince, openIncidents, postMortemOf, sortIncidents, uptimeDays } from './logic';
 
 export function PublicStatusPage() {
   const t = useT();
@@ -105,6 +105,7 @@ export function PublicStatusPage() {
                         meta={meta}
                         title={i.title}
                         details={updates.length ? updates.map((u) => t('status.update.line', { label: t(`status.update.${u.status}`), time: clock(u.at), body: u.body })).join(' · ') : undefined}
+                        note={postMortemOf(i)}
                       />
                     );
                   })}

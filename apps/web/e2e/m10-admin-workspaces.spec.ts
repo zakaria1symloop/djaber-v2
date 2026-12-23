@@ -52,7 +52,10 @@ test('a member without a platform role gets the 403 page on /admin', async ({ br
   const p = await ctx.newPage();
   await loginHome(p, merchant);
   await p.goto('/fr/admin/plans');
-  await expect(p.getByText('Votre rôle plateforme (—) ne permet pas cette action (403).')).toBeVisible();
+  // a shop member has no platform role at all: the page says whose area this is and offers the way back (wording of 16/11)
+  await expect(p.getByRole('heading', { name: 'Accès refusé' })).toBeVisible();
+  await expect(p.getByText("Cet espace est réservé à l'équipe Djaber.")).toBeVisible();
+  await expect(p.getByRole('link', { name: "Retour à l'accueil" })).toHaveAttribute('href', '/fr/home');
   await ctx.close();
 });
 
@@ -60,10 +63,12 @@ test('AT-ST-11 workspaces list: status pill, search + filters in the URL, filter
   await page.goto(`/fr/admin/workspaces?q=${encodeURIComponent(wsName)}`);
   const row = page.getByRole('row', { name: new RegExp(wsName) });
   await expect(row).toBeVisible();
-  await expect(row.locator('[data-pill]')).toHaveText(/ESSAI|ACTIF/);
+  // two pills since the list shows the shop's status and its subscription's side by side
+  await expect(row.locator('[data-pill^="Workspace.status"]')).toHaveText('ACTIF');
+  await expect(row.locator('[data-pill^="Subscription.status"]')).toHaveText(/ESSAI|ACTIF/);
   // filter chip → URL; a filter matching nothing → filtered-empty with "Effacer les filtres"
   await page.goto(`/fr/admin/workspaces?q=${encodeURIComponent(wsName)}&status=suspended`);
-  await expect(page.getByText('Aucun résultat')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Aucun résultat' })).toBeVisible();
   await page.getByRole('button', { name: 'Effacer les filtres' }).click();
   await expect(page).not.toHaveURL(/status=/);
   // sheet in the URL, tabs in `stab`
@@ -101,7 +106,7 @@ test('AT-DLG-70 Suspendre: reason list, detail ≥ 10 chars, owner e-mail toggle
   await dlg.getByLabel('Détail (journalisé, visible par le marchand)').fill('Trois factures impayées · relances sans réponse');
   await page.getByTestId('dlg-suspend-submit').click();
   await expect(page.getByText('Espace suspendu.')).toBeVisible();
-  await expect(page.locator(`tr[data-row="${wsId}"] [data-pill]`)).toHaveText('SUSPENDU');
+  await expect(page.locator(`tr[data-row="${wsId}"] [data-pill^="Workspace.status"]`)).toHaveText('SUSPENDU');
   // filtered by status=suspended it is listed
   await page.goto(`/fr/admin/workspaces?q=${encodeURIComponent(wsName)}&status=suspended&sheet=${wsId}`);
   await expect(page.locator(`tr[data-row="${wsId}"]`)).toBeVisible();
@@ -119,7 +124,10 @@ test('AT-DLG-74 Créer un espace pour un client: the new workspace opens in the 
   await dlg.getByLabel("Nom de l'espace").fill(name);
   await dlg.getByLabel('E-mail du propriétaire').fill(uniqueEmail('m10wa-client'));
   // journeys 16/11 J13-8: negative credits refused before submit; the reason is typed by the admin
+  // the number field itself refuses a minus sign (« Valeur négative impossible ici »); zero is refused by the dialog
   await dlg.getByLabel('Crédits initiaux').fill('-50');
+  await expect(dlg.getByLabel('Crédits initiaux')).not.toHaveValue(/-/);
+  await dlg.getByLabel('Crédits initiaux').fill('0');
   await expect(dlg).toContainText('Doit être supérieur à 0.');
   await expect(page.getByTestId('dlg-create-ws-submit')).toBeDisabled();
   await dlg.getByLabel('Crédits initiaux').fill('500');

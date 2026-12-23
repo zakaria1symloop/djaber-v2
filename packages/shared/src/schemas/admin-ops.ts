@@ -43,12 +43,16 @@ const paging = { page: z.coerce.number().int().min(1).default(1), pageSize };
 const ids = z.array(id).min(1, 'validation.required').max(100, 'validation.length');
 /** Admin writes touching a merchant need `reason ≥ 10 chars` (06 §9) — enforced by the service as 422 ADMIN_REASON_REQUIRED. */
 /** Longest texts of the platform settings forms (ADM-13): the fields carry them as `maxLength`, the schemas below refuse more (21/12). */
-export const ADMIN_TEXT_MAX = { reason: 500, flagDescription: 500, metaNotes: 1000, legalUrl: 2048, email: 254 } as const;
+export const ADMIN_TEXT_MAX = { reason: 500, flagDescription: 500, metaNotes: 1000, legalUrl: 2048, email: 254, localized: 2000, postMortem: 10_000, flagKey: 60 } as const;
 const reason = z.string().trim().max(ADMIN_TEXT_MAX.reason, 'validation.length');
 const note = z.string().trim().max(1000, 'validation.length');
 /** Texts edited in every locale at once (api-contract §1.1 "admin resources that edit all locales"). */
 export const OpsLocalizedTextSchema = z
-  .object({ fr: z.string().trim().min(1, 'validation.required').max(2000, 'validation.length'), ar: z.string().trim().max(2000, 'validation.length').optional(), en: z.string().trim().max(2000, 'validation.length').optional() })
+  .object({
+    fr: z.string().trim().min(1, 'validation.required').max(ADMIN_TEXT_MAX.localized, 'validation.length'),
+    ar: z.string().trim().max(ADMIN_TEXT_MAX.localized, 'validation.length').optional(),
+    en: z.string().trim().max(ADMIN_TEXT_MAX.localized, 'validation.length').optional(),
+  })
   .strict();
 export type OpsLocalizedText = z.infer<typeof OpsLocalizedTextSchema>;
 const period = z.enum(['today', '7d', '30d', 'month', 'last_month', '90d', 'year']).default('7d');
@@ -136,6 +140,32 @@ export const TrustLevelChangeSchema = z.object({ trustLevel: z.enum(TrustLevelVa
 export type TrustLevelChangeInput = z.infer<typeof TrustLevelChangeSchema>;
 
 export type ModerationAiFlagView = { code: string; field?: string; message: string };
+/**
+ * Client point D16 (22/12) — « Avis de l'IA »: what the AI model answered after reading a product that waits (name, description,
+ * category) against the platform's forbidden words, protected brands and sensitive categories.
+ * `ok` nothing against the rules · `doubt` a person must look · `forbidden` against the rules.
+ */
+export const MODERATION_AI_VERDICTS = ['ok', 'doubt', 'forbidden'] as const;
+export type ModerationAiVerdict = (typeof MODERATION_AI_VERDICTS)[number];
+export const MODERATION_AI_FOUND_KINDS = ['forbidden_word', 'forbidden_category', 'protected_brand', 'sensitive_category', 'other'] as const;
+export type ModerationAiFoundKind = (typeof MODERATION_AI_FOUND_KINDS)[number];
+/** The entry of `ModerationItem.aiFlags` that keeps the AI's opinion (never listed with the alerts of the local rules). */
+export const MODERATION_AI_REVIEW_FLAG = 'ai_review';
+/** The score a verdict stands for: the item keeps the lower of this and the score of the local rules. */
+export const MODERATION_AI_VERDICT_SCORE: Record<ModerationAiVerdict, number> = { ok: 1, doubt: 0.5, forbidden: 0 };
+export type ModerationAiOpinion = {
+  verdict: ModerationAiVerdict;
+  /** short reason, in French (written by the model) */
+  reason: string;
+  /** what the model found: the text as written in the product, what it is, where */
+  found: { kind: ModerationAiFoundKind; text: string; field?: string }[];
+  /** when the model answered */
+  at: string;
+  /** label of the model that answered */
+  model: string | null;
+  /** `approved` / `rejected`: the AI decided alone (`moderation_policy.aiAutoDecide`); null: a person decides */
+  decided: 'approved' | 'rejected' | null;
+};
 /** api-contract §3.13 `ModerationItemDto` (+ `type`, `agent`, `category`, `snapshot`, `actions`). */
 export type ModerationItemDto = {
   id: string;
@@ -160,6 +190,8 @@ export type ModerationItemDto = {
   category: { id: string; name: string } | null;
   aiScore: number | null;
   aiFlags: ModerationAiFlagView[];
+  /** D16: the opinion of the AI model on this version of the product; null when it did not read it (switched off, no answer, not a product) */
+  aiOpinion: ModerationAiOpinion | null;
   priority: 'normal' | 'urgent';
   waitingMinutes: number;
   slaDueAt: string;
@@ -182,7 +214,8 @@ export type ModerationItemDto = {
 export type ModerationItemDetailDto = ModerationItemDto & {
   snapshot: Record<string, unknown>;
   approvedSnapshot: Record<string, unknown> | null;
-  history: { id: string; status: string; decision: string | null; submittedAt: string; decidedAt: string | null; reviewer: InboxUserRef | null }[];
+  /** `byAi` (D16): the decision of that review was made by the AI, no person */
+  history: { id: string; status: string; decision: string | null; submittedAt: string; decidedAt: string | null; reviewer: InboxUserRef | null; byAi?: boolean }[];
 };
 export type ModerationAppealDto = {
   id: string;
@@ -328,6 +361,11 @@ export const AdminTicketMessageSchema = z
     attachments: z.array(id).max(5, 'validation.length').default([]),
     /** "Envoyer & attendre le client" ⇒ status `pending_customer` after the message */
     waitCustomer: z.boolean().optional(),
+    /**
+     * The status the member's sheet shows (fix 22/12, 04 §11): a public answer to a ticket resolved meanwhile by a colleague
+     * (the sheet does not show it resolved) is refused with `CONFLICT { details: { status } }` and nothing is posted.
+     */
+    expectedStatus: z.enum(TicketStatusValues).optional(),
   })
   .strict();
 export type AdminTicketMessageInput = z.infer<typeof AdminTicketMessageSchema>;
@@ -413,21 +451,85 @@ export type PlatformLimits = z.infer<typeof PlatformLimitsSchema>;
 export const LegalContactsSchema = z.object({ accountDeletionUrl: z.string().trim().url('validation.url').max(ADMIN_TEXT_MAX.legalUrl, 'validation.length').startsWith('https://', 'validation.url'), dpoEmail: z.string().trim().email('validation.email').max(ADMIN_TEXT_MAX.email, 'validation.length') }).strict();
 /** Sensitive categories of 04 §12 (keywords matched against the category name, case/diacritic-insensitive). */
 export const SensitiveCategoriesSchema = z.object({ keywords: z.array(z.string().trim().min(2).max(60)).max(200) }).strict();
-/** PV 22/10 PV2 — `manualReviewAll`: no auto-approval, every product waits for an admin decision before it is sold. */
-export const ModerationPolicySchema = z.object({ manualReviewAll: z.boolean() }).strict();
+/**
+ * PV 22/10 PV2 — `manualReviewAll`: no auto-approval by the local rules, every product waits for a decision before it is sold.
+ * Client point D16 (owner decision 22/12/2026) — two switches for the AI reading of the products that wait:
+ * `aiReview` (default on) an AI model reads each product that waits and gives its opinion; `aiAutoDecide` (default off) the AI
+ * decides alone — « ok » approves, « forbidden » refuses, « doubt » waits for a person. Deciding alone needs the reading: a
+ * value with `aiAutoDecide` on and `aiReview` off is refused. A switch left out keeps its default (`moderationPolicyOf`).
+ */
+export const ModerationPolicySchema = z
+  .object({ manualReviewAll: z.boolean(), aiReview: z.boolean().optional(), aiAutoDecide: z.boolean().optional() })
+  .strict()
+  .refine((p) => !(p.aiAutoDecide === true && p.aiReview === false), { path: ['aiAutoDecide'], message: 'validation.invalid' });
 export type ModerationPolicy = z.infer<typeof ModerationPolicySchema>;
-export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy'] as const;
+/** The stored policy with its defaults: manual review on, AI reading on, AI deciding alone off (no row ⇒ all defaults). */
+export const moderationPolicyOf = (value: unknown): { manualReviewAll: boolean; aiReview: boolean; aiAutoDecide: boolean } => {
+  const v = (value && typeof value === 'object' ? value : {}) as { manualReviewAll?: unknown; aiReview?: unknown; aiAutoDecide?: unknown };
+  const aiReview = v.aiReview !== false;
+  return { manualReviewAll: v.manualReviewAll !== false, aiReview, aiAutoDecide: aiReview && v.aiAutoDecide === true };
+};
+/**
+ * PV-DJABER-02 D12 (22/12) — where a customer who rated an order 4 or 5 is invited to review Djaber: its Facebook page, its
+ * Android app, its iOS app. Each link is an `https://` address or empty (an empty link is left out of the message; the three
+ * empty ⇒ no invitation). 200 characters at most: the three links travel in one Messenger / Instagram text.
+ */
+export const REVIEW_LINK_KEYS = ['facebookUrl', 'androidUrl', 'iosUrl'] as const;
+export type ReviewLinkKey = (typeof REVIEW_LINK_KEYS)[number];
+export const REVIEW_LINK_MAX = 200;
+/** An `https://` address with a host (« https://facebook.com/djaber »), nothing else — no space, no other scheme. */
+export const isHttpsLink = (v: string): boolean => {
+  if (!/^https:\/\/[^\s]+$/i.test(v)) return false;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && u.hostname.includes('.') && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+};
+const reviewLink = z
+  .string({ invalid_type_error: 'validation.url' })
+  .trim()
+  .max(REVIEW_LINK_MAX, 'validation.length')
+  .refine((v) => v === '' || isHttpsLink(v), 'validation.url')
+  .default('');
+export const ReviewLinksSchema = z.object({ facebookUrl: reviewLink, androidUrl: reviewLink, iosUrl: reviewLink }).strict();
+export type ReviewLinks = z.infer<typeof ReviewLinksSchema>;
+/** The links that are set, in the order they are written to the customer (Facebook page, Android app, iOS app); anything else stored is ignored. */
+export const reviewLinksSet = (value: unknown): { key: ReviewLinkKey; url: string }[] => {
+  const v = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return REVIEW_LINK_KEYS.flatMap((key) => {
+    const url = typeof v[key] === 'string' ? (v[key] as string).trim() : '';
+    return url && url.length <= REVIEW_LINK_MAX && isHttpsLink(url) ? [{ key, url }] : [];
+  });
+};
+export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'review_links'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
   limits: PlatformLimitsSchema,
   legal_contacts: LegalContactsSchema,
   sensitive_categories: SensitiveCategoriesSchema,
   moderation_policy: ModerationPolicySchema,
+  review_links: ReviewLinksSchema,
 };
-export const SettingUpdateSchema = z.object({ value: z.unknown(), reason: reason.optional() }).strict();
+/**
+ * Optimistic check of the ADM-13 writes (api-contract §1.8; fix 22/12, PFS-018 — two tabs: the second save undid the first
+ * without a word). The save carries what the tab read: the `version` of the setting (0 = never saved), the `updatedAt` of
+ * an app version. A save made on an older reading answers `409 CONFLICT` with `details { changedBy, changedAt, current }`.
+ * Left out (scripts, older clients) ⇒ no check.
+ */
+const readVersion = z.number({ invalid_type_error: 'validation.invalid' }).int('validation.invalid').min(0, 'validation.range').optional();
+export const SettingUpdateSchema = z.object({ value: z.unknown(), reason: reason.optional(), version: readVersion }).strict();
 export type SettingUpdateInput = z.infer<typeof SettingUpdateSchema>;
 
-const semver = z.string().trim().regex(/^\d+(\.\d+){1,3}$/, 'validation.invalid');
+/**
+ * Version number of the mobile app as the platform admin writes it (03 PFS-01, 04 §15 « semver », 14 MOB-R01 `x.y.z`):
+ * exactly three numbers — « 1.2 », « 1.2.3.4 », « v1.2.3 » and « abc » are refused (22/12; two to four numbers were accepted).
+ * The numbers the phones send (`X-App-Version`, `GET /app/version?version=`) are not read through this rule.
+ */
+export const APP_VERSION_RE = /^\d+\.\d+\.\d+$/;
+export const isAppVersion = (v: string): boolean => APP_VERSION_RE.test(v.trim());
+const semver = z.string().trim().regex(APP_VERSION_RE, 'validation.appVersion');
 /** `PUT /admin/app-versions/:platform` — `totpCode` required when `minVersion` rises (TWO_FA_CONFIRMATION_REQUIRED). */
 export const AppVersionUpdateSchema = z
   .object({
@@ -441,10 +543,12 @@ export const AppVersionUpdateSchema = z
     updateMessage: OpsLocalizedTextSchema,
     totpCode: z.string().trim().regex(/^\d{6}$/, 'validation.code').optional(),
     reason: reason.optional(),
+    /** what the tab read (`AppVersionDto.updatedAt`); another member saved since ⇒ `409 CONFLICT` */
+    updatedAt: instant.optional(),
   })
   .strict();
 export type AppVersionUpdateInput = z.infer<typeof AppVersionUpdateSchema>;
-export const FLAG_KEY = z.string().trim().min(2, 'validation.length').max(60, 'validation.length').regex(/^[a-z0-9_]+$/, 'validation.invalid');
+export const FLAG_KEY = z.string().trim().min(2, 'validation.length').max(ADMIN_TEXT_MAX.flagKey, 'validation.length').regex(/^[a-z0-9_]+$/, 'validation.invalid');
 const flagTargeting = z.object({ planSlugs: z.array(z.string().max(40)).max(20).optional(), workspaceIds: z.array(id).max(500).optional(), abTest: z.boolean().optional() }).strict();
 export const FeatureFlagCreateSchema = z
   .object({
@@ -475,16 +579,17 @@ export type ProviderKey = (typeof PROVIDER_KEYS)[number];
 export const ProviderUpdateSchema = z.object({ config: z.record(z.union([z.string().max(2048), z.number(), z.boolean(), z.null()])).default({}), secret: z.string().min(1).max(4096).optional(), reason: reason.optional() }).strict();
 export type ProviderUpdateInput = z.infer<typeof ProviderUpdateSchema>;
 export const MaintenanceSchema = z
-  .object({ enabled: z.boolean(), scheduledFrom: instant.nullable().optional(), scheduledTo: instant.nullable().optional(), scope: z.enum(['all', 'web', 'mobile']).default('all'), text: OpsLocalizedTextSchema.nullable().optional(), reason: reason.optional() })
+  .object({ enabled: z.boolean(), scheduledFrom: instant.nullable().optional(), scheduledTo: instant.nullable().optional(), scope: z.enum(['all', 'web', 'mobile']).default('all'), text: OpsLocalizedTextSchema.nullable().optional(), reason: reason.optional(), version: readVersion })
   .strict();
 export type MaintenanceInput = z.infer<typeof MaintenanceSchema>;
-export const IncidentBannerSchema = z.object({ visible: z.boolean(), text: OpsLocalizedTextSchema.nullable().optional() }).strict();
+export const IncidentBannerSchema = z.object({ visible: z.boolean(), text: OpsLocalizedTextSchema.nullable().optional(), version: readVersion }).strict();
 export type IncidentBannerInput = z.infer<typeof IncidentBannerSchema>;
 
 export type PlatformSettingDto = { key: string; value: unknown; version: number; updatedBy: InboxUserRef | null; updatedAt: string };
 export type PlatformSettingVersionDto = { version: number; value: unknown; changedBy: InboxUserRef | null; reason: string | null; at: string };
-export type MaintenanceDto = { enabled: boolean; active: boolean; scheduledFrom: string | null; scheduledTo: string | null; scope: 'all' | 'web' | 'mobile'; text: OpsLocalizedText | null };
-export type IncidentBannerDto = { visible: boolean; text: OpsLocalizedText | null };
+/** `version` = the version of the stored setting (0 = never saved): sent back with the next save (optimistic check). */
+export type MaintenanceDto = { enabled: boolean; active: boolean; scheduledFrom: string | null; scheduledTo: string | null; scope: 'all' | 'web' | 'mobile'; text: OpsLocalizedText | null; version: number };
+export type IncidentBannerDto = { visible: boolean; text: OpsLocalizedText | null; version: number };
 /** `GET /admin/settings` — every section of ADM-13 in one call. */
 export type AdminSettingsDto = {
   settings: PlatformSettingDto[];
@@ -544,7 +649,7 @@ export const IncidentPatchSchema = z
   .strict();
 export const IncidentUpdateSchema = z.object({ status: z.enum(IncidentStatusValues), body: OpsLocalizedTextSchema }).strict();
 export type IncidentUpdateInput = z.infer<typeof IncidentUpdateSchema>;
-export const IncidentResolveSchema = z.object({ postMortem: z.string().trim().max(10_000, 'validation.length').optional(), body: OpsLocalizedTextSchema.optional() }).strict();
+export const IncidentResolveSchema = z.object({ postMortem: z.string().trim().max(ADMIN_TEXT_MAX.postMortem, 'validation.length').optional(), body: OpsLocalizedTextSchema.optional() }).strict();
 export const IncidentsQuerySchema = z.object({ ...paging, status: csv(z.enum(IncidentStatusValues)).optional() }).strict();
 /** Components of the public status page (OPS-06) — `Incident.components[]` takes these keys or queue names. */
 export const STATUS_COMPONENTS = ['messenger_instagram', 'ai_agent', 'web_app', 'mobile_api', 'google_sheets', 'couriers', 'payment', 'notifications'] as const;

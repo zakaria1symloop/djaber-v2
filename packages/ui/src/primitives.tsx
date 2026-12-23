@@ -187,7 +187,8 @@ export function Switch({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        'relative h-6 w-10 rounded-full border transition-colors disabled:opacity-50',
+        // `shrink-0`: next to a long sentence the track kept its height but lost its width (tester 22/12, ADM-13)
+        'relative h-6 w-10 shrink-0 rounded-full border transition-colors disabled:opacity-50',
         checked ? 'bg-signal-live border-signal-live' : 'bg-ink-raised border-line-edge',
       )}
     >

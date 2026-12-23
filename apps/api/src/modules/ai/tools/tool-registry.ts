@@ -16,7 +16,8 @@ import { ConfigService } from '../../../core/config/config.service';
 import { aiDateTime } from '../../../core/time/algiers';
 import { contextOf } from '../../messaging/messaging.presenter';
 import { FlagsService } from '../../../core/flags/flags.service';
-import { PROVIDER_NAMES } from '../../delivery/adapters/courier-adapter';
+import { courierQuestionApplies, type CourierCompany } from '../../delivery/courier-choice';
+import { customerCourierName } from '../../delivery/courier-name';
 import { packsOf, packsToOffer } from '../../recommendations/pack.rules';
 import type { OwnOrderLimit } from '../client-rules';
 import type { CatalogueStock } from '../reply-guard';
@@ -26,6 +27,7 @@ import { handoffReason, handoffRefusedInstruction, judgeHandoff } from '../hando
 import { waitsForPickup, type PackOffer, storedOrderArgs, recapPending, recapRefused, asksCancel, bareYes, cancelWordsIn, confirmation, coreKey, draftKey, latestRecap, wantsCancel, wordingChangedNow, hasDraft, isPlaceholderName, orderedBefore, phoneCheckAsked, latestPhone, lookupOnlyPhones, phonesIn, placedNumbers, simulatedOrders, simulatedOrderStates, lastCancelled, cancelledBefore, type DraftOrder, type OrderCallHistory, anotherOrderAsked } from './order-confirmation';
 import { historyPacks, historySuggestions, lastOrderIn, packKey, suggestionsSince, type LastOrder } from './suggestion-memory';
 import { asksSomething, withoutPlaceSegments } from './order-confirmation-text';
+import { courierChoiceIn, courierNameOnly, courierQuestionAsked } from './courier-question';
 export { matchWilaya } from './wilaya-aliases';
 
 export type ToolName = 'search_products' | 'get_product' | 'check_availability' | 'quote_delivery' | 'create_order' | 'cancel_order' | 'lookup_order' | 'handoff_to_human' | 'add_faq_candidate' | 'create_payment_link';
@@ -58,6 +60,11 @@ export type ToolRunContext = {
   packLeft?: boolean;
   /** Shop options (owner decision 21/12/2026) of the turn, from its context (`TurnContextService`); absent or partial ⇒ the defaults (`optionsOf`) */
   shopOptions?: Partial<ShopOptions>;
+  /**
+   * PV-DJABER-03 D6: the customer's messages with their time, oldest first — the delivery company they prefer is read from the ones
+   * written after the recap asked it. Absent (playground, tests): the message(s) being answered only.
+   */
+  customerSaid?: { text: string; at: Date }[];
 };
 /** The shop's options of a turn, always complete: a context built without them (older callers, tests) reads every default. */
 export const optionsOf = (ctx: Pick<ToolRunContext, 'shopOptions'>): ShopOptions => completeShopOptions(ctx.shopOptions);
@@ -99,8 +106,20 @@ export const canonicalTool = (name: string): string => TOOL_ALIASES[name] ?? nam
 export const TOOL_DEFS: Record<ToolName, AiToolDef> = {
   search_products: {
     name: 'search_products',
-    description: 'Find products in the shop catalogue by free text (name, keywords, category, colour, size).',
-    parameters: { type: 'object', required: ['query'], additionalProperties: false, properties: { query: { type: 'string', minLength: 1, maxLength: 200 }, limit: { type: 'integer', minimum: 1, maximum: 30, default: 10 } } },
+    // PV-DJABER-02 D2 (22/12, long catalogues): `category` (a whole category, or words inside it) and `offset` (the following results)
+    description:
+      'Find products in the shop catalogue by free text (name, keywords, category, colour, size). Give `query`, `category`, or both. `category` (the name of a category of the shop, e.g. « Robes »): only the products of that category and of its sub-categories — use it when the customer asks for a whole kind of product. When more products match than one answer holds, the answer gives `total`, `more: true` and `nextOffset`: tell the customer how many there are and show the first ones; call again with the same arguments and `offset` = `nextOffset` only when they ask to see the others.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      // no top-level anyOf (Anthropic refuses it): `search` answers VALIDATION when both `query` and `category` are missing
+      properties: {
+        query: { type: 'string', maxLength: 200, description: 'words to look for (name, keywords, colour, size)' },
+        category: { type: 'string', maxLength: 120, description: 'name of a category of the shop: only its products' },
+        limit: { type: 'integer', minimum: 1, maximum: 30, default: 10 },
+        offset: { type: 'integer', minimum: 0, default: 0, description: 'number of products already given: the `nextOffset` of the previous answer' },
+      },
+    },
   },
   get_product: {
     name: 'get_product',
@@ -180,7 +199,15 @@ export const RUN_TOOLS: ToolName[] = ['search_products', 'get_product', 'check_a
 
 const invalid = (field: string, example?: string | number): ToolResult => ({ ok: false, error: { code: 'VALIDATION', field, ...(example !== undefined ? { example } : {}) } });
 const str = z.string().trim();
-const SearchArgs = z.object({ query: str.min(1).max(200), limit: z.coerce.number().int().min(1).max(30).default(10) });
+// PV-DJABER-02 D2 (22/12): `category` and `offset`; words or a category, at least one of them (a model writes `null` or '' for « none »)
+const SearchArgs = z
+  .object({
+    query: str.max(200).nullish(),
+    category: str.max(120).nullish(),
+    limit: z.coerce.number().int().min(1).max(30).default(10),
+    offset: z.preprocess((v) => v ?? 0, z.coerce.number().int().min(0).max(100_000)),
+  })
+  .refine((a) => !!(a.query || a.category), { path: ['query'] });
 const QuoteArgs = z.object({ wilayaId: z.coerce.number().int().min(1).max(WILAYA_COUNT).optional(), wilayaName: str.max(120).optional(), isStopdesk: z.boolean().default(false), subtotal: z.coerce.number().int().min(0).optional() });
 const OrderArgs = z.object({
   clientName: str.min(3).max(80),
@@ -672,11 +699,27 @@ export class ToolRegistry {
   private async search(args: Record<string, unknown>, ctx: ToolRunContext): Promise<ToolResult> {
     const a = SearchArgs.safeParse(args);
     if (!a.success) return invalid(String(a.error.issues[0]?.path[0] ?? 'query'), 'robe satin');
-    const products = await this.catalogue.search(ctx.agent, a.data.query, a.data.limit);
-    // journey retest R18-3 (18/11): nothing found is an answer — N7 T1 searched « lunettes de soleil », then « lunettes » (one more model
-    // step, 12.0 s): the model is told not to search again with other words
-    if (!products.length) return { products: [], say: `No product of the shop matches « ${a.data.query.slice(0, 80)} ». When the CATALOGUE in your instructions does not list it either, the shop does not sell it: answer the customer now (say it is not sold and offer what is listed and in stock) — do not search again with other words.` };
-    return { products: products.map((p) => this.view(p)) };
+    const { limit, offset } = a.data;
+    const [query, category] = [a.data.query || undefined, a.data.category || undefined];
+    // PV-DJABER-02 D2 (22/12): a category alone or with words, and the following results of a long list
+    const page = await this.catalogue.searchPage(ctx.agent, { query, category, limit, offset });
+    const products = page.products.map((p) => this.view(p));
+    const asked = (query ?? category ?? '').slice(0, 80);
+    // a category name the shop does not have: its words were searched as free text; the shop's own categories are given
+    const unknown = category && page.category === null ? { categories: page.categories ?? [] } : {};
+    const unknownSay = category && page.category === null ? `The shop has no category named « ${category.slice(0, 80)} »${page.categories?.length ? ` (its categories: ${page.categories.join(', ')})` : ''}${products.length ? ': these products match the words instead.' : '.'} ` : '';
+    if (!products.length) {
+      // past the last product of a list that was being read
+      if (offset > 0 && page.total > 0) return { products: [], total: page.total, ...unknown, say: `No more products: the ${page.total} that match were all given. Do not call search_products again for this list.` };
+      // journey retest R18-3 (18/11): nothing found is an answer — N7 T1 searched « lunettes de soleil », then « lunettes » (one more model
+      // step, 12.0 s): the model is told not to search again with other words
+      return { products: [], ...unknown, say: `${unknownSay}No product of the shop matches « ${asked} ». When the CATALOGUE in your instructions does not list it either, the shop does not sell it: answer the customer now (say it is not sold and offer what is listed and in stock) — do not search again with other words.` };
+    }
+    const next = offset + products.length;
+    // everything fits in this answer and nothing was skipped: the plain answer, as before
+    if (!offset && page.total <= products.length) return { products, ...unknown, ...(unknownSay ? { say: unknownSay.trim() } : {}) };
+    if (page.total > next) return { products, total: page.total, more: true, nextOffset: next, ...unknown, say: `${unknownSay}${page.total} products match; these are number ${offset + 1} to ${next}. Tell the customer how many there are and present these ones; when they ask to see the others, call search_products again with the same arguments and offset: ${next}. Never say these are all the products.` };
+    return { products, total: page.total, more: false, ...unknown, say: `${unknownSay}${page.total} products match; these are number ${offset + 1} to ${next}, the last ones.` };
   }
 
   /**
@@ -804,7 +847,7 @@ export class ToolRegistry {
     if (simulated.length) return { orders: simulated };
     if (!who.length) return { orders: [] };
     const old = new Date(Date.now() - 30 * 86_400_000);
-    const include = { shipments: { orderBy: { createdAt: 'desc' as const }, take: 1, include: { events: { orderBy: { at: 'desc' as const }, take: 1 } } }, items: true, wilaya: { select: { nameFr: true } }, commune: { select: { nameFr: true } } };
+    const include = { shipments: { orderBy: { createdAt: 'desc' as const }, take: 1, include: { events: { orderBy: { at: 'desc' as const }, take: 1 }, courierAccount: { select: { displayName: true } } } }, items: true, wilaya: { select: { nameFr: true } }, commune: { select: { nameFr: true } } };
     // QA 09/12 test 37: only the 5 latest orders were read — the order placed a minute before (CMD-1053) and the older open ones
     // (CMD-1027, 1018 …) were never named. Without a number: every open order (up to 15), then the 3 latest closed ones of 30 days.
     const rows =
@@ -826,7 +869,8 @@ export class ToolRegistry {
         const mine = here || (!!ctx.clientId && o.clientId === ctx.clientId) || own.includes(o.clientPhone) || (!!o.clientPhone2 && own.includes(o.clientPhone2));
         const changeable = o.status === 'new' && o.deliveryStatus === 'not_sent';
         // remark D9 (02/12): the courier's name, never its code (« zrexpress »)
-        const courierName = s ? (s.provider === 'manual' ? 'the shop itself (own delivery)' : PROVIDER_NAMES[s.provider]) : null;
+        // PV-DJABER-03 D7 (22/12): the name the customer knows — the shop's « Nom affiché » of the account, else the company's public name
+        const courierName = s ? (s.provider === 'manual' ? 'the shop itself (own delivery)' : customerCourierName(s)) : null;
         // QA 09/12 test 37: a send the courier refused (CMD-1042: no parcel, no tracking number) or a cancelled parcel (CMD-1009) was
         // told « confirmée avec Yalidine / تأكدت مع ZR Express » with a tracking link — no courier, number nor link for them
         const gone = !!s && (s.status === 'cancelled' || (s.status === 'failed' && !s.trackingNumber));
@@ -1358,13 +1402,16 @@ export class ToolRegistry {
     const draftOrder: DraftOrder = { clientName: request.clientName, clientPhone: request.clientPhone, secondPhone: request.secondPhone ?? null, wilayaId: request.wilayaId, communeName: request.communeName, address: request.address, isStopdesk: request.isStopdesk, stopdeskId: request.stopdeskId, notes: request.notes, items: request.items.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity })), replacesOrder: d.replacesOrder?.trim() || null };
     if (!hasDraft(ctx.orderHistory, draft)) {
       const packOffer = await packs.offer();
+      // PV-DJABER-03 D6 / D9: the delivery-company question, once per order, as one line of this recap
+      const courierChoice = noDelivery ? [] : await this.courierQuestion(ctx, d);
       // journey retest R1-6 / R1-7: `recapToShow` — the platform sends this recap to the customer in their language (the
       // reply never replaces it — journey retest R4-3)
-      return fail({ ok: false, error: { code: 'CONFIRMATION_REQUIRED', draft, core }, recap: { ...recap, ...(packOffer ? { packOffer } : {}) }, recapToShow: true, draftOrder, say: 'Nothing is ordered yet. The platform sends this recap to the customer right after your reply, as given (items with their catalogue names, quantities, prices, delivery mode and fee, total, name, phone, address) with the request to answer yes: write no recap of your own — "reply" only answers anything else the customer asked in this message, in one short sentence, or stays empty. Do not call create_order again in this turn: call it with the same values when the customer answers yes in their next message.' });
+      return fail({ ok: false, error: { code: 'CONFIRMATION_REQUIRED', draft, core }, recap: { ...recap, ...(packOffer ? { packOffer } : {}), ...(courierChoice.length ? { courierChoice } : {}) }, recapToShow: true, draftOrder, say: `Nothing is ordered yet. The platform sends this recap to the customer right after your reply, as given (items with their catalogue names, quantities, prices, delivery mode and fee, total, name, phone, address) with the request to answer yes: write no recap of your own — "reply" only answers anything else the customer asked in this message, in one short sentence, or stays empty. Do not call create_order again in this turn: call it with the same values when the customer answers yes in their next message.${courierChoice.length ? ' The recap also asks the customer, once, which delivery company they prefer: never ask it yourself and never ask it again.' : ''}` });
     }
     // R8: « non » / « sans le pack » answered the offer of that recap — nothing is dropped, the order is asked again as it was
     if (ctx.packLeft) return fail({ ok: false, error: { code: 'CONFIRMATION_REQUIRED', draft, core }, recap: { ...recap, packLeft: true }, recapToShow: true, draftOrder, say: 'Nothing is ordered yet. The customer does not want the pack: the platform sends the recap again without it, with the request to answer yes. Write nothing about the pack. Do not call create_order again in this turn.' });
-    const said = confirmation(ctx.customerText ?? '');
+    // PV-DJABER-03 D6: a message that only names a delivery company answers the recap's question, never the order
+    const said = courierNameOnly(ctx.orderHistory, ctx.customerText) ? 'unclear' : confirmation(ctx.customerText ?? '');
     if (said === 'no') return fail({ ok: false, error: { code: 'CONFIRMATION_REFUSED', draft, core }, say: 'The customer did not confirm this recap: nothing is ordered. Ask what they want to change (or whether they still want to order).' });
     // Houssem live 23/11 (H-07 13:21–13:24): the recap shown a few messages earlier was never shown again — « donne moi le recap » got
     // « le récapitulatif juste au-dessus » then « il arrive juste après », and nothing came. When the AI's last message is not that recap,
@@ -1374,7 +1421,34 @@ export class ToolRegistry {
     if (said === 'unclear') return fail({ ok: false, error: { code: 'CONFIRMATION_REQUIRED', draft, core }, recap, draftOrder, say: 'The customer has not clearly confirmed this recap yet: nothing is ordered. Answer their message, then ask them to reply « oui » to confirm the order (or say what to change).' });
     // 04 §21: `phoneConfirmed` counts only once the tool asked the customer to re-confirm this number
     if (d.phoneConfirmed && phoneCheckAsked(ctx.orderHistory, phone)) request.phoneConfirmed = true;
+    // PV-DJABER-03 D6: the company the customer named in answer to the recap's question (their own words — never a model argument)
+    const preferred = noDelivery ? null : this.customerCourier(ctx, d.isStopdesk);
+    if (preferred) request.preferredCourierId = preferred.id;
     return { ok: true, request, draft, core, ...(beyondStock.length ? { beyondStock } : {}), ...(beyondAll ? { beyondAll: true } : {}), ...(noDelivery ? { noDelivery: true } : {}) };
+  }
+
+  /**
+   * PV-DJABER-03 D6 / D9 (owner decision 22/12/2026): the delivery companies the first recap of an order asks the customer to choose
+   * from — when the shop option `courierQuestion` applies to the order's delivery mode, the shop has two companies or more that serve
+   * it, and the question was not asked yet for this order (once, « sans insister »). Empty: no question.
+   */
+  private async courierQuestion(ctx: ToolRunContext, d: { wilayaId: number; isStopdesk: boolean }): Promise<CourierCompany[]> {
+    const option = optionsOf(ctx).courierQuestion;
+    if (typeof this.orders?.courierCompanies !== 'function' || !courierQuestionApplies(option, d.isStopdesk) || courierQuestionAsked(ctx.orderHistory)) return [];
+    return this.orders.courierCompanies({ option, wilayaId: d.wilayaId, isStopdesk: d.isStopdesk }).catch(() => []);
+  }
+
+  /**
+   * PV-DJABER-03 D6: the company the customer chose — the last of their messages written since the recap asked that names a company:
+   * exactly one of the companies asked, with no « pas » before it. No answer, « n'importe », another name ⇒ null (the team chooses).
+   * Read only for a delivery mode the shop asks the question for (D9: an order changed to a home delivery after the question takes
+   * the cheapest company, as every home delivery under « office »).
+   */
+  private customerCourier(ctx: ToolRunContext, isStopdesk: boolean): CourierCompany | null {
+    const asked = courierQuestionApplies(optionsOf(ctx).courierQuestion, isStopdesk) ? courierQuestionAsked(ctx.orderHistory) : null;
+    if (!asked) return null;
+    const since = (ctx.customerSaid ?? []).filter((m) => m.at.getTime() > asked.at.getTime()).map((m) => m.text);
+    return courierChoiceIn([...since, ...(ctx.customerText ? [ctx.customerText] : [])], asked.companies);
   }
 
   /**

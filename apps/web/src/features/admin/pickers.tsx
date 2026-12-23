@@ -17,7 +17,7 @@ export function WorkspacePicker({ id, value, onChange, invalid, initialLabel }: 
   }, [q]);
   const list = useAdminList<AdminWorkspaceRowDto>('/admin/workspaces', { ...(debounced.trim().length >= 2 ? { q: debounced.trim() } : {}), pageSize: 25 });
   const rows = list.data?.rows ?? [];
-  // names are not unique: the slug (unique) and the owner's e-mail tell two workspaces of the same name apart (bug hunt 01/12)
+  // names are not unique: the owner's e-mail under the name tells two workspaces of the same name apart (bug hunt 01/12; UX-149: no slug)
   const options: ComboOption[] = rows.map((w) => ({ value: w.id, label: w.name, hint: w.plan.name, description: workspaceIdentity(w) }));
   // the picked workspace stays shown when the next search no longer lists it
   const [picked, setPicked] = useState<ComboOption | null>(null);

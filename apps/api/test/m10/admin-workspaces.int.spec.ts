@@ -72,13 +72,24 @@ describe('ADM-02 workspaces list & detail', () => {
     expect((await lastAudit('workspace.suspend', owner.workspaceId))!.reason).toBe(REASON);
     await drainAll(app, ['notification']);
     expect(await db.notification.count({ where: { workspaceId: owner.workspaceId, type: 'workspace_suspended' } })).toBe(1);
+    // workflow test 22/12 (ADW-005): the detail typed by the admin (« visible par le marchand ») reaches the merchant — in the
+    // notice (its e-mail is the notice's title and body), and on the suspended page through GET /workspace
+    const notice = await db.notification.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, type: 'workspace_suspended' } });
+    expect(notice.data).toMatchObject({ reason: 'fraud', note: REASON });
+    const told = renderNotification('workspace_suspended', notice.data as Record<string, unknown>, 'fr');
+    expect(told.title).toContain('Fraude suspectée');
+    expect(told.title).not.toContain('fraud');
+    expect(told.body).toContain(REASON);
+    expect(renderNotification('workspace_suspended', notice.data as Record<string, unknown>, 'en').title).toContain('Suspected fraud');
     expect((await owner.post('/products', { name: 'P', sku: `S-${randomUUID().slice(0, 6)}`, price: 100 }).expect(403)).body.error.code).toBe('WORKSPACE_SUSPENDED');
-    await owner.get('/workspace').expect(200);
+    expect((await owner.get('/workspace').expect(200)).body.data).toMatchObject({ status: 'suspended', suspendReason: 'fraud', suspendNote: REASON });
     expect((await sa.post(`/admin/workspaces/${owner.workspaceId}/suspend`, { reason: 'fraud', note: REASON }).expect(409)).body.error.code).toBe('CONFLICT');
     await sa.post(`/admin/workspaces/${owner.workspaceId}/reactivate`, { reason: 'x' }).expect(422);
     expect((await sa.post(`/admin/workspaces/${owner.workspaceId}/reactivate`, { reason: REASON }).expect(200)).body.data.status).toBe('active');
     await drainAll(app, ['notification']);
     expect(await db.notification.count({ where: { workspaceId: owner.workspaceId, type: 'workspace_reactivated' } })).toBe(1);
+    // the detail of a suspension that is over is never served again
+    expect((await owner.get('/workspace').expect(200)).body.data.suspendNote).toBeNull();
     expect((await owner.post('/products', { name: 'P', sku: `S-${randomUUID().slice(0, 6)}`, price: 100 })).status).not.toBe(403);
     await sa.post(`/admin/workspaces/${randomUUID()}/reactivate`, { reason: REASON }).expect(404);
   });
@@ -122,6 +133,9 @@ describe('ADM-02 workspaces list & detail', () => {
     expect(pv).toMatchObject({ mode: 'now', lostPaidUntil: end.toISOString(), before: { price: pro!.priceMonthly, credits: left }, after: { price: starter!.priceMonthly, cycle: 'monthly', credits: starter!.monthlyCredits } });
     expect((await q(starter!.id, 'next_period').expect(200)).body.data).toMatchObject({ mode: 'next_period', lostPaidUntil: null, after: { startsAt: end.toISOString() } });
     expect((await q(free!.id).expect(200)).body.data.after).toMatchObject({ endsAt: null, cycle: 'none' });
+    // workflow test 22/12 (ADW-023): the preview lists what the limits of the smaller plan put on hold (an empty list here: one
+    // owner, no page, no agent) — the same rule as the merchant's own window
+    expect((await q(free!.id).expect(200)).body.data.paused).toEqual([]);
     await q(randomUUID()).expect(404);
     await (await asPlatform(app, 'support')).get(`${base}/plan-preview?planId=${starter!.id}&cycle=monthly&when=now`).expect(403);
     const invoices = await db.invoice.count({ where: { workspaceId: owner.workspaceId } });
@@ -262,6 +276,13 @@ describe('ADM-02 workspaces list & detail', () => {
     expect((await mailsTo(ownerUser.email)).some((m: any) => m.template === 'workspace/deletion-scheduled')).toBe(true);
     expect((await owner.post('/products', { name: 'P', sku: `D-${randomUUID().slice(0, 6)}`, price: 1 }).expect(409)).body.error.code).toBe('WORKSPACE_DELETION_SCHEDULED');
     expect((await sa.post(`/admin/workspaces/${owner.workspaceId}/schedule-deletion`, { confirmName: ws.name, reason: REASON }).expect(409)).body.error.code).toBe('WORKSPACE_DELETION_SCHEDULED');
+    // workflow test 22/12 (ADW-013): what the menu greys for a shop being deleted is refused by the API too, with the same reason
+    // and a date a person reads (never « 2027-01-21T10:22:47.109Z »)
+    for (const [path, body] of [['credits', { credits: 10, reason: REASON }], ['credits/remove', { credits: 1, reason: REASON }], ['suspend', { reason: 'fraud', note: REASON }]] as const) {
+      const refused = (await sa.post(`/admin/workspaces/${owner.workspaceId}/${path}`, body).expect(409)).body.error;
+      expect({ path, code: refused.code }).toEqual({ path, code: 'WORKSPACE_DELETION_SCHEDULED' });
+      expect(refused.message).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+    }
     expect((await lastAudit('workspace.deletion_scheduled', owner.workspaceId))!.reason).toBe(REASON);
     const c = (await sa.delete(`/admin/workspaces/${owner.workspaceId}/schedule-deletion`).send({ reason: REASON }).expect(200)).body.data;
     expect(c.status).toBe('active');

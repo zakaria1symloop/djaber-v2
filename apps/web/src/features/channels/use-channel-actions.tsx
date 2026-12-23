@@ -5,7 +5,7 @@
 import { Button, buttonClass, Dialog, FormAlert, Ltr, Pill, toast, type MenuAction } from '@djaber/ui';
 import { formatNumber } from '@djaber/shared';
 import { useState, type ReactNode } from 'react';
-import { Link, useRouter } from '@/i18n/navigation';
+import { Link, usePathname, useRouter } from '@/i18n/navigation';
 import { actionState, toMenuActions } from '@/lib/actions';
 import { ApiError } from '@/lib/api';
 import { retryAfterSeconds } from '@/lib/countdown';
@@ -20,11 +20,13 @@ import { cardState, limitReached, swapCandidates } from './logic';
 
 type Open = { kind: 'disconnect' | 'swap' | 'approval'; channel: Channel };
 
-const isLimit = (e: unknown) => e instanceof ApiError && (e.code === 'PLAN_LIMIT' || e.code === 'CHANNEL_PAUSED_BY_PLAN');
+const isLimit = (e: unknown) => e instanceof ApiError && (e.code === 'PLAN_LIMIT' || e.code === 'PLAN_LIMIT_GRANDFATHERED' || e.code === 'CHANNEL_PAUSED_BY_PLAN');
 
 export function useChannelActions(o: { connect: ConnectFlow; /** the page already shows the channel: no "Ouvrir la page" item */ hideOpen?: boolean; onDisconnected?: (c: Channel) => void }) {
   const t = useT();
   const router = useRouter();
+  // sweep 22/12: on the analysis tab, « Extraire le catalogue de la page » would open the tab itself — not offered there
+  const pathname = usePathname();
   const refresh = useChannelsRefresh();
   const { can } = useSession();
   const list = useChannels();
@@ -85,7 +87,7 @@ export function useChannelActions(o: { connect: ConnectFlow; /** the page alread
         changeAgent: { label: t(c.agent ? 'channels.action.changeAgent' : 'channels.action.linkAgent'), onSelect: () => linkAgent.pick(c), local: true, hidden: !manage || c.status === 'disconnected' },
         reconnect: { label: t('channels.action.reconnect'), onSelect: () => void o.connect.reconnect(c) },
         syncInfo: { label: t('channels.action.syncInfo'), onSelect: () => void syncInfo(c) },
-        analysis: { label: t('channels.action.analysis'), onSelect: () => router.push(`/channels/${c.id}/analysis`), local: true, hidden: !manage || c.status === 'disconnected' },
+        analysis: { label: t('channels.action.analysis'), onSelect: () => router.push(`/channels/${c.id}/analysis`), to: `/channels/${c.id}/analysis`, local: true, hidden: !manage || c.status === 'disconnected' },
         // state-aware items: pause on an active page, resume / re-enable on a paused or disabled one
         pause: { label: t('action.pause'), onSelect: () => void pause(c), hidden: c.status !== 'active' },
         resume: { label: c.status === 'disabled' ? t('action.enable') : t('action.resume'), onSelect: () => void resume(c), hidden: c.status !== 'paused' && c.status !== 'disabled' },
@@ -94,6 +96,7 @@ export function useChannelActions(o: { connect: ConnectFlow; /** the page alread
         disconnect: { label: t('channels.action.disconnect'), onSelect: () => setOpen({ kind: 'disconnect', channel: c }), destructive: true, separated: true },
       },
       t,
+      { pathname },
     );
 
   /** The one explicit button of the state strip (Reconnecter / Reprendre / Réactiver), for members who manage pages. */

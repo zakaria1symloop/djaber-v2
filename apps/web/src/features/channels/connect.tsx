@@ -451,7 +451,7 @@ const rowNote = (t: TFunction, p: ConnectReportPage, limit: PlanLimit): ReactNod
   // client 25/11: the page is in another shop of the same person — say which one
   if (code === 'PAGE_ALREADY_CONNECTED_ELSEWHERE' && p.otherWorkspaceName) return t('channels.report.note.elsewhereOwn', { shop: p.otherWorkspaceName });
   const key = `error.${code}`;
-  const text = kind === 'limit' ? t('channels.report.note.limit', { current: limit.current, limit: limit.limit }) : t.has(key) ? t(key, { current: limit.current, limit: limit.limit, resource: '' }) : t(`channels.report.note.${kind}`);
+  const text = kind === 'limit' ? t('channels.report.note.limit', { current: limit.current, limit: limit.limit }) : t.has(key) ? t(key, { current: limit.current, limit: limit.limit, resource: t.has('plan.resource.pages') ? t('plan.resource.pages') : '' }) : t(`channels.report.note.${kind}`);
   // UX-059: the sentence only, never the code before it
   return text;
 };

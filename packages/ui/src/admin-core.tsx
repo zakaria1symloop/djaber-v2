@@ -194,3 +194,16 @@ export function ImpersonationBar({ children, action, className }: { children: Re
 export function FrameNote({ children, className }: { children: React.ReactNode; className?: string }) {
   return <p className={cn('ts-label-micro leading-4 text-text-muted', className)}>{children}</p>;
 }
+
+/**
+ * Why the primary action of a dialog is greyed (super admin test 22/12: « Suspendre », « Ajouter », « Enregistrer » greyed
+ * with no word). One calm line above the footer, announced to screen readers; the button points to it (`aria-describedby`).
+ */
+export function SubmitBlockedNote({ id, children, className }: { id?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <p id={id} role="status" data-submit-blocked className={cn('flex items-start gap-1.5 text-[12px] leading-4 text-text-secondary', className)}>
+      <span aria-hidden className="mt-[5px] size-1.5 shrink-0 rounded-full bg-accent-starred" />
+      <span>{children}</span>
+    </p>
+  );
+}

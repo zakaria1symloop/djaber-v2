@@ -1,0 +1,11 @@
+CUSTOMER: Bonjour, je commande la chemise lin blanche. Amine Benali, 0555123457, Alger, Bab Ezzouar, Cité des 200 logements Bt 4
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique db9c94d7 ! Comment puis-je vous aider ?
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 1 × Chemise lin blanche : 3 000 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Total : 3 400 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123457
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+🎁 Pack : ajoutez Sac cuir noir pour 5 900 DA au lieu de 6 200 DA. Écrivez « pack » pour l’ajouter.
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.

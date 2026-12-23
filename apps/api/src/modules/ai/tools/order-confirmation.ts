@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { normalizePhoneDz } from '@djaber/shared';
 import { prisma, type Prisma } from '@djaber/db';
+import type { CourierCompany } from '../../delivery/courier-choice';
 import { fold, foldText } from './wilaya-aliases';
 
 export const DRAFT_TTL_MS = 2 * 3_600_000;
@@ -61,12 +62,22 @@ export const recapDroppedBy = (result: unknown): boolean => {
 /** client row 89: when the customer last refused a recap (0: never) — every recap shown up to then is closed. */
 const lastDrop = (history: OrderCallHistory | undefined): number => Math.max(0, ...(history ?? []).filter((h) => recapDroppedBy(h.result)).map((h) => h.at.getTime()));
 /** The latest recap an earlier turn of this conversation / session showed (fresh), with its core and its wording. */
-export type LatestRecap = { draft: string; core: string | null; wording: (RecapWording & { wilaya: string | null }) | null; at: Date; /** journey retest R8-1 */ order: DraftOrder | null; /** journey retest R8-1: every word the recap showed (names, items, place) */ shown: string; /** R8: the pack this recap offered */ packOffer: PackOffer | null };
+export type LatestRecap = { draft: string; core: string | null; wording: (RecapWording & { wilaya: string | null }) | null; at: Date; /** journey retest R8-1 */ order: DraftOrder | null; /** journey retest R8-1: every word the recap showed (names, items, place) */ shown: string; /** R8: the pack this recap offered */ packOffer: PackOffer | null; /** PV-03 D6: the delivery companies this recap asked the customer to choose from */ courierChoice: CourierCompany[] | null };
 /** R8 (PV-DJABER-02, CDC §6.6.1 « pack au récapitulatif »): the product offered with a recap — its price with the pack, and alone. */
 export type PackOffer = { id: string; sourceId: string; name: string; price: number; was: number; discount: number };
 export const packOfferOf = (result: unknown): PackOffer | null => {
   const o = (result as { recap?: { packOffer?: Partial<PackOffer> } } | null)?.recap?.packOffer;
   return o && typeof o.id === 'string' && typeof o.name === 'string' && typeof o.price === 'number' && typeof o.was === 'number' ? (o as PackOffer) : null;
+};
+/**
+ * PV-DJABER-03 D6 / D9: the delivery companies a recap asked the customer to choose from (`recap.courierChoice` of a
+ * `CONFIRMATION_REQUIRED` result: the courier account and the name the customer knows), null when it asked nothing.
+ */
+export const courierQuestionOf = (result: unknown): CourierCompany[] | null => {
+  const r = result as { error?: { code?: unknown }; recap?: { courierChoice?: unknown } } | null;
+  if (r?.error?.code !== 'CONFIRMATION_REQUIRED' || !Array.isArray(r.recap?.courierChoice)) return null;
+  const list = (r.recap.courierChoice as unknown[]).filter((c): c is CourierCompany => !!c && typeof (c as CourierCompany).id === 'string' && typeof (c as CourierCompany).name === 'string' && !!(c as CourierCompany).name.trim());
+  return list.length >= 2 ? list : null;
 };
 const draftOrderOf = (v: unknown): DraftOrder | null => {
   const o = v as Partial<DraftOrder> | null | undefined;
@@ -87,8 +98,10 @@ export const latestRecap = (history: OrderCallHistory | undefined, now = Date.no
     const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
     const rc = r.recap;
     const items = Array.isArray(rc?.items) ? (rc.items as { name?: unknown; variant?: unknown }[]).flatMap((i) => [i?.name, i?.variant]) : [];
-    const shown = rc ? [rc.clientName, rc.clientPhone, rc.secondPhone, rc.wilaya, rc.wilayaAr, rc.communeName, rc.communeAr, rc.address, ...items].filter((x): x is string => typeof x === 'string').join(' ') : '';
-    best = { draft: r.error.draft, core: typeof r.error.core === 'string' ? r.error.core : null, wording: rc && typeof rc.clientName === 'string' ? { clientName: rc.clientName, secondPhone: s(rc.secondPhone), communeName: s(rc.communeName), address: s(rc.address), wilaya: s(rc.wilaya) } : null, at: h.at, order: draftOrderOf(r.draftOrder), shown, packOffer: packOfferOf(h.result) };
+    // PV-03 D6: the companies the recap named are words it showed — « oui, Yalidine » is a yes to it (the name is read when the order is placed)
+    const courierChoice = courierQuestionOf(h.result);
+    const shown = rc ? [rc.clientName, rc.clientPhone, rc.secondPhone, rc.wilaya, rc.wilayaAr, rc.communeName, rc.communeAr, rc.address, ...items, ...(courierChoice ?? []).map((c) => c.name)].filter((x): x is string => typeof x === 'string').join(' ') : '';
+    best = { draft: r.error.draft, core: typeof r.error.core === 'string' ? r.error.core : null, wording: rc && typeof rc.clientName === 'string' ? { clientName: rc.clientName, secondPhone: s(rc.secondPhone), communeName: s(rc.communeName), address: s(rc.address), wilaya: s(rc.wilaya) } : null, at: h.at, order: draftOrderOf(r.draftOrder), shown, packOffer: packOfferOf(h.result), courierChoice };
   }
   return best;
 };

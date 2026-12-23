@@ -37,7 +37,7 @@ export const KpiStrip: Story = {
         <OpsKpiTile context="2 retards > 5 s · 0 perdu" value="99,6 %" unit="webhooks Meta acquittés < 1 s" />
         <OpsKpiTile context="sheets-sync (quota Google)" value="1 240" unit="jobs en retard" tone="danger" />
         <OpsKpiTile context="bascule active" value="4,1 %" unit="erreurs IA · openai · 24 h" tone="warning" />
-        <OpsKpiTile context="idempotence AiToolCall ✓" value="0" unit="commandes dupliquées · 7 j" />
+        <OpsKpiTile context="appels d'outils IA : jamais exécutés deux fois ✓" value="0" unit="commandes dupliquées · 7 j" />
         <OpsKpiTile context="Sheets · depuis 11:20" value="1" unit="incident ouvert" tone="danger" />
       </OpsKpiStrip>
     </Frame>

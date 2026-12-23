@@ -11,7 +11,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import { MailOutbox } from '../../core/mail/mail.outbox';
 import { OutboxService } from '../../core/outbox/outbox.service';
 import { RedisService } from '../../core/redis/redis.provider';
-import { PROVIDER_NAMES, type CourierProvider } from './adapters/courier-adapter';
+import { customerCourierName } from './courier-name';
 import { AdminNotifier } from '../notifications/admin-notifier.service';
 
 const REPORT_LIMIT = 3;
@@ -68,7 +68,8 @@ export class PublicTrackingService {
       statusLabel: label(s.status),
       events,
       // PUBLIC-06: « Livraison propre » is a text of the page language (courier brands stay as they are)
-      courier: s.courierAccount?.displayName ?? (s.provider === 'manual' ? this.i18n.t(locale, 'couriers.provider.manual') : (PROVIDER_NAMES[s.provider as CourierProvider] ?? s.provider)),
+      // PV-DJABER-03 D7: the one rule of every text a customer reads (`customerCourierName`): the « Nom affiché » of the account first
+      courier: customerCourierName(s, isAppLocale(locale) ? locale : 'fr'),
       trackingNumber: s.trackingNumber,
       wilayaName: s.order.wilaya ? (locale === 'ar' ? s.order.wilaya.nameAr : s.order.wilaya.nameFr) : null,
       isStopdesk: s.order.isStopdesk,

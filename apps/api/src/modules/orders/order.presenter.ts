@@ -1,7 +1,7 @@
 // api-contract §2, §3.7 — read models of an order (list row, detail, WS summary) and the `Actions ⌄` descriptors
 // (D42: current-state items, first = primary, forbidden ones greyed with their reason; a transition the state machine
 // refuses is left out — UX-060; LST-01 shortcuts).
-import { cashDisplayMethod, communeNameOf, isNotOffered, isReliableClient, ORDER_READ_ONLY_STATUSES, renderStoredTextIn, sendClosedCode, SHIPMENT_STALE_AFTER_DAYS, textIn, type ActionDescriptor, type AddressView, type CashMethodName, type ClientRefView, type OrderListItemView, type OrderStatusName, type OrderSummary, type OrderUserRef, type OrderView, type SourceBadge } from '@djaber/shared';
+import { cashDisplayMethod, communeNameOf, deliveryOutOfPocket, isNotOffered, isReliableClient, ORDER_READ_ONLY_STATUSES, renderStoredTextIn, sendClosedCode, SHIPMENT_STALE_AFTER_DAYS, textIn, type ActionDescriptor, type AddressView, type CashMethodName, type ClientRefView, type OrderListItemView, type OrderStatusName, type OrderSummary, type OrderUserRef, type OrderView, type SourceBadge } from '@djaber/shared';
 import { TenantContext, type Order, type Prisma } from '@djaber/db';
 import { memberRefusal } from '../../core/rbac/member-can';
 import type { MerchantPermission } from '../../core/rbac/permission-matrix';
@@ -37,6 +37,8 @@ export type OrderListRow = Prisma.OrderGetPayload<{ include: typeof ORDER_LIST_I
 export const ORDER_DETAIL_INCLUDE = {
   ...ORDER_LIST_INCLUDE,
   commune: { select: { id: true, nameFr: true, nameAr: true } },
+  // PV-DJABER-03 D6 / D9: the delivery company wished for the order (information only)
+  preferredCourier: { select: { id: true, displayName: true } },
   items: {
     orderBy: { id: 'asc' },
     include: {
@@ -324,6 +326,7 @@ export const presentOrder = (o: OrderDetailRow, extras: DetailExtras, ctx: Prese
     tax: o.tax,
     deliveryFee: o.deliveryFee,
     courierCost: o.courierCost,
+    deliveryOutOfPocket: deliveryOutOfPocket(o.courierCost, o.deliveryFee),
     returnFee: o.returnFee,
     feeExplanation: extras.feeExplanation,
     notes: o.notes,
@@ -353,6 +356,7 @@ export const presentOrder = (o: OrderDetailRow, extras: DetailExtras, ctx: Prese
     shippedAt: o.shippedAt?.toISOString() ?? null,
     deliveredAt: o.deliveredAt?.toISOString() ?? null,
     cancelledAt: o.cancelledAt?.toISOString() ?? null,
+    preferredCourier: o.preferredCourier && o.preferredCourierBy ? { id: o.preferredCourier.id, displayName: o.preferredCourier.displayName, by: o.preferredCourierBy } : null,
     review: o.reviewAskedAt || o.reviewPendingAt || o.reviewAnsweredAt ? { rating: o.reviewRating ?? null, askedAt: o.reviewAskedAt?.toISOString() ?? null, pending: !!o.reviewPendingAt && !o.reviewAskedAt, answeredAt: o.reviewAnsweredAt?.toISOString() ?? null } : null,
     createdAt: o.createdAt.toISOString(),
     updatedAt: o.updatedAt.toISOString(),

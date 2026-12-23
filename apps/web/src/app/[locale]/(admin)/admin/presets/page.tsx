@@ -15,6 +15,7 @@ import { AdminDialog, NO_ERRORS, toServerErrors, useOnOpen, type ServerErrors } 
 import { usePlatform } from '@/features/admin/platform';
 import { ReasonConfirmDialog, type ReasonConfirm } from '@/features/admin/reason-confirm';
 import { PresetEditor } from '@/features/admin/presets/editor';
+import { PresetPreviewDialog, type PresetPreview } from '@/features/admin/presets/onboarding-preview';
 import { toMenuActions } from '@/lib/actions';
 import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
@@ -40,6 +41,8 @@ export default function AdminPresetsPage() {
   const confirm = useConfirmAction();
   // J13-4: archive / restore ask the reason that is logged (they were one click, logged « RAISON — »)
   const [reasoned, setReasoned] = useState<ReasonConfirm | null>(null);
+  // fix 22/12: both previews are a read-only dialog (they opened the admin's own shop in a new tab)
+  const [preview, setPreview] = useState<PresetPreview | null>(null);
   const archiveReq = (p: AgentPresetAdminDto, archive: boolean): ReasonConfirm => {
     const k = archive ? 'archive' : 'restore';
     return { title: t(`admin.presets.${k}Confirm.title`, { name: p.key }), context: t(`admin.presets.${k}Confirm.description`), submitLabel: t(`admin.presets.action.${k}`), destructive: archive, path: `/admin/agent-presets/${p.id}/${k}`, done: t(archive ? 'admin.presets.archived' : 'admin.presets.restored'), invalidate: '/admin/agent-presets' };
@@ -70,7 +73,7 @@ export default function AdminPresetsPage() {
       {
         edit: { label: t('admin.presets.action.edit'), onSelect: () => setParam({ preset: p.id }) },
         duplicate: { label: t('admin.presets.action.duplicate'), onSelect: () => setCreate({ copyFrom: p }), hidden: !write },
-        preview: { label: t('admin.presets.action.preview'), onSelect: () => window.open(`/${locale}/agents/new`, '_blank', 'noopener') },
+        preview: { label: t('admin.presets.action.preview'), onSelect: () => setPreview({ kind: 'one', preset: p }) },
         archive: { label: t('admin.presets.action.archive'), onSelect: () => setReasoned(archiveReq(p, true)), hidden: !write, separated: true },
         restore: { label: t('admin.presets.action.restore'), onSelect: () => setReasoned(archiveReq(p, false)), hidden: !write, separated: true },
         delete: { label: t('admin.presets.action.delete'), destructive: true, onSelect: () => confirm.ask({ title: t('admin.presets.deleteConfirm.title', { name: p.key }), description: t('admin.presets.deleteConfirm.description'), confirmLabel: t('admin.presets.action.delete'), destructive: true, run: () => act(() => adminWrite(`/admin/agent-presets/${p.id}`, 'DELETE'), t('admin.presets.deleted')) }), hidden: !write },
@@ -84,7 +87,7 @@ export default function AdminPresetsPage() {
       description={t('admin.presets.description')}
       actions={
         <>
-          <Button variant="ghost" onClick={() => window.open(`/${locale}/onboarding/agent`, '_blank', 'noopener')}>
+          <Button variant="ghost" onClick={() => setPreview({ kind: 'onboarding' })} data-testid="preset-preview-onboarding">
             {t('admin.presets.previewOnboarding')}
           </Button>
           {write ? (
@@ -130,6 +133,7 @@ export default function AdminPresetsPage() {
       <NewPresetDialog open={!!create} copyFrom={create?.copyFrom ?? null} presets={rows} onClose={() => setCreate(null)} onCreated={(id) => setParam({ preset: id })} />
       {confirm.element}
       <ReasonConfirmDialog req={reasoned} onClose={() => setReasoned(null)} testId="dlg-preset-archive" />
+      <PresetPreviewDialog preview={preview} presets={rows} onClose={() => setPreview(null)} />
     </AdminPage>
   );
 }

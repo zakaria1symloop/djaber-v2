@@ -580,6 +580,7 @@ function DeliveryFilterPanel({ open, onClose, list, total }: { open: boolean; on
       summary={total === null ? t('delivery.filter.summaryLoading', { count }) : t('delivery.filter.summary', { count, n: total, results: formatNumber(total) })}
       resetLabel={t('products.filter.reset')}
       onReset={() => clearPanel(list)}
+      resetDisabledReason={count > 0 ? undefined : t('filters.reset.nothing')}
       applyLabel={total === null ? t('action.apply') : t('orders.filter.show', { count: total })}
       closeLabel={t('action.close')}
     >

@@ -735,6 +735,13 @@ enum CourierProvider {
   yalidine
 }
 
+/// PV-DJABER-03 D6 / D9: who named the delivery company recorded on an order
+enum CourierChoiceBy {
+  customer
+  merchant
+  cheapest
+}
+
 enum ShipmentProvider {
   manual
   zrexpress
@@ -2710,6 +2717,9 @@ model StockMovement {
   quantity             Int
   quantityBefore       Int
   quantityAfter        Int
+  /// PV-DJABER-03 D11: purchase price of one unit when the movement was written (DZD), so a loss or a breakage has a
+  /// value in money that later price changes do not rewrite. Null: no purchase price was known.
+  unitCost             Int?
   reason               MovementReason?
   note                 String?
   refType              MovementRefType?
@@ -2940,6 +2950,10 @@ model Order {
   /// an order that is not delivered: every item is a service (CAT-11) — no wilaya / address, no courier (24/11 UX-084)
   noDelivery         Boolean            @default(false)
   stopdeskId         String?
+  /// PV-DJABER-03 D6 / D9: the delivery company the customer asked for (office delivery) or the cheapest one (home
+  /// delivery). Information for the merchant only: it never changes the courier the parcel is sent with.
+  preferredCourierId String?            @db.Uuid
+  preferredCourierBy CourierChoiceBy?
   subtotal           Int
   discount           Int                @default(0)
   tax                Int                @default(0)
@@ -2981,6 +2995,7 @@ model Order {
   unfinished   UnfinishedOrder[]
   assignee     User?                @relation("OrderAssignee", fields: [assigneeId], references: [id])
   wilaya       Wilaya?              @relation(fields: [wilayaId], references: [id])
+  preferredCourier CourierAccount?  @relation("OrderPreferredCourier", fields: [preferredCourierId], references: [id], onDelete: SetNull)
   commune      Commune?             @relation(fields: [communeId], references: [id])
   items        OrderItem[]
   history      OrderStatusHistory[]
@@ -3222,6 +3237,7 @@ model CourierAccount {
   senderWilaya  Wilaya?            @relation(fields: [senderWilayaId], references: [id])
   defaultOf     Workspace?         @relation("WorkspaceDefaultCourier")
   shipments     Shipment[]
+  preferredByOrders Order[]         @relation("OrderPreferredCourier")
   rateCaches    CourierRateCache[]
 
   @@unique([workspaceId, provider, baseUrl])

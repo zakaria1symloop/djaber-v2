@@ -7,6 +7,7 @@ import {
   CallResultValues,
   CancelReasonValues,
   ConfirmationStatusValues,
+  CourierChoiceByValues,
   DeliveryStatusValues,
   FailureReasonValues,
   OrderSourceValues,
@@ -190,6 +191,8 @@ export const UpdateOrderSchema = z
     amountPaid: money.optional(),
     paymentStatus: z.enum(PaymentStatusValues).optional(),
     orderedAt: instant.optional(),
+    /** PV-DJABER-03 D6: the delivery company the customer prefers, set or changed by the team (`null` clears it) — information only */
+    preferredCourierId: id.nullable().optional(),
   })
   .strict();
 export type UpdateOrderInput = z.infer<typeof UpdateOrderSchema>;
@@ -243,7 +246,13 @@ export type ShipManualInput = z.infer<typeof ShipManualSchema>;
 
 /** `POST /orders/:id/calls` `[FIG ORD-07 / DLG Résultat de l'appel]` — `callbackAt` required (future) when `result=callback`. */
 export const CallLogSchema = z
-  .object({ result: z.enum(CallResultValues, { errorMap: () => ({ message: 'validation.required' }) }), callbackAt: instant.optional(), notes: emptyToNull(text(1000)) })
+  .object({
+    result: z.enum(CallResultValues, { errorMap: () => ({ message: 'validation.required' }) }),
+    callbackAt: instant.optional(),
+    notes: emptyToNull(text(1000)),
+    /** PV-DJABER-03 D6: the delivery company the customer names on the call (`null` clears it; absent = unchanged) — information only */
+    preferredCourierId: id.nullable().optional(),
+  })
   .strict()
   .superRefine((v, ctx) => {
     if (v.result === 'callback' && !v.callbackAt) ctx.addIssue({ code: 'custom', path: ['callbackAt'], message: 'validation.required' });
@@ -501,6 +510,8 @@ export type PaymentEntryView = { id: string; amount: number; method: PaymentMeth
 export type OrderCallView = { id: string; user: OrderUserRef; result: CallResultName; callbackAt: string | null; notes: string | null; calledAt: string };
 export type OrderHistoryView = { id: string; at: string; effectiveAt: string | null; actor: { type: string; id: string | null; name: string }; field: string; from: string | null; to: string; reason: string | null };
 export type OrderNoteView = { id: string; author: OrderUserRef; body: string; createdAt: string };
+export type CourierChoiceByName = (typeof CourierChoiceByValues)[number];
+export type PreferredCourierView = { id: string; displayName: string; by: CourierChoiceByName };
 export type OrderView = Omit<OrderListItemView, 'items'> & {
   clientName: string;
   clientPhone: string;
@@ -512,6 +523,8 @@ export type OrderView = Omit<OrderListItemView, 'items'> & {
   tax: number;
   deliveryFee: number;
   courierCost: number | null;
+  /** PV-DJABER-03 D10: `courierCost − deliveryFee` (`deliveryOutOfPocket`) — what the shop pays itself; negative = it keeps the difference; null while the courier cost is unknown */
+  deliveryOutOfPocket: number | null;
   returnFee: number | null;
   /** "GRILLE SÉTIF · DOMICILE 400 → OFFERTE" — built from FeeQuoteView.reason */
   feeExplanation: string;
@@ -531,6 +544,12 @@ export type OrderView = Omit<OrderListItemView, 'items'> & {
   shippedAt: string | null;
   deliveredAt: string | null;
   cancelledAt: string | null;
+  /**
+   * PV-DJABER-03 D6 / D9: the delivery company wished for this order and who named it — the customer (asked by the AI or on the call),
+   * a member of the team, or the platform (the cheapest one for a home delivery). Information only: the parcel is sent with the
+   * company the team picks in « Envoyer au transporteur ». Null: none recorded.
+   */
+  preferredCourier: PreferredCourierView | null;
   /** PV-DJABER-02 D5: the customer's review after delivery — asked (now or at the next message) and the 1–5 rating once answered */
   review: { rating: number | null; askedAt: string | null; pending: boolean; answeredAt: string | null } | null;
   createdAt: string;

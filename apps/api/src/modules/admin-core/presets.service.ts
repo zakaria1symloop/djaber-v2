@@ -2,12 +2,12 @@
 // completeness, publish checks, publish (⇒ merchant "Mise à jour disponible" via `sched-preset-updates`), archive / restore.
 // Publishing never changes existing agents (D53): they apply the update themselves.
 import { Injectable } from '@nestjs/common';
-import { unknownPresetVariables, type ActionDescriptor, type AdminCreatePresetInput, type AdminPatchPresetInput, type AdminPatchPresetVersionInput, type AgentPresetAdminDto, type AgentPresetVersionDto, type PresetCheckDto } from '@djaber/shared';
+import { presetBlockingLocales, unknownPresetVariables, type ActionDescriptor, type AdminCreatePresetInput, type AdminPatchPresetInput, type AdminPatchPresetVersionInput, type AgentPresetAdminDto, type AgentPresetVersionDto, type PresetCheckDto } from '@djaber/shared';
 import { Prisma, prisma, type AgentPreset, type AgentPresetVersion } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { canPlatform } from '../../core/rbac/permission-matrix';
-import { STATE_REFUSED, assertUuid, fromLocalized, iso, offered, toLocalized, userRef, userSelect, type AdminActor } from './admin.util';
+import { STATE_REFUSED, assertUuid, fromLocalized, iso, offered, requireReason, toLocalized, userRef, userSelect, type AdminActor } from './admin.util';
 
 const LOCALES = ['fr', 'ar', 'en'] as const;
 type Loc = (typeof LOCALES)[number];
@@ -177,14 +177,18 @@ export class PresetAdminService {
     return this.versionDto(row);
   }
 
-  /** Publish checks of ADM-07 (static: no AI call from the HTTP handler — rule 4; `test` = the French prompt is there, UX-157). */
+  /**
+   * Publish checks of ADM-07 (static: no AI call from the HTTP handler — rule 4; `test` = the French prompt is there, UX-157).
+   * `locales`: French AND Arabic are required (03 AGV-08, 04 §18, AT-AGV-09); `params.required` names the required ones that are
+   * empty, `params.missing` every empty language (English may stay empty: it falls back to French).
+   */
   private checks(v: AgentPresetVersion, previous: AgentPresetVersion | undefined, agents: number): PresetCheckDto[] {
     const l = this.locales(v.locales);
     const missing = LOCALES.filter((k) => !l[k].systemPrompt.trim());
     const unknown = [...new Set(LOCALES.flatMap((k) => unknownPresetVariables(l[k].systemPrompt)))];
     const diff = presetDiff({ locales: l, config: (v.config ?? {}) as Record<string, unknown> }, { locales: this.locales(previous?.locales), config: (previous?.config ?? {}) as Record<string, unknown> });
     return [
-      { key: 'locales', ok: !missing.includes('fr'), params: { missing: missing.join(',') } },
+      { key: 'locales', ok: presetBlockingLocales(missing).length === 0, params: { missing: missing.join(','), required: presetBlockingLocales(missing).join(',') } },
       { key: 'variables', ok: unknown.length === 0, params: { unknown: unknown.join(',') } },
       { key: 'test', ok: !!l.fr.systemPrompt.trim(), params: { scenarios: 5 } },
       { key: 'diff', ok: true, params: { from: previous?.version ?? 0, to: v.version, ...diff } },
@@ -201,14 +205,14 @@ export class PresetAdminService {
     return this.versionDto(row);
   }
 
-  /** Publish: FR required (`PRESET_LOCALE_INCOMPLETE {locales}`), unknown variables ⇒ 422; previous published ⇒ archived. */
+  /** Publish: FR and AR required (`PRESET_LOCALE_INCOMPLETE {locales}` names the empty ones: `fr`, `ar` or `fr, ar`), unknown variables ⇒ 422; previous published ⇒ archived. */
   async publish(id: string, version: number, actor: AdminActor) {
     const { p, v } = await this.versionRow(id, version);
     if (p.archivedAt) throw new AppException('PRESET_ARCHIVED');
     if (v.status !== 'draft') throw new AppException('PRESET_PUBLISHED_IMMUTABLE');
     const checks = this.checks(v, p.versions.find((x) => x.status === 'published'), 0);
     const loc = checks.find((c) => c.key === 'locales')!;
-    if (!loc.ok) throw new AppException('PRESET_LOCALE_INCOMPLETE', { locales: 'fr' });
+    if (!loc.ok) throw new AppException('PRESET_LOCALE_INCOMPLETE', { locales: String(loc.params.required).replace(/,/g, ', ') });
     const vars = checks.find((c) => c.key === 'variables')!;
     if (!vars.ok) throw new AppException('VALIDATION_ERROR', { unknown: String(vars.params.unknown) }, { systemPrompt: 'validation.invalid' });
     const l = this.locales(v.locales);
@@ -221,12 +225,17 @@ export class PresetAdminService {
     return this.get(id, actor);
   }
 
-  /** journeys 16/11 J13-4: the reason the admin gives is kept (AuditLog.reason); merchants keep their agents, so it stays optional. */
-  async archive(id: string, archive: boolean, actor: AdminActor, reason?: string) {
+  /**
+   * journeys 16/11 J13-4: the reason the admin gives is kept (AuditLog.reason). Fix 22/12 (workflow case PRS-004): the rule of the
+   * dialog — « Raison * », 10 characters at least (12 §26 Presets) — is checked here, like every other reasoned admin write
+   * (`422 ADMIN_REASON_REQUIRED`): the route archived with « court » or with nothing at all.
+   */
+  async archive(id: string, archive: boolean, actor: AdminActor, reasonIn?: string) {
+    const reason = requireReason(reasonIn);
     const p = await this.row(id);
     if (archive === !!p.archivedAt) throw new AppException(archive ? 'PRESET_ARCHIVED' : 'CONFLICT');
     await prisma.agentPreset.update({ where: { id }, data: archive ? { archivedAt: new Date() } : { archivedAt: null } });
-    await this.log(actor, archive ? 'preset.archive' : 'preset.restore', id, { archivedAt: iso(p.archivedAt) }, { archived: archive }, reason?.trim() || null);
+    await this.log(actor, archive ? 'preset.archive' : 'preset.restore', id, { archivedAt: iso(p.archivedAt) }, { archived: archive }, reason);
     return this.get(id, actor);
   }
 

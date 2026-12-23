@@ -1,5 +1,5 @@
 // Unit rules of the admin core helpers: PII masking of the viewers (07-non-functional) and the reason rule (06 §9).
-import { STATE_REFUSED, entityName, maskEmail, maskName, maskPhone, maskText, offered, requireReason } from './admin.util';
+import { STATE_REFUSED, entityName, maskEmail, maskName, maskPhone, maskText, offered, processNowBlocker, requireReason } from './admin.util';
 
 describe('admin PII masking', () => {
   it('phones keep the first 2 and last 2 digits', () => {
@@ -48,5 +48,16 @@ describe('audit entity slug (journeys 16/11 J13-1)', () => {
     expect(entityName('agent_preset')).toBe('AgentPreset');
     expect(entityName('cms_entry')).toBe('CmsEntry');
     expect(entityName('plan')).toBe('Plan');
+  });
+});
+
+// workflow test 22/12 (PRL-008): « Traiter maintenant » answered 200 and the request went back to BLOQUÉE without a word
+describe('processNowBlocker (DEL-04)', () => {
+  it('an account that still owns a shop cannot be anonymised now, and the reason is named', () => {
+    expect(processNowBlocker({ ownedWorkspaceId: 'w1' })).toBe('ACCOUNT_OWNS_WORKSPACE');
+  });
+  it('an account that owns nothing (or is already gone) can', () => {
+    expect(processNowBlocker({ ownedWorkspaceId: null })).toBeNull();
+    expect(processNowBlocker(null)).toBeNull();
   });
 });

@@ -103,7 +103,7 @@ describe('fan-out (03 §15 matrix)', () => {
       await db.platformSetting.upsert({ where: { key: 'limits' }, create: { key: 'limits', value, updatedById: owner.userId }, update: { value } });
       await device(owner, `lim-a-${owner.userId}`);
       await device(owner, `lim-b-${owner.userId}`);
-      expect((await owner.post('/me/devices', { token: `lim-c-${owner.userId}`, platform: 'android', appVersion: '2.1.0', locale: 'fr' }).expect(422)).body.error).toMatchObject({ code: 'DEVICE_LIMIT', params: { max: 2 }, message: '2 appareils max.' });
+      expect((await owner.post('/me/devices', { token: `lim-c-${owner.userId}`, platform: 'android', appVersion: '2.1.0', locale: 'fr' }).expect(422)).body.error).toMatchObject({ code: 'DEVICE_LIMIT', params: { max: 2 }, message: "Nombre maximal d'appareils atteint (2)." });
       // a device already registered is refreshed, never refused
       await device(owner, `lim-a-${owner.userId}`);
       // a saved value outside 1–100 is not followed: the default (20) applies

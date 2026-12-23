@@ -114,6 +114,34 @@ describe('ADM-04 plans', () => {
     }
   });
 
+  it('22/12 super admin test: `PLAN_IN_USE` reads in the singular with one subscriber (fr / en / ar); a restored plan stays hidden until « Visible » is ticked again', async () => {
+    const fin = await asPlatform(app, 'finance');
+    const owner = await asOwner(app);
+    const slug = `p-${randomUUID().slice(0, 6)}`;
+    const plan = (await fin.post('/admin/plans', planBody(slug)).expect(201)).body.data;
+    expect(plan).toMatchObject({ isVisible: true, archivedAt: null });
+    const offered = async () => ((await owner.get('/plans').expect(200)).body.data as { slug: string }[]).some((p) => p.slug === slug);
+    const refusal = async (lang: string) => (await fin.delete(`/admin/plans/${plan.id}`).set('Accept-Language', lang).expect(409)).body.error.message as string;
+    await asOwner(app, slug);
+    expect(await refusal('fr')).toBe('Plan utilisé par 1 espace : archivez-le ou migrez ses abonnés.');
+    expect(await refusal('en')).toBe('Plan used by 1 workspace: archive it or migrate its subscribers.');
+    expect(await refusal('ar')).toContain('من مساحة واحدة:');
+    await asOwner(app, slug);
+    expect(await refusal('fr')).toBe('Plan utilisé par 2 espaces : archivez-le ou migrez ses abonnés.');
+    expect(await refusal('en')).toBe('Plan used by 2 workspaces: archive it or migrate its subscribers.');
+    expect(await refusal('ar')).toContain('من مساحتين:');
+    // the archive hides the plan; the restore takes it out of the archive and leaves it hidden (04 §14 « Plan versions »)
+    expect(await offered()).toBe(true);
+    expect((await fin.post(`/admin/plans/${plan.id}/archive`, { reason: REASON }).expect(200)).body.data).toMatchObject({ isVisible: false });
+    expect(await offered()).toBe(false);
+    const restored = (await fin.post(`/admin/plans/${plan.id}/restore`, { reason: REASON }).expect(200)).body.data;
+    expect(restored).toMatchObject({ archivedAt: null, isVisible: false });
+    expect(await offered()).toBe(false);
+    // putting it back on sale is its own gesture: « Visible sur la page tarifs » in the editor
+    expect((await fin.patch(`/admin/plans/${plan.id}`, { isVisible: true, reason: REASON }).expect(200)).body.data.plan).toMatchObject({ isVisible: true });
+    expect(await offered()).toBe(true);
+  });
+
   it('AT-BIL-08 plan edit maxPages 3 → 2: impact (dry run) lists the grandfathered workspace, version +1, workspace keeps its 3 pages, a 4th ⇒ PLAN_LIMIT_GRANDFATHERED (no pause); price change ⇒ notice to subscribers; diff audited', async () => {
     const sa = await asPlatform(app);
     const slug = `g-${randomUUID().slice(0, 6)}`;
@@ -258,6 +286,25 @@ describe('ADM-15 packs, promo codes, pricing history', () => {
     const versions = (await fin.get('/admin/credit-pricing/versions').expect(200)).body.data;
     expect(versions[0]).toMatchObject({ version: expect.any(Number), costs: { text: expect.any(Number) } });
     expect(versions.filter((v: any) => v.current)).toHaveLength(1);
+  });
+
+  it('22/12 super admin test (tester point 48): a pack keeps its three names — each reader gets their language, an empty one falls back to French, an edit that does not send the name erases nothing', async () => {
+    const fin = await asPlatform(app, 'finance');
+    const owner = await asOwner(app);
+    const slug = `noms-${randomUUID().slice(0, 4)}`;
+    createdPacks.push(slug);
+    const names = { fr: 'Pack Boutique', ar: 'باقة المتجر', en: 'Shop pack' };
+    const pack = (await fin.post('/admin/credit-packs', { slug, name: names, credits: 700, priceWebDzd: 600 }).expect(201)).body.data;
+    expect(pack.nameI18n).toEqual(names);
+    const shown = async (lang: string) => ((await owner.get('/credit-packs').set('Accept-Language', lang).expect(200)).body.data as { slug: string; name: string }[]).find((p) => p.slug === slug)?.name;
+    expect([await shown('fr'), await shown('ar'), await shown('en')]).toEqual([names.fr, names.ar, names.en]);
+    // an edit of another field keeps the names
+    expect((await fin.patch(`/admin/credit-packs/${pack.id}`, { priceWebDzd: 650 }).expect(200)).body.data.nameI18n).toEqual(names);
+    // what the window sends when Arabic is emptied: French and English — Arabic readers then get the French name
+    expect((await fin.patch(`/admin/credit-packs/${pack.id}`, { name: { fr: names.fr, en: names.en } }).expect(200)).body.data.nameI18n).toEqual({ fr: names.fr, ar: '', en: names.en });
+    expect([await shown('ar'), await shown('en')]).toEqual([names.fr, names.en]);
+    // a French name is required
+    await fin.patch(`/admin/credit-packs/${pack.id}`, { name: { ar: names.ar } }).expect(422);
   });
 
   it('UX-010 delete a pack: allowed while never bought (audited), refused CREDIT_PACK_HAS_PURCHASES {count} once a purchase exists (any status); read role 403', async () => {

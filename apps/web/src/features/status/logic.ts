@@ -62,6 +62,24 @@ export const dayClock = (iso: string, locale: string) => {
 };
 
 /**
+ * Post-mortem shown in the public history (OPS-05, fix 22/12): only with a resolved incident, as the team typed it — one
+ * text for the three languages, so the page gives it its own direction.
+ */
+export const postMortemOf = (i: Pick<StatusPage['incidents'][number], 'status' | 'resolvedAt' | 'postMortem'>): string | null => {
+  const text = i.postMortem?.trim();
+  return text && (i.status === 'resolved' || !!i.resolvedAt) ? text : null;
+};
+
+/**
+ * Incident banner of the merchant shell (PFS-03, D58, 12 GLOBAL « Banners »): the text the platform shows — `GET /status`
+ * gives it in the user's language, French when that language was left empty — or null when the admin hides it.
+ */
+export const incidentBannerText = (s: StatusPage | undefined | null): string | null => {
+  const text = s?.banner?.trim();
+  return text ? text : null;
+};
+
+/**
  * Maintenance banner of the shells (02 §1): shown while a window is scheduled or active. `scheduledTo` in the past ⇒ none.
  * Returns the window to display or null.
  */

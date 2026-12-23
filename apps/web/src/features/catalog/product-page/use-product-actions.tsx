@@ -20,7 +20,7 @@ import { ArchiveProductDialog, CardPreviewDialog, DuplicateProductDialog, Restor
 
 type Target = ProductListItem | Product;
 type Open =
-  | { kind: 'archive' | 'duplicate' | 'restore' | 'preview' | 'hardDelete' | 'agent' | 'labels'; product: Target }
+  | { kind: 'archive' | 'duplicate' | 'restore' | 'preview' | 'hardDelete' | 'agent' | 'labels'; product: Target; /** sweep 22/12: « Supprimer » opens the dialog on the deletion */ intent?: 'archive' | 'delete' }
   | { kind: 'adjust'; product: Target; variantId?: string | null };
 
 export function useProductActions(o: {
@@ -110,7 +110,7 @@ export function useProductActions(o: {
         archive: () => setOpen({ kind: 'archive', product: p }),
         restore: () => restore(p),
         // an archived product can only be deleted for good; a live one chooses in the archive / delete dialog
-        remove: () => (setDeleteError(null), setOpen({ kind: p.archived ? 'hardDelete' : 'archive', product: p })),
+        remove: () => (setDeleteError(null), setOpen({ kind: p.archived ? 'hardDelete' : 'archive', product: p, intent: 'delete' })),
       },
       { t, advanced: workspace?.stockMode === 'advanced', canWrite: can('catalog.write') },
     );
@@ -118,7 +118,7 @@ export function useProductActions(o: {
   const hard = of('hardDelete');
   const dialogs: ReactNode = (
     <>
-      <ArchiveProductDialog product={of('archive')} onClose={close} onDone={(mode) => open && o.onArchived?.(open.product, mode)} />
+      <ArchiveProductDialog product={of('archive')} intent={open?.kind === 'archive' ? open.intent : undefined} onClose={close} onDone={(mode) => open && o.onArchived?.(open.product, mode)} />
       <DuplicateProductDialog product={of('duplicate')} onClose={close} onDone={o.onDuplicated} />
       <RestoreProductDialog product={of('restore')} onClose={close} />
       <CardPreviewDialog product={of('preview')} onClose={close} />

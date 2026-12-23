@@ -21,7 +21,7 @@ Ce chapitre décrit, règle par règle, comment l'agent IA se comporte avec un c
 
 - L'agent ne parle que des produits de son catalogue, au prix du catalogue. Il n'invente ni prix, ni produit, ni caractéristique : ce qu'il dit d'un produit vient de sa description.
 - Une question de prix seule (« ch7al ? », « c'est combien ? ») reçoit le prix et « voulez-vous commander ? », sans démarrer de commande.
-- « Quels produits vous avez ? » reçoit tous les produits qu'on peut commander (en stock, services, produits vendus en rupture), chacun avec son prix. Une question sur un type de produit (« et les vestes ? ») reçoit tous les produits correspondants.
+- « Quels produits vous avez ? » reçoit tous les produits qu'on peut commander (en stock, services, produits vendus en rupture), chacun avec son prix. Une question sur un type de produit (« et les vestes ? ») reçoit tous les produits correspondants. Dans une grande boutique, quand une catégorie compte plus de produits qu'un message ne peut en présenter, l'agent dit combien il y en a, présente les premiers, puis montre les suivants quand le client les demande.
 - Produit à variantes : le prix est donné en fourchette, du moins cher au plus cher. Une variante épuisée n'est ni citée ni comptée dans la fourchette.
 - L'agent ne donne jamais le nombre d'unités en stock : il dit si le produit est disponible. Le stock disponible déduit les unités réservées par les commandes non confirmées.
 - Produit absent du catalogue : l'agent commence par dire que la boutique ne l'a pas, puis peut proposer autre chose.
@@ -56,6 +56,7 @@ Ce chapitre décrit, règle par règle, comment l'agent IA se comporte avec un c
 3. **Contrôles** : un téléphone qui n'a pas 10 chiffres commençant par 05, 06 ou 07 est redemandé avec un exemple ; une commune seule n'est pas une adresse ; une commune d'une autre wilaya fait poser la question. Une adresse de rue veut dire livraison à domicile ; pour le bureau, seule la commune est demandée.
 4. **Stock** : si la quantité n'est pas disponible, l'agent propose la quantité restante ou d'autres variantes.
 5. **Récapitulatif** : Djaber envoie le récapitulatif exact (articles et prix, livraison, total « à payer à la livraison », nom, téléphone, adresse), terminé par « Répondez « oui » pour confirmer la commande, ou dites-moi ce qu'il faut changer. ».
+   **Société de livraison** : si vous avez au moins deux sociétés de livraison actives, le récapitulatif d'une livraison au bureau ajoute une ligne « 🚚 Société de livraison : Yalidine ou ZR Express ? Écrivez son nom si vous en préférez une, sinon nous choisissons pour vous. ». L'agent le demande une seule fois et n'insiste pas : si le client ne répond pas, dit « n'importe » ou nomme une société que vous n'avez pas, rien n'est noté et c'est vous qui choisissez. S'il écrit le nom d'une de vos sociétés, elle est notée sur la commande (« choisie par le client »). Pour une livraison à domicile, l'agent ne demande pas : la société la moins chère est notée quand les prix de vos transporteurs sont connus. Ce choix est une information : vous envoyez toujours le colis avec le transporteur que vous voulez. Réglage dans « Paramètres » › « Options » › « Société de livraison : demander au client » (au bureau seulement, jamais, ou pour chaque commande).
 6. **Confirmation** : la commande est créée seulement quand le client répond « oui » (« ih », « إيه », « yes ») dans le message suivant. Elle arrive dans « Commandes » au statut NOUVELLE ; votre équipe la confirme ensuite par téléphone.
 7. **Message de confirmation** : numéro de commande, articles, livraison, total, délai indicatif de livraison (2 à 5 jours) et « Merci pour votre confiance ! ».
 
@@ -73,7 +74,7 @@ Une commande de services uniquement (« Un service ou un produit digital ») dem
 
 ## « Où est ma commande ? »
 
-- L'agent donne le statut en mots simples, le transporteur, le numéro de suivi, le lien de la page de suivi et le dernier événement connu.
+- L'agent donne le statut en mots simples, le transporteur (sous le « Nom affiché » que vous lui avez donné dans « Transporteurs »), le numéro de suivi, le lien de la page de suivi et le dernier événement connu.
 - S'il ne trouve rien, il demande le téléphone utilisé pour la commande ou le numéro de suivi. Une commande trouvée ainsi s'affiche sans son montant, et ce numéro ne devient pas le téléphone du client.
 - Une question sur une commande n'est jamais un motif de transfert.
 
@@ -101,6 +102,7 @@ Avec la capacité « Demander un avis après la livraison » (activée par défa
 - Quand une commande liée à une conversation passe en livrée, le message « livrée » est suivi de « Votre commande #… est bien livrée. Comment s'est passée votre expérience ? Donnez une note de 1 à 5 (5 = très satisfait). », avec cinq boutons « 1 ⭐ » à « 5 ⭐ ».
 - Si la fenêtre de 24 heures est fermée, la question est posée une seule fois, après la réponse de l'agent au prochain message du client, si la livraison date de moins de 30 jours.
 - Le client répond par un bouton, ou par un chiffre de 1 à 5 juste après la question (dans les 7 jours). Il reçoit « Merci pour votre avis ! », ou un message d'excuse pour une note inférieure à 4. L'agent ne répond pas à ce message.
+- Après une note de 4 ou 5, le remerciement peut aussi inviter le client à donner son avis sur Djaber (page Facebook, application Android, application iPhone), avec un lien pour chacun. Ces liens sont réglés par l'équipe Djaber ; sans lien, le message reste « Merci pour votre avis ! ».
 - Une seule note par commande. Elle s'affiche sur la page de la commande, bloc « Avis du client ».
 
 ## Quand l'agent passe la main

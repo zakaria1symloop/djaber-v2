@@ -12,11 +12,13 @@ import { creditsText, workspaceIdentity, workspacePill } from './workspaces/stat
 
 // super admin bug hunt 01/12: two workspaces of the same name in the selectors (promo code, subscription, payment, ticket…)
 describe('workspaceIdentity', () => {
-  it('slug (unique) and owner e-mail; a workspace without owner keeps its slug', () => {
-    const a = workspaceIdentity({ slug: 'boutique-qa', owner: { email: 'a@mail.dz' } });
-    expect(a).toBe('boutique-qa · a@mail.dz');
-    expect(workspaceIdentity({ slug: 'boutique-qa-2', owner: { email: 'a@mail.dz' } })).not.toBe(a);
+  // UX-149 (tester 07/12 point 27, workflow test 22/12 AUD-007): the slug keeps the shop's first name — the owner's e-mail is enough
+  it('the owner e-mail, never the slug (an account owns one shop: name + owner is unique); a workspace without owner keeps its slug', () => {
+    const a = workspaceIdentity({ slug: 'over-s-shop-614fea9b', owner: { email: 'a@mail.dz' } });
+    expect(a).toBe('a@mail.dz');
+    expect(workspaceIdentity({ slug: 'over-s-shop-614fea9b', owner: { email: 'b@mail.dz' } })).not.toBe(a);
     expect(workspaceIdentity({ slug: 'boutique-qa', owner: { email: '' } })).toBe('boutique-qa');
+    expect(workspaceIdentity({ slug: 'boutique-qa', owner: null })).toBe('boutique-qa');
   });
 });
 

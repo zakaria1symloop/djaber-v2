@@ -50,6 +50,8 @@ import { DAY, STATE_REFUSED, assertUuid, fromLocalized, adminLocale, iso, offere
 import { AdminWorkspacesService } from './workspaces.service';
 
 const LIMIT_KEYS = ['maxPages', 'maxAgents', 'maxProducts', 'maxConversationsPerMonth', 'maxMembers', 'maxApiKeys', 'maxWebhooks', 'monthlyCredits'] as const;
+/** The limits the impact of an edit counts (`impact.overLimit[].limit`) — the plan editor has one label per name (`features/admin/plans/impact.ts`). */
+export const IMPACT_LIMITS = ['pages', 'agents', 'products', 'members'] as const;
 const PLAN_SNAPSHOT_KEYS = ['name', 'description', 'priceMonthly', 'priceYearly', 'trialDays', ...LIMIT_KEYS, 'syncHistoryDays', 'features', 'isActive', 'isVisible', 'isFeatured', 'sortOrder'] as const;
 /** A paid plan that renews within 7 days: the « Renouvellement › Sous 7 jours » filter and its card (QA 13/12 Q3) — a trial or a plan that ends is not one. */
 const renewsWithin7d = (now = new Date()): Prisma.SubscriptionWhereInput => ({ status: 'active', billingCycle: { not: 'none' }, provider: { not: 'none' }, cancelAtPeriodEnd: false, currentPeriodEnd: { gte: now, lt: new Date(now.getTime() + 7 * DAY) } });
@@ -203,7 +205,7 @@ export class AdminBillingCatalogService {
       return n !== undefined && n >= 0 && (cur < 0 || n < cur) ? n : null;
     };
     if (ids.length) {
-      const counters: [string, (typeof LIMIT_KEYS)[number], () => Promise<{ workspaceId: string; n: number }[]>][] = [
+      const counters: [(typeof IMPACT_LIMITS)[number], (typeof LIMIT_KEYS)[number], () => Promise<{ workspaceId: string; n: number }[]>][] = [
         ['pages', 'maxPages', async () => (await prisma.channel.groupBy({ by: ['workspaceId'], where: { workspaceId: { in: ids }, status: { notIn: ['disconnected'] }, parentChannelId: null }, _count: { _all: true } })).map((r) => ({ workspaceId: r.workspaceId, n: r._count._all }))],
         ['agents', 'maxAgents', async () => (await prisma.agent.groupBy({ by: ['workspaceId'], where: { workspaceId: { in: ids }, status: { in: ['active', 'paused'] }, deletedAt: null }, _count: { _all: true } })).map((r) => ({ workspaceId: r.workspaceId, n: r._count._all }))],
         ['products', 'maxProducts', async () => (await prisma.product.groupBy({ by: ['workspaceId'], where: { workspaceId: { in: ids }, deletedAt: null }, _count: { _all: true } })).map((r) => ({ workspaceId: r.workspaceId, n: r._count._all }))],

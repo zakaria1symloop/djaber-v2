@@ -191,7 +191,7 @@ describe('R18-3 (Minor) — fewer model steps: no corrective turn for a missing 
   });
 
   it('a search that finds nothing tells the model not to search again (N7 T1 « lunettes de soleil » then « lunettes »)', async () => {
-    const reg = new ToolRegistry({ search: async () => [] } as never, {} as never, {} as never, {} as never, {} as never);
+    const reg = new ToolRegistry({ searchPage: async () => ({ products: [], total: 0 }) } as never, {} as never, {} as never, {} as never, {} as never);
     const res = (await reg.execute('search_products', { query: 'lunettes de soleil' }, ctxOf('vous avez des lunettes de soleil ?', []))) as { products: unknown[]; say?: string };
     expect(res.products).toEqual([]);
     expect(res.say).toMatch(/do not search again/u);

@@ -19,8 +19,8 @@ La colonne « SLA » indique le temps restant (« … RESTANTES »), le dépasse
 ## Répondre à un ticket
 
 1. Ouvrez le ticket. Le fil montre les messages du marchand, le message de contexte automatique (boutique, plan, page, dernière erreur) et vos réponses.
-2. Regardez le bloc « CONTEXTE » : boutique et son statut, utilisateur, état des intégrations, tickets précédents et satisfaction, incident lié.
-3. Écrivez votre réponse. Tapez « / » pour insérer une réponse type, dans la langue du ticket.
+2. Regardez le bloc « CONTEXTE » : boutique et son statut, utilisateur, état des intégrations, langue des réponses types, tickets précédents et satisfaction, incident lié.
+3. Écrivez votre réponse. Tapez « / » pour insérer une réponse type : son texte est inséré dans la langue du propriétaire de la boutique, indiquée dans le bloc « CONTEXTE » à la ligne « RÉPONSES TYPES ». Il est inséré en français si cette langue n'est pas enregistrée sur le ticket, ou si la réponse type n'a pas de texte dans cette langue.
 4. Ajoutez au besoin une « Pièce jointe » (image, PDF ou CSV, 5 Mo au plus).
 5. Cliquez « Envoyer & attendre le client » : le marchand est notifié et le ticket passe « En attente du client ».
 6. Pour une remarque réservée à l'équipe, cliquez « Note interne » à la place : le marchand ne la voit pas.
@@ -28,6 +28,7 @@ La colonne « SLA » indique le temps restant (« … RESTANTES »), le dépasse
 ## Résoudre, rouvrir et assigner
 
 - « Résoudre » : si une réponse est en cours d'écriture, elle est d'abord envoyée. Le marchand est notifié et peut noter le support de 1 à 5.
+- Si un collègue a résolu le ticket pendant que vous écriviez, rien n'est envoyé : la fiche l'indique (« Un autre membre vient de résoudre ce ticket… »), garde votre texte et affiche le ticket à jour. Relisez le fil ; « Envoyer & attendre le client » rouvre le ticket si votre réponse reste utile.
 - « Rouvrir » remet un ticket résolu ou clôturé dans les tickets ouverts, avec un nouveau délai.
 - « M'assigner » ou « Retirer l'assignation » depuis le menu d'une ligne. Répondre à un ticket non assigné vous l'assigne.
 - « Mettre en attente du client » change le statut sans envoyer de message.

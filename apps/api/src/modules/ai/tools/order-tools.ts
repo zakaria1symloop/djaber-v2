@@ -2,6 +2,7 @@
 // the limits and the dry run; M5 (orders module: `OrderService.createFromAi`, `OrderEffects.cancel`) binds the real
 // implementation to `ORDER_TOOLS` — nothing else of the pipeline changes.
 import { Injectable } from '@nestjs/common';
+import type { CourierCompany, CourierQuestionOption } from '../../delivery/courier-choice';
 
 export const ORDER_TOOLS = Symbol('ORDER_TOOLS');
 /** M9: the `create_payment_link` tool, bound to the billing module's OrderPaymentService. */
@@ -34,6 +35,8 @@ export type CreateOrderRequest = {
   phoneConfirmed?: boolean;
   /** A9: the customer's order (still `new`) this one replaces — created first, then that one is cancelled */
   replaces?: { id: string; number: string } | null;
+  /** PV-DJABER-03 D6: the courier account of the delivery company the customer named when the recap asked (absent: none named) */
+  preferredCourierId?: string | null;
 };
 /** `orderedAt`: Algiers wall clock for the model (`aiDateTime`), never UTC ISO. */
 export type CancellableOrder = { id: string; number: string; total: number; status: string; orderedAt: string };
@@ -50,6 +53,11 @@ export interface OrderTools {
   cancelOrder(ctx: OrderToolContext, order: CancellableOrder, reason: string | null): Promise<ToolResult>;
   /** 04 §13 block check, the same one `createOrder` runs — the dry run (playground, shared test link) asks it too (J09-14). */
   isBlocked?(ctx: Pick<OrderToolContext, 'conversationId'>, phone: string): Promise<boolean>;
+  /**
+   * PV-DJABER-03 D6 / D9: the delivery companies the customer may choose from for an order of this mode and wilaya (two or more, by
+   * the name the customer knows), empty when the shop does not ask or has no choice to offer. Read-only: the dry run asks it too.
+   */
+  courierCompanies?(q: { option: CourierQuestionOption; wilayaId: number; isStopdesk: boolean }): Promise<CourierCompany[]>;
 }
 
 /**

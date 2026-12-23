@@ -37,7 +37,7 @@ Votre agent IA ne vend que les produits de votre catalogue, à leur prix et selo
 - « Dupliquer » crée une copie « (copie) », avec au choix les images, les variantes (stock à 0) et le prix de revient.
 - « Désactiver » retire le produit des réponses de l'IA ; « Réactiver » le remet en vente.
 - En cochant plusieurs produits, vous pouvez changer leur catégorie, leur seuil, leur prix (« Prix (+ / − %) »), les ajouter à un agent, les exporter ou les archiver.
-- « Archiver » masque le produit des listes et de l'IA en gardant son historique. Cochez « Sortir le stock restant » pour retirer son stock. « Supprimer définitivement » n'est possible que pour un produit jamais commandé ni vendu.
+- « Archiver » masque le produit des listes et de l'IA en gardant son historique. Cochez « Sortir le stock restant » pour retirer son stock. « Supprimer définitivement » n'est possible que pour un produit jamais commandé ni vendu. Dans le menu « Actions », « Archiver » et « Supprimer » ouvrent la même fenêtre, sur le choix cliqué.
 - Pour revenir en arrière : « Filtres » › Statut › « Archivés », puis « Restaurer ».
 
 ## Catégories et unités
@@ -70,6 +70,7 @@ Chaque nouveau produit, importé ou dupliqué, est vérifié par l'équipe Djabe
 
 - Un produit est vérifié une seule fois, à sa création. Une fois validé, toutes vos modifications (titre, images, catégorie, description, variantes, prix, stock) s'appliquent tout de suite.
 - Un mot interdit sur Djaber reste refusé automatiquement, même dans une modification.
+- La vérification d'un nouveau produit peut être faite par un modérateur de Djaber ou par une IA qui lit le titre, la description et la catégorie. Dans les deux cas vous voyez le même résultat : « VALIDÉ » ou « REFUSÉ » avec la raison, et vous pouvez corriger ou contester de la même façon. Cette lecture ne consomme aucun de vos crédits.
 - « REFUSÉ » : le produit est masqué des clients et de l'IA (le stock et la vente au comptoir restent possibles). Lisez le motif, corrigez puis « Resoumettre », ou « Contester » une seule fois dans les 7 jours. Pendant l’examen de la contestation, la fiche affiche « CONTESTATION EN COURS ». Si le refus est maintenu, la fiche redevient « REFUSÉ » avec la mention « Refus maintenu après votre contestation », la réponse du second modérateur et le bouton « Modifier et resoumettre » ; il n’y a pas de seconde contestation. Un refus pour catégorie interdite le dit et nomme la catégorie : choisissez une autre catégorie puis enregistrez.
 
 > Un mot interdit sur Djaber (dans le nom, la description, les variantes, les mots-clés ou la catégorie) fait refuser le produit automatiquement, avec le message « Refusé automatiquement : « mot » est un mot interdit sur Djaber ». Retirez le mot puis « Resoumettre ».

@@ -36,6 +36,8 @@ export const reasonValue = (t: TFunction, name: string, value: ReasonValue, o: P
   }
   if (DATE_PARAMS.has(name) && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) return formatDate(value, (t.locale ?? 'fr') as AppLocale);
   if (MONEY_PARAMS.has(name) && typeof value === 'number') return formatMoney(value);
+  // what a plan counts (PLAN_LIMIT {resource}) is named in the reader's language — « produits », never « products » (22/12)
+  if (name === 'resource' && t.has(`plan.resource.${value}`)) return t(`plan.resource.${value}`);
   return String(value);
 };
 
@@ -75,16 +77,33 @@ export const reasonText = (t: TFunction, code: string | undefined, params?: Reas
 export const descriptorReason = (t: TFunction, d: Pick<ActionDescriptor, 'reasonCode' | 'reasonParams'> | undefined, o: ReasonOptions = {}): string => reasonText(t, d?.reasonCode, d?.reasonParams, o);
 
 /**
+ * Button sweep 22/12: an item whose only effect is to open the page the reader is already on is not offered on that
+ * page (« Compter » on the count page, « Ouvrir » on the sale page, « Tester dans le bac à essai » on the playground…:
+ * the click did nothing). `target` is the path the item opens (`ActionHandler.to`), `pathname` the current path without
+ * the locale. A target with a query or a hash (a filtered list, a section of a page) is another view: it stays.
+ */
+export const opensCurrentPage = (target: string | undefined, pathname: string | null | undefined): boolean => {
+  if (!target || !pathname || /[?#]/.test(target)) return false;
+  const norm = (p: string) => p.replace(/\/+$/, '') || '/';
+  return norm(target) === norm(pathname);
+};
+
+export type MenuOptions = ReasonOptions & {
+  /** the current path (`usePathname()` of `@/i18n/navigation`): items whose `to` is this page are left out */
+  pathname?: string | null;
+};
+
+/**
  * Maps the descriptors onto menu items, in the order of `handlers` (the Figma menu order), the primary one first.
  * `enabled: false` ⇒ `disabledReason`; the shortcut is shown when the screen gives no destination hint. A descriptor the
  * state machine refuses (`isNotOffered`) is left out — the API already omits it, this keeps older payloads clean.
  */
-export function toMenuActions(descriptors: readonly ActionDescriptor[] | undefined, handlers: Record<string, ActionHandler>, t: TFunction, o: ReasonOptions = {}): MenuAction[] {
+export function toMenuActions(descriptors: readonly ActionDescriptor[] | undefined, handlers: Record<string, ActionHandler>, t: TFunction, o: MenuOptions = {}): MenuAction[] {
   const byKey = new Map((descriptors ?? []).filter((d) => !isNotOffered(d)).map((d) => [d.key, d]));
   const out: MenuAction[] = [];
   for (const [key, h] of Object.entries(handlers)) {
     const d = byKey.get(key);
-    if (h.hidden || (!d && !h.local)) continue;
+    if (h.hidden || (!d && !h.local) || opensCurrentPage(h.to, o.pathname)) continue;
     const enabled = d ? d.enabled : true;
     out.push({
       key,
@@ -116,6 +135,8 @@ export type ActionHandler = {
   hidden?: boolean;
   /** navigation / read-only item added by the screen (quick edit, movements of this product, card preview): shown without a server descriptor */
   local?: boolean;
+  /** the page the item opens, when opening it is all the item does: left out of the menu on that page (`opensCurrentPage`) */
+  to?: string;
 };
 
 /** State of one action for a button outside the menu (header buttons, bulk bar). A refused transition is absent. */

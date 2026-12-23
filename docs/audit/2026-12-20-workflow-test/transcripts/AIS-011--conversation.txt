@@ -1,0 +1,21 @@
+CUSTOMER: Bonjour, je commande 1 robe satin bordeaux et 1 veste en jean. Amine Benali, 0555123456, Alger, Bab Ezzouar, Cité des 200 logements Bt 4
+SHOP (automatic message « welcome »): Bonjour 👋 Bienvenue chez Boutique 8f877d2f ! Comment puis-je vous aider ?
+SHOP (AI agent): Voici le récapitulatif de votre commande :
+- 1 × Robe satin bordeaux : 4 500 DA
+- 1 × Veste en jean : 3 000 DA
+- Livraison à domicile (Bab Ezzouar, Alger) : 400 DA
+Total : 7 900 DA, à payer à la livraison.
+Nom : Amine Benali
+Téléphone : 0555123456
+Adresse : Cité des 200 logements Bt 4, Bab Ezzouar, Alger
+Une partie de la commande peut prendre un peu plus de temps à être livrée.
+Répondez « oui » pour confirmer la commande, ou dites-moi ce qu’il faut changer.
+CUSTOMER: oui
+SHOP (AI agent): Votre commande CMD-1001 est bien enregistrée ✅
+- 1 × Robe satin bordeaux : 4 500 DA
+- 1 × Veste en jean : 3 000 DA
+Livraison : 400 DA
+Total : 7 900 DA, à payer à la livraison.
+Délai de livraison : 2 à 5 jours.
+Une partie de la commande peut prendre un peu plus de temps à être livrée.
+Merci pour votre confiance !

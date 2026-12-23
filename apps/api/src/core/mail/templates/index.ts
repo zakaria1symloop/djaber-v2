@@ -31,10 +31,16 @@ export type MailTemplateName =
   | 'status/incident'
   /** 04 §13 (M10): abuse report acknowledged at once / decided (end customers without an account, merchant reporters) */
   | 'reports/acknowledged'
-  | 'reports/resolved';
+  | 'reports/resolved'
+  /** 10 FL-18 step 2 (fix 22/12): « #T-n reçu », sent to the merchant who opens a support ticket */
+  | 'support/ticket-received';
 
 type L = Record<AppLocale, string>;
-/** `cta2` = an optional second link (`params.url2`), drawn as a secondary button under the first one */
+/**
+ * `cta2` = an optional second link (`params.url2`), drawn as a secondary button under the first one;
+ * `footer` = the unsubscribe link of a mail sent to a list (`params.unsubscribeUrl`), drawn in small print under the buttons and
+ * written as the last line of the text part (fix 22/12, OPS-006: the link was computed and never drawn).
+ */
 type Copy = { subject: L; title: L; body: L; cta?: L; cta2?: L; footer?: L };
 
 const l = (fr: string, ar: string, en: string): L => ({ fr, ar, en });
@@ -221,6 +227,8 @@ const COPY: Record<MailTemplateName, Copy> = {
     title: l('{title}', '{title}', '{title}'),
     body: l('{status} — {body}', '{status} — {body}', '{status} — {body}'),
     cta: l('Voir la page de statut', 'عرض صفحة الحالة', 'Open the status page'),
+    // 06 §8 `GET /status/unsubscribe/:token`: every e-mail to a subscriber carries the way out
+    footer: l('Ne plus recevoir ces e-mails : se désabonner', 'لإيقاف هذه الرسائل: إلغاء الاشتراك', 'Stop receiving these e-mails: unsubscribe'),
   },
   'reports/acknowledged': {
     subject: l('Signalement reçu', 'تم استلام البلاغ', 'Report received'),
@@ -235,6 +243,16 @@ const COPY: Record<MailTemplateName, Copy> = {
     subject: l('Votre signalement a été traité', 'تمت معالجة بلاغك', 'Your report has been handled'),
     title: l('Signalement traité', 'تمت معالجة البلاغ', 'Report handled'),
     body: l('Décision de l’équipe Djaber : {decision}.', 'قرار فريق جابر: {decision}.', 'Decision of the Djaber team: {decision}.'),
+  },
+  'support/ticket-received': {
+    subject: l('#{number} reçu — {subject}', 'تم استلام #{number} — {subject}', '#{number} received — {subject}'),
+    title: l('Votre demande est bien arrivée', 'وصلنا طلبك', 'We received your request'),
+    body: l(
+      'Le support Djaber a reçu votre demande « {subject} » (n° {number}). Première réponse prévue avant le {dueAt}. Vous serez prévenu dès qu’une réponse arrive.',
+      'استلم دعم جابر طلبك « {subject} » (رقم {number}). الرد الأول متوقع قبل {dueAt}. سيتم إعلامك فور وصول أي رد.',
+      'Djaber support received your request “{subject}” (no. {number}). A first answer is expected before {dueAt}. You will be told as soon as an answer arrives.',
+    ),
+    cta: l('Suivre ma demande', 'متابعة طلبي', 'Follow my request'),
   },
   'workspace/deleted': {
     subject: l('Espace {workspaceName} supprimé', 'تم حذف مساحة {workspaceName}', 'Workspace {workspaceName} deleted'),
@@ -294,6 +312,8 @@ export const renderMail = (name: MailTemplateName, localeIn: string, paramsIn: R
   const cta = copy.cta && url ? t(copy.cta) : undefined;
   const url2 = typeof paramsIn.url2 === 'string' ? paramsIn.url2 : undefined;
   const cta2 = copy.cta2 && url2 ? t(copy.cta2) : undefined;
+  const unsubscribeUrl = typeof paramsIn.unsubscribeUrl === 'string' ? paramsIn.unsubscribeUrl : undefined;
+  const footer = copy.footer && unsubscribeUrl ? t(copy.footer) : undefined;
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
   const html = `<!doctype html>
 <html lang="${locale}" dir="${dir}">
@@ -316,12 +336,17 @@ export const renderMail = (name: MailTemplateName, localeIn: string, paramsIn: R
             ? `<tr><td style="padding:16px 32px 0;"><a href="${esc(url2)}" style="display:inline-block;background:#ffffff;color:#2563eb;border:1px solid #2563eb;text-decoration:none;font-size:14px;font-weight:700;padding:11px 19px;border-radius:8px;">${esc(cta2)}</a></td></tr>`
             : ''
         }
+        ${
+          footer && unsubscribeUrl
+            ? `<tr><td style="padding:24px 32px 0;font-size:12px;line-height:18px;color:#6b7280;"><a href="${esc(unsubscribeUrl)}" style="color:#6b7280;text-decoration:underline;">${esc(footer)}</a></td></tr>`
+            : ''
+        }
         <tr><td style="padding:28px 32px 28px;font-size:12px;color:#6b7280;">© Djaber</td></tr>
       </table>
     </td></tr>
   </table>
 </body>
 </html>`;
-  const text = [title, '', body, ...(url ? ['', cta ? `${cta}: ${url}` : url] : []), ...(cta2 && url2 ? [`${cta2}: ${url2}`] : [])].join('\n');
+  const text = [title, '', body, ...(url ? ['', cta ? `${cta}: ${url}` : url] : []), ...(cta2 && url2 ? [`${cta2}: ${url2}`] : []), ...(footer && unsubscribeUrl ? ['', `${footer}: ${unsubscribeUrl}`] : [])].join('\n');
   return { subject, html, text };
 };

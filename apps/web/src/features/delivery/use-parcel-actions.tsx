@@ -8,7 +8,7 @@ import { ActionsMenu, toast, type MenuAction } from '@djaber/ui';
 import { useCallback, useState, type ReactNode } from 'react';
 import { refusal } from '@/features/orders/dialogs/common';
 import { useOrderActions } from '@/features/orders/use-order-actions';
-import { useRouter } from '@/i18n/navigation';
+import { usePathname, useRouter } from '@/i18n/navigation';
 import { toMenuActions, type ActionHandler } from '@/lib/actions';
 import { useCountdown } from '@/lib/countdown';
 import { ApiError } from '@/lib/api';
@@ -66,6 +66,8 @@ export type ParcelSubject = { orderId: string; parcel: ParcelRef | null; actions
 export function useParcelActions(o: { onTrack?: (shipmentId: string) => void } = {}) {
   const t = useT();
   const router = useRouter();
+  // sweep 22/12: on the order page, « Ouvrir la commande » of the delivery block would open the page itself — not offered there
+  const pathname = usePathname();
   const refresh = useDeliveryRefresh();
   // journey J08-5: « Marquer expédiée (livraison propre) » / send / address opened from a row refresh the list, the tiles and the tabs
   const orders = useOrderActions({ onChanged: (orderId) => refresh({ orderId }) });
@@ -151,12 +153,12 @@ export function useParcelActions(o: { onTrack?: (shipmentId: string) => void } =
         [SHIPMENT_ACTION.markReturned]: { label: t('action.markReturned'), onSelect: () => open('return'), hint: t('parcel.menu.hint.return') },
         [SHIPMENT_ACTION.callClient]: { label: s.phone ? t('parcel.menu.call', { phone: formatPhoneDz(s.phone) }) : t('parcel.menu.callClient'), onSelect: () => s.phone && window.open(`tel:${s.phone}`, '_self'), hidden: !s.phone },
         portal: { label: t('parcel.menu.portal'), onSelect: () => s.portalUrl && window.open(s.portalUrl, '_blank', 'noopener'), local: true, hidden: !s.portalUrl, hint: '↗' },
-        [SHIPMENT_ACTION.openOrder]: { label: t('parcel.menu.openOrder'), onSelect: () => router.push(`/orders/${s.orderId}`), hint: t('parcel.menu.hint.order'), separated: true },
+        [SHIPMENT_ACTION.openOrder]: { label: t('parcel.menu.openOrder'), onSelect: () => router.push(`/orders/${s.orderId}`), to: `/orders/${s.orderId}`, hint: t('parcel.menu.hint.order'), separated: true },
         [SHIPMENT_ACTION.cancel]: { label: t('parcel.menu.cancel'), onSelect: () => open('cancel'), destructive: true, separated: true, hint: p?.provider === 'manual' ? t('parcel.menu.hint.cancelManual') : t('parcel.menu.hint.cancel') },
       };
-      return toMenuActions(liveActions(s), handlers, t);
+      return toMenuActions(liveActions(s), handlers, t, { pathname });
     },
-    [orders, o, t, router, retrySend, syncWithToast, liveActions],
+    [orders, o, t, router, pathname, retrySend, syncWithToast, liveActions],
   );
 
   const close = () => setDialog(null);

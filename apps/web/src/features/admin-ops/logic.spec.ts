@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { QueueHealthDto } from '@djaber/shared';
-import { backlogQueue, cannedQuery, compareVersions, durationParams, durationParts, flagOn, flagTarget, insertCanned, isForceUpdate, minAboveUnpublished, p95, queueState, replayDone, replayIsCapped, settingRefusal, ticketSla, ticketTabQuery } from './logic';
+import { aiPolicyOf, withAiAutoDecide, withAiReview, backlogQueue, badAppVersions, cannedQuery, compareVersions, durationParams, durationParts, flagOn, flagTarget, insertCanned, isForceUpdate, minAboveUnpublished, p95, queueState, replayDone, replayIsCapped, settingRefusal, ticketSla, ticketTabQuery } from './logic';
 
 const queue = (o: Partial<QueueHealthDto>): QueueHealthDto => ({ name: 'q', waiting: 0, active: 0, failed: 0, delayed: 0, completedLastHour: 10, p95Ms: 400, state: 'ok', note: null, pausable: true, ...o });
 
@@ -104,8 +104,18 @@ describe('app versions & flags (PFS-01/02, AT-PFS-02)', () => {
     expect(isForceUpdate({ minVersion: '2.1.0' }, '2.2.0')).toBe(true);
     expect(isForceUpdate({ minVersion: '2.1.0' }, '2.1.0')).toBe(false);
     expect(isForceUpdate({ minVersion: '2.1.0' }, '2.x')).toBe(false);
+    // 22/12: a version is « x.y.z » — a two-number one is not a version, so it never opens the force-update block
+    expect(isForceUpdate({ minVersion: '2.1.0' }, '2.2')).toBe(false);
     expect(minAboveUnpublished({ storeStatus: 'in_review', latestVersion: '2.3.1' }, '2.4.0')).toBe(true);
     expect(minAboveUnpublished({ storeStatus: 'published', latestVersion: '2.3.1' }, '2.4.0')).toBe(false);
+  });
+  it('the version fields that are not written « x.y.z » are named before « Enregistrer » (22/12)', () => {
+    const v = { minVersion: '2.1.0', recommendedVersion: '2.3.0', latestVersion: '2.3.1' };
+    expect(badAppVersions(v)).toEqual([]);
+    expect(badAppVersions({ ...v, minVersion: ' 2.1.0 ' })).toEqual([]);
+    expect(badAppVersions({ ...v, latestVersion: 'abc' })).toEqual(['latestVersion']);
+    expect(badAppVersions({ minVersion: '1.2', recommendedVersion: '1.2.3.4', latestVersion: '' })).toEqual(['minVersion', 'recommendedVersion', 'latestVersion']);
+    expect(badAppVersions({ ...v, recommendedVersion: 'v2.3.0' })).toEqual(['recommendedVersion']);
   });
   it('flag target and switches', () => {
     expect(flagTarget({ webPct: 20, mobilePct: 0, targeting: { planSlugs: ['pro'] } })).toEqual({ pct: 20, plans: ['pro'], workspaces: 0, abTest: false });
@@ -113,5 +123,22 @@ describe('app versions & flags (PFS-01/02, AT-PFS-02)', () => {
     expect(flagOn({ isActive: true }, 50)).toBe(true);
     expect(flagOn({ isActive: false }, 100)).toBe(false);
     expect(flagOn({ isActive: true }, 0)).toBe(false);
+  });
+});
+
+describe('ADM-13 « Validation des produits »: the two AI switches (D16)', () => {
+  it('reads the setting as the API does: reading on by default, deciding alone off by default and never without the reading', () => {
+    expect(aiPolicyOf(null)).toEqual({ aiReview: true, aiAutoDecide: false });
+    expect(aiPolicyOf({ manualReviewAll: false })).toEqual({ aiReview: true, aiAutoDecide: false });
+    expect(aiPolicyOf({ manualReviewAll: true, aiReview: true, aiAutoDecide: true })).toEqual({ aiReview: true, aiAutoDecide: true });
+    expect(aiPolicyOf({ manualReviewAll: true, aiReview: false, aiAutoDecide: true })).toEqual({ aiReview: false, aiAutoDecide: false });
+  });
+  it('turning the reading off turns « décider seule » off; « décider seule » cannot be turned on without the reading', () => {
+    expect(withAiReview({ aiReview: true, aiAutoDecide: true }, false)).toEqual({ aiReview: false, aiAutoDecide: false });
+    expect(withAiReview({ aiReview: false, aiAutoDecide: false }, true)).toEqual({ aiReview: true, aiAutoDecide: false });
+    expect(withAiReview({ aiReview: true, aiAutoDecide: true }, true)).toEqual({ aiReview: true, aiAutoDecide: true });
+    expect(withAiAutoDecide({ aiReview: true, aiAutoDecide: false }, true)).toEqual({ aiReview: true, aiAutoDecide: true });
+    expect(withAiAutoDecide({ aiReview: false, aiAutoDecide: false }, true)).toEqual({ aiReview: false, aiAutoDecide: false });
+    expect(withAiAutoDecide({ aiReview: true, aiAutoDecide: true }, false)).toEqual({ aiReview: true, aiAutoDecide: false });
   });
 });

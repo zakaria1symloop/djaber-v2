@@ -1,6 +1,6 @@
 'use client';
 // Small shared pieces of ADM-10: labels of trust levels / pre-screen flags / decisions, the queue row of an item.
-import type { ModerationAiFlagView, ModerationItemDto } from '@djaber/shared';
+import type { ModerationAiFlagView, ModerationAiOpinion, ModerationItemDto } from '@djaber/shared';
 import { ActionsMenu, IconButton, ModerationRow, type MenuAction } from '@djaber/ui';
 import { Check, X } from 'lucide-react';
 import { reasonText } from '@/lib/actions';
@@ -28,6 +28,22 @@ export function aiReason(t: TFunction, item: Pick<ModerationItemDto, 'aiFlags' |
   const flags = item.aiFlags.map((f) => flagText(t, f));
   if (item.aiScore === null && item.type !== 'agent_name' && !item.aiFlags.some((f) => f.code === 'prescreen_unavailable')) flags.unshift(t('adminMod.flag.prescreen_unavailable'));
   return flags.length ? t('adminMod.row.ai', { reasons: flags.join(' · ') }) : null;
+}
+/**
+ * Client point D16 (22/12) « Avis de l'IA »: what the AI model answered about a waiting product — its verdict in plain
+ * words (« Rien d'interdit », « Doute », « Interdit »), its sentence, and each thing it found with its place.
+ */
+export const aiVerdictLabel = (t: TFunction, verdict: string) => (t.has(`adminMod.ai.verdict.${verdict}`) ? t(`adminMod.ai.verdict.${verdict}`) : verdict);
+export function aiFoundText(t: TFunction, f: ModerationAiOpinion['found'][number]): string {
+  const kind = t(t.has(`adminMod.ai.kind.${f.kind}`) ? `adminMod.ai.kind.${f.kind}` : 'adminMod.ai.kind.other');
+  const field = f.field && t.has(`adminMod.ai.field.${f.field}`) ? t(`adminMod.ai.field.${f.field}`) : null;
+  return field ? t('adminMod.ai.foundIn', { kind, text: f.text, field }) : t('adminMod.ai.found', { kind, text: f.text });
+}
+/** The line of the queue row: « Avis de l'IA : Interdit — … »; « Décidé par l'IA (Interdit) » when it decided alone (the row already carries the reason). */
+export function aiOpinionLine(t: TFunction, o: ModerationAiOpinion | null | undefined): string | null {
+  if (!o) return null;
+  const verdict = aiVerdictLabel(t, o.verdict);
+  return o.decided ? t('adminMod.ai.rowDecided', { verdict }) : t('adminMod.ai.row', { verdict, reason: o.reason });
 }
 export const itemTitle = (t: TFunction, item: Pick<ModerationItemDto, 'product' | 'agent' | 'category' | 'type'>) =>
   item.product?.name ?? item.agent?.name ?? item.category?.name ?? t(`adminMod.type.${item.type}`);
@@ -87,7 +103,7 @@ export function ItemRow({
       // retest 12/11 (Badro): each row says what is reviewed — « Nom d'agent », « Produit », « Prompt d'agent »…
       meta={`${t(`adminMod.type.${item.type}`)} · ${item.workspace.name} · ${t('adminMod.row.trust', { level: trustLabel(t, item.workspace.trustLevel) })}`}
       verdict={rowVerdict(t, item)}
-      reason={aiReason(t, item)}
+      reason={[aiOpinionLine(t, item.aiOpinion), aiReason(t, item)].filter(Boolean).join(' · ') || null}
       score={formatScore(item.aiScore, locale)}
       scoreTone={scoreTone(item.aiScore)}
       scoreMeta={t('adminMod.row.scoreMeta', { time: formatWaiting(item.waitingMinutes, waitUnits(t)) })}

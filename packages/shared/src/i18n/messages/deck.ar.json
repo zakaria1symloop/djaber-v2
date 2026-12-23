@@ -763,5 +763,8 @@
  "notification.channel.needs_reconnect.released.title": "{page}: أزالت Djaber الصفحة من مساحتك",
  "notification.channel.needs_reconnect.released.body": "لم يعد الذكاء الاصطناعي يرد على هذه الصفحة. راسل الدعم إن لم يكن ذلك متوقعًا.",
  "notification.payment.received.surplus.title": "دفع زائد #{number}: {surplus} تُعاد للعميل",
- "notification.payment.received.surplus.body": "وصل هذا الدفع عبر الإنترنت والطلب لم يعد مدينًا بهذا المبلغ (رابط دفع قديم، طلب مدفوع من قبل أو مغلق). أعِد {surplus} للعميل ثم سجّل الاسترداد في الطلب."
+ "notification.payment.received.surplus.body": "وصل هذا الدفع عبر الإنترنت والطلب لم يعد مدينًا بهذا المبلغ (رابط دفع قديم، طلب مدفوع من قبل أو مغلق). أعِد {surplus} للعميل ثم سجّل الاسترداد في الطلب.",
+ "state.page.suspended.descriptionNote": "السبب: {reason}. توضيح من Djaber: « {note} ». بياناتك محفوظة. اتصل بالدعم لرفع الإيقاف.",
+ "notification.workspace.suspended.detail.title": "أوقفت Djaber مساحة العمل: {reason}",
+ "notification.workspace.suspended.detail.body": "توضيح: {note}. بياناتك محفوظة؛ اتصل بالدعم لرفع الإيقاف."
 }

@@ -87,6 +87,8 @@ export class AdminBillingService {
     if (!/^[0-9a-f-]{36}$/i.test(workspaceId)) throw notFound();
     const ws = await TenantContext.runSystem(() => prisma.workspace.findFirst({ where: { id: workspaceId, deletedAt: null }, include: { owner: { select: { email: true, locale: true } } } }));
     if (!ws) throw notFound();
+    // workflow test 22/12 (ADW-013): the shop menu greys the action for a shop being deleted — the API refused nothing
+    if (ws.status === 'deletion_scheduled') throw new AppException('WORKSPACE_DELETION_SCHEDULED', { at: ws.deletionScheduledAt?.toISOString() ?? '' });
     const tenant = await this.tenants.forWorker(workspaceId);
     const key = `admin-grant:${workspaceId}:${randomUUID()}`;
     const entryId = await TenantContext.run({ ...tenant, userId: admin.userId }, () =>
@@ -111,8 +113,9 @@ export class AdminBillingService {
   async removeCredits(workspaceId: string, input: AdminRemoveCreditsInput, admin: Admin): Promise<AdminGrantCreditsResultDto> {
     const reason = this.reason(input.reason);
     if (!/^[0-9a-f-]{36}$/i.test(workspaceId)) throw notFound();
-    const ws = await TenantContext.runSystem(() => prisma.workspace.findFirst({ where: { id: workspaceId, deletedAt: null }, select: { id: true, name: true, owner: { select: { email: true, locale: true } } } }));
+    const ws = await TenantContext.runSystem(() => prisma.workspace.findFirst({ where: { id: workspaceId, deletedAt: null }, select: { id: true, name: true, status: true, deletionScheduledAt: true, owner: { select: { email: true, locale: true } } } }));
     if (!ws) throw notFound();
+    if (ws.status === 'deletion_scheduled') throw new AppException('WORKSPACE_DELETION_SCHEDULED', { at: ws.deletionScheduledAt?.toISOString() ?? '' });
     const tenant = await this.tenants.forWorker(workspaceId);
     const key = `admin-remove:${workspaceId}:${randomUUID()}`;
     const entryId = await TenantContext.run({ ...tenant, userId: admin.userId }, () =>

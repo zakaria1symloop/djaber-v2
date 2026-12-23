@@ -29,7 +29,7 @@ test.beforeAll(async ({ request }) => {
     target: { pages: ['orders'] },
     locales: { fr: { title: guide.title, body: guide.body }, ar: { title: `إعادة ربط Instagram ${stamp}`, body: 'الرمز انتهى.' }, en: { title: `Reconnect Instagram ${stamp}`, body: 'The token expired.' } },
   });
-  await adminPost(request, admin, `/admin/cms/${entry.id}/publish`, {});
+  await adminPost(request, admin, `/admin/cms/${entry.id}/publish`, { reason: 'Guide publié pour le test e2e' });
 });
 
 test('AT-HELP-01 "Aide" opens the center: 8 categories, guide reader in a side sheet, "?" panel of the current page, axe', async ({ page }) => {

@@ -7,6 +7,7 @@ import { prisma, TenantContext, type Prisma } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { hashApiKey } from '../../core/auth/api-key-auth.service';
 import { AppException, conflict, notFound } from '../../core/errors/app.exception';
+import { planLimitError } from '../../core/errors/plan-limit';
 import { act, auditActor, iso, planAllowance, withinLimit } from './integrations.util';
 
 const include = { createdBy: { select: { id: true, firstName: true, lastName: true } } } as const satisfies Prisma.ApiKeyInclude;
@@ -62,7 +63,7 @@ export class ApiKeysService {
       const plan = await planAllowance(t.workspaceId);
       if (!plan.features.includes('api_keys')) throw new AppException('PLAN_FEATURE_REQUIRED', { feature: 'api_keys' });
       const used = await tx.apiKey.count({ where: { revokedAt: null } });
-      if (!withinLimit(plan.maxApiKeys, used)) throw new AppException('PLAN_LIMIT', { resource: 'api_keys', limit: plan.maxApiKeys, current: used });
+      if (!withinLimit(plan.maxApiKeys, used)) throw planLimitError('api_keys', plan.maxApiKeys, used);
       const raw = `dj_${input.environment}_${randomBytes(32).toString('base64url')}`;
       const prefix = raw.slice(0, `dj_${input.environment}_`.length + API_KEY_PREFIX_CHARS);
       const row = await tx.apiKey.create({

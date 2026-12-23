@@ -61,7 +61,7 @@ export class AdminSettingsController {
   @Put('settings/:key')
   @RequirePlatformRole('admin.settings.write')
   update(@Param('key') key: string, @Body() dto: SettingDto, @Req() req: any) {
-    return this.settings.updateSetting(key, dto.value, dto.reason, actorOf(req));
+    return this.settings.updateSetting(key, dto.value, dto.reason, actorOf(req), dto.version);
   }
 
   @Get('settings/:key/versions')

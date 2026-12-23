@@ -1,0 +1,262 @@
+{
+ "IMX-001": {
+  "bug": "BUG-01",
+  "severity": "major",
+  "comment": "Row 80 · PV-03 D3: office orders cannot be imported correctly (come back home at the home fee, or refused « Adresse invalide »)."
+ },
+ "IMX-002": {
+  "bug": "BUG-01",
+  "severity": "major",
+  "comment": "Row 80 · PV-03 D3: office orders cannot be imported correctly (come back home at the home fee, or refused « Adresse invalide »)."
+ },
+ "IMX-005": {
+  "bug": "BUG-01",
+  "severity": "major",
+  "comment": "Row 80 · PV-03 D3: office orders cannot be imported correctly (come back home at the home fee, or refused « Adresse invalide »)."
+ },
+ "IMX-006": {
+  "bug": "BUG-01",
+  "severity": "major",
+  "comment": "Row 80 · PV-03 D3: office orders cannot be imported correctly (come back home at the home fee, or refused « Adresse invalide »)."
+ },
+ "IMX-007": {
+  "bug": "BUG-01",
+  "severity": "major",
+  "comment": "Row 80 · PV-03 D3: office orders cannot be imported correctly (come back home at the home fee, or refused « Adresse invalide »)."
+ },
+ "IMX-008": {
+  "bug": "BUG-01",
+  "severity": "major",
+  "comment": "Same family as row 80: the ZR Express export is not accepted back by the import."
+ },
+ "AIS-001": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-002": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-003": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-004": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-005": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-006": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-007": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-008": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-009": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-010": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-011": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "AIS-012": {
+  "bug": "BUG-02",
+  "severity": "major",
+  "comment": "Row 45 · PV-03 D1 (request « à l étude » in the PV): the delivery-delay sentence is still written in the recap and the confirmation, in every language."
+ },
+ "STK-022": {
+  "bug": "BUG-03",
+  "severity": "major",
+  "comment": "Row 95: a quantity above the stock is accepted with no warning and no « Forcer »; the order then cannot be confirmed."
+ },
+ "STK-023": {
+  "bug": "BUG-03",
+  "severity": "major",
+  "comment": "Row 95: a quantity above the stock is accepted with no warning and no « Forcer »; the order then cannot be confirmed."
+ },
+ "STK-024": {
+  "bug": "BUG-03",
+  "severity": "major",
+  "comment": "Row 95: a quantity above the stock is accepted with no warning and no « Forcer »; the order then cannot be confirmed."
+ },
+ "STK-026": {
+  "bug": "BUG-03",
+  "severity": "major",
+  "comment": "Row 95: a quantity above the stock is accepted with no warning and no « Forcer »; the order then cannot be confirmed."
+ },
+ "STK-027": {
+  "bug": "BUG-03",
+  "severity": "major",
+  "comment": "Row 95: a quantity above the stock is accepted with no warning and no « Forcer »; the order then cannot be confirmed."
+ },
+ "STK-028": {
+  "bug": "BUG-03",
+  "severity": "major",
+  "comment": "Row 95: a quantity above the stock is accepted with no warning and no « Forcer »; the order then cannot be confirmed."
+ },
+ "AIS-028": {
+  "bug": "BUG-04",
+  "severity": "major",
+  "comment": "Row 88 · PV-01 R5: the unfinished-order row keeps the old product and the old reason."
+ },
+ "AIC-024": {
+  "bug": "BUG-04",
+  "severity": "major",
+  "comment": "Row 88 · PV-01 R5: the unfinished-order row keeps the old product and the old reason."
+ },
+ "AIC-010": {
+  "bug": "BUG-05",
+  "severity": "major",
+  "comment": "Row 94: the card (photo, price) of a product that cannot be ordered is sent to the customer."
+ },
+ "AIC-035": {
+  "bug": "BUG-05",
+  "severity": "major",
+  "comment": "Row 94: the card (photo, price) of a product that cannot be ordered is sent to the customer."
+ },
+ "AIC-038": {
+  "bug": "BUG-05",
+  "severity": "major",
+  "comment": "Row 94: the card (photo, price) of a product that cannot be ordered is sent to the customer."
+ },
+ "AIC-012": {
+  "bug": "BUG-05",
+  "severity": "minor",
+  "comment": "Row 94: the card can leave before the text (text, card and welcome are separate send jobs). Depends on timing."
+ },
+ "BIL-038": {
+  "bug": "BUG-06",
+  "severity": "major",
+  "comment": "A payment made on a replaced payment link is lost: paid at the gateway, order still unpaid. To confirm against the real Chargily behaviour."
+ },
+ "NUM-005": {
+  "bug": "BUG-07",
+  "severity": "major",
+  "comment": "« Taux de livraison » above 100 % (233,3 %): own deliveries count as delivered but not as shipped. Same cause distorts « Livraison propre » and the delivery tab (NUM-008)."
+ },
+ "MOD-023": {
+  "bug": "BUG-08",
+  "severity": "major",
+  "comment": "After an appeal is maintained the merchant product stays « CONTESTATION EN COURS » with no « Modifier et resoumettre »: the product is stuck."
+ },
+ "AIS-038": {
+  "bug": "BUG-09",
+  "severity": "minor",
+  "comment": "Row 100: order dates written without the year."
+ },
+ "AIS-039": {
+  "bug": "BUG-09",
+  "severity": "minor",
+  "comment": "Row 100 / 1.7: a product name misspelled by the AI reaches the customer; the server has no check."
+ },
+ "MOD-029": {
+  "bug": "BUG-10",
+  "severity": "minor",
+  "comment": "Super admin « Rejetés » tab: wrong count and content (uses the 7-day figure)."
+ },
+ "MOD-030": {
+  "bug": "BUG-10",
+  "severity": "minor",
+  "comment": "Super admin « Rejetés » tab: wrong count and content (uses the 7-day figure)."
+ },
+ "MOD-031": {
+  "bug": "BUG-10",
+  "severity": "minor",
+  "comment": "Super admin « Rejetés » tab: wrong count and content (uses the 7-day figure)."
+ },
+ "MOD-032": {
+  "bug": "BUG-10",
+  "severity": "minor",
+  "comment": "Super admin « Rejetés » tab: wrong count and content (uses the 7-day figure)."
+ },
+ "NUM-024": {
+  "bug": "BUG-11",
+  "severity": "minor",
+  "comment": "Row 87: the Client filter of a report shows « 1 sélectionné » instead of the name."
+ },
+ "NUM-026": {
+  "bug": "BUG-12",
+  "severity": "minor",
+  "comment": "Row 85: the supplier filter stops at 100 with no hint and no search."
+ },
+ "DLV-048": {
+  "bug": "BUG-13",
+  "severity": "minor",
+  "comment": "A parcel returned without restocking still shows « Retournée · stock réintégré »; a movement of quantity 0 is written."
+ },
+ "IMX-024": {
+  "bug": "BUG-14",
+  "severity": "minor",
+  "comment": "Import: a SKU ending in 40X60 followed by ×2 is misread."
+ },
+ "PGR-006": {
+  "bug": "BUG-15",
+  "severity": "minor",
+  "comment": "Row 104, export: an Instagram account is written with an apostrophe in front in the « Canal » column."
+ },
+ "BIL-039": {
+  "bug": "BUG-16",
+  "severity": "minor",
+  "comment": "Reminder title « 1900 DA » instead of « 1 900 DA »."
+ },
+ "ROL-027": {
+  "bug": "BUG-17",
+  "severity": "minor",
+  "comment": "Rows 60 / 61 / 69 · PV-01 R7: the screen says « one page = one agent » but does not explain pages and categories."
+ },
+ "ORD-004": {
+  "bug": "BUG-18",
+  "severity": "minor",
+  "comment": "A product sold beyond its stock shows units « réservé » for a new order (rule: nothing is held). Nothing is blocked."
+ },
+ "ORD-015": {
+  "bug": "BUG-18",
+  "severity": "minor",
+  "comment": "A product sold beyond its stock shows units « réservé » for a new order (rule: nothing is held). Nothing is blocked."
+ },
+ "NUM-032": {
+  "bug": "BUG-19",
+  "severity": "minor",
+  "comment": "Product picker: typing a full product name may not bring it up among many similar names (SKU works)."
+ },
+ "DLV-046": {
+  "bug": "DEC-01",
+  "severity": "decision",
+  "comment": "At delivery the customer receives only the review question; « a été livrée. Merci ! » is never sent. Spec 03 says both. Product decision."
+ },
+ "DLV-029": {
+  "bug": "",
+  "severity": "",
+  "comment": "Failed once, passed on the second run: the screen had not refreshed yet when it was read. A timing of the test, not a defect seen twice."
+ },
+ "MOD-001": {
+  "bug": "",
+  "severity": "",
+  "comment": "Failed once, passed on the second run: the status chip was read before the list refreshed. A timing of the test, not a defect seen twice."
+ }
+}

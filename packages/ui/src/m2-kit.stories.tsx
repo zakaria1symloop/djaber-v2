@@ -169,7 +169,7 @@ export const TableRtlWithCards: Story = {
   ),
 };
 
-function FiltersDemo({ panel }: { panel?: boolean }) {
+function FiltersDemo({ panel, nothingSet }: { panel?: boolean; nothingSet?: boolean }) {
   const [q, setQ] = useState('');
   const [cats, setCats] = useState<string[]>(['v', 'a']);
   const [status, setStatus] = useState<string[]>(['active']);
@@ -262,7 +262,17 @@ function FiltersDemo({ panel }: { panel?: boolean }) {
         removeLabel={(l) => `Retirer ${l}`}
       />
       {panel ? null : <div className="flex max-w-md flex-col gap-5 rounded-card border border-line-edge p-4">{groups}</div>}
-      <FilterPanel open={open} onClose={() => setOpen(false)} title="Filtres" summary="3 actifs · 24 résultats · état dans l’URL" resetLabel="Réinitialiser" onReset={() => {}} applyLabel="Afficher 24 produits" closeLabel="Fermer">
+      <FilterPanel
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Filtres"
+        summary={nothingSet ? '0 actif · 24 résultats · état dans l’URL' : '3 actifs · 24 résultats · état dans l’URL'}
+        resetLabel="Réinitialiser"
+        onReset={() => {}}
+        resetDisabledReason={nothingSet ? 'Aucun filtre à réinitialiser.' : undefined}
+        applyLabel="Afficher 24 produits"
+        closeLabel="Fermer"
+      >
         {groups}
       </FilterPanel>
     </Frame>
@@ -270,6 +280,8 @@ function FiltersDemo({ panel }: { panel?: boolean }) {
 }
 export const Filters: Story = { render: () => <FiltersDemo /> };
 export const FilterPanelOpen: Story = { render: () => <FiltersDemo panel /> };
+/** Sweep 22/12: no filter set — « Réinitialiser » is greyed with its reason (it did nothing). */
+export const FilterPanelNothingToReset: Story = { render: () => <FiltersDemo panel nothingSet /> };
 
 function SheetDemo() {
   const [open, setOpen] = useState(true);

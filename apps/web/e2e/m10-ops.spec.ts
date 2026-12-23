@@ -112,7 +112,7 @@ test('AT-HELP-04 an overdue ticket shows "DÉPASSÉ DE n" and filters / tabs liv
   await expect(page).toHaveURL(/tab=all/);
   await expect(page).toHaveURL(/priority=urgent/);
   await page.goto('/fr/admin/support?tab=all&q=zzintrouvablezz');
-  await expect(page.getByText('Aucun résultat')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Aucun résultat' })).toBeVisible();
 });
 
 test('ADM-12 canned replies: create, shown in the list, delete', async () => {

@@ -18,6 +18,7 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { relativeTime } from '@/lib/time';
 import { SHIPMENT_ACTION } from './action-keys';
+import { pocketTone } from './fee-logic';
 import { algiersClock, courierRefusalText, deliveryBlockState, returnedParcelKey, sendNeedsCourier, shipmentStatusKey, shipmentTone, timelineOrder, waitLabel } from './logic';
 import { timelineMeta } from './tracking-panel';
 import { parcelOfShipment, type useParcelActions } from './use-parcel-actions';
@@ -38,6 +39,7 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
   const ship = actionState(order.actions, ORDER_ACTION.shipManual, t);
   const s = currentShipment(order);
   const margin = order.courierCost !== null ? order.total - order.courierCost : null;
+  const pocket = order.deliveryOutOfPocket ?? null;
   const active = s && s.status !== 'cancelled' ? s : null;
   const sending = active?.status === 'pending';
   const queued = sending && active?.lastError === 'COURIER_UNAVAILABLE';
@@ -107,6 +109,22 @@ export function OrderDeliveryBlock({ order, onSend, onShip, parcels }: { order: 
           },
           { key: 'fee', label: t('orders.page.clientFee'), value: !order.address?.wilayaId && order.deliveryFee === 0 ? <span className="text-text-muted">{t('orders.confirm.feeUnknown')}</span> : <span><Ltr className="!inline">{formatMoney(order.deliveryFee)}</Ltr>{order.feeExplanation ? <span className="text-text-muted"> ({order.feeExplanation})</span> : null}</span> },
           ...(order.courierCost !== null ? [{ key: 'cost', label: t('orders.page.courierCost'), value: <span><Ltr className="!inline">{formatMoney(order.courierCost)}</Ltr> · {t('orders.page.margin', { amount: formatMoney(margin ?? 0) })}</span> }] : []),
+          // PV-DJABER-03 D10: what the shop pays itself on this delivery (courier cost − fee charged), or what it keeps when
+          // the customer is charged more than the courier costs — shown only once the courier's cost is known
+          ...(pocket !== null && order.courierCost !== null
+            ? [
+                {
+                  key: 'outOfPocket',
+                  label: t(`orders.page.outOfPocket.${pocketTone(pocket)}`),
+                  value: (
+                    <span data-testid="delivery-out-of-pocket" data-tone={pocketTone(pocket)}>
+                      <Ltr className={`!inline ${pocket > 0 ? 'text-accent-alert' : pocket < 0 ? 'text-accent-money' : ''}`}>{formatMoney(Math.abs(pocket))}</Ltr>
+                      <span className="text-text-muted"> ({t('orders.page.outOfPocket.detail', { cost: formatMoney(order.courierCost), fee: formatMoney(order.deliveryFee) })})</span>
+                    </span>
+                  ),
+                },
+              ]
+            : []),
           ...(order.returnFee ? [{ key: 'returnFee', label: t('orders.page.returnFee'), value: <Ltr className="!inline">{formatMoney(order.returnFee)}</Ltr> }] : []),
           ...(active ? [{ key: 'cod', label: t('tracking.panel.cod'), value: <Ltr className="!inline">{formatMoney(active.codAmount)}</Ltr> }] : []),
         ]}

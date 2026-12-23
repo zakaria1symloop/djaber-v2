@@ -132,7 +132,21 @@ export const StopdesksQuerySchema = z
   .object({ provider: z.enum(['zrexpress', 'ecotrack', 'yalidine']).optional(), communeId: z.coerce.number().int().positive().optional(), wilayaId: z.coerce.number().int().min(1).max(WILAYA_COUNT).optional() })
   .strict();
 
-/** api-contract §3.8 `FeeRuleDto` (+ `freeAbove` of the schema). `courierCost` = cached rate of the default courier, else null. */
+/**
+ * PV-DJABER-03 D10 — what the shop pays out of its own pocket on one delivery: the courier's real cost minus the fee the
+ * customer is charged. `null` while one of the two is unknown (no courier rate, no fee) — and a courier cost of 0 is not a
+ * cost (the couriers' way of writing a wilaya they do not serve, rule of `realRate`): unknown too, never « the shop keeps
+ * the whole fee ». A negative amount is not a loss: the customer pays more than the courier costs and the shop keeps the
+ * difference. One rule for the fee grid, the order page and Statistics › Delivery.
+ */
+export const deliveryOutOfPocket = (courierCost: number | null | undefined, chargedToCustomer: number | null | undefined): number | null =>
+  courierCost === null || courierCost === undefined || courierCost <= 0 || chargedToCustomer === null || chargedToCustomer === undefined ? null : courierCost - chargedToCustomer;
+
+/**
+ * api-contract §3.8 `FeeRuleDto` (+ `freeAbove` of the schema). `courierCost` / `courierStopdeskCost` = cached home / office
+ * rate of the default courier, else null. `outOfPocket` (D10) = `deliveryOutOfPocket` of each price of the row (null without
+ * a courier rate, on a wilaya that is not served, and for the office when the row has no office price).
+ */
 export type FeeRuleView = {
   wilayaId: number;
   code: string;
@@ -145,6 +159,8 @@ export type FeeRuleView = {
   isActive: boolean;
   source: 'default' | 'custom';
   courierCost: number | null;
+  courierStopdeskCost: number | null;
+  outOfPocket: { home: number | null; stopdesk: number | null };
   actions: ActionDescriptor[];
 };
 /** `GET /delivery/fees` → `{ data: FeeRuleView[], meta: FeeGridMeta }` (69 rows, wilaya order). */

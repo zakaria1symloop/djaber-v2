@@ -69,3 +69,10 @@ export const freePlanName = () => pickLocal({ fr: 'Gratuit', ar: 'مجاني', e
 
 /** Africa/Algiers day `YYYY-MM-DD` of an instant. */
 export const algiersDay = (d: Date) => new Date(d.getTime() + 3600_000).toISOString().slice(0, 10);
+
+/**
+ * DEL-04 « Traiter maintenant »: what still forbids the anonymisation of an account in its 30 days — it still owns a shop
+ * (a shop whose own deletion is only scheduled is still owned until it is purged). null = it can be anonymised now. The same
+ * test as the nightly job (`AccountDeletionService.anonymiseDue`), asked BEFORE anything is changed.
+ */
+export const processNowBlocker = (user: { ownedWorkspaceId: string | null } | null): 'ACCOUNT_OWNS_WORKSPACE' | null => (user?.ownedWorkspaceId ? 'ACCOUNT_OWNS_WORKSPACE' : null);

@@ -29,6 +29,7 @@ import { NotificationBell, useUnreadNotifications } from '@/features/notificatio
 import { GlobalSearch } from './global-search';
 import { useQueueCount } from '@/features/queue/shell';
 import { HelpPanelButton } from '@/features/help/help-panel';
+import { useIncidentBanner } from '@/features/status/incident-banner';
 import { MaintenanceGate, useMaintenanceBanner } from '@/features/status/maintenance';
 import { Link, usePathname, useRouter } from '@/i18n/navigation';
 import { routing } from '@/i18n/routing';
@@ -150,7 +151,7 @@ export function MerchantShell({ children }: { children: ReactNode }) {
       <ImpersonationMessages>
         <LiveShell groups={groups} banners={banners} fixedBar={s.impersonating ? <ImpersonationBanner /> : undefined}>
           {suspended ? (
-            <PageSuspended reason={t(`shell.suspendReason.${s.workspace?.suspendReason ?? 'other'}`)} supportHref={`/${locale}/help/contact`} />
+            <PageSuspended reason={t(`shell.suspendReason.${s.workspace?.suspendReason ?? 'other'}`)} note={s.workspace?.suspendNote} supportHref={`/${locale}/help/contact`} />
           ) : (
             <MaintenanceGate>{children}</MaintenanceGate>
           )}
@@ -254,6 +255,8 @@ function useShellBanners(): ShellBanner[] {
 
   // `maintenance` (GET /status every 60 s, or a write refused with 503 MAINTENANCE_MODE)
   const maintenance = useMaintenanceBanner();
+  // `incident` (PFS-03, D58): the platform's incident banner, from the same `GET /status`
+  const incident = useIncidentBanner();
   // platform announcements (banner channel), below every other banner
   const announcements = useAnnouncementBanners();
   const banners: ShellBanner[] = [...channelBanners, ...creditsBanners, ...planBanners];
@@ -280,6 +283,7 @@ function useShellBanners(): ShellBanner[] {
   if (s.readOnly && !s.impersonating) banners.push({ id: 'readOnly', tone: 'warning', content: t('banner.readOnly') });
   if (offline) banners.push({ id: 'offline', tone: 'warning', content: t('banner.offline') });
   if (maintenance) banners.push(maintenance);
+  if (incident) banners.push(incident);
   if (planIntent && s.can('billing.plan') && s.workspace?.status === 'active') {
     const intent = planIntent;
     banners.push({
@@ -408,7 +412,8 @@ function WorkspaceSwitcher() {
   );
 }
 
-export function UserMenu() {
+/** `profileHref`: the admin shell keeps « Profil » inside the admin area (`/admin/account`); a platform account may own no shop. */
+export function UserMenu({ profileHref = '/settings/profile' }: { profileHref?: string } = {}) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
   const s = useSession();
@@ -439,7 +444,7 @@ export function UserMenu() {
         </div>
         <MenuSeparator />
         <MenuItem asChild>
-          <Link href="/settings/profile">{t('userMenu.profile')}</Link>
+          <Link href={profileHref}>{t('userMenu.profile')}</Link>
         </MenuItem>
         <MenuItem onSelect={() => setLanguage(true)}>{t('userMenu.language', { language: LOCALE_NAMES[locale] })}</MenuItem>
         {s.me.ownedWorkspaceId === null ? (

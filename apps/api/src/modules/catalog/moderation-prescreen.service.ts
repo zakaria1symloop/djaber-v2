@@ -4,7 +4,7 @@
 // the submitting transaction; the `moderation-prescreen` job re-runs it when that inline pass failed (AT-MOD-10).
 import { Injectable, Optional } from '@nestjs/common';
 import { prisma, TenantContext, type Prisma, type Tx } from '@djaber/db';
-import { MODERATION_AUTO_APPROVE_SCORE, type ModerationAiFlagView } from '@djaber/shared';
+import { MODERATION_AUTO_APPROVE_SCORE, moderationPolicyOf, type ModerationAiFlagView } from '@djaber/shared';
 import { ConfigService } from '../../core/config/config.service';
 
 export type PrescreenInput = {
@@ -25,8 +25,10 @@ export type PrescreenInput = {
  * `manualReview`: the platform `moderation_policy.manualReviewAll` is on — the item never auto-approves (PV2).
  * `banned`: a word of the platform lists (blocked words, prohibited categories) appears as a whole word — the item is
  * rejected at once, nothing is left for a moderator to decide (tester log 26/10 UX-034).
+ * `aiReview` (D16, 22/12): the platform `moderation_policy.aiReview` is on — an item that still waits after this pass is read
+ * by the AI model (`jobs / moderation-ai-review`).
  */
-export type PrescreenResult = { aiScore: number; aiFlags: ModerationAiFlagView[]; marketReference: number | null; sensitive: boolean; manualReview?: boolean; banned?: BannedHit };
+export type PrescreenResult = { aiScore: number; aiFlags: ModerationAiFlagView[]; marketReference: number | null; sensitive: boolean; manualReview?: boolean; aiReview?: boolean; banned?: BannedHit };
 export type BannedHit = { code: 'blocked_word' | 'prohibited_category'; word: string; field: string };
 export type AutoDecision = { approve: boolean; result: PrescreenResult };
 
@@ -111,6 +113,7 @@ export const NAME_INSULTS = [
 const LEET: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '8': 'b', '@': 'a', $: 's', '€': 'e', '!': 'i', '|': 'i' };
 const deLeet = (s: string) => s.replace(/[013458@$€!|]/g, (c) => LEET[c] ?? c);
 const SEP = /[^\p{L}\p{N}]+/u;
+const SEP_ALL = /[^\p{L}\p{N}]+/gu;
 /** « c . o n n a r d » ⇒ « connard »: runs of one-letter pieces are joined. */
 const joinSingles = (s: string) => {
   const out: string[] = [];
@@ -126,6 +129,42 @@ const joinSingles = (s: string) => {
   if (run) out.push(run);
   return out.join(' ');
 };
+/** Letters typed one by one make a word from three of them on: « y a », « X L », « D.A », « a t-shirt » stay two words. */
+const SPELLED_MIN = 3;
+const APOSTROPHE = "['’‘ʼ`´]";
+/** « d'r'o'g'u'e »: three letters or more tied by apostrophes alone are letters typed one by one, as with any separator. */
+const SPELLED_WITH_APOSTROPHES = new RegExp(`(?<![\\p{L}\\p{N}])[\\p{L}\\p{N}](?:${APOSTROPHE}[\\p{L}\\p{N}]){${SPELLED_MIN - 1},}(?![\\p{L}\\p{N}])`, 'gu');
+/** Any other apostrophe between two letters is an elision (« n'y », « l'a », « it's »): its two sides are one word. */
+const ELISION = new RegExp(`(?<=\\p{L})${APOSTROPHE}(?=\\p{L})`, 'gu');
+/** Stands for the apostrophe of an elision: a letter no word of a list holds, so the two sides stay tied and match nothing new. */
+const TIED = 'ǂ';
+/**
+ * Houssem open point 15 (22/12): the reading of {@link joinSingles} for the texts of a product (« d r o g u e »,
+ * « d.r.o.g.u.e », « d-r-o-g-u-e » ⇒ « drogue »), with the guard a long free text needs — a description is full of
+ * one-letter words that spell nothing: the letters of an elision are never joined, and fewer than {@link SPELLED_MIN}
+ * letters in a row are left apart. Each text is read on its own, so the last letter of one (a variant « S ») never joins
+ * the next.
+ */
+const joinSpelled = (s: string) => {
+  const out: string[] = [];
+  let run: string[] = [];
+  const flush = () => {
+    if (run.length >= SPELLED_MIN) out.push(run.join(''));
+    else out.push(...run);
+    run = [];
+  };
+  const text = s.replace(SPELLED_WITH_APOSTROPHES, (m) => m.replace(SEP_ALL, ' ')).replace(ELISION, TIED);
+  for (const tok of text.split(SEP).filter(Boolean)) {
+    if ([...tok].length === 1) run.push(tok);
+    else {
+      flush();
+      out.push(tok);
+    }
+  }
+  flush();
+  return out.join(' ');
+};
+export const spacedReading = (texts: readonly (string | null | undefined)[]) => texts.map((t) => joinSpelled(foldText(t ?? ''))).filter(Boolean).join(' ');
 const squeeze = (s: string) => s.replace(/(\p{L})\1+/gu, '$1');
 const stripDigits = (s: string) =>
   s
@@ -148,8 +187,9 @@ export const nameHit = (text: string, needles: readonly string[]) => {
       const w = foldText(n).trim();
       if (!w) return false;
       const long = w.length >= 7 && !ARABIC.test(w) && !/\s/.test(w);
-      // a word written with digits (darija « 9a7ba ») or in Arabic: the text as typed, repeated letters squeezed
-      if (ARABIC.test(w) || /\d/.test(w)) return [raw, squeeze(raw)].some((h) => hit(h, w, long) || hit(h, squeeze(w), long));
+      // a word written with digits (darija « 9a7ba ») or in Arabic: the text as typed, repeated letters squeezed — and its
+      // spaced letters joined, as for every other word (« ز ب ي », « 9 a 7 b a »; point 15, 22/12)
+      if (ARABIC.test(w) || /\d/.test(w)) return [...new Set([raw, squeeze(raw), joinSingles(raw), squeeze(joinSingles(raw))])].some((h) => hit(h, w, long) || hit(h, squeeze(w), long));
       return readings.some((h) => hit(h, w, long) || hit(h, squeeze(w), long));
     }) ?? null
   );
@@ -193,7 +233,11 @@ type Rules = {
   sensitive: string[];
   priceRefs: { value: string; price: number; categoryId: string | null }[];
   manualReviewAll?: boolean;
+  /** D16 (22/12): `moderation_policy.aiReview` (default on) / `aiAutoDecide` (default off) */
+  aiReview?: boolean;
+  aiAutoDecide?: boolean;
 };
+export type ModerationRules = Rules;
 
 @Injectable()
 export class ModerationPrescreenService {
@@ -219,7 +263,7 @@ export class ModerationPrescreenService {
       priceRefs: rules.filter((r) => r.kind === 'price_reference' && r.referencePrice !== null).map((r) => ({ value: r.value, price: r.referencePrice!, categoryId: r.categoryId })),
       // PV 09/11 « les produits sont directement validés sans aucune modération »: every product waits for a super admin
       // unless the platform switched auto-approval on (Paramètres plateforme › Modération)
-      manualReviewAll: (policy?.value as { manualReviewAll?: boolean } | null)?.manualReviewAll !== false,
+      ...moderationPolicyOf(policy?.value),
     };
   }
 
@@ -277,21 +321,45 @@ export class ModerationPrescreenService {
     if (p.imageFlags.includes('logo')) add('logo_in_image', 'logo', 'images');
     if (p.imageCount <= 1) add('single_image', String(p.imageCount), 'images');
     if (containsAny(cat, ELECTRONICS) && !containsAny(desc, WARRANTY_WORDS)) add('missing_warranty', 'warranty', 'description');
-    const penalty = flags.reduce((s, f) => s + (WEIGHTS[f.code] ?? 0), 0);
     // UX-034: a whole-word hit of the platform lists rejects at once (a hit inside another word only flags, for a human)
     const bannedWord = findWord(text, rules.words);
     const bannedCategory = bannedWord ? null : findWord(`${text} ${cat}`, rules.prohibited);
+    // Houssem open point 15 (22/12): the word typed with its letters spaced or separated (« d r o g u e », « d.r.o.g.u.e ») is
+    // the same word — the reading of the names customers read, each text on its own, whole words only, three letters in a
+    // row at least and never the letters of an elision: the one-letter words of a normal sentence (« il n'y a », « on l'a »,
+    // « il y a », « taille X L ») join into nothing
+    const spaced: [string, string][] = [
+      ['name', spacedReading([p.name])],
+      ['description', spacedReading([p.description])],
+      ['variants', spacedReading(p.variantNames ?? [])],
+      ['keywords', spacedReading(p.keywords ?? [])],
+      ['images', spacedReading(p.imageTexts ?? [])],
+    ];
+    const spacedCat = spacedReading([p.categoryName]);
+    const spacedText = spaced.map(([, t]) => t).join(' ');
+    const whereSpaced = (needles: readonly string[]) => spaced.find(([, t]) => containsWord(t, needles))?.[0] ?? 'description';
+    const spacedWord = bannedWord || bannedCategory ? null : findWord(spacedText, rules.words);
+    const spacedCategory = bannedWord || bannedCategory || spacedWord ? null : findWord(`${spacedText} ${spacedCat}`, rules.prohibited);
+    // the moderator's row and the score name the same cause as the refusal
+    if (spacedWord) add('blocked_word', spacedWord.listed, whereSpaced(rules.words));
+    if (spacedCategory) add('prohibited_category', spacedCategory.listed, containsWord(spacedCat, rules.prohibited) ? 'categoryId' : whereSpaced(rules.prohibited));
+    const penalty = flags.reduce((s, f) => s + (WEIGHTS[f.code] ?? 0), 0);
     const banned: BannedHit | undefined = bannedWord
       ? { code: 'blocked_word', word: bannedWord.matched, field: where(rules.words, containsWord) }
       : bannedCategory
         ? { code: 'prohibited_category', word: bannedCategory.matched, field: containsWord(cat, rules.prohibited) ? 'categoryId' : where(rules.prohibited, containsWord) }
-        : undefined;
+        : spacedWord
+          ? { code: 'blocked_word', word: spacedWord.matched, field: whereSpaced(rules.words) }
+          : spacedCategory
+            ? { code: 'prohibited_category', word: spacedCategory.matched, field: containsWord(spacedCat, rules.prohibited) ? 'categoryId' : whereSpaced(rules.prohibited) }
+            : undefined;
     return {
       aiScore: Math.max(0, Math.round((1 - penalty) * 100) / 100),
       aiFlags: flags,
       marketReference: marketReference ?? null,
       sensitive: this.isSensitive(p.categoryName, rules),
       ...(rules.manualReviewAll ? { manualReview: true } : {}),
+      ...(rules.aiReview ? { aiReview: true } : {}),
       ...(banned ? { banned } : {}),
     };
   }

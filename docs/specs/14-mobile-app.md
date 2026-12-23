@@ -39,7 +39,7 @@ Everything else exists on mobile, including CSV/XLSX product import through the 
 
 | Id | Rule |
 |---|---|
-| MOB-R01 | **Version gate.** At launch and on every return to foreground call `GET /app/version?platform=android|ios&version=x.y.z`. `status=update_required` ⇒ blocking screen `V2 — Système — Mise à jour requise` (no other screen reachable). `status=update_recommended` ⇒ banner `V2 — Système — Mise à jour recommandée (bandeau)` on Home; “Plus tard” hides it for 7 days. |
+| MOB-R01 | **Version gate.** At launch and on every return to foreground call `GET /app/version?platform=android|ios&version=x.y.z`. `forceUpdate: true` ⇒ blocking screen `V2 — Système — Mise à jour requise` (no other screen reachable). `recommendUpdate: true` ⇒ banner `V2 — Système — Mise à jour recommandée (bandeau)` on Home; “Plus tard” hides it for 7 days. |
 | MOB-R02 | **Maintenance.** Any response `503 MAINTENANCE_MODE` ⇒ screen `V2 — Système — Maintenance`; retry automatically every 60 s. |
 | MOB-R03 | **Legal re-acceptance.** Any response `LEGAL_REACCEPT_REQUIRED` ⇒ screen `V2 — Système — Conditions mises à jour` listing `GET /legal/pending → [{ key, version, url }]`; continue only after `POST /legal/accept { key, version }` for every pending document. |
 | MOB-R04 | **Offline.** Lists and details are readable from the last cache with the banner of `V2 — Système — Hors ligne`. Every action button and the inbox composer are disabled. No mutation is queued offline, with no exception. |
