@@ -15,12 +15,13 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 
 | Section | State |
 |---|---|
-| 1. Header and hero | approved by Houssem 22/12/2026 (second version: black and white, order sheet in place of the dashboard copy, more information) |
+| 1. Hero | approved by Houssem 22/12/2026 (second version: black and white, order sheet in place of the dashboard copy, more information) |
 | 2. From the order to the customer's door (orders, delivery) — §4 | fifth version accepted 23/12/2026; the delivery companies added the same day, waiting for approval |
 | 3. An AI salesperson for your page, from 0 DA (plans) — §5 | built 23/12/2026, waiting for approval |
 | 4. Your page becomes your shop (Facebook, Instagram) — §3 | approved by Houssem 23/12/2026 (third version) |
 | 5. A stock that is always right (stock, purchases, counter sales, cash) — §6 | built 23/12/2026, waiting for approval |
 | 6. Features: a day with Djaber (the six blocks of the CMS) — §7 | built 23/12/2026, waiting for approval |
+| Header (every public page) — §2 | second version built 23/12/2026 (design only), waiting for approval |
 | Footer (every public page) — §8 | built 23/12/2026, waiting for approval |
 
 Order changed on 23/12/2026 (Houssem): the hero and « Votre page devient votre boutique » both show Facebook and Instagram, so delivery stands between them. **Two sections that follow each other never show the same subject.** And **no section repeats the composition of another one** (Houssem, 23/12/2026): the place of the title, the structure and the way it moves are new each time. Never again a title at the start, a text at the end and three blocks side by side. What stays the same: black, white and greys, the fonts, the quality of the photos.
@@ -29,7 +30,7 @@ Plan of 23/12/2026 (Houssem): « Fonctionnalités » and « Un vendeur IA pour v
 
 ## 2. Section 1 — header and hero (`/`)
 
-**Header** (every public page, 03 PUB-01): stays at the top while scrolling, 64 px on phones and 72 px above. Below 640 px the menu also holds FR · AR · EN and, on the status page, « S'abonner aux incidents (e-mail) ».
+**Header** (every public page, 03 PUB-01): stays at the top while scrolling, 64 px on phones and 72 px above. Below 640 px the menu also holds FR · AR · EN and, on the status page, « S'abonner aux incidents (e-mail) ». Same content as before; since 23/12/2026 (Houssem) it looks like the footer (§8): plain text on black, no line under it, the languages in the font of the links, links of 15 px, menu lines of 44 px, nothing that moves.
 
 **Hero**, top to bottom: the question « Vous vendez sur Facebook ou Instagram ? » · title and text of `CmsEntry(landing)` · « Essai gratuit » (→ `/signup`) and « Voir les fonctionnalités » (→ `/features`) · « Plan Pro pendant l'essai, puis plan Gratuit. Aucune carte bancaire demandée. » (D60: trial = Pro plan, no provider) · the scene · four facts.
 

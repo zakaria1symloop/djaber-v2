@@ -45,7 +45,7 @@ export function PublicFooter() {
           <div className="flex items-center justify-between gap-4">
             <Ltr>{t('public.footer.copyright', { year: new Date().getFullYear() })}</Ltr>
             <Suspense>
-              <LocaleSwitch className="sm:hidden" />
+              <LocaleSwitch plain className="sm:hidden" />
             </Suspense>
           </div>
         </div>

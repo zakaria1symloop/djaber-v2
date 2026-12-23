@@ -45,7 +45,7 @@ export function PublicStatusPage() {
         actions={
           <>
             {/* too long for a phone header: there it is the first line of the menu (menuAction) */}
-            <button type="button" onClick={() => setSubscribing(true)} className="min-w-0 text-start text-[14px] leading-tight text-text-secondary hover:text-text-primary max-sm:hidden" data-testid="status-subscribe-open">
+            <button type="button" onClick={() => setSubscribing(true)} className="min-w-0 text-start text-[15px] leading-tight text-text-secondary hover:text-text-primary max-sm:hidden" data-testid="status-subscribe-open">
               {t('status.subscribe.open')}
             </button>
             <Link href="/login" className={buttonClass({ variant: 'primary', className: 'shrink-0 !whitespace-nowrap' })}>

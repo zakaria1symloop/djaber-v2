@@ -39,6 +39,14 @@ test('PUB-01 — landing: header links, hero, 6 feature blocks, plans, footer, h
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(hero.title);
   const nav = page.getByRole('navigation', { name: 'Navigation principale' });
   for (const name of ['Fonctionnalités', 'Tarifs', 'Aide', 'Statut']) await expect(nav.getByRole('link', { name })).toBeVisible();
+  // header: one line of plain text, no line under it, nothing moves; the same font for the links and the languages
+  const header = page.getByTestId('public-header');
+  await expect(header).toHaveCSS('border-bottom-width', '0px');
+  await expect(header.getByRole('group').getByRole('button')).toHaveText(['fr', 'ar', 'en']);
+  for (const el of [nav.getByRole('link').first(), header.getByRole('group').getByRole('button').first()]) {
+    await expect(el).toHaveCSS('transition-duration', '0s');
+    expect(await el.evaluate((e) => [getComputedStyle(e).fontFamily === getComputedStyle(document.body).fontFamily, (e as HTMLElement).offsetHeight >= 44])).toEqual([true, true]);
+  }
   await expect(page.getByTestId('feature-block')).toHaveCount(sections(features.body));
   await expect(page.getByTestId('pricing-plan')).toHaveCount(plans.length);
   const footer = page.getByTestId('public-footer');
@@ -110,8 +118,11 @@ test('AT-PUB-06 — vitrine hero: the order of the chat fills the order sheet of
       await noHorizontalScroll(page);
     }
   // phone menu: pages and languages
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect(await page.getByTestId('public-header').evaluate((e) => e.firstElementChild!.scrollWidth - e.firstElementChild!.clientWidth)).toBe(0);
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByTestId('public-nav-menu').click();
+  expect(Math.min(...(await page.getByRole('menuitem').evaluateAll((all) => (all as HTMLElement[]).map((e) => e.offsetHeight).filter(Boolean))))).toBeGreaterThanOrEqual(44);
   await page.getByRole('menuitem', { name: 'Français' }).click();
   await expect(page).toHaveURL(/\/fr$/);
   // status page on a phone: the long « S'abonner » action is in the menu and opens its dialog

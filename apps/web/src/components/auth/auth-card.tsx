@@ -55,15 +55,15 @@ export function AuthCard({
   );
 }
 
-/** FR · AR · EN — keeps the current path and query. */
-export function LocaleSwitch({ className }: { className?: string }) {
+/** FR · AR · EN — keeps the current path and query. `plain`: the font of the links around it, 44 px high (public header and footer). */
+export function LocaleSwitch({ className, plain }: { className?: string; plain?: boolean }) {
   const t = useT();
   const locale = useLocaleCode();
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
   return (
-    <div role="group" aria-label={t('auth.language')} className={cn('flex items-center justify-center gap-3', className)}>
+    <div role="group" aria-label={t('auth.language')} className={cn('flex items-center justify-center gap-3', plain && '-my-[11px]', className)}>
       {routing.locales.map((l) => (
         <button
           key={l}
@@ -74,7 +74,7 @@ export function LocaleSwitch({ className }: { className?: string }) {
             const q = search.toString();
             router.replace(`${pathname}${q ? `?${q}` : ''}`, { locale: l });
           }}
-          className={cn('ts-label-meta uppercase', l === locale ? 'text-text-primary' : 'text-text-muted hover:text-text-secondary')}
+          className={cn('uppercase', plain ? 'py-[11px] text-[14px] font-medium leading-[22px]' : 'ts-label-meta', l === locale ? 'text-text-primary' : 'text-text-muted hover:text-text-secondary')}
         >
           {l}
         </button>
