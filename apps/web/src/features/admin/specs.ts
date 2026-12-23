@@ -20,14 +20,22 @@ export const WORKSPACES_LIST: ListSpec = {
     minRevenue: 'int',
     maxRevenue: 'int',
     trustLevel: 'list',
+    // back office V3 (spec 15 §5.2, frame BO-02c)
+    courier: 'list',
+    platform: 'list',
+    agentState: 'text',
+    renewal: 'text',
+    needsReconnect: 'bool',
+    minOrders: 'int',
+    maxOrders: 'int',
   },
-  sorts: ['createdAt', 'name', 'lastActivityAt'],
+  sorts: ['createdAt', 'name', 'lastActivityAt', 'status', 'plan', 'periodEnd', 'creditsUsed', 'pages', 'orders'],
   defaultSort: '-createdAt',
 };
 
 export const USERS_LIST: ListSpec = {
-  filters: { platformRole: 'list', status: 'list', emailVerified: 'text', totpEnabled: 'text', lastLogin: 'text', workspaceId: 'text' },
-  sorts: ['createdAt', 'lastLoginAt', 'email'],
+  filters: { platformRole: 'list', status: 'list', emailVerified: 'text', totpEnabled: 'text', lastLogin: 'text', workspaceId: 'text', memberRole: 'list' },
+  sorts: ['createdAt', 'lastLoginAt', 'email', 'name', 'status', 'emailVerified', 'totpEnabled'],
   defaultSort: '-createdAt',
 };
 

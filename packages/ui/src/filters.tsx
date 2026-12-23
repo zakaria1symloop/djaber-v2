@@ -284,11 +284,12 @@ export function ActiveFilters({ items, clearLabel, onClear, removeLabel, label }
 }
 
 /* ---------- Inline dropdown chip of the filter bar ("Catégorie ⌄", "Type ⌄"): popover with any filter body ---------- */
-export function FilterDropdown({ label, count, children, align = 'start' }: { label: string; count?: number; children: React.ReactNode; align?: 'start' | 'end' }) {
+export function FilterDropdown({ label, count, children, align = 'start', icon }: { label: string; count?: number; children: React.ReactNode; align?: 'start' | 'end'; /** drawn before the label (the calendar of a date filter) */ icon?: React.ReactNode }) {
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
         <Button className={cn(count ? 'border-line-lit' : '')}>
+          {icon}
           {label}
           {count ? <span className="ts-label-meta tabular-nums text-text-secondary">{count}</span> : null}
           <ChevronDown className="size-3.5" aria-hidden />

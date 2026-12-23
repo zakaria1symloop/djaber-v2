@@ -26,7 +26,7 @@ import { prisma, Prisma, TenantContext, type BlockReason, type Conversation, typ
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
 import { CreditService } from '../credits/credit.service';
-import { impersonating, maskName, viewerUserId } from '../../core/privacy/mask';
+import { adminMasked, maskName, viewerUserId } from '../../core/privacy/mask';
 import { loadPersonal, maskPersonal, type Personal } from '../../core/privacy/personal';
 import type { BulkResult, CursorPage } from '../../core/http/pagination';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -185,7 +185,7 @@ export class ConversationService implements OnModuleInit {
     if (rows.length > q.limit && last) {
       nextCursor = q.sort === 'lastMessageAt' ? enc([(last.lastMessageAt ?? last.createdAt).toISOString(), last.id]) : q.sort === 'oldestWaiting' ? enc([last.lastCustomerMessageAt!.toISOString(), last.id]) : enc({ o: skip + q.limit });
     }
-    const personal = impersonating() ? await loadPersonal(pageRows.map((c) => c.id)) : new Map<string, Personal>();
+    const personal = adminMasked() ? await loadPersonal(pageRows.map((c) => c.id)) : new Map<string, Personal>();
     return { data: pageRows.map((c) => presentConversation(c, index.has(c, c.client?.phone), now, personal.get(c.id))), nextCursor };
   }
 
@@ -268,7 +268,7 @@ export class ConversationService implements OnModuleInit {
       block?.blockedById ? prisma.user.findUnique({ where: { id: block.blockedById }, ...userRef }) : null,
       c.client?.mergedIntoId ? prisma.client.findFirst({ where: { id: c.client.mergedIntoId }, select: { id: true, name: true } }) : null,
     ]);
-    const personal = impersonating() ? (await loadPersonal([c.id])).get(c.id) : undefined;
+    const personal = adminMasked() ? (await loadPersonal([c.id])).get(c.id) : undefined;
     const item = presentConversation(c, !!block, now, personal);
     return {
       ...item,
@@ -290,14 +290,14 @@ export class ConversationService implements OnModuleInit {
           ? {
               ...item.client,
               tags: c.client.tags,
-              notes: impersonating() ? maskPersonal(c.client.notes, personal) : c.client.notes,
+              notes: adminMasked() ? maskPersonal(c.client.notes, personal) : c.client.notes,
               totalSpent: c.client.totalSpent,
               lastOrderAt: c.client.lastOrderAt?.toISOString() ?? null,
               mergedIntoId: c.client.mergedIntoId,
-              defaultAddress: address ? { wilayaId: address.wilayaId, communeText: address.communeText, address: impersonating() ? '••••' : address.address } : null,
+              defaultAddress: address ? { wilayaId: address.wilayaId, communeText: address.communeText, address: adminMasked() ? '••••' : address.address } : null,
             }
           : null,
-        identity: { displayName: ((n) => (n && impersonating() ? maskName(n) : n))(identity?.displayName ?? ctx.displayName ?? null), avatarUrl: identity?.avatarUrl ?? ctx.avatarUrl ?? null, externalSenderId: c.externalSenderId },
+        identity: { displayName: ((n) => (n && adminMasked() ? maskName(n) : n))(identity?.displayName ?? ctx.displayName ?? null), avatarUrl: identity?.avatarUrl ?? ctx.avatarUrl ?? null, externalSenderId: c.externalSenderId },
         orders: orders.map((o) => ({ id: o.id, number: o.number, status: o.status, total: o.total, orderedAt: (o.orderedAt ?? o.createdAt).toISOString() })),
         block: block ? { id: block.id, reason: block.reason, source: block.source, blockedAt: block.blockedAt.toISOString(), unblockable: block.source !== 'platform' } : null,
       },
@@ -470,7 +470,7 @@ export class ConversationService implements OnModuleInit {
     const rows = await prisma.message.findMany({ where: { AND: and }, include: messageInclude, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: q.limit + 1 });
     const pageRows = rows.slice(0, q.limit);
     const last = pageRows[pageRows.length - 1];
-    const personal = impersonating() ? (await loadPersonal([id])).get(id) : undefined;
+    const personal = adminMasked() ? (await loadPersonal([id])).get(id) : undefined;
     return { data: pageRows.map((m) => presentMessage(m, c.agent, personal)), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
   }
 
@@ -487,7 +487,7 @@ export class ConversationService implements OnModuleInit {
     const rows = await prisma.message.findMany({ where: { AND: and }, include: messageInclude, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: q.limit + 1 });
     const pageRows = rows.slice(0, q.limit);
     const last = pageRows[pageRows.length - 1];
-    const personal = impersonating() ? await loadPersonal(pageRows.map((m) => m.conversationId)) : new Map<string, Personal>();
+    const personal = adminMasked() ? await loadPersonal(pageRows.map((m) => m.conversationId)) : new Map<string, Personal>();
     return { data: pageRows.map((m) => presentMessage(m, null, personal.get(m.conversationId))), nextCursor: rows.length > q.limit && last ? enc([last.sentAt.toISOString(), last.id]) : null };
   }
 

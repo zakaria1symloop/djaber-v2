@@ -16,7 +16,7 @@ if (!existsSync(dir)) {
   console.log('no sweep result yet');
   process.exit(0);
 }
-const files = readdirSync(dir).filter((f) => /^(merchant|admin|public)-\w+\.json$/.test(f) && (!area || f.startsWith(`${area}-`)));
+const files = readdirSync(dir).filter((f) => /^(merchant|admin|backoffice|public)-\w+\.json$/.test(f) && (!area || f.startsWith(`${area}-`)));
 const pages = [];
 const rows = [];
 const links = [];
@@ -31,14 +31,17 @@ for (const f of files) {
   errors.push(...j.errors.map((e) => ({ area: a, ...e })));
   notes.push(...(j.notes ?? []).map((n) => `${f}: ${n}`));
 }
+const isPublic = (p) => /^\/($|pricing|features|help-center|legal|status|login|signup|forgot-password|account|s\/|preview)/.test(p) || (/^\/help\//.test(p) && !/^\/help\/(contact|tickets)/.test(p));
 const inArea = (a, path) => {
   const p = path.replace(/^https?:\/\/[^/]+/, '').replace(/^\/(fr|ar|en)(?=\/|$)/, '') || '/';
   if (/^https?:/.test(path) && !/localhost:3010/.test(path)) return 'external';
   const isAdmin = p.startsWith('/admin');
-  const isPublic = /^\/($|pricing|features|help-center|legal|status|login|signup|forgot-password|account|s\/|preview)/.test(p) || (/^\/help\//.test(p) && !/^\/help\/(contact|tickets)/.test(p));
-  if (a === 'admin') return isAdmin ? 'in' : isPublic ? 'public' : 'merchant';
-  if (a === 'merchant') return isAdmin ? 'admin' : isPublic ? 'public' : 'in';
-  return isAdmin ? 'admin' : isPublic ? 'in' : 'merchant';
+  const isBackoffice = p.startsWith('/backoffice');
+  if (a === 'backoffice') return isBackoffice ? 'in' : isAdmin ? 'admin' : isPublic(p) ? 'public' : 'merchant';
+  if (isBackoffice) return 'backoffice';
+  if (a === 'admin') return isAdmin ? 'in' : isPublic(p) ? 'public' : 'merchant';
+  if (a === 'merchant') return isAdmin ? 'admin' : isPublic(p) ? 'public' : 'in';
+  return isAdmin ? 'admin' : isPublic(p) ? 'in' : 'merchant';
 };
 const line = (r) => `${r.area} ${r.route} · ${r.ctx} · « ${r.label} » (${r.via})`;
 const out = [];

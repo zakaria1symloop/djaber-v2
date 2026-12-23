@@ -20,11 +20,13 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { useWsStatus, WsProvider } from '@/lib/ws';
 import { adminNavGroups, ADMIN_FOOTER_NAV } from './admin-nav';
+import { BACKOFFICE_HOME, backofficeFooter, backofficeNavGroups } from './backoffice-nav';
 import { AppShell } from './app-shell';
 import type { ShellBanner } from './banner-stack';
 import { LegalInterstitial, UserMenu } from './merchant-shell';
 
-export function AdminShell({ children }: { children: ReactNode }) {
+/** `variant: 'backoffice'` = the new back office (`/backoffice/*`, m12): same guard and frame, its own menu. */
+export function AdminShell({ children, variant = 'admin' }: { children: ReactNode; variant?: 'admin' | 'backoffice' }) {
   const t = useT();
   const locale = useLocaleCode();
   const s = useSession();
@@ -57,18 +59,21 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }
   return (
     <WsProvider admin>
-      <AdminFrame>{children}</AdminFrame>
+      <AdminFrame variant={variant}>{children}</AdminFrame>
       <JobToaster />
       <LegalInterstitial />
     </WsProvider>
   );
 }
 
-function AdminFrame({ children }: { children: ReactNode }) {
+function AdminFrame({ children, variant }: { children: ReactNode; variant: 'admin' | 'backoffice' }) {
   const t = useT();
   const { role, can } = usePlatform();
-  const groups = useMemo(() => adminNavGroups(can), [can]);
-  const counters = useAdminBadges();
+  const bo = variant === 'backoffice';
+  const groups = useMemo(() => (bo ? backofficeNavGroups(can) : adminNavGroups(can)), [can, bo]);
+  const badges = useAdminBadges();
+  // the new menu has one « Modération » entry for the products queue and the reports
+  const counters = useMemo(() => (bo ? { ...badges, moderation: (badges.moderation ?? 0) + (badges.reports ?? 0) } : badges), [badges, bo]);
   const banners = useAdminBanners();
   const ws = useWsStatus();
   // « Retour à mon espace » only for a person who has one: a platform account without a shop would land on « Créer mon espace »
@@ -76,13 +81,13 @@ function AdminFrame({ children }: { children: ReactNode }) {
   return (
     <AppShell
       groups={groups}
-      footer={hasShop ? ADMIN_FOOTER_NAV : []}
+      footer={bo ? backofficeFooter(can, hasShop) : hasShop ? ADMIN_FOOTER_NAV : []}
       counters={counters}
-      homeHref="/admin"
+      homeHref={bo ? BACKOFFICE_HOME : '/admin'}
       banners={banners}
       sidebarHeader={
-        <div className="ts-label-micro uppercase text-accent-alert" data-testid="admin-role-tag">
-          {t('admin.shell.tag', { role: role ? t(`admin.shell.role.${role}`) : '—' })}
+        <div className="ts-label-micro uppercase text-accent-alert" data-testid="admin-role-tag" title={role ? t(`admin.shell.role.${role}`) : undefined}>
+          {bo ? t('bo.shell.tag') : t('admin.shell.tag', { role: role ? t(`admin.shell.role.${role}`) : '—' })}
         </div>
       }
       topBar={
@@ -94,7 +99,7 @@ function AdminFrame({ children }: { children: ReactNode }) {
             </span>
           ) : null}
           <AdminNotificationBell />
-          <UserMenu profileHref="/admin/account" />
+          <UserMenu profileHref={bo ? '/backoffice/account' : '/admin/account'} />
         </>
       }
     >

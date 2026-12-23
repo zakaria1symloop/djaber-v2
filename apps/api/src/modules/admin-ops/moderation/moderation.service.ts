@@ -11,7 +11,9 @@ import {
   type ModerationAppealDto,
   type ModerationBulkInput,
   type ModerationDecisionInput,
+  MODERATION_SHOP_HISTORY,
   type ModerationItemDetailDto,
+  type ModerationProductSheet,
   type ModerationItemDto,
   type ModerationRuleDto,
   type ModerationRuleInput,
@@ -226,6 +228,18 @@ export class ModerationService {
     });
   }
 
+  /**
+   * New back office (15 §5.3): a page of items for a filter and an order the caller builds (`admin/bo/moderation/products`,
+   * `…/decisions`), presented exactly as the queue presents them. Read only.
+   */
+  async listBy(where: Prisma.ModerationItemWhereInput, orderBy: Prisma.ModerationItemOrderByWithRelationInput[], q: { page: number; pageSize: number }, canWrite: boolean): Promise<Page<ModerationItemDto>> {
+    return sys(async () => {
+      const [rows, total] = await Promise.all([prisma.moderationItem.findMany({ where, include, orderBy, ...toSkipTake(q) }), prisma.moderationItem.count({ where })]);
+      const facts = await this.workspaceFacts(rows.map((r) => r.workspaceId));
+      return page(rows.map((r) => this.present(r, facts, canWrite)), total, q);
+    });
+  }
+
   private async row(id: string) {
     const r = await prisma.moderationItem.findUnique({ where: { id }, include });
     if (!r) throw notFound();
@@ -239,12 +253,75 @@ export class ModerationService {
       const history = r.productId
         ? await prisma.moderationItem.findMany({ where: { productId: r.productId, id: { not: r.id } }, orderBy: { submittedAt: 'desc' }, take: 20, include: { reviewer: userRefSelect } })
         : [];
+      const [productSheet, shopHistory] = await Promise.all([r.productId ? this.productSheet(r.productId) : null, this.shopHistory(r.workspaceId, r.id)]);
       return {
         ...this.present(r, facts, canWrite),
+        productSheet,
+        shopHistory,
         snapshot: (r.snapshot ?? {}) as Record<string, unknown>,
         approvedSnapshot: (r.product?.approvedSnapshot ?? null) as Record<string, unknown> | null,
         history: history.map((h) => ({ id: h.id, status: h.status, decision: h.decision, submittedAt: h.submittedAt.toISOString(), decidedAt: iso(h.decidedAt), reviewer: toUserRef(h.reviewer), ...(!h.reviewerId && aiOpinionOf(h.aiFlags)?.decided ? { byAi: true } : {}) })),
       };
+    });
+  }
+
+  /** The whole product for the review panel (owner's test of 23/12/2026); the caller runs inside `sys`. */
+  private async productSheet(productId: string): Promise<ModerationProductSheet | null> {
+    const p = await prisma.product.findUnique({
+      where: { id: productId },
+      select: {
+        sku: true,
+        isActive: true,
+        deletedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        oldPrice: true,
+        weightGrams: true,
+        keywords: true,
+        trackStock: true,
+        sellOutOfStock: true,
+        stock: true,
+        hasVariants: true,
+        unit: { select: { name: true } },
+        createdBy: { select: { firstName: true, lastName: true } },
+        variants: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, name: true, sku: true, price: true, stock: true, isActive: true } },
+        images: { orderBy: { sortOrder: 'asc' }, select: { url: true, moderationFlag: true, width: true, height: true, isPrimary: true, aiCaption: true } },
+        _count: { select: { orderItems: true, agentProducts: true } },
+      },
+    });
+    if (!p || p.deletedAt) return null;
+    const stock = !p.trackStock ? null : p.hasVariants && p.variants.length ? p.variants.reduce((n, v) => n + v.stock, 0) : (p.stock ?? 0);
+    return {
+      sku: p.sku,
+      active: p.isActive,
+      createdAt: p.createdAt.toISOString(),
+      updatedAt: p.updatedAt.toISOString(),
+      createdBy: p.createdBy ? `${p.createdBy.firstName} ${p.createdBy.lastName}`.trim() || null : null,
+      oldPrice: p.oldPrice,
+      unit: p.unit?.name ?? null,
+      weightGrams: p.weightGrams,
+      keywords: p.keywords,
+      trackStock: p.trackStock,
+      sellOutOfStock: p.sellOutOfStock,
+      stock,
+      variants: p.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, price: v.price, stock: v.stock, active: v.isActive })),
+      images: p.images.map((i) => ({ url: i.url, flag: i.moderationFlag, width: i.width, height: i.height, primary: i.isPrimary, caption: i.aiCaption })),
+      orders: p._count.orderItems,
+      agents: p._count.agentProducts,
+    };
+  }
+
+  /** The last decisions on the other products of the shop, newest first. */
+  private async shopHistory(workspaceId: string, exceptId: string): Promise<NonNullable<ModerationItemDetailDto['shopHistory']>> {
+    const rows = await prisma.moderationItem.findMany({
+      where: { workspaceId, type: 'product', id: { not: exceptId }, decidedAt: { not: null } },
+      orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }],
+      take: MODERATION_SHOP_HISTORY,
+      select: { id: true, status: true, decision: true, decidedAt: true, reviewerId: true, aiFlags: true, snapshot: true, product: { select: { name: true } } },
+    });
+    return rows.map((h) => {
+      const snapName = (h.snapshot as { name?: unknown } | null)?.name;
+      return { id: h.id, name: h.product?.name ?? (typeof snapName === 'string' ? snapName : null), status: h.status, decision: h.decision, decidedAt: h.decidedAt!.toISOString(), byAi: !h.reviewerId && !!aiOpinionOf(h.aiFlags)?.decided };
     });
   }
 
@@ -418,6 +495,14 @@ export class ModerationService {
         prisma.moderationAppeal.findMany({ where, include: this.appealInclude, orderBy: [{ deadlineAt: 'asc' }, { id: 'asc' }], ...toSkipTake(q) }),
         prisma.moderationAppeal.count({ where }),
       ]);
+      return page(rows.map((a) => this.presentAppeal(a, actor, canWrite)), total, q);
+    });
+  }
+
+  /** New back office (15 §5.3, BO-04f): a page of appeals for a filter and an order the caller builds. Read only. */
+  async appealsBy(where: Prisma.ModerationAppealWhereInput, orderBy: Prisma.ModerationAppealOrderByWithRelationInput[], q: { page: number; pageSize: number }, actor: PlatformActor, canWrite: boolean): Promise<Page<ModerationAppealDto>> {
+    return sys(async () => {
+      const [rows, total] = await Promise.all([prisma.moderationAppeal.findMany({ where, include: this.appealInclude, orderBy, ...toSkipTake(q) }), prisma.moderationAppeal.count({ where })]);
       return page(rows.map((a) => this.presentAppeal(a, actor, canWrite)), total, q);
     });
   }

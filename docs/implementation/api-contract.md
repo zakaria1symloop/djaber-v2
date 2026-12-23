@@ -29,7 +29,7 @@ Frame names in brackets `[FIG …]` point at the Figma page "Web V2" (id `898:24
 | 2FA | `POST /auth/login` → `{ mfaToken }` (5 min, single use) when `totpEnabled`; `POST /auth/2fa/verify { mfaToken, code | recoveryCode }` → tokens. Platform roles **must** have 2FA (`TWO_FA_REQUIRED_FOR_ROLE`) |
 | Sensitive actions | Re-authentication by `password` and/or `totpCode` in the body (role changes, force update, ownership transfer, account deletion, 2FA disable) — never via a second token |
 | API clients | `X-API-Key: dj_live_…` / `dj_test_…` (prefix 8 chars shown in UI); scopes per 06 §5; bound to one workspace; `X-Workspace-Id` ignored |
-| Impersonation (read-only only, R-F) | `super_admin` or `support` opens `POST /admin/impersonation/sessions { workspaceId, reason (≥ 10 chars), ticketId? } → { data: { sessionId, token, expiresAt } }` (30 min); every request then carries `Authorization: Bearer <token>` + `X-Impersonation-Session: <sessionId>`; every non-GET request ⇒ `403 ADMIN_IMPERSONATION_FORBIDDEN_ACTION`; after `expiresAt` ⇒ `401 ADMIN_IMPERSONATION_EXPIRED`; every request audited `impersonation.action`; `DELETE /admin/impersonation/sessions/:id` ends it |
+| Impersonation (R-F; `mode` since specs 15 §4) | `super_admin` or `support` opens `POST /admin/impersonation/sessions { workspaceId, reason (≥ 10 chars), ticketId?, mode?: 'read' \| 'write' } → { data: { sessionId, token, expiresAt, mode, policy } }` (30 min; `write` needs `admin.workspaces.act`); every request then carries `Authorization: Bearer <token>` + `X-Impersonation-Session: <sessionId>`; read session: every non-GET request and every export ⇒ `403 ADMIN_IMPERSONATION_FORBIDDEN_ACTION`; write session: refused only by the rules of 04 §17 « Acting inside a shop », same code with `details { rule: 'account' \| 'money' \| 'shop' \| 'messages' \| 'secrets' \| 'members' \| 'export', mode }`; after `expiresAt` ⇒ `401 ADMIN_IMPERSONATION_EXPIRED`; every request audited `impersonation.action`; `DELETE /admin/impersonation/sessions/:id` ends it |
 
 JWT access payload: `{ sub: userId, wid?: workspaceId (last used), role?: MemberRole, pr: PlatformRole, imp?: impersonationSessionId, iat, exp }`. The WebSocket handshake reuses the access token (06 §6); `auth.expiring` is emitted 60 s before `exp`.
 
@@ -497,7 +497,7 @@ type HealthDto = { queues: { name: string; waiting: number; active: number; fail
 type CreditPackAdminDto = CreditPackDto & { storeTier: string | null; isActive: boolean; visibleWeb: boolean; visibleMobile: boolean; sales30d: number; sortOrder: number };
 type PromoCodeDto = { id: string; code: string; kind: 'percent_discount'|'fixed_discount'|'credits'|'trial_extension'; value: number; periods: number | null; planSlugs: string[]; target: 'new_workspaces'|'existing'|'all'|'workspace'; targetWorkspaceId: string | null; maxUses: number | null; perWorkspaceLimit: number; validFrom: string | null; validTo: string | null; isActive: boolean; uses: number; createdBy: UserRef | string; state: 'active'|'used'|'expired'|'inactive' };
 type DeletionRequestAdminDto = DeletionRequestDto & { user: UserRef & { email: string }; workspaces: { id: string; name: string; role: MemberRole; status: string }[]; blockedReason: 'ACCOUNT_OWNS_WORKSPACE'|'WORKSPACE_HAS_DEBT'|null; exportSentAt: string | null };
-type ImpersonationSessionDto = { id: string; admin: UserRef; workspace: { id: string; name: string }; reason: string; ticketId: string | null; startedAt: string; expiresAt: string; endedAt: string | null; actionsCount: number };   // read-only sessions (R-F); POST → { sessionId, token, expiresAt }
+type ImpersonationSessionDto = { id: string; admin: UserRef; workspace: { id: string; name: string }; reason: string; ticketId: string | null; startedAt: string; expiresAt: string; endedAt: string | null; actionsCount: number; active: boolean; mode: 'read' | 'write' };   // POST → { sessionId, token, expiresAt, workspace, mode, policy: { messageCustomers, secrets, members, exportCustomers } }
 type CmsEntryAdminDto = { id: string; key: string; type: CmsType; category: string | null; target: Record<string, unknown>; channels: string[]; startsAt: string | null; endsAt: string | null; link: string | null; sortOrder: number; status: CmsStatus; currentVersion: number; locales: { locale: Locale; title: string; body: string; status: CmsLocaleStatus; fallbackToFr: boolean; updatedBy: UserRef; updatedAt: string }[]; versions: { version: number; publishedAt: string; publishedBy: UserRef }[]; createdBy: UserRef; createdAt: string; updatedAt: string };
 ```
 
@@ -656,3 +656,45 @@ Same table as `../specs/06-api.md` (last section); the names above are the contr
 | Shop option `courierQuestion` | `PATCH /workspace { options: { courierQuestion: 'office' \| 'off' \| 'always' } }` (`workspace.settings`), default `office`. |
 | AI `create_order` | the `CONFIRMATION_REQUIRED` result of the first recap may carry `recap.courierChoice: { id, name }[]` (two or more companies: the recap asks the question). The created order gets `preferredCourierId` / `preferredCourierBy` (`customer`: named by the customer after the question; `cheapest`: home delivery under `office`); the tool takes no argument for it. |
 | AI `lookup_order`, `customer.orderShipped {courier}`, inbox template `{courier}`, `GET /track/:token` `courier` | the « Nom affiché » of the courier account, else the provider's public name (D7, `customerCourierName`). |
+
+## Back office V3 (23/12/2026) — `admin/bo/*` and additions to the admin routes (specs 15)
+
+Every route is `@Platform()` + `@RequirePlatformRole(<key>)`; reads only unless said. Schemas: `packages/shared/src/schemas/backoffice/<area>.ts`.
+
+| Route | Contract |
+|---|---|
+| `POST /admin/impersonation/sessions` | body gains `mode?: 'read' \| 'write'` (default `read`; `write` needs `admin.workspaces.act`, else `403 FORBIDDEN`); answer gains `mode`, `policy { messageCustomers, secrets, members, exportCustomers }`; `ImpersonationSessionDto.mode`. Under a write session a refused request answers `403 ADMIN_IMPERSONATION_FORBIDDEN_ACTION` with `details { rule, mode }` (04 §17). |
+| `PUT /admin/settings/impersonation` | `{ value: { messageCustomers, secrets, members, exportCustomers }, reason }` (`admin.settings.write`, super admin): the four switches of 04 §17, all `false` by default. |
+| `GET /admin/bo/home` | `admin.overview.read` → `BoHomeDto { counters { ticket, ticketsLate, payment, product, appeal, report, trial, channel }, todo: BoHomeTodoDto[] (≤ 8 per kind; late first, then the oldest), platform { days: 30, activeShops, newShops, revenue, aiReplies } }`. `BoHomeTodoDto { kind, id, workspace { id, name } \| null, since, late, ref, label, amount, code, detail }` — never a customer's name or phone. |
+| `GET /admin/bo/home/search?q=` | `admin.overview.read`; `q` 2–80 characters (`422 VALIDATION_ERROR`); `BoHomeSearchDto { shops[], accounts[], pages[], tickets[], invoices[] }`, ≤ 5 per group; `%` `_` literal. |
+| `GET /admin/bo/shops/:id/orders` | `admin.workspaces.read`; `from`, `to` (≤ 366 days, default 30 days), `status`, `source`, `provider`, `channelId`, `wilayaId`, sort, paging → orders without any customer field + `meta.stats`. Unknown shop ⇒ 404. |
+| `GET /admin/workspaces` | + filters `courier`, `platform`, `agentState`, `renewal`, `needsReconnect`, `minOrders`, `maxOrders`; sorts `status`, `plan`, `periodEnd`, `creditsUsed`, `pages`, `orders`, `lastActivityAt`; row `periodEnd`, `members`. |
+| `GET /admin/users` | + filter `memberRole`; sorts `name`, `status`, `emailVerified`, `totpEnabled`. |
+| `GET /admin/bo/moderation/{summary,products,decisions,appeals,shops,rules}` | `admin.moderation.read`; lists paginated, sort keys whitelisted (`422 VALIDATION_ERROR` otherwise). |
+| `GET /admin/reports`, `GET /admin/blacklist` | + `reason` (reports), `sort` (both). Without `sort` the order is unchanged. |
+| `GET /admin/bo/support/summary`, `…/canned-replies` | `admin.support.read`; canned replies with `used30d`, `q`, `category`, `locale`, sort. |
+| `GET /admin/bo/support/deletions` | `admin.deletion.read`: account and customer-data requests in one list (`type`). |
+| `GET /admin/bo/support/incidents` | `admin.health.read`. |
+| `POST /admin/bo/support/tickets/:id/priority` | `admin.support.write`; `{ priority }`; audit `support.priority`; closed ticket ⇒ `409 TICKET_CLOSED`. |
+| `GET /admin/support/tickets` | + `sort` (`sla`, `number`, `subject`, `workspace`, `priority`, `status`, `createdAt`), `createdFrom`, `createdTo` (`YYYY-MM-DD`). Without `sort`: the urgency order. |
+| `GET /admin/bo/payments/summary` | `admin.billing.read` → `BoPaymentsSummaryDto` (counts per tab, collected this month, to record, pack purchases of the month, promo codes). |
+| `GET /admin/subscriptions`, `/admin/invoices`, `/admin/credit-packs/purchases`, `/admin/promo-codes` | + filters (subscriptions `workspaceId`, `from`, `to`; invoices `id`, `method`, `planSlug`, `toRecord`; purchases `packId`, `workspaceId`) and sort keys; rows gain `owner` (subscription), `subscription` (invoice), `invoice`, `method` (purchase). The purchases search also matches the store transaction id and the invoice number. |
+| `GET /admin/bo/social/pages` | `admin.workspaces.read`; `q`, `platform`, `status`, `workspaceId`, `planSlug`, `agent`, `agentId`, `period` (`24h \| 7d \| 30d`), `lastMessageFrom` / `lastMessageTo`, sort, paging → `BoSocialPageRowDto[]` with `figures { received, aiAnswered, aiRatePct, orders }`. No customer field. |
+| `GET /admin/bo/social/pages/:id`, `GET /admin/bo/social/summary` | `admin.workspaces.read`: record of one page; tiles and tab counters. |
+| `GET /admin/bo/social/meta` | `admin.health.read`: state of the link with Meta (driver, webhooks received / refused, pages waiting). Never calls Meta. |
+| `GET /admin/audit-logs` | + filter `origin`, sorts `actor`, `kind`, `reason`; `AuditLogDto.context.impersonation { sessionId, mode, reason, startedAt, endedAt, actionsCount, ticket }` on the lines of a session inside a shop. |
+| `POST /admin/audit-logs/export` | + `origin`, `includeDiff` (false drops before / after), `reason` (written on the `audit.export` line). |
+| `GET /admin/bo/journal/options` | `admin.audit.read`: kinds of object for the « Objet » filter. |
+| `GET /admin/bo/settings/contents` | `admin.cms.read`: CMS entries of a type, sort on every column, `meta { counts, categories, editors }`. |
+| `GET /admin/bo/settings/team/activity` | `admin.team.read`: journal lines per member over 30 days. |
+| `GET /admin/bo/settings/failed-jobs` | `admin.health.read`: failed jobs of every queue (`queue`, period, `q`, sort); ≤ 500 newest per queue, `meta.capped`. |
+| `POST /admin/bo/settings/failed-jobs/:jobId/discard` | `admin.health.write`; `{ queue }`; audit `queue.discard`; not failed ⇒ `409 CONFLICT`; a second call ⇒ 404. |
+| `GET /admin/bo/ai/instructions` | `admin.ai.read`: `{ text, version, updatedAt, updatedBy, max, versions[] (20 newest), versionsTotal }`. |
+| `PUT /admin/bo/ai/instructions` | `admin.ai.write`; `{ text (≤ 8 000), reason (≥ 10), version }`; stale version ⇒ `409 CONFLICT`; short reason ⇒ `422 ADMIN_REASON_REQUIRED`; audit `setting.update` (`PlatformSetting ai_instructions`). |
+| `POST /admin/bo/ai/instructions/restore` | `admin.ai.write`; `{ version, reason, readVersion? }`; unknown version ⇒ 404. |
+| `GET /admin/bo/ai/pricing-versions` | `admin.ai.read`: every pricing version with its state (in force / scheduled / past). |
+| `GET /admin/bo/ai/usage`, `/costs`, `/quality`, `/learning` | `admin.ai.read`; `period` (`7d \| 30d \| 90d`) or `from` + `to` (≤ 366 days), `groupBy`, `sort`, paging, `q`, `workspaceId`, `planSlug`, and `modelId` / `use` / `type` / `state` where relevant. Counts and amounts only — no customer text. |
+| `GET /admin/bo/reports/{overview,shops,sales,delivery,social,customers,exports}` | `admin.overview.read`; `period` (`7d \| 30d \| 90d`) or `from` + `to` (≤ 366 days), `compare`, `workspaceId`, `planSlug`, `groupBy`, `sort`, paging → `{ data: Bo<Tab>RowDto[], meta: { range, previous, groupBy, kpis[], chart, page… } }` (`exports`: `data: BoReportsExportRowDto[]`, `meta.requesters`). Counts and amounts only — no customer field. |
+| `GET /admin/bo/reports/ai` · `GET /admin/bo/reports/revenue` | `admin.ai.read` · `admin.billing.read`; same query. |
+| `POST /admin/bo/reports/exports` | `Idempotency-Key`; `{ report, …the filters of the table }` → `202 { jobId }` (CSV, ≤ 5 000 lines); `admin.billing.write` for `revenue`, `admin.overview.write` for the others, else `403 FORBIDDEN`; audit `report.export`. |
+

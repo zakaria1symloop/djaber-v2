@@ -1,7 +1,7 @@
 // Read models of the inbox (api-contract §3.3): rows → `MessageView`, `ConversationListItemView`, `ConversationHead`.
 import { isWithin24h, type ConversationHead, type ConversationListItemView, type InboxAgentRef, type MessageAttachmentView, type MessagePayloadView, type MessageView } from '@djaber/shared';
 import type { Conversation, Message, Prisma } from '@djaber/db';
-import { impersonating, maskName, maskPhone } from '../../core/privacy/mask';
+import { adminMasked, maskName, maskPhone } from '../../core/privacy/mask';
 import { maskPersonal, type Personal } from '../../core/privacy/personal';
 import { channelRef } from '../channels/channel.service';
 
@@ -60,7 +60,7 @@ const publicAttachment = ({ sourceUrl: _s, storageKey: _k, ...a }: StoredAttachm
 
 export const presentMessage = (m: MessageRow, agent: InboxAgentRef | null = null, personal?: Personal): MessageView => {
   // recette 11/11 (Badro): a platform admin reading the inbox as the merchant sees phone numbers in texts masked; UX-117: names, streets
-  const mask = impersonating();
+  const mask = adminMasked();
   const raw = (m.payload && typeof m.payload === 'object' && !Array.isArray(m.payload) ? m.payload : null) as Record<string, unknown> | null;
   // keys starting with `_` are internal (send bookkeeping)
   const payload = raw ? (Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_'))) as NonNullable<MessagePayloadView>) : null;
@@ -104,7 +104,7 @@ export const presentConversation = (c: ConversationRow, blocked: boolean, now = 
   const ctx = contextOf(c);
   // recette 11/11 (Badro): read through « Se connecter en tant que », the customer's name and phone are masked like in
   // the admin viewers (04 §17 « Viewers »: « Mehdi H. », « 06•• •• •• 54 »)
-  const mask = impersonating();
+  const mask = adminMasked();
   const nameOf = (n: string) => (mask ? maskName(n) : n);
   const last6 = c.externalSenderId.slice(-6);
   const cart = ctx.cart && typeof ctx.cart === 'object' ? { items: Number(ctx.cart.items ?? 0), recapShownAt: ctx.cart.recapShownAt ?? null, orderId: ctx.cart.orderId ?? null } : null;

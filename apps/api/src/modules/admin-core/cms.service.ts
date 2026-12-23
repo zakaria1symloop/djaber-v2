@@ -126,6 +126,17 @@ export class CmsAdminService implements OnModuleInit {
     return { ...page(rows.map((e) => this.dto(e as Full, actor)), total, q), meta: { counts: Object.fromEntries(TYPES.map((t) => [t, counts.find((c) => c.type === t)?._count._all ?? 0])) as AdminCmsCounts } };
   }
 
+  /**
+   * Back office V3 (spec 15 §5.10, « Contenus »): the entries of `ids`, in that order, presented as the list presents them
+   * (`GET /admin/bo/settings/contents` filters and sorts, then asks for its page here). An id that no longer exists is left out.
+   */
+  async byIds(ids: readonly string[], actor: AdminActor): Promise<CmsEntryAdminDto[]> {
+    if (!ids.length) return [];
+    const rows = await prisma.cmsEntry.findMany({ where: { id: { in: [...ids] } }, include: this.include });
+    const by = new Map(rows.map((r) => [r.id, r]));
+    return ids.flatMap((id) => (by.has(id) ? [this.dto(by.get(id) as Full, actor)] : []));
+  }
+
   private async full(id: string): Promise<Full> {
     assertUuid(id);
     const e = await prisma.cmsEntry.findUnique({ where: { id }, include: this.include });

@@ -116,6 +116,8 @@ export const PLATFORM_PERMISSIONS = {
   'admin.workspaces.write': P_SA,
   'admin.workspaces.credits': ['super_admin', 'support', 'finance'],
   'admin.workspaces.impersonate': ['super_admin', 'support'],
+  /** act inside a shop: an impersonation session opened in `write` mode (docs/specs/15-back-office-v3.md §4) */
+  'admin.workspaces.act': ['super_admin', 'support'],
   'admin.workspaces.unmask': P_SA,
   'admin.users.write': P_SA,
   'admin.billing.write': ['super_admin', 'finance'],

@@ -6,7 +6,7 @@ All names are final. WebSocket event names are `<entity>.<verb>`; queue names ar
 
 ## 1. Transactional outbox (the only way domain code emits anything)
 
-`core/outbox/OutboxService.enqueue(tx, { topic, key, payload })` writes an `Outbox` row **inside the caller's Prisma transaction**. `OutboxRelay` (worker, every 500 ms, batch 200, `SELECT … FOR UPDATE SKIP LOCKED WHERE processedAt IS NULL`) dispatches by topic:
+`core/outbox/OutboxService.enqueue(tx, { topic, key, payload })` writes an `Outbox` row **inside the caller's Prisma transaction**. `OutboxRelay` (worker, every 500 ms, batch 200, `SELECT … FOR UPDATE SKIP LOCKED WHERE processedAt IS NULL`) dispatches by topic: A tick that cannot reach the database (transaction not started in time, connection lost) is logged and the next tick takes the same rows — it never stops the worker process.
 
 | topic | Dispatch |
 |---|---|

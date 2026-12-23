@@ -6,6 +6,7 @@ import { ErrorState, ForbiddenState, NotFoundState, PageHeader, SystemPage } fro
 import type { ReactNode } from 'react';
 import { ApiError } from '@/lib/api';
 import { useDocumentTitle } from '@/lib/document-title';
+import { usePathname } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { usePlatform } from './platform';
 
@@ -80,8 +81,12 @@ export function AdminQueryError({ error, onRetry, backHref }: { error: unknown; 
   const t = useT();
   const { role } = usePlatform();
   const locale = useLocaleCode();
+  const pathname = usePathname();
   if (error instanceof ApiError && error.code === 'TWO_FA_REQUIRED_FOR_ROLE') {
-    return <ForbiddenState title={t('admin.state.twoFa.title')} description={t('error.TWO_FA_REQUIRED_FOR_ROLE')} action={{ label: t('admin.state.twoFa.action'), href: `/${locale}/settings/security` }} />;
+    // the person's own security screen inside the administration: the merchant app's /settings/security needs a shop, and
+    // a platform account that owns none was led to « Créer mon espace » (owner's test of 23/12)
+    const account = pathname.startsWith('/backoffice') ? '/backoffice/account' : '/admin/account';
+    return <ForbiddenState title={t('admin.state.twoFa.title')} description={t('error.TWO_FA_REQUIRED_FOR_ROLE')} action={{ label: t('admin.state.twoFa.action'), href: `/${locale}${account}?tab=security` }} />;
   }
   if (error instanceof ApiError && error.status === 403) {
     return <ForbiddenState title={t('state.detail.forbidden.title')} description={role ? t('admin.state.forbidden', { role: t(`admin.shell.role.${role}`) }) : t('admin.state.notPlatform')} action={backHref ? { label: t('action.back'), href: backHref } : undefined} />;

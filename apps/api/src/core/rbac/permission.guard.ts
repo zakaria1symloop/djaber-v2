@@ -68,7 +68,8 @@ export class PermissionGuard implements CanActivate {
       }
       return true;
     }
-    if (t.impersonation && req.method !== 'GET') throw new AppException('ADMIN_IMPERSONATION_FORBIDDEN_ACTION');
+    // a read session never writes (the tenant guard already refused it; kept as a second lock). A write session acts as the owner.
+    if (t.impersonation && t.impersonation.mode !== 'write' && req.method !== 'GET') throw new AppException('ADMIN_IMPERSONATION_FORBIDDEN_ACTION');
     const roles = MERCHANT_PERMISSIONS[key] as readonly string[];
     if (!t.role || !roles.includes(t.role)) throw new AppException('FORBIDDEN');
     // a section the Owner hid from this member (owner decision 2026-10-21)

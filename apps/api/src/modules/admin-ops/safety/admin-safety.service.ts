@@ -42,6 +42,29 @@ type Row = Prisma.ReportGetPayload<{ include: typeof include }>;
 /** Blocks made by merchants (manual or their auto rule) in the last 7 days and still in force — tile + list (UX-014). */
 const MERCHANT_BLOCKS_7D = (now: number): Prisma.CustomerBlockWhereInput => ({ source: { in: ['manual', 'auto_rule'] }, blockedAt: { gte: new Date(now - 7 * DAY) }, unblockedAt: null });
 
+/**
+ * Order of `GET /admin/reports`. Without `sort`: most severe first, then oldest (ADM-11). With `sort` (new back office,
+ * 15 §5.3): the field asked for, `-` descending, the id as the last key so two pages never share a row.
+ */
+export const reportOrder = (sort: string | undefined): Prisma.ReportOrderByWithRelationInput[] => {
+  if (!sort) return [{ severity: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }];
+  const dir = sort.startsWith('-') ? 'desc' : 'asc';
+  const field = sort.replace(/^-/, '');
+  const then: Prisma.ReportOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
+  if (field === 'severity') return [{ severity: dir }, ...then];
+  if (field === 'reason') return [{ reason: dir }, ...then];
+  if (field === 'status') return [{ status: dir }, ...then];
+  return [{ createdAt: dir }, { id: dir }];
+};
+/** Order of `GET /admin/blacklist`: newest first without `sort` (ADM-11). */
+export const blacklistOrder = (sort: string | undefined): Prisma.PlatformBlacklistOrderByWithRelationInput[] => {
+  const dir = sort?.startsWith('-') ? 'desc' : 'asc';
+  const field = sort?.replace(/^-/, '');
+  if (field === 'phone') return [{ phone: dir }, { id: 'asc' }];
+  if (field === 'workspaceCount') return [{ workspaceCount: dir }, { id: 'asc' }];
+  return field === 'createdAt' ? [{ createdAt: dir }, { id: dir }] : [{ createdAt: 'desc' }, { id: 'desc' }];
+};
+
 @Injectable()
 export class AdminSafetyService implements OnModuleInit {
   private readonly log = new Logger(AdminSafetyService.name);
@@ -193,6 +216,7 @@ export class AdminSafetyService implements OnModuleInit {
     else if (q.assigneeId) and.push({ assigneeId: q.assigneeId });
     if (q.from) and.push({ createdAt: { gte: algiersDayStart(q.from) } });
     if (q.to) and.push({ createdAt: { lt: algiersDayEnd(q.to) } });
+    if (q.reason?.length) and.push({ reason: { in: q.reason } });
     if (q.q) {
       const digits = q.q.replace(/\D/g, '');
       and.push({
@@ -212,7 +236,7 @@ export class AdminSafetyService implements OnModuleInit {
     return sys(async () => {
       const where = this.where(q, actor);
       const [rows, total] = await Promise.all([
-        prisma.report.findMany({ where, include, orderBy: [{ severity: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }], ...toSkipTake(q) }),
+        prisma.report.findMany({ where, include, orderBy: reportOrder(q.sort), ...toSkipTake(q) }),
         prisma.report.count({ where }),
       ]);
       const [sig, facts] = await Promise.all([this.signals(rows), this.facts(rows)]);
@@ -343,14 +367,14 @@ export class AdminSafetyService implements OnModuleInit {
     return { id: b.id, phone: b.phone, reason: b.reason, reportId: b.reportId, workspaceCount: b.workspaceCount, createdBy: toUserRef(b.createdBy)!, createdAt: b.createdAt.toISOString(), revokedBy: toUserRef(b.revokedBy), revokedAt: iso(b.revokedAt) };
   }
 
-  async blacklist(q: { page: number; pageSize: number; q?: string; active?: boolean }): Promise<Page<BlacklistRowDto>> {
+  async blacklist(q: { page: number; pageSize: number; q?: string; active?: boolean; sort?: string }): Promise<Page<BlacklistRowDto>> {
     return sys(async () => {
       const where: Prisma.PlatformBlacklistWhereInput = {
         ...(q.active === true ? { revokedAt: null } : q.active === false ? { revokedAt: { not: null } } : {}),
         ...(q.q ? { OR: [{ phone: { contains: q.q.replace(/\s/g, '') } }, { reason: { contains: q.q, mode: 'insensitive' } }] } : {}),
       };
       const [rows, total] = await Promise.all([
-        prisma.platformBlacklist.findMany({ where, include: { createdBy: userRefSelect, revokedBy: userRefSelect }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...toSkipTake(q) }),
+        prisma.platformBlacklist.findMany({ where, include: { createdBy: userRefSelect, revokedBy: userRefSelect }, orderBy: blacklistOrder(q.sort), ...toSkipTake(q) }),
         prisma.platformBlacklist.count({ where }),
       ]);
       return page(rows.map((b) => this.presentBlacklist(b)), total, q);

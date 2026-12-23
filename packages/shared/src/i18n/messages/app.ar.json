@@ -7347,5 +7347,7 @@
  "adminMod.ai.decided.approved": "قبل الذكاء الاصطناعي هذا المنتج لوحده. ما زال بإمكانك سحبه.",
  "adminMod.ai.decided.rejected": "رفض الذكاء الاصطناعي هذا المنتج لوحده. استلم المتجر هذا السبب ويمكنه الاعتراض.",
  "adminMod.ai.advice": "هذا مجرد رأي: القرار لك.",
- "adminMod.ai.by": "الذكاء الاصطناعي"
+ "adminMod.ai.by": "الذكاء الاصطناعي",
+ "adminMod.panel.imageOpen": "فتح الصورة {n} بالحجم الكامل",
+ "adminMod.panel.noPhoto": "هذا المنتج بلا صور."
 }

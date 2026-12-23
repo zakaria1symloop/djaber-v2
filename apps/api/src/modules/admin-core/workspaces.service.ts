@@ -45,7 +45,19 @@ import { NotificationProducer } from '../notifications/notification.producer';
 import { ProvisioningService } from '../workspace/provisioning.service';
 import { DAY, STATE_REFUSED, assertUuid, iso, freePlanName, offered, pickLocal, requireReason, userSelect, type AdminActor } from './admin.util';
 
-const ROW_SORTS = ['createdAt', 'name'] as const;
+const ROW_SORTS = ['createdAt', 'name', 'status'] as const;
+/**
+ * Back office V3 list (spec 15 §5.2, frame BO-02): sorts on figures that are not columns of `Workspace` — one SQL
+ * expression per key over `"Workspace" w` (`creditsUsed` is sorted from `creditFigures`). Names: `ADMIN_WORKSPACE_SORTS`.
+ */
+const CURRENT_SUB = Prisma.sql`s."workspaceId" = w.id AND s."status" IN ('trial', 'active', 'dunning') ORDER BY s."createdAt" DESC LIMIT 1`;
+const COMPUTED_SORTS: Record<string, Prisma.Sql> = {
+  plan: Prisma.sql`coalesce((SELECT p."priceMonthly" FROM "Subscription" s JOIN "Plan" p ON p.id = s."planId" WHERE ${CURRENT_SUB}), 0)`,
+  periodEnd: Prisma.sql`(SELECT CASE WHEN p."slug" = 'free' THEN NULL WHEN s."status" = 'trial' THEN coalesce(s."trialEndsAt", s."currentPeriodEnd") ELSE s."currentPeriodEnd" END FROM "Subscription" s JOIN "Plan" p ON p.id = s."planId" WHERE ${CURRENT_SUB})`,
+  pages: Prisma.sql`(SELECT count(*) FROM "Channel" c WHERE c."workspaceId" = w.id AND c."status" <> 'disconnected' AND c."parentChannelId" IS NULL)`,
+  orders: Prisma.sql`(SELECT count(*) FROM "Order" o WHERE o."workspaceId" = w.id AND o."createdAt" >= now() - interval '30 days')`,
+  lastActivityAt: Prisma.sql`greatest((SELECT max(c."lastMessageAt") FROM "Conversation" c WHERE c."workspaceId" = w.id), (SELECT max(o."createdAt") FROM "Order" o WHERE o."workspaceId" = w.id), (SELECT max(u."lastLoginAt") FROM "Membership" m JOIN "User" u ON u.id = m."userId" WHERE m."workspaceId" = w.id))`,
+};
 type CreditFig = { planNet: number; planLimit: number; planUsed: number; pack: number; packTotal?: number };
 
 /**
@@ -102,6 +114,8 @@ export class AdminWorkspacesService {
     };
     between(Prisma.sql`SELECT count(*) FROM "Channel" c WHERE c."workspaceId" = w.id AND c."status" <> 'disconnected' AND c."parentChannelId" IS NULL`, q.minPages, q.maxPages);
     between(Prisma.sql`SELECT count(*) FROM "Product" p WHERE p."workspaceId" = w.id AND p."deletedAt" IS NULL`, q.minProducts, q.maxProducts);
+    // back office V3 (BO-02c « Commandes sur 30 jours »): the figure of the list column `orders30d`
+    between(Prisma.sql`SELECT count(*) FROM "Order" o WHERE o."workspaceId" = w.id AND o."createdAt" >= now() - interval '30 days'`, q.minOrders, q.maxOrders);
     // assumption M10: "revenue" = merchant sales of the last 30 days (delivered orders total)
     between(Prisma.sql`SELECT coalesce(sum(o."total"), 0) FROM "Order" o WHERE o."workspaceId" = w.id AND o."status" = 'delivered' AND o."createdAt" >= now() - interval '30 days'`, q.minRevenue, q.maxRevenue);
     if (q.inactiveDays) {
@@ -132,6 +146,31 @@ export class AdminWorkspacesService {
     }
     if (q.withPages) and.push({ channels: { some: { status: { not: 'disconnected' }, parentChannelId: null } } });
     if (q.withAgents) and.push({ agents: { some: { status: 'active', deletedAt: null } } });
+    // back office V3 (spec 15 §5.2, BO-02c): filters by relation — courier, network, AI agent, end of period, Meta connection
+    if (q.courier?.length) and.push({ courierAccounts: { some: { provider: { in: q.courier }, isActive: true } } });
+    if (q.platform?.length) and.push({ channels: { some: { platform: { in: q.platform }, status: { not: 'disconnected' } } } });
+    if (q.needsReconnect) and.push({ channels: { some: { status: 'needs_reconnect' } } });
+    if (q.ownerId) and.push({ owner: { id: q.ownerId } });
+    if (q.noOpenTicket) and.push({ NOT: { supportTickets: { some: { status: { in: ['open', 'pending_customer'] } } } } });
+    if (q.reported) and.push({ reportsTargeted: { some: { status: { in: ['open', 'reviewing'] } } } });
+    if (q.agentState === 'active') and.push({ agents: { some: { status: 'active', deletedAt: null } } });
+    if (q.agentState === 'paused') and.push({ agents: { some: { status: 'paused', deletedAt: null } }, NOT: { agents: { some: { status: 'active', deletedAt: null } } } });
+    if (q.agentState === 'none') and.push({ NOT: { agents: { some: { status: { in: ['active', 'paused'] }, deletedAt: null } } } });
+    if (q.renewal) {
+      const today = new Date(`${algiersDay(new Date())}T00:00:00+01:00`);
+      const days = q.renewal === 'today' ? 1 : q.renewal === '7d' ? 7 : 30;
+      const end = q.renewal === 'overdue' ? { lt: today } : { gte: today, lt: new Date(today.getTime() + days * DAY) };
+      // the same end as the row's `periodEnd`: a trial ends on `trialEndsAt`, a paid period on `currentPeriodEnd`
+      and.push({
+        subscriptions: {
+          some: {
+            status: { in: [...CURRENT_STATUSES] },
+            NOT: { plan: { slug: 'free' } },
+            OR: [{ status: 'trial', trialEndsAt: end }, { status: 'trial', trialEndsAt: null, currentPeriodEnd: end }, { status: { not: 'trial' }, currentPeriodEnd: end }],
+          },
+        },
+      });
+    }
     if (q.q) {
       const s = q.q.trim();
       and.push({ OR: [{ name: { contains: s, mode: 'insensitive' } }, { slug: { contains: s, mode: 'insensitive' } }, { owner: { email: { contains: s, mode: 'insensitive' } } }, { owner: { firstName: { contains: s, mode: 'insensitive' } } }, { owner: { lastName: { contains: s, mode: 'insensitive' } } }, { channels: { some: { externalId: { startsWith: s } } } }, ...(/^[0-9a-f-]{36}$/i.test(s) ? [{ id: s }] : [])] });
@@ -148,11 +187,31 @@ export class AdminWorkspacesService {
       and.push({ id: { in: match.map(([id]) => id) } });
     }
     const where: Prisma.WorkspaceWhereInput = { AND: and };
+    const computed = q.sort?.replace(/^-/, '') ?? '';
+    // own keys only: `sort=toString` is a free string for the schema and must fall back to the default sort, not reach SQL
+    if (computed === 'creditsUsed' || Object.hasOwn(COMPUTED_SORTS, computed)) {
+      const all = (await prisma.workspace.findMany({ where, select: { id: true } })).map((r) => r.id);
+      return page(await this.rows(await this.sortedPage(all, computed, q.sort!.startsWith('-'), q), actor), all.length, q);
+    }
     const sort = q.sort && ROW_SORTS.includes(q.sort.replace(/^-/, '') as never) ? q.sort : '-createdAt';
     const orderBy = [{ [sort.replace(/^-/, '')]: sort.startsWith('-') ? 'desc' : 'asc' }, { id: 'desc' as const }];
     const [total, rows] = await Promise.all([prisma.workspace.count({ where }), prisma.workspace.findMany({ where, orderBy: orderBy as never, ...toSkipTake(q), select: { id: true } })]);
     const dtos = await this.rows(rows.map((r) => r.id), actor);
     return page(dtos, total, q);
+  }
+
+  /** Back office V3: one page of `ids` ordered by a computed figure (empty values last, ties by id). */
+  private async sortedPage(ids: string[], key: string, desc: boolean, q: { page: number; pageSize: number }): Promise<string[]> {
+    if (!ids.length) return [];
+    const { skip, take } = toSkipTake(q);
+    if (key === 'creditsUsed') {
+      const figs = await this.creditFigures(ids);
+      const used = (id: string) => figs.get(id)?.planUsed ?? 0;
+      return [...ids].sort((a, b) => (desc ? used(b) - used(a) : used(a) - used(b)) || (a < b ? 1 : -1)).slice(skip, skip + take);
+    }
+    const idSql = Prisma.join(ids.map((i) => Prisma.sql`${i}::uuid`));
+    const rows = await prisma.$queryRaw<{ id: string }[]>`SELECT w.id FROM "Workspace" w WHERE w.id IN (${idSql}) ORDER BY (${COMPUTED_SORTS[key]!}) ${desc ? Prisma.sql`DESC` : Prisma.sql`ASC`} NULLS LAST, w.id DESC LIMIT ${take} OFFSET ${skip}`;
+    return rows.map((r) => r.id);
   }
 
   /** Row DTOs in the given order (a handful of grouped queries). */
@@ -174,6 +233,8 @@ export class AdminWorkspacesService {
         FROM "Workspace" w WHERE w.id IN (${idSql})`,
     ]);
     const free = await prisma.plan.findUnique({ where: { slug: 'free' } });
+    // back office V3 list: members of each shop (the line under its name)
+    const memberCounts = await prisma.membership.groupBy({ by: ['workspaceId'], where: { workspaceId: { in: ids } }, _count: { _all: true } });
     const byId = new Map(wss.map((w) => [w.id, w]));
     const out: AdminWorkspaceRowDto[] = [];
     for (const id of ids) {
@@ -202,6 +263,9 @@ export class AdminWorkspacesService {
         conversations30d: convs.find((c) => c.workspaceId === id)?._count._all ?? 0,
         createdAt: w.createdAt.toISOString(),
         lastActivityAt: iso(activity.find((a) => a.workspaceId === id)?.at ?? null),
+        logoUrl: w.logoUrl ?? null,
+        periodEnd: sub && sub.plan.slug !== 'free' ? (sub.status === 'trial' ? sub.trialEndsAt ?? sub.currentPeriodEnd : sub.currentPeriodEnd).toISOString() : null,
+        members: memberCounts.find((m) => m.workspaceId === id)?._count._all ?? 0,
         actions: this.actions(w, sub?.status ?? null, actor, (sub?.plan.slug ?? 'free') === 'free'),
       });
     }

@@ -1,7 +1,7 @@
 // ADM-09 audit log viewer (filters incl. impersonation, before / after) + signed export (CSV with a `# sha256=` header line,
 // or JSON) as a platform job; the export is itself audited (`audit.export`). Also the invoices export job of ADM-05.
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import { renderStoredTextIn, type AdminAuditExportInput, type AdminAuditQuery, type AuditLogDto } from '@djaber/shared';
+import { renderStoredTextIn, type AdminAuditExportInput, type AdminAuditQuery, type AuditImpersonationDto, type AuditLogDto } from '@djaber/shared';
 import { Prisma, prisma, TenantContext, type Job } from '@djaber/db';
 import { AuditService } from '../../core/audit/audit.service';
 import { viewerLocale } from '../../core/i18n/viewer-locale';
@@ -11,11 +11,11 @@ import { algiersDay, algiersDayEnd, algiersDayStart, algiersStamp } from '../../
 import { AdminJobsService, sha256 } from './admin-jobs.service';
 import { DAY, assertUuid, entityName, type AdminActor } from './admin.util';
 import { auditTargetNames, entityWord } from './audit-targets';
-import { AUDIT_SEARCH_TARGETS, NO_TARGETS, auditOrderBy, auditSearchWhere, type AuditSearchTargets } from './audit-search';
+import { AUDIT_SEARCH_TARGETS, NO_TARGETS, auditOrderBy, auditOriginWhere, auditSearchWhere, type AuditSearchTargets } from './audit-search';
 
 const EXPORT_MAX_ROWS = 100_000;
 const PERIOD_DAYS: Record<string, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 };
-type Row = Prisma.AuditLogGetPayload<{ include: { actor: { select: { id: true; firstName: true; lastName: true } } } }>;
+type Row = Prisma.AuditLogGetPayload<{ include: { actor: { select: { id: true; firstName: true; lastName: true; avatarUrl: true } } } }>;
 
 @Injectable()
 export class AuditQueryService implements OnModuleInit {
@@ -39,6 +39,12 @@ export class AuditQueryService implements OnModuleInit {
     if (q.impersonationSessionId) and.push({ OR: [{ impersonationSessionId: q.impersonationSessionId }, { entity: 'ImpersonationSession', entityId: q.impersonationSessionId }] });
     if (q.impersonation === 'only') and.push({ impersonationSessionId: { not: null } });
     if (q.impersonation === 'exclude') and.push({ impersonationSessionId: null });
+    // back office V3 (BO-07 « Origine »): team · administrator inside a shop · shop · AI · automatic · API
+    if (q.origin) and.push(auditOriginWhere(q.origin));
+    // BO-07c « Rôle »: the role the person held when the line was written
+    if (q.actorRole?.length) and.push({ actorRole: { in: q.actorRole } });
+    // BO-02k « Administrateurs seulement »: what Djaber's team wrote, from the back office or during a session in a shop
+    if (q.adminOnly) and.push({ OR: [{ actorType: 'admin' }, { impersonationSessionId: { not: null } }] });
     if (q.from) and.push({ at: { gte: algiersDayStart(q.from) } });
     if (q.to) and.push({ at: { lt: algiersDayEnd(q.to) } });
     if (q.period && !q.from) and.push({ at: { gte: new Date(Date.now() - PERIOD_DAYS[q.period]! * DAY) } });
@@ -48,11 +54,21 @@ export class AuditQueryService implements OnModuleInit {
 
   private async dtos(rows: Row[]): Promise<AuditLogDto[]> {
     const wsIds = [...new Set(rows.map((r) => r.workspaceId).filter((x): x is string => !!x))];
-    const wss = wsIds.length ? await prisma.workspace.findMany({ where: { id: { in: wsIds } }, select: { id: true, name: true } }) : [];
+    const wss = wsIds.length ? await prisma.workspace.findMany({ where: { id: { in: wsIds } }, select: { id: true, name: true, logoUrl: true } }) : [];
     const users = rows.filter((r) => r.entity === 'User' && r.entityId).map((r) => r.entityId!);
     const targets = users.length ? await prisma.user.findMany({ where: { id: { in: users } }, select: { id: true, email: true } }) : [];
     const locale = viewerLocale();
     const names = await this.targetNames(rows, locale);
+    // back office V3 (spec 15 §4 / §5.9): a line written by an administrator inside a shop says so — the session's mode
+    // (looking / acting as the owner), the reason given when entering, the ticket it came from
+    const sessionIds = [...new Set(rows.map((r) => r.impersonationSessionId).filter((x): x is string => !!x))];
+    const sessions = sessionIds.length
+      ? await TenantContext.runSystem(() => prisma.impersonationSession.findMany({ where: { id: { in: sessionIds } }, select: { id: true, mode: true, reason: true, startedAt: true, endedAt: true, expiresAt: true, actionsCount: true, ticket: { select: { id: true, number: true } } } }))
+      : [];
+    const sessionOf = (id: string | null): AuditImpersonationDto | null => {
+      const s = id ? sessions.find((x) => x.id === id) : null;
+      return s ? { sessionId: s.id, mode: s.mode, reason: s.reason || null, startedAt: s.startedAt.toISOString(), endedAt: s.endedAt ? s.endedAt.toISOString() : null, expiresAt: s.expiresAt.toISOString(), actionsCount: s.actionsCount, ticket: s.ticket } : null;
+    };
     // workflow test 22/12: the kind of record in the reader's words (« Invitation plateforme · a…@djaber.ai »), never the stored name
     const kind = (entity: string) => entityWord(entity, locale === 'ar' || locale === 'en' ? locale : 'fr');
     return rows.map((r) => {
@@ -71,12 +87,12 @@ export class AuditQueryService implements OnModuleInit {
       return {
         id: r.id,
         at: r.at.toISOString(),
-        actor: { type: r.actorType, id: r.actorId, name, role: r.actorRole },
+        actor: { type: r.actorType, id: r.actorId, name, role: r.actorRole, ...(r.actor ? { avatarUrl: r.actor.avatarUrl ?? null } : {}) },
         action: r.action,
         target: { entity: r.entity, id: r.entityId, label, ...(ws ? { workspace: ws } : {}) },
         // journey J13r-10: a reason picked from a list is stored as a token (`§sales.cancel.reason.entry_error`) — read in words
         reason: renderStoredTextIn(r.reason, locale),
-        context: { ip: r.ip ? r.ip.replace(/\.\d+\.\d+$/, '.x.x') : null, userAgent: r.userAgent, impersonationSessionId: r.impersonationSessionId, twoFactor: r.actorType === 'admin' && (r.actor as { totpEnabled?: boolean } | null)?.totpEnabled === true },
+        context: { ip: r.ip ? r.ip.replace(/\.\d+\.\d+$/, '.x.x') : null, userAgent: r.userAgent, impersonationSessionId: r.impersonationSessionId, twoFactor: r.actorType === 'admin' && (r.actor as { totpEnabled?: boolean } | null)?.totpEnabled === true, ...(r.impersonationSessionId ? { impersonation: sessionOf(r.impersonationSessionId) } : {}) },
         before: (r.before as Record<string, unknown> | null) ?? null,
         after: (r.after as Record<string, unknown> | null) ?? null,
       };
@@ -89,7 +105,7 @@ export class AuditQueryService implements OnModuleInit {
   }
 
   // full-test 15/11 ADMIN-02: « 2FA ✓ » only for an actor whose account has 2FA on (a sign-in of such an account always asks for the code) — it was claimed for every admin row
-  private readonly include = { actor: { select: { id: true, firstName: true, lastName: true, totpEnabled: true } } } as const;
+  private readonly include = { actor: { select: { id: true, firstName: true, lastName: true, avatarUrl: true, totpEnabled: true } } } as const;
 
   /** The shops (name) and accounts (e-mail, first / last name) the search text names — ids only, bounded. */
   private async searchTargets(text?: string): Promise<AuditSearchTargets> {
@@ -134,7 +150,7 @@ export class AuditQueryService implements OnModuleInit {
   async export(input: AdminAuditExportInput, actor: AdminActor) {
     if (input.to < input.from) throw new AppException('VALIDATION_ERROR', {}, { to: 'validation.range' });
     const job = await this.jobs.create('audit_export', 'admin-audit-export', { ...input }, actor.userId);
-    await this.audit.write({ actorType: 'admin', actorId: actor.userId, actorRole: actor.platformRole, action: 'audit.export', entity: 'Job', entityId: job.id, after: { ...input }, ip: actor.ip, userAgent: actor.userAgent });
+    await this.audit.write({ actorType: 'admin', actorId: actor.userId, actorRole: actor.platformRole, action: 'audit.export', entity: 'Job', entityId: job.id, after: { ...input }, reason: input.reason || null, ip: actor.ip, userAgent: actor.userAgent });
     return { jobId: job.id };
   }
 
@@ -146,18 +162,20 @@ export class AuditQueryService implements OnModuleInit {
   private async runExport(job: Job) {
     const p = job.payload as AdminAuditExportInput;
     // J13-1: the same filters as the list the admin saw (action, target type, search, impersonation session included)
-    const where = this.where({ from: p.from, to: p.to, workspaceId: p.workspaceId, actorId: p.actorId, action: p.action, entity: p.entity, impersonation: p.impersonation, impersonationSessionId: p.impersonationSessionId, q: p.q });
+    const where = this.where({ from: p.from, to: p.to, workspaceId: p.workspaceId, actorId: p.actorId, action: p.action, entity: p.entity, impersonation: p.impersonation, impersonationSessionId: p.impersonationSessionId, origin: p.origin, actorRole: p.actorRole, q: p.q });
     const rows = await TenantContext.runSystem(() => prisma.auditLog.findMany({ where, include: this.include, orderBy: [{ at: 'asc' }, { id: 'asc' }], take: EXPORT_MAX_ROWS }));
-    const dtos = await this.dtos(rows);
+    // back office V3 (BO-07c « Inclure le détail avant / après »): `includeDiff: false` leaves the two snapshots out of the file
+    const withDiff = p.includeDiff !== false;
+    const dtos = (await this.dtos(rows)).map((d) => (withDiff ? d : { ...d, before: null, after: null }));
     const stamp = `${p.from}_${p.to}`;
     if (p.format === 'json') {
       const body = JSON.stringify({ from: p.from, to: p.to, count: dtos.length, entries: dtos });
       const hash = sha256(body);
       return { result: { format: 'json', rows: dtos.length, sha256: hash }, file: { body: Buffer.from(JSON.stringify({ sha256: hash, ...JSON.parse(body) })), name: `audit-${stamp}.json`, mime: 'application/json' } };
     }
-    const header = ['id', 'at', 'actorType', 'actorId', 'actorName', 'actorRole', 'action', 'entity', 'entityId', 'workspaceId', 'reason', 'ip', 'impersonationSessionId', 'before', 'after'];
+    const header = ['id', 'at', 'actorType', 'actorId', 'actorName', 'actorRole', 'action', 'entity', 'entityId', 'workspaceId', 'reason', 'ip', 'impersonationSessionId', ...(withDiff ? ['before', 'after'] : [])];
     const lines = [header.join(',')];
-    for (const d of dtos) lines.push([d.id, d.at, d.actor.type, d.actor.id, d.actor.name, d.actor.role, d.action, d.target.entity, d.target.id, d.target.workspace?.id ?? null, d.reason, d.context.ip, d.context.impersonationSessionId, d.before, d.after].map((c) => this.csvCell(c)).join(','));
+    for (const d of dtos) lines.push([d.id, d.at, d.actor.type, d.actor.id, d.actor.name, d.actor.role, d.action, d.target.entity, d.target.id, d.target.workspace?.id ?? null, d.reason, d.context.ip, d.context.impersonationSessionId, ...(withDiff ? [d.before, d.after] : [])].map((c) => this.csvCell(c)).join(','));
     const content = `${lines.join('\n')}\n`;
     const hash = sha256(content);
     return { result: { format: 'csv_signed', rows: dtos.length, sha256: hash }, file: { body: Buffer.from(`# sha256=${hash}\n${content}`, 'utf8'), name: `audit-${stamp}.csv`, mime: 'text/csv' } };

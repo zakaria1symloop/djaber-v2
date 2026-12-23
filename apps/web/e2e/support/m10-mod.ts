@@ -24,7 +24,7 @@ export async function loginAdmin(page: Page, a: ModAdmin, path = '/fr/admin') {
   a.usedWindow = window30();
   await page.getByRole('textbox', { name: 'Code à 6 chiffres 1' }).click();
   await page.keyboard.type(totp(a.secret));
-  await expectUrl(page, /\/fr\/(home|admin)/);
+  await expectUrl(page, /\/fr\/(home|admin|backoffice)/);
   if (path) {
     await page.goto(path);
     // the admin shell boots the session (GET /me) before the page heading shows

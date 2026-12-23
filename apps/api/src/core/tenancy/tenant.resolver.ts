@@ -2,7 +2,8 @@
 import { Injectable } from '@nestjs/common';
 import { prisma, TenantContext, NO_LIMITS, type TenantInfo, type TenantLimits, type MembershipRole } from '@djaber/db';
 import { AppException } from '../errors/app.exception';
-import { impersonationAllows } from '../privacy/mask';
+import { IMPERSONATION_POLICY_DEFAULTS, impersonationPolicyOf, impersonationRule, type ImpersonationRule } from '@djaber/shared';
+import { canPlatform } from '../rbac/permission-matrix';
 import { RedisService } from '../redis/redis.provider';
 import { loadConfig } from '../config/config.service';
 import type { AuthUser } from '../auth/decorators';
@@ -182,17 +183,18 @@ export class TenantResolver {
   }
 
   /**
-   * D21-bis read-only impersonation (01 §3.1): `X-Impersonation-Session` + the session token. Valid only while the session is
-   * open (`endedAt IS NULL AND expiresAt > now`), for its admin, whose role is still `super_admin|support`; otherwise
-   * `401 ADMIN_IMPERSONATION_EXPIRED`. The synthetic membership is `admin` + `readOnly`; every request increments
-   * `actionsCount` and is audited `impersonation.action` (the caller rejects non-GET requests afterwards).
+   * Administrator session inside a shop (01 §3.1, D21-bis; specs 15 §4): `X-Impersonation-Session` + the session token. Valid
+   * only while the session is open (`endedAt IS NULL AND expiresAt > now`), for its admin, whose role is still
+   * `super_admin|support`; otherwise `401 ADMIN_IMPERSONATION_EXPIRED`. A `read` session gets the synthetic membership
+   * `admin` + `readOnly`; a `write` session acts as the shop's `owner`. Every request increments `actionsCount` and is
+   * audited `impersonation.action` with the rule that refuses it, if any (`refused`: the caller answers 403 before the handler).
    */
   async forImpersonation(
     user: AuthUser,
     sessionId: string,
     claims: { imp?: string } | undefined,
-    req: { method: string; path: string; ip?: string | null; userAgent?: string | null },
-  ): Promise<TenantInfo> {
+    req: { method: string; path: string; ip?: string | null; userAgent?: string | null; permission?: string | null; accountRoute?: boolean },
+  ): Promise<{ info: TenantInfo; refused: ImpersonationRule | null }> {
     return TenantContext.runSystem(async () => {
       if (!/^[0-9a-f-]{36}$/i.test(sessionId) || (claims?.imp && claims.imp !== sessionId)) throw new AppException('ADMIN_IMPERSONATION_EXPIRED');
       const [session, u] = await Promise.all([
@@ -205,6 +207,11 @@ export class TenantResolver {
       if (!ctx) throw new AppException('ADMIN_IMPERSONATION_EXPIRED');
       // J13r-1: the per-user screens (notifications, preferences, saved views, sessions…) show the shop owner's rows
       const owner = await prisma.membership.findFirst({ where: { workspaceId: session.workspaceId, role: 'owner' }, select: { userId: true } });
+      // specs 15 §4: a write session acts as the owner, within the switches Djaber saved (platform setting `impersonation`)
+      const write = session.mode === 'write' && canPlatform(u.platformRole, 'admin.workspaces.act');
+      const mode = write ? 'write' : 'read';
+      const policy = write ? impersonationPolicyOf((await prisma.platformSetting.findUnique({ where: { key: 'impersonation' } }))?.value) : IMPERSONATION_POLICY_DEFAULTS;
+      const refused = impersonationRule(mode, { method: req.method, path: req.path, permission: req.permission, accountRoute: req.accountRoute }, policy);
       await prisma.impersonationSession.update({ where: { id: session.id }, data: { actionsCount: { increment: 1 } } });
       await prisma.auditLog.create({
         data: {
@@ -215,17 +222,18 @@ export class TenantResolver {
           action: 'impersonation.action',
           entity: 'ImpersonationSession',
           entityId: session.id,
-          after: { method: req.method, path: req.path.slice(0, 300), allowed: impersonationAllows(req.method, req.path) },
+          after: { method: req.method, path: req.path.slice(0, 300), allowed: !refused, mode, ...(refused ? { rule: refused } : {}) },
           impersonationSessionId: session.id,
           ip: req.ip ?? null,
           userAgent: req.userAgent?.slice(0, 300) ?? null,
         },
       });
-      return {
-        ...this.toInfo(ctx, { userId: u.id, role: 'admin' as MembershipRole, readOnly: true, platformRole: u.platformRole, emailVerified: true, userLocale: u.locale }),
+      const info: TenantInfo = {
+        ...this.toInfo(ctx, { userId: u.id, role: (write ? 'owner' : 'admin') as MembershipRole, readOnly: !write, hiddenSections: [], platformRole: u.platformRole, emailVerified: true, userLocale: u.locale }),
         suspended: false,
-        impersonation: { sessionId: session.id, adminId: u.id, ...(owner ? { ownerUserId: owner.userId } : {}) },
+        impersonation: { sessionId: session.id, adminId: u.id, ...(owner ? { ownerUserId: owner.userId } : {}), mode, policy },
       };
+      return { info, refused };
     });
   }
 

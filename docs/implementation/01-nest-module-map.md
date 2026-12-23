@@ -67,6 +67,7 @@ apps/api/src/modules
   sheets/           google-oauth, connection, row-sync, backfill
   integrations/     api-keys, outbound-webhooks, deliveries
   admin/            overview, workspaces, users, plans, subscriptions, ai-admin, presets, cms, audit, jobs-health, settings, moderation (+ trust levels), safety (abuse reports, blacklist, blocked words), support, platform-members, deletion-requests, viewers, impersonation (read-only)
+  backoffice/       routes `admin/bo/<area>` of the new back office (specs 15): home, shops, moderation, support, payments, ai (general instructions + figures), social, reports, journal, settings — one sub-module per area, registered by `BackofficeModule`; read models and a few writes on top of the admin services, never a second copy of a rule
   jobs/             Job entity service (progress/result), job controller
   uploads/          POST /uploads
   public/           cms public pages, pricing, status, data-deletion status, account-deletion page API
@@ -100,6 +101,7 @@ Each domain module folder: `x.module.ts`, `x.controller.ts` (HTTP only, thin), `
 | `sheets` | 03 §22, 05 §7 Sheets*, FL-11 | SET Integrations (Sheets), DLG Settings (Sheets) | orders(outbox), crypto |
 | `integrations` | 03 §18, 06 §4, §5, 05 §9 ApiKey/Webhook* | SET Integrations (keys, webhooks) | outbox |
 | `admin` | 03 §19, 05 §9, D36–D42 | ADM-01…17, DLG Platform admin | every module (read), audit |
+| `backoffice` | 15 (back office V3), 04 §17 | BO-01…BO-11 (page « Back office V3 — proposition ») | admin (services), ai (prompt section `platform_rules`), audit |
 | `jobs` | 06 §1 Jobs, 05 §9 Job | GLOBAL "Tâche en cours", job toasts | ws |
 | `uploads` | 06 §1 Uploads, 05 §9 Upload | DLG logo/avatar, composer image | storage |
 | `public` | 01 §4.1 public site, ADM-06, MSG-08 status | PUB * | admin(cms), billing(plans) |
@@ -130,7 +132,7 @@ express.raw (only /webhooks/*)  →  Helmet / CORS  →  RequestIdMiddleware  �
 - API keys: workspace bound to the key; header ignored.
 - Loads `{ workspaceId, membership(role, readOnly), subscription(plan limits, status), workspace.status, workspace.stockMode, workspace.locale, workspace.trustLevel }` into `TenantContext` (AsyncLocalStorage) once per request; cached in Redis 30 s keyed by `ws:<id>:ctx`, invalidated on membership/subscription/status change.
 - Suspended test = `Workspace.status === 'suspended'` (set only by an admin, ADM-02 "Suspendre"; never by billing) ⇒ `403 WORKSPACE_SUSPENDED` for every route except `GET /workspace`, `GET /billing/*`, `GET /credits`, `/me/*`, help/support (`/help/*`, `/support/*`). AI replies and outbound webhooks are stopped for suspended workspaces. `Subscription.status='expired'` is NOT a suspension: the workspace keeps working under free-plan limits (02 §5).
-- Platform-role users on merchant routes: no membership ⇒ 404 (D21); viewers use `/admin/*` routes only. Impersonation (D21-bis, R-F) = read-only session: header `X-Impersonation-Session: <token>` referencing an `ImpersonationSession(adminUserId, workspaceId, reason, ticketId?, startedAt, expiresAt = startedAt + 30 min, endedAt?, actionsCount)` with `endedAt IS NULL AND expiresAt > now` (else `401 ADMIN_IMPERSONATION_EXPIRED`); allowed only for `User.platformRole ∈ super_admin|support`; `TenantGuard` injects a synthetic `membership{ role:'admin', readOnly:true, impersonation:true }`, increments `actionsCount`, audits every request as `impersonation.action` with `actorType='admin'` + `impersonationSessionId`, and rejects every non-GET request with `403 ADMIN_IMPERSONATION_FORBIDDEN_ACTION` before the handler. There is no write mode.
+- Platform-role users on merchant routes: no membership ⇒ 404 (D21); viewers use `/admin/*` routes only. Impersonation (D21-bis, R-F) = read-only session: header `X-Impersonation-Session: <token>` referencing an `ImpersonationSession(adminUserId, workspaceId, reason, ticketId?, startedAt, expiresAt = startedAt + 30 min, endedAt?, actionsCount)` with `endedAt IS NULL AND expiresAt > now` (else `401 ADMIN_IMPERSONATION_EXPIRED`); allowed only for `User.platformRole ∈ super_admin|support`; `TenantGuard` injects a synthetic `membership{ role:'admin', readOnly:true, impersonation:true }`, increments `actionsCount`, audits every request as `impersonation.action` with `actorType='admin'` + `impersonationSessionId`, and rejects every non-GET request with `403 ADMIN_IMPERSONATION_FORBIDDEN_ACTION` before the handler. There is no write mode. Since specs 15 §4 a session carries a `mode` (`read` | `write`): a `write` session (key `admin.workspaces.act`) acts as the owner of the shop except what `impersonationRule` (`@djaber/shared`) refuses — the owner's account, the shop's billing, deleting / transferring the shop, and what the four switches of the platform setting `impersonation` keep closed; a refusal is `403 ADMIN_IMPERSONATION_FORBIDDEN_ACTION { rule, mode }`; every request of a session is audited under the administrator.
 
 ### 3.2 `@RequirePermission('<group>.<action>')` — the single permission table
 
@@ -189,10 +191,11 @@ express.raw (only /webhooks/*)  →  Helmet / CORS  →  RequestIdMiddleware  �
 | Key | super_admin | support | moderator | finance | read | Covers |
 |---|---|---|---|---|---|---|
 | `admin.<area>.read` (one key per area) | ● | ● | ● | ● | ● | every `GET /admin/*` of the area; viewers `GET /admin/conversations*`, `GET /admin/products*` are `admin.workspaces.read` (PII masked for every role except super_admin) |
-| `admin.overview.write` | ● | — | — | — | — | — (no write; reserved) |
+| `admin.overview.write` | ● | — | — | — | — | `POST /admin/bo/reports/exports` for every report except revenue (specs 15 §5.8) |
 | `admin.workspaces.write` | ● | — | — | — | — | create workspace for client, `PATCH /admin/workspaces/:id`, suspend / reactivate, extend trial, change plan, schedule / cancel deletion, `POST /admin/channels/:id/release` |
 | `admin.workspaces.credits` | ● | ● (≤ 1 000) | — | ● | — | `POST /admin/workspaces/:id/credits` (the service rejects > 1 000 for `support` with `403 ADMIN_CREDIT_GRANT_LIMIT {max: 1000}`, 11 §12.1) |
 | `admin.workspaces.impersonate` | ● | ● | — | — | — | `GET\|POST /admin/impersonation/sessions`, `DELETE /admin/impersonation/sessions/:id` (read-only sessions, D21-bis) |
+| `admin.workspaces.act` | ● | ● | — | — | — | `POST /admin/impersonation/sessions { mode: 'write' }` — the administrator acts inside the shop as its owner (specs 15 §4) |
 | `admin.workspaces.unmask` | ● | — | — | — | — | `POST /admin/conversations/:id/unmask` |
 | `admin.users.write` | ● | — | — | — | — | `PATCH\|DELETE /admin/users/:id`, resend-verification / reset-password / disable-2fa / revoke-sessions / block / unblock |
 | `admin.billing.write` | ● | — | — | ● | — | plans (+ versions, archive, migrate), subscriptions (create/patch/cancel/discount/resend-dunning), invoices `mark-paid` + export, credit packs, promo codes, credit-pricing versions |

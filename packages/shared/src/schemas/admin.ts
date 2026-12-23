@@ -5,17 +5,21 @@
 // Every admin write that touches a merchant carries `reason` (≥ 10 chars ⇒ else 422 ADMIN_REASON_REQUIRED, `fields.reason`).
 import { z } from 'zod';
 import { WILAYA_COUNT } from '../geo';
+import { IMPERSONATION_MODES, type ImpersonationMode, type ImpersonationPolicy } from '../impersonation';
 import {
   AiCapabilityValues,
   AiProviderKeyValues,
+  ChannelPlatformValues,
   CmsLocaleStatusValues,
   CmsStatusValues,
   CmsTypeValues,
+  CourierProviderValues,
   DataDeletionStatusValues,
   DeletionStatusValues,
   InvoiceKindValues,
   InvoiceStatusValues,
   LocaleValues,
+  PaymentMethodBillingValues,
   PlatformRoleValues,
   PresetBadgeValues,
   PromoKindValues,
@@ -145,9 +149,31 @@ export const AdminWorkspacesQuerySchema = z
     minRevenue: z.coerce.number().int().min(0).optional(),
     maxRevenue: z.coerce.number().int().min(0).optional(),
     trustLevel: csv(z.enum(TrustLevelValues)).optional(),
+    // back office V3 (spec 15 §5.2, BO-02c) — filters by relation, all optional
+    /** couriers the shop has an active account with */
+    courier: csv(z.enum(CourierProviderValues)).optional(),
+    /** networks of its connected pages */
+    platform: csv(z.enum(ChannelPlatformValues)).optional(),
+    /** its AI agents: one is active · none active but one paused · no active nor paused agent */
+    agentState: z.enum(['active', 'paused', 'none']).optional(),
+    /** end of the trial or of the paid period (Africa/Algiers days): today · within 7 / 30 days · already passed */
+    renewal: z.enum(['today', '7d', '30d', 'overdue']).optional(),
+    /** a page whose Meta connection must be redone (`Channel.status = needs_reconnect`) */
+    needsReconnect: bool.optional(),
+    /** orders placed in the last 30 days */
+    minOrders: z.coerce.number().int().min(0).optional(),
+    maxOrders: z.coerce.number().int().min(0).optional(),
+    /** the person who owns the shop (owner's test of 23/12: a list is filtered by its relations) */
+    ownerId: z.string().uuid().optional(),
+    /** « Suivi » of BO-02c: no support ticket waits (neither open nor waiting for the shop) */
+    noOpenTicket: bool.optional(),
+    /** « Suivi » of BO-02c: a report against the shop is not closed yet (`Report.targetWorkspaceId`, open or in review) */
+    reported: bool.optional(),
     q,
   })
   .strict();
+/** Sort fields of `GET /admin/workspaces` (`-createdAt` by default); the computed ones were added for the back office V3 list. */
+export const ADMIN_WORKSPACE_SORTS = ['createdAt', 'name', 'status', 'plan', 'periodEnd', 'creditsUsed', 'pages', 'orders', 'lastActivityAt'] as const;
 export type AdminWorkspacesQuery = z.infer<typeof AdminWorkspacesQuerySchema>;
 export type AdminWorkspaceRowDto = {
   id: string;
@@ -166,6 +192,12 @@ export type AdminWorkspaceRowDto = {
   conversations30d: number;
   createdAt: string;
   lastActivityAt: string | null;
+  /** back office V3: end of the trial or of the paid period; null on the free plan */
+  periodEnd?: string | null;
+  /** back office V3: members of the shop, its owner included */
+  members?: number;
+  /** back office V3: the logo the shop uploaded (its picture in the lists); null when it has none */
+  logoUrl?: string | null;
   /** keys: open, impersonate, change_plan, add_credits, remove_credits, extend_trial, suspend, reactivate, schedule_deletion, cancel_deletion */
   actions: ActionDescriptor[];
 };
@@ -270,6 +302,8 @@ export const AdminUsersQuerySchema = z
     totpEnabled: bool.optional(),
     lastLogin: z.enum(['7d', '30d', '90d', 'never', 'over90d']).optional(),
     workspaceId: id.optional(),
+    /** back office V3 (BO-02d « Rôle »): the role held in a shop (in the shop of `workspaceId` when both are given) */
+    memberRole: csv(z.enum(['owner', 'admin', 'operator'])).optional(),
     q,
   })
   .strict();
@@ -279,6 +313,8 @@ export type AdminUserRowDto = {
   firstName: string;
   lastName: string;
   email: string;
+  /** the person's photo (back office V3: the picture of the « Personne » cell); null when the person has none */
+  avatarUrl?: string | null;
   phone: string | null;
   emailVerified: boolean;
   totpEnabled: boolean;
@@ -290,6 +326,8 @@ export type AdminUserRowDto = {
   createdAt: string;
   /** keys: open, resend_verification, reset_password, disable_2fa, revoke_sessions, promote, block, unblock, schedule_deletion */
   actions: ActionDescriptor[];
+  /** « Appareils » (BO-02g): the sessions the person has open today (a browser or a phone each); given by the list */
+  openSessions?: number;
 };
 export type AdminUserDetailDto = AdminUserRowDto & {
   locale: 'fr' | 'ar' | 'en';
@@ -379,13 +417,28 @@ export const AdminSubscriptionsQuerySchema = z
     cycle: csv(z.enum(['monthly', 'yearly', 'none'])).optional(),
     method: csv(z.string().max(30)).optional(),
     renewal: z.enum(['lt7d', 'overdue']).optional(),
+    // back office V3 (spec 15 §5.5, BO-06) — all optional: one shop; the term (`currentPeriodEnd`) between two Africa/Algiers
+    // days. `sort`: `currentPeriodEnd` (default) · `workspace` · `plan` · `status` · `amount`, `-` = descending.
+    workspaceId: id.optional(),
+    from: day.optional(),
+    to: day.optional(),
+    // owner's test of 23/12 (a list is filtered by its relations) — records picked by id, beside the slug / text filters above:
+    /** the offer the shop is on (`planSlug` keeps working) */
+    planId: csv(id).optional(),
+    /** the person who owns the shop */
+    ownerId: id.optional(),
+    /** the promo code whose discount the subscription carries */
+    promoId: csv(id).optional(),
     q,
   })
   .strict();
 export type AdminSubscriptionsQuery = z.infer<typeof AdminSubscriptionsQuerySchema>;
 export type AdminSubscriptionRowDto = {
   id: string;
-  workspace: { id: string; name: string };
+  /** `logoUrl`: the picture of the shop in the back office lists (null when it has none) */
+  workspace: { id: string; name: string; logoUrl?: string | null };
+  /** the shop's owner (BO-06: the line under the shop's name) */
+  owner?: AdminUserRef | null;
   plan: { id: string; slug: string; name: string };
   status: 'trial' | 'active' | 'dunning' | 'expired' | 'cancelled';
   dunningStage: 'd_minus_7' | 'd0' | 'd_plus_3' | 'expired' | null;
@@ -398,6 +451,8 @@ export type AdminSubscriptionRowDto = {
   nextPlan: { id: string; slug: string; name: string } | null;
   nextCycle: 'monthly' | 'yearly' | null;
   discountPct: number | null;
+  /** the promo code whose discount the subscription carries (the `promoId` filter); null when it has none */
+  promo?: { id: string; code: string } | null;
   currentPeriodStart: string;
   currentPeriodEnd: string;
   trialEndsAt: string | null;
@@ -431,10 +486,48 @@ export const AdminDiscountSchema = z
   });
 export type AdminDiscountInput = z.infer<typeof AdminDiscountSchema>;
 export const AdminInvoicesQuerySchema = z
-  .object({ ...paging, status: csv(z.enum(InvoiceStatusValues)).optional(), kind: csv(z.enum(InvoiceKindValues)).optional(), from: day.optional(), to: day.optional(), workspaceId: id.optional(), q })
+  .object({
+    ...paging,
+    status: csv(z.enum(InvoiceStatusValues)).optional(),
+    kind: csv(z.enum(InvoiceKindValues)).optional(),
+    from: day.optional(),
+    to: day.optional(),
+    workspaceId: id.optional(),
+    // back office V3 (spec 15 §5.5, BO-06b / BO-06c) — all optional. `sort`: `date` (default, newest first) · `number` ·
+    // `amount` · `dueAt` · `status` · `workspace`, `-` = descending.
+    /** one invoice (the side sheet opened from a link) */
+    id: id.optional(),
+    /** how it was paid */
+    method: csv(z.enum(PaymentMethodBillingValues)).optional(),
+    /** plan of the subscription the invoice belongs to */
+    planSlug: csv(z.string().max(60)).optional(),
+    /** what waits for a payment to be recorded: every unpaid invoice, and the coming renewals of the shops that pay by hand */
+    toRecord: bool.optional(),
+    // owner's test of 23/12 (a list is filtered by its relations) — records picked by id, all optional:
+    /** the offer of the subscription the invoice bills (`planSlug` keeps working) */
+    planId: csv(id).optional(),
+    /** the person who owns the shop */
+    ownerId: id.optional(),
+    /** the credit pack the invoice bills */
+    packId: csv(id).optional(),
+    /** the administrator who recorded a payment received on the invoice */
+    recordedById: id.optional(),
+    /** how the shop pays its subscription: by card (`chargily`) or by hand (`manual`: transfer, CCP, cash) */
+    provider: csv(z.enum(['chargily', 'manual', 'none'])).optional(),
+    /** the term of the invoice between two Africa/Algiers days (`from` / `to` read the day it was issued) */
+    dueFrom: day.optional(),
+    dueTo: day.optional(),
+    q,
+  })
   .strict();
 export type AdminInvoicesQuery = z.infer<typeof AdminInvoicesQuerySchema>;
-export type AdminInvoiceRowDto = InvoiceDto & { workspace: { id: string; name: string }; actions: ActionDescriptor[] };
+export type AdminInvoiceRowDto = InvoiceDto & {
+  /** `logoUrl`: the picture of the shop in the back office lists (null when it has none) */
+  workspace: { id: string; name: string; logoUrl?: string | null };
+  /** the subscription the invoice belongs to (BO-06b: its plan under the number; BO-06c: who pays by hand, who is in dunning) */
+  subscription?: { id: string; status: AdminSubscriptionRowDto['status']; provider: AdminSubscriptionRowDto['provider']; plan: { slug: string; name: string } } | null;
+  actions: ActionDescriptor[];
+};
 /** `GET /admin/invoices/export?from&to&format` → 202 `{ jobId }` (poll `GET /admin/jobs/:id`). */
 export const AdminInvoicesExportQuerySchema = z.object({ from: day, to: day, format: z.enum(['csv', 'xlsx']).default('csv') }).strict();
 /** `GET /admin/payments` — tab "Paiements manuels" (default `provider=manual`). */
@@ -468,8 +561,33 @@ export type AdminUpdatePackInput = z.infer<typeof AdminUpdatePackSchema>;
 export type CreditPackAdminDto = CreditPackDto & { nameI18n: LocalizedText; storeTier: string | null; isActive: boolean; visibleWeb: boolean; visibleMobile: boolean; sales30d: number; sortOrder: number; purchases: number; actions: ActionDescriptor[] };
 /** `GET /admin/credit-packs` meta.kpis */
 export type AdminPacksKpis = { packsSold30d: { total: number; web: number; mobile: number }; netDzd30d: number; activeCodes: number; codesExpiringThisWeek: number; creditsGranted30d: number; buyingWorkspacesPct: number };
-export const AdminPackPurchasesQuerySchema = z.object({ ...paging, channel: csv(z.enum(['web', 'google_play', 'app_store'])).optional(), status: csv(z.enum(['pending', 'validated', 'credited', 'refunded', 'failed', 'invalid'])).optional(), from: day.optional(), to: day.optional(), q }).strict();
-export type AdminPackPurchaseRowDto = { id: string; workspace: { id: string; name: string }; pack: { id: string; slug: string; name: string; credits: number }; channel: string; status: string; amount: number; storeTransactionId: string | null; createdAt: string; creditedAt: string | null; refundedAt: string | null };
+/**
+ * Back office V3 (spec 15 §5.5, BO-06d): `packId` and `workspaceId` filter by relation; `sort`: `createdAt` (default, newest
+ * first) · `workspace` · `pack` · `amount` · `channel` · `status`, `-` = descending; `q` also reads the store transaction
+ * and the invoice number. Owner's test of 23/12: `ownerId` (the owner of the shop), `purchasedById` (the account that
+ * bought) and `method` (how a purchase made on the site was paid).
+ */
+export const AdminPackPurchasesQuerySchema = z
+  .object({ ...paging, channel: csv(z.enum(['web', 'google_play', 'app_store'])).optional(), status: csv(z.enum(['pending', 'validated', 'credited', 'refunded', 'failed', 'invalid'])).optional(), from: day.optional(), to: day.optional(), packId: csv(id).optional(), workspaceId: id.optional(), ownerId: id.optional(), purchasedById: id.optional(), method: csv(z.enum(PaymentMethodBillingValues)).optional(), q })
+  .strict();
+export type AdminPackPurchaseRowDto = {
+  id: string;
+  /** `logoUrl`: the picture of the shop in the back office lists (null when it has none) */
+  workspace: { id: string; name: string; logoUrl?: string | null };
+  pack: { id: string; slug: string; name: string; credits: number };
+  channel: string;
+  status: string;
+  amount: number;
+  storeTransactionId: string | null;
+  createdAt: string;
+  creditedAt: string | null;
+  refundedAt: string | null;
+  /** the invoice of a paid purchase and how it was paid (BO-06d « SITE · CIB ») */
+  invoice?: { id: string; number: string } | null;
+  method?: string | null;
+  /** the account that bought the pack (a member of the shop) */
+  purchasedBy?: AdminUserRef | null;
+};
 
 const promoFields = {
   kind: z.enum(PromoKindValues),
@@ -500,7 +618,25 @@ export const AdminUpdatePromoSchema = z
   .object({ maxUses: promoFields.maxUses, validFrom: promoFields.validFrom, validTo: promoFields.validTo, notes: promoFields.notes, planSlugs: z.array(z.string().trim().max(60)).max(20).optional(), isActive: z.boolean().optional(), value: int(1, 10_000_000).optional(), periods: promoFields.periods })
   .strict();
 export type AdminUpdatePromoInput = z.infer<typeof AdminUpdatePromoSchema>;
-export const AdminPromoQuerySchema = z.object({ ...paging, state: csv(z.enum(['active', 'used', 'expired', 'inactive'])).optional(), kind: csv(z.enum(PromoKindValues)).optional(), q }).strict();
+/**
+ * `sort` (back office V3, BO-06e): `createdAt` (default, newest first) · `code` · `value` · `uses` · `state`, `-` = descending.
+ * Owner's test of 23/12 (a list is filtered by its relations): `createdById` the administrator who created the code ·
+ * `targetWorkspaceId` the shop the code is reserved for · `usedByWorkspaceId` a shop that used it · `planId` an offer it
+ * is limited to · `target` who may use it.
+ */
+export const AdminPromoQuerySchema = z
+  .object({
+    ...paging,
+    state: csv(z.enum(['active', 'used', 'expired', 'inactive'])).optional(),
+    kind: csv(z.enum(PromoKindValues)).optional(),
+    createdById: id.optional(),
+    targetWorkspaceId: id.optional(),
+    usedByWorkspaceId: id.optional(),
+    planId: csv(id).optional(),
+    target: csv(z.enum(PromoTargetValues)).optional(),
+    q,
+  })
+  .strict();
 export type PromoCodeDto = {
   id: string;
   code: string;
@@ -686,6 +822,8 @@ export type AgentPresetAdminDto = {
   sortOrder: number;
   archivedAt: string | null;
   agents: number;
+  /** list only: the shops that have at least one agent created from the template (back office BO-09g « Boutiques ») */
+  shops?: number;
   /** keys: edit, duplicate, preview, archive, restore, delete */
   actions: ActionDescriptor[];
   /** detail only */
@@ -782,6 +920,21 @@ export type CmsPreviewLinkDto = { url: string; expiresAt: string };
 // =============================================================================================================================
 // ADM-09 audit log
 // =============================================================================================================================
+/**
+ * Back office V3 (spec 15 §5.9, BO-07 « Origine »): who wrote a line. `team` = a member of Djaber's team from the back
+ * office · `in_shop` = an administrator inside a shop (an impersonation session, spec 15 §4) · `shop` = a member of the
+ * shop · `ai` = the AI agent · `system` = an automatic process or a courier · `api` = the shop's API key.
+ */
+export const AUDIT_ORIGINS = ['team', 'in_shop', 'shop', 'ai', 'system', 'api'] as const;
+export type AuditOrigin = (typeof AUDIT_ORIGINS)[number];
+/** Sort fields of `GET /admin/audit-logs` (`-at` by default; `actor` = the person's name, `kind` = the action). */
+export const AUDIT_SORTS = ['at', 'actor', 'kind', 'reason'] as const;
+/**
+ * Back office V3 (BO-07c « Rôle »): the role the person held when the line was written (`AuditLog.actorRole`) — a role of
+ * Djaber's team (`read` … `super_admin`) or a role in the shop (`owner`, `admin`, `operator`).
+ */
+export const AUDIT_ACTOR_ROLES = ['super_admin', 'support', 'moderator', 'finance', 'read', 'owner', 'admin', 'operator'] as const;
+export type AuditActorRole = (typeof AUDIT_ACTOR_ROLES)[number];
 export const AdminAuditQuerySchema = z
   .object({
     ...paging,
@@ -794,25 +947,36 @@ export const AdminAuditQuerySchema = z
     to: day.optional(),
     period: z.enum(['24h', '7d', '30d', '90d']).optional(),
     impersonation: z.enum(['only', 'exclude']).optional(),
+    origin: z.enum(AUDIT_ORIGINS).optional(),
+    actorRole: csv(z.enum(AUDIT_ACTOR_ROLES)).optional(),
+    /** « Administrateurs seulement » (BO-02k): the lines Djaber's team wrote — from the back office or inside a shop */
+    adminOnly: bool.optional(),
     q,
   })
   .strict();
 export type AdminAuditQuery = z.infer<typeof AdminAuditQuerySchema>;
+/**
+ * The session of an administrator inside a shop (spec 15 §4) a line was written in: `mode` `read` (looking) or `write`
+ * (acting as the owner), the reason the administrator gave when entering, the ticket it was opened from.
+ */
+export type AuditImpersonationDto = { sessionId: string; mode: ImpersonationMode; reason: string | null; startedAt: string; endedAt: string | null; expiresAt: string; actionsCount: number; ticket: { id: string; number: string } | null };
 export type AuditLogDto = {
   id: string;
   at: string;
-  actor: { type: string; id: string | null; name: string; role: string | null };
+  /** `avatarUrl`: the person's photo (back office V3: the picture of the « Qui » cell); absent for the system, the AI, an API key */
+  actor: { type: string; id: string | null; name: string; role: string | null; avatarUrl?: string | null };
   action: string;
-  target: { entity: string; id: string | null; label: string; workspace?: { id: string; name: string } };
+  /** `workspace.logoUrl`: the logo the shop uploaded (the picture of the « Boutique » cell) */
+  target: { entity: string; id: string | null; label: string; workspace?: { id: string; name: string; logoUrl?: string | null } };
   reason: string | null;
-  context: { ip: string | null; userAgent: string | null; impersonationSessionId: string | null; twoFactor: boolean };
+  context: { ip: string | null; userAgent: string | null; impersonationSessionId: string | null; twoFactor: boolean; /** back office V3: the session when the line was written by an administrator inside a shop */ impersonation?: AuditImpersonationDto | null };
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
 };
 /** `POST /admin/audit-logs/export` (`admin.audit.export`) → 202 `{ jobId }`; the CSV starts with `# sha256=<hex of the rest>`; the export is itself audited (`audit.export`). */
 export const AdminAuditExportSchema = z
   // journeys 16/11 J13-1: every filter of the list (action, target type, search, impersonation session) — the export holds what the dialog counts
-  .object({ format: z.enum(['csv_signed', 'json']).default('csv_signed'), from: day, to: day, workspaceId: id.optional(), actorId: id.optional(), action: z.array(z.string().max(80)).max(20).optional(), entity: z.array(z.string().max(60)).max(20).optional(), impersonation: z.enum(['only', 'exclude']).optional(), impersonationSessionId: id.optional(), q })
+  .object({ format: z.enum(['csv_signed', 'json']).default('csv_signed'), from: day, to: day, workspaceId: id.optional(), actorId: id.optional(), action: z.array(z.string().max(80)).max(20).optional(), entity: z.array(z.string().max(60)).max(20).optional(), impersonation: z.enum(['only', 'exclude']).optional(), impersonationSessionId: id.optional(), q, /** back office V3 (BO-07c): the origin filter of the list · without the before / after columns when `false` · why the file is taken (written on the `audit.export` line) */ origin: z.enum(AUDIT_ORIGINS).optional(), includeDiff: z.boolean().optional(), reason: z.string().trim().max(500, 'validation.length').optional(), /** the « Rôle » filter of the list */ actorRole: z.array(z.enum(AUDIT_ACTOR_ROLES)).max(AUDIT_ACTOR_ROLES.length).optional() })
   .strict();
 export type AdminAuditExportInput = z.infer<typeof AdminAuditExportSchema>;
 /** `GET /admin/jobs/:id` — admin export jobs (audit, invoices, CMS translation) of the caller. */
@@ -824,7 +988,7 @@ export type AdminJobDto = { id: string; kind: string; status: 'queued' | 'runnin
 /** `POST /admin/platform-members/invitations` — `@djaber.ai` only (`ADMIN_EMAIL_DOMAIN_INVALID`); role ≠ none. */
 export const AdminInviteMemberSchema = z.object({ email: z.string({ required_error: 'validation.required' }).trim().toLowerCase().email('validation.email'), platformRole: z.enum(PlatformRoleValues) }).strict();
 export type AdminInviteMemberInput = z.infer<typeof AdminInviteMemberSchema>;
-export type PlatformMemberDto = { userId: string; firstName: string; lastName: string; email: string; platformRole: string; totpEnabled: boolean; accessBlocked: boolean; /** day (YYYY-MM-DD) the 2FA rule applies again while the owner's dated pause runs (ADMIN-12) */ twoFaRequiredFrom?: string | null; lastAction: { action: string; at: string } | null; lastLoginAt: string | null; actions: ActionDescriptor[] };
+export type PlatformMemberDto = { userId: string; firstName: string; lastName: string; email: string; /** the member's photo (back office V3 « Équipe ») */ avatarUrl?: string | null; platformRole: string; totpEnabled: boolean; accessBlocked: boolean; /** day (YYYY-MM-DD) the 2FA rule applies again while the owner's dated pause runs (ADMIN-12) */ twoFaRequiredFrom?: string | null; lastAction: { action: string; at: string } | null; lastLoginAt: string | null; actions: ActionDescriptor[] };
 export type PlatformInvitationDto = { id: string; email: string; platformRole: string; invitedBy: AdminUserRef | null; expiresAt: string; createdAt: string; acceptedAt: string | null };
 export type PlatformTeamDto = { members: PlatformMemberDto[]; invitations: PlatformInvitationDto[] };
 export const AdminDeletionRequestsQuerySchema = z.object({ ...paging, status: csv(z.enum(DeletionStatusValues)).optional(), q }).strict();
@@ -899,11 +1063,12 @@ export type AdminViewerProductRowDto = { id: string; name: string; sku: string |
 export type AdminViewerProductDto = AdminViewerProductRowDto & { description: string | null; category: string | null; images: { url: string; flag: string | null }[]; variants: { id: string; name: string; sku: string | null; price: number | null; stock: number }[]; moderationHistory: { at: string; status: string; decision: string | null; note: string | null }[] };
 
 /** `POST /admin/impersonation/sessions` (`admin.workspaces.impersonate`: super_admin, support). No `mode` field exists (read-only only). */
-export const AdminImpersonateSchema = z.object({ workspaceId: id, reason, ticketId: id.optional() }).strict();
+/** `mode` (spec 15 §4): `read` (default) looks at the shop; `write` acts in it as its owner — needs `admin.workspaces.act`. */
+export const AdminImpersonateSchema = z.object({ workspaceId: id, reason, ticketId: id.optional(), mode: z.enum(IMPERSONATION_MODES).optional() }).strict();
 export type AdminImpersonateInput = z.infer<typeof AdminImpersonateSchema>;
-export type ImpersonationStartDto = { sessionId: string; token: string; expiresAt: string; workspace: { id: string; name: string } };
+export type ImpersonationStartDto = { sessionId: string; token: string; expiresAt: string; workspace: { id: string; name: string }; mode: ImpersonationMode; policy: ImpersonationPolicy };
 export const AdminImpersonationQuerySchema = z.object({ ...paging, adminUserId: id.optional(), workspaceId: id.optional(), from: day.optional(), to: day.optional(), active: bool.optional() }).strict();
-export type ImpersonationSessionDto = { id: string; admin: AdminUserRef; workspace: { id: string; name: string }; reason: string; ticketId: string | null; startedAt: string; expiresAt: string; endedAt: string | null; actionsCount: number; active: boolean };
+export type ImpersonationSessionDto = { id: string; admin: AdminUserRef; workspace: { id: string; name: string }; reason: string; ticketId: string | null; startedAt: string; expiresAt: string; endedAt: string | null; actionsCount: number; active: boolean; mode: ImpersonationMode };
 
 // --- super admin notifications (owner request 09/11: « des notifications pour l'admin, pour tout, en temps réel ») -------
 /** The platform events a member of the Djaber team is told about (`Notification(type = platform_admin)`, `data.kind`). */

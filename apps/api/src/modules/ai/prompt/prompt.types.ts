@@ -50,5 +50,10 @@ export type PromptContext = {
   customer?: { name?: string; phone?: string; phone2?: string; wilaya?: string; commune?: string; address?: string } | null;
   /** full-test 15/11 AI-CHAT-05: what the customer chose for the order being taken (CURRENT ORDER line) */
   chosen?: { productId: string; variantId: string | null; quantity: number | null }[] | null;
+  /**
+   * Back office V3 (spec 15 §5.6): the general instructions Djaber's administrators wrote for every shop
+   * (`PlatformSetting ai_instructions`). Absent or empty ⇒ no PLATFORM RULES block: the prompt is unchanged.
+   */
+  platformInstructions?: string | null;
 };
 export type PromptSection = { key: string; text: string };

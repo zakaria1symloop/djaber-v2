@@ -7,7 +7,7 @@
 import { formatDateTime, formatMoney, MODERATION_REASON_TEMPLATES, type AppLocale, type ModerationDecision, type ModerationItemDetailDto, type ModerationItemDto } from '@djaber/shared';
 import { Button, DecisionChip, FlaggedField, FlagImageTile, FormAlert, Ltr, NotFoundState, Pill, Skeleton, Textarea, toast } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AdminQueryError } from '@/features/admin/admin-page';
 import { ApiError } from '@/lib/api';
 import { reasonText } from '@/lib/actions';
@@ -26,7 +26,20 @@ const fieldName = (t: ReturnType<typeof useT>, f: string) => {
   return key ? t(key) : f;
 };
 
-export function ReviewPanel({ id, fallback, canWrite, onDecided }: { id: string; fallback?: ModerationItemDto; canWrite: boolean; onDecided: (id: string) => void }) {
+export function ReviewPanel({
+  id,
+  fallback,
+  canWrite,
+  onDecided,
+  extra,
+}: {
+  id: string;
+  fallback?: ModerationItemDto;
+  canWrite: boolean;
+  onDecided: (id: string) => void;
+  /** back office: the whole product (reference, stock, variants, key words, history of the shop), drawn between the fields and the decision; null until the detail is loaded */
+  extra?: (detail: ModerationItemDetailDto | null) => ReactNode;
+}) {
   const t = useT();
   const q = useModerationItem(id);
   // a conflict (409 already decided) refetches the item: the body remounts in its decided state and keeps the notice
@@ -66,6 +79,7 @@ export function ReviewPanel({ id, fallback, canWrite, onDecided }: { id: string;
       canWrite={canWrite}
       onDecided={onDecided}
       notice={notice?.id === item.id ? notice.text : null}
+      extra={extra ? extra(q.data ?? null) : undefined}
       onConflict={(text) => {
         setNotice({ id: item.id, text });
         void q.refetch();
@@ -88,12 +102,14 @@ function PanelBody({
   onDecided,
   notice,
   onConflict,
+  extra,
 }: {
   item: ModerationItemDetailDto;
   canWrite: boolean;
   onDecided: (id: string) => void;
   notice: string | null;
   onConflict: (text: string) => void;
+  extra?: ReactNode;
 }) {
   const t = useT();
   const locale = useLocaleCode() as AppLocale;
@@ -178,7 +194,10 @@ function PanelBody({
           <div className="mt-4 grid grid-cols-4 gap-2">
             {p.images.map((img, i) => (
               <div key={i} className="flex flex-col gap-1">
-                <FlagImageTile src={img.url} alt={t('adminMod.panel.image', { n: i + 1 })} flag={img.flag} />
+                {/* owner's test of 23/12: a photo is looked at full size before a decision — it opens in its own tab */}
+                <a href={img.url} target="_blank" rel="noreferrer" title={t('adminMod.panel.imageOpen', { n: i + 1 })} className="block rounded-card outline-none focus-visible:ring-2 focus-visible:ring-white/70" data-testid="mod-photo">
+                  <FlagImageTile src={img.url} alt={t('adminMod.panel.image', { n: i + 1 })} flag={img.flag} />
+                </a>
                 {fieldToggle(`image:${i + 1}`) ? (
                   <label className="inline-flex items-center gap-1 ts-label-micro text-text-muted">
                     <input type="checkbox" className="size-3 accent-white" checked={isRefused(`image:${i + 1}`)} onChange={() => toggleField(`image:${i + 1}`)} />
@@ -188,6 +207,10 @@ function PanelBody({
               </div>
             ))}
           </div>
+        ) : p ? (
+          <p className="mt-4 rounded-card border border-dashed border-line-edge px-3 py-2.5 text-[13px] text-text-secondary" data-testid="mod-no-photo">
+            {t('adminMod.panel.noPhoto')}
+          </p>
         ) : null}
 
         <div className="mt-4 flex flex-col gap-3">
@@ -279,6 +302,8 @@ function PanelBody({
             </FlaggedField>
           ) : null}
         </div>
+
+        {extra}
 
         {item.appeal ? (
           <div className="mt-4 rounded-card border border-line-hairline px-3 py-2.5" data-testid="mod-panel-appeal">

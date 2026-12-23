@@ -7347,5 +7347,7 @@
  "adminMod.ai.decided.approved": "The AI approved this product alone. You can still remove it.",
  "adminMod.ai.decided.rejected": "The AI refused this product alone. The shop received this reason and can contest.",
  "adminMod.ai.advice": "This is an opinion: the decision is yours.",
- "adminMod.ai.by": "AI"
+ "adminMod.ai.by": "AI",
+ "adminMod.panel.imageOpen": "Open image {n} full size",
+ "adminMod.panel.noPhoto": "This product has no photo."
 }

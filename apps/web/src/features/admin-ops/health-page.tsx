@@ -459,7 +459,7 @@ function MetaWebhooks({ data }: { data: HealthDto }) {
 }
 
 /* ---------- "Lancer maintenant" — the cron tasks of the `scheduler` queue (03-events §4) ---------- */
-function SchedulersDialog({ open, data, onClose, offline }: { open: boolean; data: HealthDto; onClose: () => void; offline: boolean }) {
+export function SchedulersDialog({ open, data, onClose, offline }: { open: boolean; data: HealthDto; onClose: () => void; offline: boolean }) {
   const t = useT();
   const locale = useLocaleCode() as 'fr' | 'ar' | 'en';
   const qc = useQueryClient();

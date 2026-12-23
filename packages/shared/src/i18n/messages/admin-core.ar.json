@@ -1160,7 +1160,7 @@
  "admin.ws.impersonate.context": "قراءة فقط · {minutes, plural, one {دقيقة واحدة} two {دقيقتان} few {# دقائق} many {# دقيقةً} other {# دقيقة}} · مسجّل",
  "admin.ws.impersonate.rule.duration": "المدة {minutes, plural, one {دقيقة واحدة} two {دقيقتان} few {# دقائق} many {# دقيقةً} other {# دقيقة}} · شريط أحمر دائم «أنت تتصرف باسم {name}» + زر الخروج",
  "admin.ws.impersonate.rule.forbidden": "ممنوع: أي إجراء غير القراءة، بما في ذلك تصدير القوائم",
- "admin.ws.impersonate.rule.mode": "الوضع: قراءة فقط (لا يوجد وضع كتابة في الإصدار 2)",
+ "admin.ws.impersonate.rule.mode": "الوضع: قراءة فقط هنا — للعمل داخل المتجر استعمل «الدخول إلى المتجر» في الإدارة الجديدة",
  "admin.ws.impersonate.rule.reason": "السبب إلزامي (10 أحرف على الأقل) ويُحفظ في سجل التدقيق",
  "admin.ws.impersonate.submit": "الدخول (قراءة فقط)",
  "admin.ws.impersonate.title": "الدخول باسم « {name} »",

@@ -13,7 +13,8 @@ import { AdminDialog, NO_ERRORS, toServerErrors, useOnOpen, type ServerErrors } 
 export const ROLE_OPTIONS = ['read', 'support', 'moderator', 'finance', 'super_admin'] as const;
 export type RoleOption = (typeof ROLE_OPTIONS)[number] | 'none';
 
-export function ChangeRoleDialog({ user, open, onClose }: { user: { id: string; name: string; platformRole: string } | null; open: boolean; onClose: () => void }) {
+/** `initialRole`: the role ticked when the dialog opens (back office V3 « Retirer de l'équipe » opens it on « none »); the member's own role otherwise. */
+export function ChangeRoleDialog({ user, open, onClose, initialRole }: { user: { id: string; name: string; platformRole: string } | null; open: boolean; onClose: () => void; initialRole?: RoleOption }) {
   const t = useT();
   const invalidate = useAdminInvalidate();
   const [role, setRole] = useState<RoleOption>('support');
@@ -21,7 +22,7 @@ export function ChangeRoleDialog({ user, open, onClose }: { user: { id: string; 
   const [errors, setErrors] = useState<ServerErrors>(NO_ERRORS);
   const m = useMutation({ mutationFn: (b: unknown) => adminWrite(`/admin/users/${user?.id}/platform-role`, 'POST', b) });
   useOnOpen(open, () => {
-    setRole(((user?.platformRole === 'none' ? 'support' : user?.platformRole) as RoleOption) ?? 'support');
+    setRole(initialRole ?? ((user?.platformRole === 'none' ? 'support' : user?.platformRole) as RoleOption) ?? 'support');
     setCode('');
     setErrors(NO_ERRORS);
   });

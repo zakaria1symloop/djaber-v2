@@ -1,6 +1,7 @@
 // PII masking (07-non-functional: customer name / phone masked in admin viewers and logs). Shared by the admin viewers
 // (ADM-17) and the merchant inbox read through a read-only impersonation session (recette 11/11, Badro).
 import { TenantContext } from '@djaber/db';
+import { impersonationRule } from '@djaber/shared';
 
 /** PII masking of admin viewers and lists (07-non-functional: masked in admin viewers and logs). `0661987654` ⇒ `06•• •• •• 54`. */
 export const maskPhone = (p: string | null | undefined): string | null => {
@@ -26,13 +27,29 @@ export const maskLinks = (t: string | null | undefined): string | null => (t ? t
  * `GET /me/data-export` start a job whose file holds the customers' names and phones in clear, which the admin never reads
  * (workflow test 22/12, ADW-022: 5 exports of 5 downloaded). One rule for the guard and for the audit row (`allowed`).
  */
-export const impersonationAllows = (method: string, path: string): boolean => (method === 'GET' || method === 'HEAD') && !/\/(?:export|data-export)\/?$/.test(path.split('?')[0]!);
+export const impersonationAllows = (method: string, path: string): boolean => impersonationRule('read', { method, path }) === null;
 
-/** The request is a platform admin looking at a workspace through « Se connecter en tant que » (read-only session). */
+/** The request is a platform admin inside a workspace through « Se connecter en tant que » (a read session or a write session). */
 export const impersonating = (): boolean => !!TenantContext.maybe()?.impersonation;
 
+/**
+ * Customers' names, phones and addresses are masked for the admin who LOOKS at a shop (read session). An admin who ACTS in
+ * the shop (write session, specs 15 §4) reads them as the owner does: an order or a customer they edit must be saved with
+ * its real values, never with a masked copy. The session, its reason and every request are in the audit log.
+ */
+export const adminMasked = (): boolean => {
+  const i = TenantContext.maybe()?.impersonation;
+  return !!i && i.mode !== 'write';
+};
+
+/** An export under an admin session: never in a read session; in a write session only when Djaber opened « Exporter les clients ». */
+export const exportForbidden = (): boolean => {
+  const i = TenantContext.maybe()?.impersonation;
+  return !!i && !(i.mode === 'write' && i.policy?.exportCustomers === true);
+};
+
 /** A job's file link: never for an export under a read-only admin session — a file the shop exported earlier holds names and phones in clear (04 §17). */
-export const jobFileReadable = (kind: string): boolean => !(kind === 'export' && impersonating());
+export const jobFileReadable = (kind: string): boolean => !(kind === 'export' && exportForbidden());
 
 /**
  * J13r-1 — the user whose per-user rows a screen shows: the signed-in user, or during a read-only impersonation the shop

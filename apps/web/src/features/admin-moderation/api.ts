@@ -82,7 +82,8 @@ export const useAssignees = (enabled = true) => useQuery({ queryKey: adminKey('/
 /** Refetches every moderation query (queue, detail, appeals, stats). */
 export function useModerationRefresh() {
   const invalidate = useAdminInvalidate();
-  return () => invalidate(MOD_PATH);
+  // `/admin/bo/moderation`: the lists of the new back office (15 §5.3) show the same items — a decision refreshes them too
+  return () => invalidate(MOD_PATH, '/admin/bo/moderation');
 }
 
 /** Live queue: the admin room pushes `moderation.queue { pending, urgent }` and `moderation.updated` on every change. */

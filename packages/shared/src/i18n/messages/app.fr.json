@@ -7347,5 +7347,7 @@
  "adminMod.ai.decided.approved": "L'IA a validé ce produit seule. Vous pouvez encore le retirer.",
  "adminMod.ai.decided.rejected": "L'IA a refusé ce produit seule. La boutique a reçu cette raison et peut contester.",
  "adminMod.ai.advice": "C'est un avis : la décision vous revient.",
- "adminMod.ai.by": "IA"
+ "adminMod.ai.by": "IA",
+ "adminMod.panel.imageOpen": "Ouvrir l’image {n} en grand",
+ "adminMod.panel.noPhoto": "Ce produit n’a aucune photo."
 }

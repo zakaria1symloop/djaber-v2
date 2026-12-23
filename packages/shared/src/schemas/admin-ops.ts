@@ -3,6 +3,7 @@
 // health + incidents (ADM-14, D59). Sources: 06 §8.11 + §9, api-contract §3.13 + §4, 03-events-and-jobs §3.2, 04 §12–§15.
 // One source for the API (nestjs-zod DTOs) and the web. Field names = contract names. Messages = i18n keys.
 import { z } from 'zod';
+import { ImpersonationPolicySchema } from '../impersonation';
 import {
   AppealDecisionValues,
   AppPlatformValues,
@@ -216,6 +217,41 @@ export type ModerationItemDetailDto = ModerationItemDto & {
   approvedSnapshot: Record<string, unknown> | null;
   /** `byAi` (D16): the decision of that review was made by the AI, no person */
   history: { id: string; status: string; decision: string | null; submittedAt: string; decidedAt: string | null; reviewer: InboxUserRef | null; byAi?: boolean }[];
+  /**
+   * The whole product as the shop wrote it — what a moderator reads before deciding (owner's test of 23/12/2026: « when I
+   * accept a product I have to see full details »). Null when the item is not a product or the product was deleted.
+   * Never the cost price: it is the shop's own business figure and plays no part in the decision.
+   */
+  productSheet?: ModerationProductSheet | null;
+  /** The last decisions on the other products of the same shop, newest first (« historique de la boutique »). */
+  shopHistory?: { id: string; name: string | null; status: string; decision: string | null; decidedAt: string; byAi: boolean }[];
+};
+export const MODERATION_SHOP_HISTORY = 8;
+export type ModerationProductSheet = {
+  sku: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** the member who created the product; null when it came from an import or the member left */
+  createdBy: string | null;
+  /** the crossed-out price the customers see beside the price */
+  oldPrice: number | null;
+  unit: string | null;
+  weightGrams: number | null;
+  /** search words the shop gave: the AI finds the product with them */
+  keywords: string[];
+  trackStock: boolean;
+  /** orders accepted when the stock is at zero */
+  sellOutOfStock: boolean;
+  /** units in stock (the sum of the variants when the product has variants); null when the stock is not tracked */
+  stock: number | null;
+  variants: { id: string; name: string; sku: string | null; price: number; stock: number; active: boolean }[];
+  /** every photo in the shop's order; `caption` = what the AI saw on it */
+  images: { url: string; flag: string | null; width: number; height: number; primary: boolean; caption: string | null }[];
+  /** order lines that carry the product, all time */
+  orders: number;
+  /** AI agents allowed to sell it */
+  agents: number;
 };
 export type ModerationAppealDto = {
   id: string;
@@ -258,6 +294,8 @@ export type BulkItemResult = { id: string; ok: boolean; error?: { code: string; 
 // =============================================================================================================================
 // ADM-11 — abuse reports, platform blacklist, blocked words (D37; 04 §13)
 // =============================================================================================================================
+/** Sort fields of `GET /admin/reports` (new back office, 15 §5.3). */
+export const AdminReportSorts = ['createdAt', 'severity', 'reason', 'status'] as const;
 export const AdminReportsQuerySchema = z
   .object({
     ...paging,
@@ -270,13 +308,24 @@ export const AdminReportsQuerySchema = z
     from: day.optional(),
     to: day.optional(),
     q: z.string().trim().min(2, 'validation.length').max(100).optional(),
+    /** New back office (15 §5.3, BO-04d / BO-04e): the motif the reporter chose. */
+    reason: csv(z.enum(ReportReasonValues)).optional(),
+    /**
+     * New back office (15 §5.3): the headers of the list sort it — one of `AdminReportSorts`, `-` for descending.
+     * Without `sort` the list keeps the order of ADM-11 (most severe first, then oldest).
+     */
+    sort: z.string().refine((s) => (AdminReportSorts as readonly string[]).includes(s.replace(/^-/, '')), 'validation.invalid').optional(),
   })
   .strict();
 export type AdminReportsQuery = z.infer<typeof AdminReportsQuerySchema>;
 /** `POST /admin/reports/:id/decide` — `note` is the audited reason (≥ 10 chars, ADMIN_REASON_REQUIRED). */
 export const ReportDecideSchema = z.object({ decision: z.enum(ReportDecisionValues), note: reason, notifyReporter: z.boolean().default(true) }).strict();
 export type ReportDecideInput = z.infer<typeof ReportDecideSchema>;
-export const BlacklistQuerySchema = z.object({ ...paging, q: z.string().trim().min(2, 'validation.length').max(40).optional(), active: flag.optional() }).strict();
+/** Sort fields of `GET /admin/blacklist` (new back office, 15 §5.3 BO-04h); without `sort`: newest first, as ADM-11. */
+export const AdminBlacklistSorts = ['createdAt', 'phone', 'workspaceCount'] as const;
+export const BlacklistQuerySchema = z
+  .object({ ...paging, q: z.string().trim().min(2, 'validation.length').max(40).optional(), active: flag.optional(), sort: z.string().refine((s) => (AdminBlacklistSorts as readonly string[]).includes(s.replace(/^-/, '')), 'validation.invalid').optional() })
+  .strict();
 export const BlacklistCreateSchema = z.object({ phone: z.string().trim().min(6, 'validation.phone').max(30, 'validation.phone'), reason, reportId: id.optional() }).strict();
 export type BlacklistCreateInput = z.infer<typeof BlacklistCreateSchema>;
 export const BlacklistRevokeSchema = z.object({ reason }).strict();
@@ -326,6 +375,8 @@ export type SafetyAutoRuleDto = { key: 'phone_blocked_by_workspaces' | 'merchant
 // =============================================================================================================================
 // ADM-12 — support tickets (D38; 03 §25 HELP-05)
 // =============================================================================================================================
+/** Sort fields of `GET /admin/support/tickets` (`sla` = the urgency order). */
+export const AdminTicketSorts = ['sla', 'number', 'subject', 'workspace', 'status', 'priority', 'createdAt'] as const;
 export const AdminTicketsQuerySchema = z
   .object({
     ...paging,
@@ -338,6 +389,22 @@ export const AdminTicketsQuerySchema = z
     slaBreached: flag.optional(),
     workspaceId: id.optional(),
     q: z.string().trim().min(2, 'validation.length').max(100).optional(),
+    /**
+     * New back office (15 §5.4, BO-05): the headers of the list sort it — one of `AdminTicketSorts`, `-` for descending.
+     * Without `sort` the list keeps the urgency order of ADM-12 (open first, earliest due first).
+     */
+    sort: z.string().refine((s) => (AdminTicketSorts as readonly string[]).includes(s.replace(/^-/, '')), 'validation.invalid').optional(),
+    /** tickets opened in this period (days of `Africa/Algiers`, both included) */
+    createdFrom: day.optional(),
+    createdTo: day.optional(),
+    /**
+     * New back office (15 §5.4, owner's test of 23/12: a list is filtered by its relations, picked among the records):
+     * the offer the shop is on now (ids of `Plan`; the free offer also names the shops without a running subscription) ·
+     * the person who opened the ticket · the incident the ticket is linked to.
+     */
+    planId: csv(id).optional(),
+    userId: id.optional(),
+    incidentId: id.optional(),
   })
   .strict();
 export type AdminTicketsQuery = z.infer<typeof AdminTicketsQuerySchema>;
@@ -404,7 +471,8 @@ export type AdminTicketDto = {
   satisfactionNote: string | null;
   messages: TicketMessageView[];
   context: Record<string, string>;
-  workspace: { id: string; name: string; plan: string; status: string } | null;
+  /** `logoUrl`: the logo the shop uploaded (its picture in the lists of the new back office); null when it has none */
+  workspace: { id: string; name: string; plan: string; status: string; logoUrl?: string | null } | null;
   user: InboxUserRef & { email: string; role: string | null; platform: string };
   assignee: InboxUserRef | null;
   firstResponseAt: string | null;
@@ -503,7 +571,8 @@ export const reviewLinksSet = (value: unknown): { key: ReviewLinkKey; url: strin
     return url && url.length <= REVIEW_LINK_MAX && isHttpsLink(url) ? [{ key, url }] : [];
   });
 };
-export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'review_links'] as const;
+/** `impersonation` (spec 15 §4): the four switches of what an administrator may do inside a shop — all off until saved. */
+export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'review_links', 'impersonation'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
   limits: PlatformLimitsSchema,
@@ -511,6 +580,7 @@ export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
   sensitive_categories: SensitiveCategoriesSchema,
   moderation_policy: ModerationPolicySchema,
   review_links: ReviewLinksSchema,
+  impersonation: ImpersonationPolicySchema,
 };
 /**
  * Optimistic check of the ADM-13 writes (api-contract §1.8; fix 22/12, PFS-018 — two tabs: the second save undid the first
@@ -658,7 +728,11 @@ export type StatusComponentKey = (typeof STATUS_COMPONENTS)[number];
 /** `POST /admin/queues/:name/replay-failed` puts back this many failed jobs at most per call; its answer gives `replayed` and `remaining` (21/12). */
 export const QUEUE_REPLAY_ALL_MAX = 1000;
 export type QueueReplayAllDto = { queue: string; replayed: number; remaining: number; max: number; jobIds: string[] };
-export type QueueHealthDto = { name: string; waiting: number; active: number; failed: number; delayed: number; completedLastHour: number; p95Ms: number; state: 'ok' | 'warning' | 'incident' | 'paused'; note: string | null; pausable: boolean };
+/**
+ * `lastCompletedAt` / `lastFailedAt` (back office V3, BO-08h « Dernière réussite », « Dernier échec »): when the newest job
+ * the queue still holds succeeded / failed — a success is kept one hour, a failure seven days; null when none is left.
+ */
+export type QueueHealthDto = { name: string; waiting: number; active: number; failed: number; delayed: number; completedLastHour: number; p95Ms: number; state: 'ok' | 'warning' | 'incident' | 'paused'; note: string | null; pausable: boolean; lastCompletedAt?: string | null; lastFailedAt?: string | null };
 /** api-contract §3.13 `HealthDto` + 03-events §3.2 fields + `schedulers` ("Lancer maintenant"). */
 export type HealthDto = {
   queues: QueueHealthDto[];

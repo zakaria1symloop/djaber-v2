@@ -14,7 +14,7 @@ import { normalizePhoneDz, isPhoneDz, UNFINISHED_LIVE_MIN, type OrderDraft, type
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { OutboxService } from '../../core/outbox/outbox.service';
-import { impersonating, maskName, maskPhone, viewerUserId } from '../../core/privacy/mask';
+import { adminMasked, maskName, maskPhone, viewerUserId } from '../../core/privacy/mask';
 import type { ChosenItem } from '../ai/tools/order-confirmation';
 import { fold, matchWilaya } from '../ai/tools/wilaya-aliases';
 import { channelRef } from '../channels/channel.service';
@@ -163,7 +163,7 @@ export class UnfinishedOrderService {
 
   // --- the list (`orders.read` / `orders.write`) ---------------------------------------------------------------------------
   private present(u: Row, now = Date.now(), past?: Later | null): UnfinishedOrderView {
-    const mask = impersonating();
+    const mask = adminMasked();
     const client = u.conversation.client;
     const who = identityOf(u, past);
     const name = who.name ?? client?.name ?? '';

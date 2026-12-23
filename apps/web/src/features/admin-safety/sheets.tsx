@@ -248,7 +248,8 @@ export function AutoRulesSheet({ open, onClose, canWrite }: { open: boolean; onC
   );
 }
 
-function BlacklistAddDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** Exported for the new back office (15 §5.3, BO-04h « Numéros bloqués »): the same dialog, the same audited route. */
+export function BlacklistAddDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const t = useT();
   const refresh = useSafetyRefresh();
   const [phone, setPhone] = useState('');
@@ -279,7 +280,8 @@ function BlacklistAddDialog({ open, onClose }: { open: boolean; onClose: () => v
   );
 }
 
-function BlacklistRevokeDialog({ row, onClose }: { row: BlacklistRowDto | null; onClose: () => void }) {
+/** Exported for the new back office (15 §5.3, BO-04h « Numéros bloqués »). */
+export function BlacklistRevokeDialog({ row, onClose }: { row: BlacklistRowDto | null; onClose: () => void }) {
   const t = useT();
   const refresh = useSafetyRefresh();
   const [reason, setReason] = useState('');

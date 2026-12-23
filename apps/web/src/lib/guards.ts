@@ -59,7 +59,16 @@ export type GuardInput = {
   workspaceLoading?: boolean;
   /** UX-047: the account is in its 30-day deletion grace — « Compte désactivé » (cancel / export) comes first */
   deletionScheduled?: boolean;
+  /** a platform role (`super_admin`…); `none` or absent for a merchant account */
+  platformRole?: string | null;
 };
+/**
+ * Where an account that belongs to no shop is sent from a page that needs one: a member of the platform team goes to
+ * the back office (owner's test of 23/12: the administrator was led to « Créer mon espace »), anyone else creates
+ * their shop. « Compte désactivé » (deletion grace) is shown on /workspaces/new and comes first.
+ */
+export const noShopPath = (i: Pick<GuardInput, 'deletionScheduled' | 'platformRole'>): string =>
+  !i.deletionScheduled && i.platformRole && i.platformRole !== 'none' ? '/backoffice' : '/workspaces/new';
 export type GuardDecision =
   | { kind: 'render' }
   | { kind: 'wait' }
@@ -91,7 +100,7 @@ export const decideApp = (i: GuardInput): GuardDecision => {
   if (i.status === 'error') return { kind: 'state', state: 'error' };
   if (i.status === 'anonymous') return { kind: 'redirect', to: publicHelpHref(i.pathname, i.search) ?? loginHref(i.pathname, i.search) };
   // 04 §16 / AT-DEL-02: logging in during the grace shows « Compte désactivé » (on /workspaces/new, which needs no shop)
-  if (i.deletionScheduled || i.membershipCount === 0) return { kind: 'redirect', to: '/workspaces/new' };
+  if (i.deletionScheduled || i.membershipCount === 0) return { kind: 'redirect', to: noShopPath(i) };
   if (i.workspaceLoading || !i.workspace) return { kind: 'wait' };
   // a suspended workspace keeps Settings and Help reachable (api-contract §1.3: /workspace, /me*, /support/*)
   if (i.workspace.status === 'suspended' && !/^\/(settings|help)(\/|$)/.test(i.pathname)) return { kind: 'state', state: 'suspended' };
@@ -115,7 +124,7 @@ export const decideOnboarding = (i: GuardInput & { slug: string }): GuardDecisio
   if (i.status === 'expired') return { kind: 'state', state: 'session-expired' };
   if (i.status === 'error') return { kind: 'state', state: 'error' };
   if (i.status === 'anonymous') return { kind: 'redirect', to: loginHref(i.pathname, i.search) };
-  if (i.deletionScheduled || i.membershipCount === 0) return { kind: 'redirect', to: '/workspaces/new' };
+  if (i.deletionScheduled || i.membershipCount === 0) return { kind: 'redirect', to: noShopPath(i) };
   if (i.workspaceLoading || !i.workspace) return { kind: 'wait' };
   if (!isOnboardingSlug(i.slug)) return { kind: 'redirect', to: onboardingPath(i.workspace.onboardingStep) };
   if (i.role !== 'owner' || i.workspace.onboardingStep === ONBOARDING_SKIPPED) return { kind: 'redirect', to: '/home' };

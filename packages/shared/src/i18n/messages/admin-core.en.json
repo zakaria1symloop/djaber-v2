@@ -1160,7 +1160,7 @@
  "admin.ws.impersonate.context": "Read-only · {minutes} min · logged",
  "admin.ws.impersonate.rule.duration": "Duration {minutes} min · persistent red banner « You are acting as {name} » + Exit button",
  "admin.ws.impersonate.rule.forbidden": "Forbidden: any action other than reading, list exports included",
- "admin.ws.impersonate.rule.mode": "Mode: read-only only (no write mode in v2)",
+ "admin.ws.impersonate.rule.mode": "Mode: read-only here — to act in the shop, use “Enter the shop” in the new administration",
  "admin.ws.impersonate.rule.reason": "Reason required (at least 10 characters), kept in the audit log",
  "admin.ws.impersonate.submit": "Log in (read-only)",
  "admin.ws.impersonate.title": "Log in as “{name}”",

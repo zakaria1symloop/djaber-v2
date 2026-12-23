@@ -56,14 +56,18 @@ export class AuditService {
     // J13-2 (journeys 16/11): every row written while serving a person's request carries its ip / device / session, even when
     // the caller passed none (API keys, webhooks, safety, clients wrote « CONTEXTE — »). Values a caller passes win.
     const req = PERSON_ACTORS.has(e.actorType) ? RequestMeta.current() : null;
-    const impersonationSessionId = e.impersonationSessionId ?? TenantContext.maybe()?.impersonation?.sessionId ?? null;
+    const tenant = TenantContext.maybe();
+    const impersonationSessionId = e.impersonationSessionId ?? tenant?.impersonation?.sessionId ?? null;
+    // specs 15 §4: what a person's request writes under an administrator session is the administrator's act — the services of
+    // the shop say `user` (they do not know who is behind the request); the row keeps the administrator, their role, the session
+    const acting = tenant?.impersonation && e.actorType === 'user' ? tenant.impersonation : null;
     await TenantContext.runSystem(() =>
       prisma.auditLog.create({
         data: {
           workspaceId: e.workspaceId ?? null,
-          actorType: e.actorType,
-          actorId: e.actorId ?? null,
-          actorRole: e.actorRole ?? null,
+          actorType: acting ? 'admin' : e.actorType,
+          actorId: acting ? acting.adminId : (e.actorId ?? null),
+          actorRole: acting ? (tenant?.platformRole ?? e.actorRole ?? null) : (e.actorRole ?? null),
           action: e.action,
           entity: e.entity,
           entityId: e.entityId ?? null,

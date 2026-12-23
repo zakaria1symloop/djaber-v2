@@ -3,8 +3,7 @@ import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { TenantContext, type TenantInfo } from '@djaber/db';
 import { AppException } from '../errors/app.exception';
-import { impersonationAllows } from '../privacy/mask';
-import { IS_AUTHENTICATED_ONLY, IS_PLATFORM, IS_PUBLIC } from '../auth/decorators';
+import { IS_AUTHENTICATED_ONLY, IS_PLATFORM, IS_PUBLIC, PERMISSION } from '../auth/decorators';
 import { TenantResolver } from './tenant.resolver';
 
 @Injectable()
@@ -29,10 +28,20 @@ export class TenantGuard implements CanActivate {
     }
     const imp = req.headers['x-impersonation-session'] ?? req.claims?.imp;
     if (imp && req.user && !isPlatform) {
-      // D21-bis: read-only impersonation — audited, then every non-GET request is refused before the handler
-      info = await this.resolver.forImpersonation(req.user, String(imp), req.claims, { method: req.method, path: req.path, ip: req.ip ?? null, userAgent: req.headers['user-agent'] ?? null });
-      // + no export (04 §17): the file of an export job holds names and phones in clear
-      if (!impersonationAllows(req.method, req.path)) throw new AppException('ADMIN_IMPERSONATION_FORBIDDEN_ACTION');
+      // Administrator session inside a shop (D21-bis; specs 15 §4) — audited, then refused before the handler when a rule says
+      // so: a read session changes nothing and exports nothing (04 §17: the file holds names and phones in clear); a write
+      // session acts as the owner except on the owner's own account, the shop's money, its existence, and what Djaber left off.
+      const permission = this.reflector.getAllAndOverride<string>(PERMISSION, targets) ?? null;
+      const session = await this.resolver.forImpersonation(req.user, String(imp), req.claims, {
+        method: req.method,
+        path: req.path,
+        ip: req.ip ?? null,
+        userAgent: req.headers['user-agent'] ?? null,
+        permission,
+        accountRoute: !permission,
+      });
+      if (session.refused) throw new AppException('ADMIN_IMPERSONATION_FORBIDDEN_ACTION', {}, undefined, { rule: session.refused, mode: session.info.impersonation?.mode ?? 'read' });
+      info = session.info;
       const s = TenantContext.get();
       const requestLocale = s.requestLocale;
       for (const k of Object.keys(s)) delete (s as Record<string, unknown>)[k];

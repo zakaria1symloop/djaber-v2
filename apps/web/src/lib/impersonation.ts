@@ -3,10 +3,17 @@
 // expiresAt }`; while the session is active every request carries `Authorization: Bearer <token>` +
 // `X-Impersonation-Session: <sessionId>` and the target workspace id. The token lives in memory only (like the access
 // token): a reload ends the view on this tab (the server session expires by itself after 30 min).
+import type { ImpersonationMode, ImpersonationPolicy, ImpersonationRule } from '@djaber/shared';
 import { useSyncExternalStore } from 'react';
 
-export type Impersonation = { sessionId: string; token: string; expiresAt: string; workspaceId: string; workspaceName: string };
+/**
+ * `mode` (docs/specs/15-back-office-v3.md §4): `read` looks at the shop (default, the session of the old admin); `write` the
+ * administrator acts in it as its owner, within `policy` (the switches Djaber saved). `returnTo`: where « Quitter » goes back.
+ */
+export type Impersonation = { sessionId: string; token: string; expiresAt: string; workspaceId: string; workspaceName: string; mode?: ImpersonationMode; policy?: ImpersonationPolicy; returnTo?: string };
 export type ImpersonationEvent = 'changed' | 'expired' | 'forbidden';
+/** the rule that refused the last request (`error.details.rule`), read by the toast of the red bar */
+let lastRule: ImpersonationRule | null = null;
 
 let current: Impersonation | null = null;
 let expired = false;
@@ -19,7 +26,7 @@ const emit = (e: ImpersonationEvent) => listeners.forEach((l) => l(e));
  * workspace) is kept in this tab's sessionStorage while a session runs; after a reload it says « session terminée » and
  * « Retour à l'admin » ends the server session with the admin's own token.
  */
-export type EndedImpersonation = Pick<Impersonation, 'sessionId' | 'workspaceId' | 'workspaceName'>;
+export type EndedImpersonation = Pick<Impersonation, 'sessionId' | 'workspaceId' | 'workspaceName' | 'returnTo'>;
 const MARK = 'djaber.impersonation.tab';
 const store = (): Storage | null => {
   try {
@@ -40,7 +47,9 @@ const readMark = (): EndedImpersonation | null => {
   try {
     const raw = store()?.getItem(MARK);
     const v = raw ? (JSON.parse(raw) as Partial<EndedImpersonation>) : null;
-    return v && typeof v.sessionId === 'string' && typeof v.workspaceId === 'string' ? { sessionId: v.sessionId, workspaceId: v.workspaceId, workspaceName: String(v.workspaceName ?? '') } : null;
+    return v && typeof v.sessionId === 'string' && typeof v.workspaceId === 'string'
+      ? { sessionId: v.sessionId, workspaceId: v.workspaceId, workspaceName: String(v.workspaceName ?? ''), ...(typeof v.returnTo === 'string' && v.returnTo.startsWith('/') ? { returnTo: v.returnTo } : {}) }
+      : null;
   } catch {
     return null;
   }
@@ -58,7 +67,7 @@ export const impersonation = {
     current = s;
     expired = false;
     ended = null;
-    writeMark({ sessionId: s.sessionId, workspaceId: s.workspaceId, workspaceName: s.workspaceName });
+    writeMark({ sessionId: s.sessionId, workspaceId: s.workspaceId, workspaceName: s.workspaceName, ...(s.returnTo ? { returnTo: s.returnTo } : {}) });
     emit('changed');
   },
   /** drops the session locally (the caller ends it on the server with the admin's own token) */
@@ -75,7 +84,14 @@ export const impersonation = {
     emit('expired');
     emit('changed');
   },
-  forbidden: () => emit('forbidden'),
+  forbidden: (rule?: string | null) => {
+    lastRule = (rule as ImpersonationRule | null | undefined) ?? null;
+    emit('forbidden');
+  },
+  /** why the last request was refused (null: an older API, or no refusal yet) */
+  lastRule: () => lastRule,
+  /** the administrator acts in the shop (write session) */
+  acting: () => current?.mode === 'write',
   on(fn: (e: ImpersonationEvent) => void) {
     listeners.add(fn);
     return () => void listeners.delete(fn);

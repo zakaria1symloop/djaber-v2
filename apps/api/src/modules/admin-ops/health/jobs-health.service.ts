@@ -57,6 +57,14 @@ export const maskJobData = (v: unknown, depth = 0): unknown => {
   return r;
 };
 
+/** A failed job in a list: no payload, no trace; `workspaceId` = the shop the job worked for (its payload names it), null for a job of the platform itself. */
+export type FailedJobLine = Omit<FailedJobDto, 'data' | 'stacktrace'> & { workspaceId: string | null };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const jobWorkspaceId = (data: unknown): string | null => {
+  const id = data && typeof data === 'object' ? (data as { workspaceId?: unknown }).workspaceId : null;
+  return typeof id === 'string' && UUID.test(id) ? id : null;
+};
+
 @Injectable()
 export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
   private scheduler?: Queue;
@@ -97,6 +105,11 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
     const failedLastHour = failed.filter((j) => (j.finishedOn ?? 0) >= since).length;
     const incident = incidentQueues.has(name);
     const state = queueState({ paused, incident, failedLastHour, p95Ms, baselineMs: QUEUE_BASELINE_P95_MS[name] ?? 10_000 });
+    // back office V3 (BO-08h): when the newest job still held succeeded / failed (a success is kept 1 h, a failure 7 days)
+    const newest = (jobs: Job[]) => {
+      const at = jobs.reduce((max, j) => Math.max(max, j.finishedOn ?? 0), 0);
+      return at ? new Date(at).toISOString() : null;
+    };
     return {
       name,
       waiting: (counts.waiting ?? 0) + (counts.paused ?? 0) + (counts.prioritized ?? 0),
@@ -108,6 +121,8 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
       state,
       note: state === 'warning' && failedLastHour > FAILED_WARN_PER_HOUR ? `failed_last_hour:${failedLastHour}` : state === 'warning' ? `p95_over_baseline:${QUEUE_BASELINE_P95_MS[name] ?? 10_000}` : null,
       pausable: !UNPAUSABLE.has(name),
+      lastCompletedAt: newest(completed),
+      lastFailedAt: newest(failed),
     };
   }
 
@@ -324,5 +339,49 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
     await auditAdmin(this.audit, actor, { action: 'queue.replay', entity: 'Job', entityId: id, after: { queue: found.queue, name: found.job.name, newJobId: newId, replayedBy: actor.userId } });
     await this.outbox.ws(prisma as unknown as Tx, 'admin:platform', 'health.updated', { queue: found.queue, action: 'replay' }, `health.updated:${found.queue}:replay:${newId}`);
     return { jobId: newId, queue: found.queue };
+  }
+
+  // --- back office V3 (docs/specs/15-back-office-v3.md §5.10 « Tâches en échec ») -----------------------------------------
+  /**
+   * The newest `cap` failed jobs of each queue of `names`, without payload nor trace (the list shows the reason; the detail
+   * is `failedJob`), and the real failed count of EVERY queue (the options of the « File » filter). Reasons are masked as in
+   * `present`; the replay counters of a queue are read in one call.
+   */
+  async failedAcross(names: readonly string[], cap: number): Promise<{ jobs: FailedJobLine[]; counts: { name: string; failed: number }[] }> {
+    const wanted = new Set(names);
+    const lists = await Promise.all(
+      HEALTH_QUEUES.map(async (name) => {
+        const q = this.queue(name);
+        if (!wanted.has(name)) return { name, failed: await q.getFailedCount(), jobs: [] as FailedJobLine[] };
+        const [jobs, failed, replays] = await Promise.all([q.getFailed(0, cap - 1), q.getFailedCount(), this.redis.client.hgetall(REPLAYS_KEY(name)).catch(() => ({}) as Record<string, string>)]);
+        return {
+          name,
+          failed,
+          jobs: jobs.map((j) => ({
+            id: String(j.id),
+            queue: name as string,
+            name: j.name,
+            failedReason: j.failedReason ? maskPii(j.failedReason) : null,
+            attemptsMade: j.attemptsMade,
+            timestamp: new Date(j.timestamp).toISOString(),
+            finishedOn: j.finishedOn ? new Date(j.finishedOn).toISOString() : null,
+            replays: Number(replays[String(j.id)] ?? 0),
+            workspaceId: jobWorkspaceId(j.data),
+          })),
+        };
+      }),
+    );
+    return { jobs: lists.flatMap((l) => l.jobs), counts: lists.map((l) => ({ name: l.name, failed: l.failed })) };
+  }
+
+  /** Removes ONE failed job for good — it is not replayed. A job that is not failed ⇒ `409 CONFLICT`. Audited `queue.discard`. */
+  async discard(id: string, queue: string, actor: PlatformActor) {
+    const found = await this.find(id, queue);
+    if ((await found.job.getState()) !== 'failed') throw new AppException('CONFLICT', {}, {}, { reason: 'job_not_failed' });
+    const after = { queue: found.queue, name: found.job.name, failedReason: found.job.failedReason ? maskPii(found.job.failedReason) : null, attemptsMade: found.job.attemptsMade };
+    await found.job.remove();
+    await auditAdmin(this.audit, actor, { action: 'queue.discard', entity: 'Job', entityId: id, after });
+    await this.outbox.ws(prisma as unknown as Tx, 'admin:platform', 'health.updated', { queue: found.queue, action: 'discard' }, `health.updated:${found.queue}:discard:${id}`);
+    return { jobId: id, queue: found.queue };
   }
 }

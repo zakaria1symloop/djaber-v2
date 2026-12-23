@@ -3,6 +3,7 @@
 import { Injectable } from '@nestjs/common';
 import { completeShopOptions, isPhoneDz, normalizePhoneDz, type AppLocale } from '@djaber/shared';
 import { DEFAULT_SYSTEM_MESSAGES, prisma, TenantContext, type Agent } from '@djaber/db';
+import { platformInstructionsOfTurn } from '../backoffice/ai/platform-instructions';
 import { CatalogueService } from './catalogue.service';
 import { formalArabic, systemLocale, type AiLanguage } from './language';
 import { isOutOfHours, promptAgentOf } from './prompt/prompt-builder';
@@ -108,6 +109,8 @@ export class TurnContextService {
         unclearStreak: o.unclearStreak ?? 0,
         customer: knownCustomer(client, withoutForeignPhones(o.customer, foreign)),
         chosen: o.chosen ?? null,
+        // back office V3 (spec 15 §5.6): Djaber's general instructions (cached read; nothing added when there are none)
+        ...(await platformInstructionsOfTurn()),
       },
       model,
       temperature: Number(agent.temperature),

@@ -37,7 +37,8 @@ export function SideSheet({
   footer?: React.ReactNode;
   /** save status on the start side of the footer ("● Prix modifié · enregistré") */
   status?: React.ReactNode;
-  width?: 420 | 440 | 460;
+  /** 540: a sheet that holds a whole record to read before a decision (the product sheet of the back office) */
+  width?: 420 | 440 | 460 | 540;
   closeLabel: string;
   children: React.ReactNode;
 }) {
