@@ -290,3 +290,162 @@ describe('GET /admin/support/tickets — sort and period of the new list', () =>
     await sa.get(`${url}&createdFrom=03-11-2026`).expect(422);
   });
 });
+
+// Owner's test of 23/12/2026 — every list is filtered by its relations, picked among the records (`GET /admin/bo/lookup/:entity`
+// gives the ids), and its rows carry the pictures of the shop and of the person.
+describe('filters by relation of the support lists (spec 15 §3, §5.4)', () => {
+  it('tickets: by the person who opened it, by its incident, by the offer of its shop; the row carries the logo of the shop', async () => {
+    const sa = await platform('super_admin');
+    const pro = await asOwner(app);
+    const free = await asOwner(app, 'free');
+    const logo = `https://cdn.example/logo-${uniq()}.png`;
+    await db.workspace.update({ where: { id: pro.workspaceId }, data: { logoUrl: logo } });
+    const a = await ticket(pro, { subject: `Relation A ${uniq()}` });
+    const b = await ticket(free, { subject: `Relation B ${uniq()}` });
+    const inc = await db.incident.create({ data: { title: { fr: `Incident relation ${uniq()}` }, createdById: sa.userId } });
+    await db.supportTicket.update({ where: { id: a.id }, data: { incidentId: inc.id } });
+    const proPlan = await db.plan.findUniqueOrThrow({ where: { slug: 'pro' } });
+    const freePlan = await db.plan.findUniqueOrThrow({ where: { slug: 'free' } });
+
+    const url = '/admin/support/tickets?pageSize=100';
+    const rows = async (query: string) => (await sa.get(`${url}${query}`).expect(200)).body.data as { id: string; workspace: { id: string; logoUrl: string | null } }[];
+    const mine = async (query: string) => (await rows(query)).map((r) => r.id).filter((id) => id === a.id || id === b.id);
+
+    expect(await mine(`&userId=${pro.userId}`)).toEqual([a.id]);
+    expect((await rows(`&userId=${pro.userId}`)).every((r) => r.workspace.id === pro.workspaceId)).toBe(true);
+    expect(await mine(`&incidentId=${inc.id}`)).toEqual([a.id]);
+    expect((await rows(`&incidentId=${inc.id}`)).map((r) => r.id)).toEqual([a.id]);
+    expect(await mine(`&planId=${proPlan.id}&userId=${pro.userId}`)).toEqual([a.id]);
+    expect(await mine(`&planId=${freePlan.id}&userId=${pro.userId}`)).toEqual([]);
+    expect(await mine(`&planId=${freePlan.id}&userId=${free.userId}`)).toEqual([b.id]);
+    expect((await mine(`&planId=${proPlan.id},${freePlan.id}`)).sort()).toEqual([a.id, b.id].sort());
+    // a shop whose subscription ended is on the free offer
+    await db.subscription.updateMany({ where: { workspaceId: free.workspaceId }, data: { status: 'expired' } });
+    expect(await mine(`&planId=${freePlan.id}&userId=${free.userId}`)).toEqual([b.id]);
+    expect(await mine(`&planId=${proPlan.id}&userId=${free.userId}`)).toEqual([]);
+
+    // the picture of the shop
+    expect((await rows(`&userId=${pro.userId}`))[0]!.workspace).toMatchObject({ id: pro.workspaceId, logoUrl: logo });
+    expect((await rows(`&userId=${free.userId}`))[0]!.workspace.logoUrl).toBeNull();
+    expect((await sa.get(`/admin/support/tickets/${a.id}`).expect(200)).body.data.workspace.logoUrl).toBe(logo);
+
+    for (const bad of ['userId=abc', 'incidentId=12', 'planId=pro', `planId=${proPlan.id},nope`]) {
+      const res = await sa.get(`${url}&${bad}`).expect(422);
+      // a list of ids names the bad entry (`planId.1`)
+      expect(Object.keys(res.body.error.fields).some((k) => k.split('.')[0] === bad.split('=')[0])).toBe(true);
+    }
+    await (await platform('read')).get(`${url}&userId=${pro.userId}`).expect(200);
+    await pro.get(`${url}&userId=${pro.userId}`).expect(403);
+    await anonymous(app).get(`${url}&userId=${pro.userId}`).expect(401);
+  });
+
+  it('canned replies: by author, missing language, never used, last change; sorted by category', async () => {
+    const sa = await platform('super_admin');
+    const other = await platform('support');
+    const tag = uniq();
+    const mk = (actor: typeof sa, key: string, body: Record<string, string>, category?: string) => actor.post('/admin/support/canned-replies', { key: `/${key}-${tag}`, title: `${key} ${tag}`, body, ...(category ? { category } : {}) }).expect(201);
+    await mk(sa, 'full', { fr: 'Bonjour', ar: 'مرحبا', en: 'Hello' }, 'delivery');
+    await mk(sa, 'fronly', { fr: 'Bonjour seulement' }, 'billing');
+    await mk(other, 'theirs', { fr: 'Bonjour', en: 'Hello' });
+    const owner = await asOwner(app);
+    const t = await ticket(owner);
+    await sa.post(`/admin/support/tickets/${t.id}/messages`, { body: 'Bonjour', cannedReplyKey: `/full-${tag}`, waitCustomer: false }).expect(201);
+    await db.cannedReply.update({ where: { key: `/fronly-${tag}` }, data: { updatedAt: new Date('2026-10-02T10:00:00Z') } });
+
+    const url = `/admin/bo/support/canned-replies?q=${tag}&sort=title`;
+    const keys = async (query: string) => (await sa.get(`${url}${query}`).expect(200)).body.data.map((r: any) => r.key.replace(`-${tag}`, '').slice(1));
+    expect(await keys('')).toEqual(['fronly', 'full', 'theirs']);
+    expect(await keys(`&createdById=${other.userId}`)).toEqual(['theirs']);
+    expect(await keys(`&createdById=${sa.userId}`)).toEqual(['fronly', 'full']);
+    expect(await keys('&missingLocale=ar')).toEqual(['fronly', 'theirs']);
+    expect(await keys('&missingLocale=en')).toEqual(['fronly']);
+    expect(await keys('&missingLocale=fr')).toEqual([]);
+    expect(await keys('&unused=1')).toEqual(['fronly', 'theirs']);
+    expect(await keys('&updatedFrom=2026-10-02&updatedTo=2026-10-02')).toEqual(['fronly']);
+    expect(await keys('&updatedTo=2026-10-01')).toEqual([]);
+    // by category: the replies of every category last, whatever the direction
+    expect((await sa.get(`/admin/bo/support/canned-replies?q=${tag}&sort=category`).expect(200)).body.data.map((r: any) => r.category)).toEqual(['billing', 'delivery', null]);
+    expect((await sa.get(`/admin/bo/support/canned-replies?q=${tag}&sort=-category`).expect(200)).body.data.map((r: any) => r.category)).toEqual(['delivery', 'billing', null]);
+    // the author comes with the row (name and picture)
+    const row = (await sa.get(`${url}&createdById=${other.userId}`).expect(200)).body.data[0];
+    expect(row.createdBy).toMatchObject({ id: other.userId, avatarUrl: null });
+
+    const base = '/admin/bo/support/canned-replies';
+    expect((await sa.get(`${base}?createdById=abc`).expect(422)).body.error.fields.createdById).toBeDefined();
+    await sa.get(`${base}?missingLocale=de`).expect(422);
+    await sa.get(`${base}?unused=maybe`).expect(422);
+    await sa.get(`${base}?updatedFrom=02/10/2026`).expect(422);
+    await (await platform('read')).get(`${base}?createdById=${other.userId}`).expect(200);
+    await owner.get(`${base}?createdById=${other.userId}`).expect(403);
+  });
+
+  it('deletions: by the merchant who asks, by the administrator behind the request; the shops come with their logo', async () => {
+    const sa = await platform('super_admin');
+    const support = await platform('support');
+    const owner = await asOwner(app);
+    const logo = `https://cdn.example/logo-${uniq()}.png`;
+    await db.workspace.update({ where: { id: owner.workspaceId }, data: { logoUrl: logo } });
+    const account = await db.accountDeletionRequest.create({ data: { userId: owner.userId, source: 'admin', status: 'grace', scheduledAt: new Date(Date.now() + 86_400_000), processedById: sa.userId } });
+    const byMail = await db.dataDeletionRequest.create({ data: { confirmationCode: `DD-${uniq()}`.toUpperCase(), source: 'admin', targetPhone: '0550998877', workspaceId: owner.workspaceId, requestedById: support.userId } });
+    const byMeta = await db.dataDeletionRequest.create({ data: { confirmationCode: `DD-${uniq()}`.toUpperCase(), source: 'callback', externalUserId: '112233445566', workspaceId: owner.workspaceId } });
+
+    const url = `/admin/bo/support/deletions?workspaceId=${owner.workspaceId}&sort=requestedAt`;
+    const read = async (query: string) => (await sa.get(`${url}${query}`).expect(200)).body.data as any[];
+    const keys = async (query: string) => (await read(query)).map((r) => r.key);
+    expect((await keys('')).sort()).toEqual([`account:${account.id}`, `customer_data:${byMail.id}`, `customer_data:${byMeta.id}`].sort());
+    expect(await keys(`&userId=${owner.userId}`)).toEqual([`account:${account.id}`]);
+    expect(await keys(`&userId=${sa.userId}`)).toEqual([]);
+    expect(await keys(`&adminId=${sa.userId}`)).toEqual([`account:${account.id}`]);
+    expect(await keys(`&adminId=${support.userId}`)).toEqual([`customer_data:${byMail.id}`]);
+    expect(await keys(`&adminId=${support.userId}&kind=account`)).toEqual([]);
+
+    const rows = await read('');
+    const acc = rows.find((r) => r.kind === 'account');
+    expect(acc.shops).toEqual([{ id: owner.workspaceId, name: expect.any(String), logoUrl: logo }]);
+    expect(acc.workspace).toBeNull();
+    const data = rows.find((r) => r.key === `customer_data:${byMail.id}`);
+    expect(data.shops).toEqual([{ id: owner.workspaceId, name: data.workspace.name, logoUrl: logo }]);
+    expect(JSON.stringify(rows)).not.toContain('0550998877');
+    // a request for every shop names none
+    const everywhere = await db.dataDeletionRequest.create({ data: { confirmationCode: `DD-${uniq()}`.toUpperCase(), source: 'admin', targetPhone: '0550998866', requestedById: support.userId } });
+    const all = (await sa.get(`/admin/bo/support/deletions?adminId=${support.userId}&pageSize=100`).expect(200)).body.data as any[];
+    expect(all.find((r) => r.key === `customer_data:${everywhere.id}`).shops).toEqual([]);
+
+    const base = '/admin/bo/support/deletions';
+    expect((await sa.get(`${base}?userId=abc`).expect(422)).body.error.fields.userId).toBeDefined();
+    expect((await sa.get(`${base}?adminId=me`).expect(422)).body.error.fields.adminId).toBeDefined();
+    await (await platform('read')).get(`${base}?adminId=${support.userId}`).expect(200);
+    await owner.get(`${base}?userId=${owner.userId}`).expect(403);
+  });
+
+  it('incidents: by severity, by the administrator who declared it, with linked tickets only', async () => {
+    const sa = await platform('super_admin');
+    const other = await platform('super_admin');
+    const tag = uniq();
+    const mk = (title: string, data: Record<string, unknown>) => db.incident.create({ data: { title: { fr: `${title} ${tag}` }, ...data } as never });
+    const a = await mk('Mineur', { severity: 'minor', createdById: sa.userId, startedAt: new Date('2026-11-01T09:00:00Z') });
+    const b = await mk('Majeur', { severity: 'major', createdById: other.userId, startedAt: new Date('2026-11-02T09:00:00Z') });
+    const c = await mk('Critique', { severity: 'critical', createdById: other.userId, startedAt: new Date('2026-11-03T09:00:00Z') });
+    const owner = await asOwner(app);
+    const t = await ticket(owner);
+    await db.supportTicket.update({ where: { id: t.id }, data: { incidentId: c.id } });
+
+    const url = `/admin/bo/support/incidents?q=${tag}&sort=startedAt`;
+    const ids = async (query: string) => (await sa.get(`${url}${query}`).expect(200)).body.data.map((i: any) => i.id);
+    expect(await ids('')).toEqual([a.id, b.id, c.id]);
+    expect(await ids('&severity=major,critical')).toEqual([b.id, c.id]);
+    expect(await ids('&severity=minor')).toEqual([a.id]);
+    expect(await ids(`&createdById=${other.userId}`)).toEqual([b.id, c.id]);
+    expect(await ids(`&createdById=${other.userId}&severity=major`)).toEqual([b.id]);
+    expect(await ids('&withTickets=1')).toEqual([c.id]);
+    const row = (await sa.get(`${url}&withTickets=1`).expect(200)).body.data[0];
+    expect(row).toMatchObject({ tickets: 1, createdBy: { id: other.userId } });
+
+    const base = '/admin/bo/support/incidents';
+    expect(Object.keys((await sa.get(`${base}?severity=huge`).expect(422)).body.error.fields).some((k) => k.split('.')[0] === 'severity')).toBe(true);
+    expect((await sa.get(`${base}?createdById=abc`).expect(422)).body.error.fields.createdById).toBeDefined();
+    await sa.get(`${base}?withTickets=perhaps`).expect(422);
+    await (await platform('support')).get(`${base}?createdById=${other.userId}`).expect(200);
+    await owner.get(`${base}?severity=minor`).expect(403);
+  });
+});

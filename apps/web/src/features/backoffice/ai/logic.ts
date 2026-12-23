@@ -102,10 +102,19 @@ export function localList<T>(all: readonly T[], s: Pick<ListState, 'q' | 'filter
 // --- routes « Modèles par usage » -----------------------------------------------------------------------------------------
 /** Providers named by the routes, for the « Fournisseur » filter. */
 export const routeProviders = (routes: readonly AiRouteDto[]): string[] => [...new Set(routes.flatMap((r) => [r.primary.provider, r.fallback?.provider ?? '']).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-export const routeList = (routes: readonly AiRouteDto[], s: ListState, capLabel: (c: string) => string) =>
+/**
+ * `providerIds` = the record id of each provider by its name (the routes name their providers; the « Fournisseur » picker
+ * keeps ids): a route is kept when its main or its backup model is one of the chosen models / belongs to a chosen provider.
+ */
+export const routeList = (routes: readonly AiRouteDto[], s: ListState, capLabel: (c: string) => string, providerIds: Readonly<Record<string, string>> = {}) =>
   localList(routes, s, {
     text: (r) => `${capLabel(r.capability)} ${r.primary.provider} ${r.primary.label} ${r.fallback ? `${r.fallback.provider} ${r.fallback.label}` : ''}`,
-    values: { provider: (r) => [r.primary.provider, r.fallback?.provider ?? ''].filter(Boolean), state: (r) => r.state },
+    values: {
+      provider: (r) => [r.primary.provider, r.fallback?.provider ?? ''].filter(Boolean),
+      providerId: (r) => [r.primary.provider, r.fallback?.provider ?? ''].map((name) => providerIds[name] ?? '').filter(Boolean),
+      modelId: (r) => [r.primary.modelId, r.fallback?.modelId ?? ''].filter(Boolean),
+      state: (r) => r.state,
+    },
     sortValue: { capability: (r) => capLabel(r.capability), primary: (r) => `${r.primary.provider} ${r.primary.label}`, fallback: (r) => (r.fallback ? `${r.fallback.provider} ${r.fallback.label}` : ''), credits: (r) => r.credits, margin: (r) => r.marginPct ?? -Infinity, state: (r) => r.state },
   });
 
@@ -119,7 +128,7 @@ export const presetList = (presets: readonly AgentPresetAdminDto[], s: ListState
   localList(presets, s, {
     text: (p) => `${p.name.fr} ${p.name.ar ?? ''} ${p.name.en ?? ''} ${p.key} ${p.sectors.join(' ')}`,
     values: { status: (p) => p.status, sector: (p) => p.sectors },
-    sortValue: { name: (p) => presetName(p, locale), version: (p) => p.currentVersion, agents: (p) => p.agents, status: (p) => p.status, order: (p) => p.sortOrder },
+    sortValue: { name: (p) => presetName(p, locale), version: (p) => p.currentVersion, shops: (p) => p.shops ?? 0, agents: (p) => p.agents, status: (p) => p.status, order: (p) => p.sortOrder },
   });
 
 /** `key` of a new template from its French name: lower case, no accents, `_` between words. */

@@ -5,7 +5,7 @@
 // (versioned), the pricing versions as a list, and the platform-wide figures of the tabs Consommation, Coûts, Qualité des
 // réponses and Apprentissage. No figure carries a customer's name, phone or message.
 import { z } from 'zod';
-import { AiRunKindValues, InsightTypeValues } from '../../enums';
+import { AiRunKindValues, ChannelPlatformValues, InsightTypeValues } from '../../enums';
 import type { CreditPricingDto } from '../admin';
 import type { InboxUserRef } from '../inbox';
 
@@ -70,7 +70,8 @@ export type BoAiInstructionsDto = {
 
 // --- pricing versions --------------------------------------------------------------------------------------------------------
 export const BoAiPricingVersionSorts = ['version', 'effectiveAt', 'creditPriceDzd', 'usdToDzd'] as const;
-export const BoAiPricingVersionsQuerySchema = z.object({ ...paging, sort: sortOf(BoAiPricingVersionSorts) }).strict();
+/** `createdById`: the administrator who saved the version (the « Enregistrée par » picker lists the platform team). */
+export const BoAiPricingVersionsQuerySchema = z.object({ ...paging, sort: sortOf(BoAiPricingVersionSorts), createdById: id.optional() }).strict();
 export type BoAiPricingVersionsQuery = z.infer<typeof BoAiPricingVersionsQuerySchema>;
 /** One `CreditPricing` version; `state`: the one in force, one that starts later, or a past one. */
 export type BoAiPricingVersionDto = CreditPricingDto & { state: 'current' | 'scheduled' | 'past' };
@@ -88,38 +89,62 @@ const period = {
   to: day.optional(),
 };
 const shopFilters = {
+  /** name of the shop — and, on the lists built on the calls to the AI, of the agent, of the page or of the model */
   q: search,
   workspaceId: id.optional(),
-  /** the plan the shop is on today */
+  /** the plan the shop is on today, by its slug (links of before) or by its id (the « Plan » picker of the back office) */
   planSlug: csv(slug).optional(),
+  planId: csv(id).optional(),
+  /** the AI agent (one or several) · the agent template the agent was created from */
+  agentId: csv(id).optional(),
+  presetId: csv(id).optional(),
+};
+/**
+ * Filters by relation of the lists built on the calls to the AI (`AiRun`): the model and its provider, the page the
+ * conversation of the call belongs to and its network. A call with no conversation (an agent test, a generation) has no page.
+ */
+const runFilters = {
+  modelId: csv(id).optional(),
+  providerId: csv(id).optional(),
+  channelId: csv(id).optional(),
+  platform: csv(z.enum(ChannelPlatformValues)).optional(),
 };
 /** What the list was computed on — sent back in `meta` so the screen names the period it shows. */
 export type BoAiRangeDto = { from: string; to: string; days: number };
 export type BoAiDayPoint = { day: string; value: number };
 
 // --- GET admin/bo/ai/usage (Consommation) ------------------------------------------------------------------------------------
-export const BoAiUsageGroupValues = ['day', 'model', 'use', 'shop', 'plan'] as const;
+export const BoAiUsageGroupValues = ['day', 'model', 'use', 'shop', 'plan', 'agent', 'page'] as const;
 export type BoAiUsageGroup = (typeof BoAiUsageGroupValues)[number];
-export const BoAiUsageSorts = ['label', 'runs', 'inputTokens', 'outputTokens', 'tokens', 'credits'] as const;
+export const BoAiUsageSorts = ['label', 'runs', 'replies', 'inputTokens', 'outputTokens', 'tokens', 'credits'] as const;
 export const BoAiUsageQuerySchema = z
   .object({
     ...paging,
     ...period,
     ...shopFilters,
+    ...runFilters,
     sort: sortOf(BoAiUsageSorts),
     groupBy: z.enum(BoAiUsageGroupValues).default('day'),
-    modelId: csv(id).optional(),
     /** `AiRun.kind`: what the call was for */
     use: csv(z.enum(AiRunKindValues)).optional(),
   })
   .strict();
 export type BoAiUsageQuery = z.infer<typeof BoAiUsageQuerySchema>;
 /**
- * One line of the grouped table. `key`: the day (`YYYY-MM-DD`), the model id, the use (`AiRun.kind`), the shop id or the
- * plan slug; `label` / `sub`: its name and a second line (provider of a model, plan of a shop) — null for a day or a use,
- * which the screen words itself.
+ * What a line of a grouped table is, beside its name: `imageUrl` = the logo of the shop (a shop line, an agent line) or
+ * the picture of the page (a page line), null when none is stored and for every other grouping; `workspaceId` = the shop
+ * of a shop / agent / page line (link to its record); `planId` = the plan of a plan line (the value of the `planId` filter).
  */
-export type BoAiUsageRowDto = { key: string; label: string | null; sub: string | null; runs: number; inputTokens: number; outputTokens: number; tokens: number; credits: number };
+export type BoAiLineRef = { imageUrl: string | null; workspaceId: string | null; planId: string | null };
+/**
+ * One line of the grouped table. `key`: the day (`YYYY-MM-DD`), the model id, the use (`AiRun.kind`), the shop id, the
+ * plan slug, the agent id or the page id; `label` / `sub`: its name and a second line (provider of a model, plan of a
+ * shop, shop of an agent or of a page) — null for a day or a use, which the screen words itself.
+ * `replies`: the calls that are answers to customers; `flagged`: the AI messages of the line reported in the period
+ * (`Report.type = ai_message`); `orders`: the orders the AI created (`Order.source = ai`) for a shop, an agent or a page
+ * line — null for the other groupings (an order has no model, no use).
+ */
+export type BoAiUsageRowDto = BoAiLineRef & { key: string; label: string | null; sub: string | null; runs: number; replies: number; inputTokens: number; outputTokens: number; tokens: number; credits: number; flagged: number; orders: number | null };
 export type BoAiUsageTotals = { runs: number; inputTokens: number; outputTokens: number; tokens: number; credits: number; shops: number };
 export type BoAiUsageMeta = { range: BoAiRangeDto; groupBy: BoAiUsageGroup; totals: BoAiUsageTotals; series: { day: string; tokens: number; credits: number; runs: number }[] };
 
@@ -132,9 +157,9 @@ export const BoAiCostsQuerySchema = z
     ...paging,
     ...period,
     ...shopFilters,
+    ...runFilters,
     sort: sortOf(BoAiCostSorts),
     groupBy: z.enum(BoAiCostGroupValues).default('model'),
-    modelId: csv(id).optional(),
     use: csv(z.enum(AiRunKindValues)).optional(),
   })
   .strict();
@@ -144,7 +169,7 @@ export type BoAiCostsQuery = z.infer<typeof BoAiCostsQuerySchema>;
  * in force; `revenue` = credits charged × the price of a credit of that version; `margin` = revenue − cost.
  * `sharePct` = part of this line in the total cost; `perRunCentimes` = cost of one call in hundredths of a dinar.
  */
-export type BoAiCostRowDto = { key: string; label: string | null; sub: string | null; runs: number; inputTokens: number; outputTokens: number; costUsd: number; cost: number; revenue: number; margin: number; marginPct: number | null; sharePct: number | null; perRunCentimes: number | null };
+export type BoAiCostRowDto = BoAiLineRef & { key: string; label: string | null; sub: string | null; runs: number; inputTokens: number; outputTokens: number; costUsd: number; cost: number; revenue: number; margin: number; marginPct: number | null; sharePct: number | null; perRunCentimes: number | null };
 export type BoAiCostTotals = {
   runs: number;
   costUsd: number;
@@ -163,11 +188,11 @@ export type BoAiCostTotals = {
 export type BoAiCostMeta = { range: BoAiRangeDto; groupBy: BoAiCostGroup; totals: BoAiCostTotals; rates: { pricingVersion: number | null; usdToDzd: number; creditPriceDzd: number }; series: BoAiDayPoint[] };
 
 // --- GET admin/bo/ai/quality (Qualité des réponses) --------------------------------------------------------------------------
-export const BoAiQualityGroupValues = ['shop', 'agent', 'model'] as const;
+export const BoAiQualityGroupValues = ['shop', 'agent', 'model', 'page'] as const;
 export type BoAiQualityGroup = (typeof BoAiQualityGroupValues)[number];
-export const BoAiQualitySorts = ['label', 'replies', 'flagged', 'handoffs', 'failed', 'fallback', 'unclear', 'latency', 'dislikes'] as const;
+export const BoAiQualitySorts = ['label', 'replies', 'flagged', 'handoffs', 'failed', 'fallback', 'unclear', 'latency', 'dislikes', 'conversations'] as const;
 export const BoAiQualityQuerySchema = z
-  .object({ ...paging, ...period, ...shopFilters, sort: sortOf(BoAiQualitySorts), groupBy: z.enum(BoAiQualityGroupValues).default('shop'), modelId: csv(id).optional() })
+  .object({ ...paging, ...period, ...shopFilters, ...runFilters, sort: sortOf(BoAiQualitySorts), groupBy: z.enum(BoAiQualityGroupValues).default('shop') })
   .strict();
 export type BoAiQualityQuery = z.infer<typeof BoAiQualityQuerySchema>;
 /**
@@ -176,13 +201,21 @@ export type BoAiQualityQuery = z.infer<typeof BoAiQualityQuerySchema>;
  * `handoffs`: answers that ended by handing the conversation to a human; `handoffConversations`: conversations concerned;
  * `failed`: answers in error; `fallback`: answers given by the backup model; `unclear`: answers the agent itself marked
  * as not understood / unknown topic; `avgLatencyMs`: time the model took; `likes` / `dislikes`: customers' reactions.
+ * `conversations`: conversations the answers of the line belong to; `orders`: orders the AI created (`Order.source = ai`)
+ * for a shop, an agent or a page line — null for a model line (an order has no model); `orderRatePct`: orders ÷
+ * conversations, one decimal, null when one of them is missing.
  */
 export type BoAiQualityRowDto = {
   key: string;
   label: string | null;
   sub: string | null;
-  /** shop of an agent line (link to its record) */
+  /** shop of a shop, an agent or a page line (link to its record) */
   workspaceId: string | null;
+  /** logo of the shop (shop and agent lines) · picture of the page (page line); null when none is stored, and for a model */
+  imageUrl: string | null;
+  conversations: number;
+  orders: number | null;
+  orderRatePct: number | null;
   replies: number;
   flagged: number;
   handoffs: number;
@@ -194,7 +227,7 @@ export type BoAiQualityRowDto = {
   likes: number;
   dislikes: number;
 };
-export type BoAiQualityTotals = Omit<BoAiQualityRowDto, 'key' | 'label' | 'sub' | 'workspaceId'> & { p95LatencyMs: number | null; conversations: number };
+export type BoAiQualityTotals = Omit<BoAiQualityRowDto, 'key' | 'label' | 'sub' | 'workspaceId' | 'imageUrl' | 'orders' | 'orderRatePct'> & { p95LatencyMs: number | null };
 export type BoAiQualityMeta = {
   range: BoAiRangeDto;
   groupBy: BoAiQualityGroup;
@@ -235,6 +268,8 @@ export type BoAiLearningRowDto = {
   label: string | null;
   sub: string | null;
   workspaceId: string | null;
+  /** logo of the shop of the line; null when none is stored */
+  imageUrl: string | null;
   raised: number;
   pending: number;
   resolved: number;
@@ -246,5 +281,5 @@ export type BoAiLearningRowDto = {
   faqWaiting: number;
   lastAt: string | null;
 };
-export type BoAiLearningTotals = Omit<BoAiLearningRowDto, 'key' | 'label' | 'sub' | 'workspaceId' | 'lastAt'> & { shops: number };
+export type BoAiLearningTotals = Omit<BoAiLearningRowDto, 'key' | 'label' | 'sub' | 'workspaceId' | 'imageUrl' | 'lastAt'> & { shops: number };
 export type BoAiLearningMeta = { range: BoAiRangeDto; groupBy: BoAiLearningGroup; totals: BoAiLearningTotals; byType: { type: string; count: number }[]; series: BoAiDayPoint[] };

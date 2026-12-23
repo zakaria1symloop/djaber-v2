@@ -1,20 +1,23 @@
 'use client';
-// Small pieces shared by the tabs of « IA »: the name cell (a shop links to its record), the filters every figure tab
-// has (period, « Grouper par », shop, plan, model), a list read as a whole array shown through the list kit, the chart of
-// a series per day and the line that names the days a table was computed on.
-import type { AiModelAdminDto, BoAiDayPoint, BoAiRangeDto, PlanAdminDto } from '@djaber/shared';
+// Small pieces shared by the tabs of « IA »: the name cell (a shop, an agent or a page shows its picture and links to the
+// record of the shop), the filters every figure tab has (period, « Grouper par ») and its filters by relation (the shop,
+// its plan, the agent, the agent template, the page, its network, the model, its provider — pickers that list records),
+// a list read as a whole array shown through the list kit, the chart of a series per day and the line that names the days
+// a table was computed on.
+import { ChannelPlatformValues, type BoAiDayPoint, type BoAiRangeDto } from '@djaber/shared';
 import { BarChart, ChartPanel, FilterChips, FilterDateRange, type ChartTone } from '@djaber/ui';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { adminKey, useAdminGet, type AdminList } from '@/features/admin/api';
+import { adminKey, type AdminList } from '@/features/admin/api';
 import type { AdminFilter } from '@/features/admin/list-kit';
-import { WorkspacePicker } from '@/features/admin/pickers';
 import { useFormats } from '@/features/admin/ui';
 import { Link } from '@/i18n/navigation';
 import { api } from '@/lib/api';
 import { useT, type TFunction } from '@/lib/i18n';
 import { filterList, filterText } from '@/lib/list-state';
 import type { ListController } from '@/lib/use-list-state';
+import { BoIdentity } from '../kit';
+import { useBoRelationFilter } from '../relation-filter';
 import { dayTick, groupSort } from './logic';
 
 type Custom = Extract<AdminFilter, { kind: 'custom' }>;
@@ -38,32 +41,53 @@ export function NameCell({ label, sub, href }: { label: ReactNode; sub?: ReactNo
   );
 }
 
-/** Names of the shops met on the screen: the chip of the « Boutique » filter reads a name, not an identifier. */
-const shopNames = new Map<string, string>();
-export const rememberShop = (id: string | null | undefined, name: string | null | undefined) => void (id && name ? shopNames.set(id, name) : null);
+/**
+ * The sections of « Tous les filtres » on the tabs of « IA », each named after the record its filters belong to: the
+ * period and the grouping of the table, the shop (and its plan), the AI agent (and its template), the page (and its
+ * network), the model (its provider, the use of the call), what the agents learn, the agent template, the versions of a
+ * text or of a pricing grid.
+ */
+export const aiFilterGroups = (t: TFunction) => ({
+  period: t('bo.ai.filterGroup.period'),
+  view: t('bo.ai.filterGroup.view'),
+  shop: t('bo.ai.filterGroup.shop'),
+  agent: t('bo.ai.filterGroup.agent'),
+  page: t('bo.ai.filterGroup.page'),
+  model: t('bo.ai.filterGroup.model'),
+  learning: t('bo.ai.filterGroup.learning'),
+  preset: t('bo.ai.filterGroup.preset'),
+  version: t('bo.ai.filterGroup.version'),
+});
 
-/** « Boutique » — a real picker (`GET /admin/workspaces?q`), the chosen shop lives in the URL as `workspaceId`. */
-export function shopFilter(t: TFunction, list: ListController): Custom {
-  const id = filterText(list.state, 'workspaceId');
-  const name = id ? shopNames.get(id) : undefined;
+/**
+ * The filters by relation of a figure tab (docs/specs/15-back-office-v3.md §3): each one lists RECORDS searched on the
+ * server and keeps their ids in the address — the shop (`workspaceId`), the plan it is on (`planId`), the AI agent
+ * (`agentId`) and the page (`channelId`), both narrowed to the chosen shop, the agent template (`presetId`), the model
+ * (`modelId`) and its provider (`providerId`). A tab puts the ones its route takes on its row or in its panel. A hook:
+ * every picker is declared at each render, in the same order.
+ */
+export function useAiRelations(list: ListController) {
+  const t = useT();
+  const shopId = filterText(list.state, 'workspaceId') || null;
+  const g = aiFilterGroups(t);
+  const shop = useBoRelationFilter(list, { key: 'workspaceId', label: t('bo.ai.filter.shop'), entity: 'workspace' });
+  const plan = useBoRelationFilter(list, { key: 'planId', label: t('bo.ai.filter.plan'), entity: 'plan', multi: true });
+  const agent = useBoRelationFilter(list, { key: 'agentId', label: t('bo.ai.filter.agent'), entity: 'agent', multi: true, workspaceId: shopId });
+  const preset = useBoRelationFilter(list, { key: 'presetId', label: t('bo.ai.filter.preset'), entity: 'preset', multi: true });
+  const page = useBoRelationFilter(list, { key: 'channelId', label: t('bo.ai.filter.page'), entity: 'channel', multi: true, workspaceId: shopId });
+  const model = useBoRelationFilter(list, { key: 'modelId', label: t('bo.ai.filter.model'), entity: 'aiModel', multi: true });
+  const provider = useBoRelationFilter(list, { key: 'providerId', label: t('bo.ai.filter.provider'), entity: 'aiProvider', multi: true });
+  const network: AdminFilter = { kind: 'multi', key: 'platform', label: t('bo.ai.filter.network'), options: ChannelPlatformValues.map((v) => ({ value: v, label: t(`bo.ai.network.${v}`) })) };
   return {
-    kind: 'custom',
-    key: 'workspaceId',
-    label: t('bo.ai.filter.shop'),
-    active: id ? 1 : 0,
-    chip: name ?? id.slice(0, 8),
-    clear: () => list.setFilter('workspaceId', null),
-    render: () => (
-      <WorkspacePicker
-        value={id || null}
-        initialLabel={name}
-        onChange={(next, w) => {
-          if (w) shopNames.set(w.id, w.name);
-          list.setFilter('workspaceId', next);
-        }}
-      />
-    ),
-  };
+    shop: { ...shop, group: g.shop },
+    plan: { ...plan, group: g.shop },
+    agent: { ...agent, group: g.agent },
+    preset: { ...preset, group: g.agent },
+    page: { ...page, group: g.page },
+    network: { ...network, group: g.page },
+    model: { ...model, group: g.model },
+    provider: { ...provider, group: g.model },
+  } satisfies Record<string, AdminFilter>;
 }
 
 export const BO_AI_PERIODS = ['7d', '30d', '90d'] as const;
@@ -123,17 +147,6 @@ export const groupOf = <G extends string>(list: ListController, values: readonly
   return (values as readonly string[]).includes(raw) ? (raw as G) : fallback;
 };
 
-/** « Plan » and « Modèle » — options read from the catalogue (`GET /admin/plans`, `GET /admin/ai-models`). */
-export function useCatalogFilters(o: { model?: boolean } = {}): { plan: AdminFilter; model: AdminFilter | null } {
-  const t = useT();
-  const plans = useAdminGet<PlanAdminDto[]>('/admin/plans');
-  const models = useAdminGet<AiModelAdminDto[]>(o.model === false ? null : '/admin/ai-models');
-  return {
-    plan: { kind: 'multi', key: 'planSlug', label: t('bo.ai.filter.plan'), options: (plans.data ?? []).filter((p) => !p.archivedAt).map((p) => ({ value: p.slug, label: p.name })) },
-    model: o.model === false ? null : { kind: 'multi', key: 'modelId', label: t('bo.ai.filter.model'), options: (models.data ?? []).map((m) => ({ value: m.id, label: `${m.displayName} · ${m.provider}` })) },
-  };
-}
-
 /** True when the list state carries one of the filters of `names` (a figure tab: is the table narrowed to some shops?). */
 export const hasAny = (list: ListController, names: readonly string[]) => names.some((k) => filterText(list.state, k) !== '' || filterList(list.state, k).length > 0);
 
@@ -177,17 +190,32 @@ export function DayChart({ title, points, tone, format, end, footer, testId }: {
   );
 }
 
-/** A line of a grouped table as the API keys it. */
-export type GroupRow = { key: string; label: string | null; sub: string | null; workspaceId?: string | null };
+/** A line of a grouped table as the API keys it; `imageUrl` = the logo of its shop or the picture of its page. */
+export type GroupRow = { key: string; label: string | null; sub: string | null; workspaceId?: string | null; imageUrl?: string | null };
+/** The groupings whose line is a record with a picture: the shop, the agent of a shop, the page of a shop. */
+const PICTURED = ['shop', 'agent', 'page'];
 
-/** First cell of a grouped table: a day, a use, a model, a provider, a plan, a shop (link to its record) or an agent. */
+/**
+ * First cell of a grouped table: a day, a use, a model, a provider, a plan — or a shop, an agent, a page, shown with the
+ * picture before the name (Figma BO-09c / BO-09f / BO-09h; the initials when none is stored) and linked to the record of
+ * the shop.
+ */
 export function GroupCell({ groupBy, row }: { groupBy: string; row: GroupRow }) {
   const t = useT();
   const f = useFormats();
   if (groupBy === 'day') return <span className="whitespace-nowrap font-medium">{f.date(row.key)}</span>;
   if (groupBy === 'use') return <span className="font-medium">{aiUseLabel(t, row.key)}</span>;
-  const href = groupBy === 'shop' ? shopHref(row.key) : groupBy === 'agent' && row.workspaceId ? shopHref(row.workspaceId) : null;
-  return <NameCell label={row.label ?? t('bo.ai.unnamed')} sub={row.sub} href={href} />;
+  const label = row.label ?? t('bo.ai.unnamed');
+  if (!PICTURED.includes(groupBy)) return <NameCell label={label} sub={row.sub} />;
+  const shopId = groupBy === 'shop' ? row.key : row.workspaceId;
+  const identity = <BoIdentity name={label} sub={row.sub} src={row.imageUrl} title={row.sub ? `${label} · ${row.sub}` : label} />;
+  return shopId ? (
+    <Link href={shopHref(shopId)} className="block min-w-0 max-w-[280px] rounded-[8px] hover:opacity-80" onClick={(e) => e.stopPropagation()} data-testid="bo-ai-line-shop">
+      {identity}
+    </Link>
+  ) : (
+    <span className="block min-w-0 max-w-[280px]">{identity}</span>
+  );
 }
 /** What a call was for (`AiRun.kind`) in words; an unknown code is shown as it is. */
 export const aiUseLabel = (t: TFunction, kind: string): string => (t.has(`bo.ai.use.${kind}`) ? t(`bo.ai.use.${kind}`) : kind);

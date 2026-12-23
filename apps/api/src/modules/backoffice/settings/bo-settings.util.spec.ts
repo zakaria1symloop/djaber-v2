@@ -42,6 +42,13 @@ describe('pageFailedJobs', () => {
     expect(pageFailedJobs(jobs, { q: 'refusée', page: 1, pageSize: 25 }).rows.map((j) => j.id)).toEqual(['a']);
   });
 
+  it('the shop filter keeps the jobs that worked for that shop; a job of the platform itself has none', () => {
+    const shop = '0190a0a0-0000-7000-8000-000000000001';
+    const mine = [{ ...jobs[0]!, workspaceId: shop }, { ...jobs[1]!, workspaceId: '0190a0a0-0000-7000-8000-000000000002' }, { ...jobs[2]!, workspaceId: null }];
+    expect(pageFailedJobs(mine, { workspaceId: shop, page: 1, pageSize: 25 })).toEqual({ rows: [mine[0]], total: 1 });
+    expect(pageFailedJobs(mine, { page: 1, pageSize: 25 }).total).toBe(3);
+  });
+
   it('sorts by queue or attempts; ties go to the newest failure; the total is counted before the page', () => {
     expect(pageFailedJobs(jobs, { sort: 'queue', page: 1, pageSize: 25 }).rows.map((j) => j.id)).toEqual(['a', 'c', 'b']);
     expect(pageFailedJobs(jobs, { sort: '-attempts', page: 1, pageSize: 25 }).rows.map((j) => j.id)).toEqual(['c', 'a', 'b']);

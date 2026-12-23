@@ -1,6 +1,7 @@
 // « Configuration » (docs/specs/15-back-office-v3.md §5.10): the sections of the rail (`?section=`), the sub-tabs of a
 // section (`?tab=`) and the URL contract of each list — ONE list per section or sub-tab. Filter names are the API query
-// names when the API filters (contents, failed jobs); the other lists are read whole and filtered in the page.
+// names when the API filters (contents, failed jobs); the other lists are read whole and filtered in the page. A filter
+// by relation carries the id of the record picked (`updatedById`, `createdById`, `invitedById`, `workspaceId`).
 import type { PlatformPermission } from '@djaber/shared';
 import type { ListSpec } from '@/lib/list-state';
 
@@ -59,35 +60,35 @@ export const BO_PACKS_LIST: ListSpec = {
 };
 /** BO-08c — `GET /admin/credit-pricing/versions` (read whole). */
 export const BO_PRICING_LIST: ListSpec = {
-  filters: {},
+  filters: { createdById: 'text', from: 'date', to: 'date' },
   sorts: ['version', 'effectiveAt', 'creditPrice', 'usdToDzd', 'margin'],
   defaultSort: '-version',
   tabs: offerTabs,
 };
 /** BO-08d — `GET /admin/bo/settings/contents` (the type is the tab). */
 export const BO_CONTENTS_LIST: ListSpec = {
-  filters: { status: 'list', missingLocale: 'text', category: 'text', target: 'text', updatedById: 'text', from: 'date', to: 'date' },
+  filters: { category: 'text', missingLocale: 'text', status: 'list', updatedById: 'text', from: 'date', to: 'date', target: 'text', createdById: 'text' },
   sorts: ['updatedAt', 'title', 'locales', 'status', 'updatedBy'],
   defaultSort: '-updatedAt',
   tabs: contentTabs,
 };
 /** BO-08g — `GET /admin/platform-members` (members and pending invitations, read whole). */
 export const BO_TEAM_LIST: ListSpec = {
-  filters: { role: 'list', twoFa: 'text', state: 'list' },
+  filters: { role: 'list', twoFa: 'text', state: 'list', invitedById: 'text' },
   sorts: ['person', 'role', 'twoFa', 'lastLogin', 'actions', 'state'],
   defaultSort: 'person',
 };
 /** BO-08h — `GET /admin/bo/settings/failed-jobs`. */
 export const BO_FAILED_JOBS_LIST: ListSpec = {
-  filters: { queue: 'list', from: 'date', to: 'date' },
+  filters: { queue: 'list', from: 'date', to: 'date', workspaceId: 'text' },
   sorts: ['failedAt', 'queue', 'attempts'],
   defaultSort: '-failedAt',
   tabs: jobTabs,
 };
-/** BO-08h — the queues of `GET /admin/health` (read whole). */
+/** BO-08h — the queues of `GET /admin/health` (read whole). `from` / `to` = the day of the last failure. */
 export const BO_QUEUES_LIST: ListSpec = {
-  filters: { state: 'list' },
-  sorts: ['failed', 'name', 'waiting', 'active', 'delayed', 'state'],
+  filters: { state: 'list', from: 'date', to: 'date' },
+  sorts: ['failed', 'name', 'waiting', 'active', 'delayed', 'lastSuccess', 'state'],
   defaultSort: '-failed',
   tabs: jobTabs,
 };

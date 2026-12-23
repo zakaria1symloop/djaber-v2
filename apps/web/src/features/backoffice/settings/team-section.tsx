@@ -1,8 +1,9 @@
 'use client';
 // « Équipe » of Configuration (docs/specs/15-back-office-v3.md §5.10; Figma BO-08g `1165:48101`): the people of Djaber
 // who may open the back office. ONE list — the members and the invitations still waiting (`GET /admin/platform-members`,
-// read whole; the number of journal lines of the last 30 days comes from `GET /admin/bo/settings/team/activity`) — with
-// filters by role, double authentication and state, then « Ce que chaque rôle peut faire », read from the permission
+// read whole; the number of journal lines of the last 30 days comes from `GET /admin/bo/settings/team/activity`) — each
+// person with their photo, filters by role, double authentication and state (the row of the frame) and, in « Tous les
+// filtres », the administrator who sent an invitation; then « Ce que chaque rôle peut faire », read from the permission
 // table the API checks. Change the role (the dialog asks the 2FA code), force the double authentication and close the
 // sessions (each asks a reason), invite and revoke are the routes and dialogs of the old « Équipe » screen.
 import { BO_SETTINGS_TEAM_ACTIVITY_DAYS, type BoSettingsTeamActivityDto, type PlatformMemberDto, type PlatformTeamDto } from '@djaber/shared';
@@ -18,12 +19,13 @@ import { ReasonConfirmDialog, type ReasonConfirm } from '@/features/admin/reason
 import { adminReason } from '@/features/admin/reasons';
 import { ChangeRoleDialog, InviteMemberDialog } from '@/features/admin/team/dialogs';
 import { fullName, useFormats } from '@/features/admin/ui';
-import { BoPage } from '@/features/backoffice/kit';
+import { BoPage, BoThumb } from '@/features/backoffice/kit';
 import { useRouter } from '@/i18n/navigation';
 import { toMenuActions } from '@/lib/actions';
 import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
+import { useBoRelationFilter } from '../relation-filter';
 import { ROLE_CAPABILITIES, TEAM_LOCAL, TEAM_ROLES, TEAM_STATES, roleCapabilities, teamRows, type TeamRow } from './logic';
 import { useLocalList, useSectionEyebrow } from './parts';
 import { BO_TEAM_LIST } from './specs';
@@ -50,14 +52,16 @@ export function TeamSection() {
 
   const members = team.data?.members.length ?? 0;
   const waiting = team.data?.invitations.filter((i) => !i.acceptedAt).length ?? 0;
-  const quick: AdminFilter[] = useMemo(
-    () => [
-      { kind: 'multi', key: 'role', label: t('admin.team.col.role'), options: TEAM_ROLES.map((v) => ({ value: v, label: t(`bo.settings.team.role.${v}`) })) },
-      { kind: 'single', key: 'twoFa', label: t('bo.settings.team.filter.twoFa'), options: (['on', 'off'] as const).map((v) => ({ value: v, label: t(`bo.settings.team.twoFa.${v}`) })) },
-      { kind: 'multi', key: 'state', label: t('bo.settings.col.state'), options: TEAM_STATES.map((v) => ({ value: v, label: t(`bo.settings.team.state.${v}`) })) },
-    ],
-    [t],
-  );
+  // « Tous les filtres » (BO-00b): two sections — the person, the invitation
+  const g = { person: t('bo.settings.group.person'), invitation: t('bo.settings.group.invitation') };
+  const invitedBy = useBoRelationFilter(list, { key: 'invitedById', label: t('bo.settings.team.filter.invitedBy'), entity: 'admin' });
+  // the row of the frame: Rôle · Double authentification · État
+  const quick: AdminFilter[] = [
+    { kind: 'multi', key: 'role', group: g.person, label: t('admin.team.col.role'), options: TEAM_ROLES.map((v) => ({ value: v, label: t(`bo.settings.team.role.${v}`) })) },
+    { kind: 'single', key: 'twoFa', group: g.person, label: t('bo.settings.team.filter.twoFa'), options: (['on', 'off'] as const).map((v) => ({ value: v, label: t(`bo.settings.team.twoFa.${v}`) })) },
+    { kind: 'multi', key: 'state', group: g.person, label: t('bo.settings.col.state'), options: TEAM_STATES.map((v) => ({ value: v, label: t(`bo.settings.team.state.${v}`) })) },
+  ];
+  const panel: AdminFilter[] = [{ ...invitedBy, group: g.invitation }];
   // « NON » says why it matters: the access is blocked, the rule applies from a day, or the account is a test exemption
   const twoFa = (r: TeamRow) => {
     const m = r.member;
@@ -76,19 +80,22 @@ export function TeamSection() {
       header: t('bo.settings.team.col.person'),
       sortKey: 'person',
       hideable: false,
-      className: 'max-w-[240px]',
+      className: 'max-w-[280px]',
       cell: (r) => (
-        <span className="flex min-w-0 max-w-[216px] flex-col">
-          {r.member ? (
-            <span className="truncate font-medium" dir="auto">
-              {r.name}
-              {r.member.userId === userId ? ` (${t('admin.team.you')})` : ''}
+        <span className="flex min-w-0 items-center gap-2.5">
+          <BoThumb src={r.member?.avatarUrl} name={r.name || r.email} />
+          <span className="flex min-w-0 max-w-[216px] flex-col">
+            {r.member ? (
+              <span className="truncate font-medium" dir="auto">
+                {r.name}
+                {r.member.userId === userId ? ` (${t('admin.team.you')})` : ''}
+              </span>
+            ) : null}
+            <span dir="ltr" title={r.email} className={r.member ? 'max-w-full self-start truncate ts-label-meta text-text-muted' : 'max-w-full self-start truncate font-medium'}>
+              {r.email}
             </span>
-          ) : null}
-          <span dir="ltr" title={r.email} className={r.member ? 'max-w-full self-start truncate ts-label-meta text-text-muted' : 'max-w-full self-start truncate font-medium'}>
-            {r.email}
+            {r.invitation ? <span className="ts-label-meta text-text-muted">{t('bo.settings.team.invitedOn', { date: f.short(r.invitation.createdAt), expires: f.short(r.invitation.expiresAt) })}</span> : null}
           </span>
-          {r.invitation ? <span className="ts-label-meta text-text-muted">{t('bo.settings.team.invitedOn', { date: f.short(r.invitation.createdAt), expires: f.short(r.invitation.expiresAt) })}</span> : null}
         </span>
       ),
     },
@@ -184,10 +191,10 @@ export function TeamSection() {
       }
     >
       <div className="flex flex-col gap-3" data-testid="bo-settings-tab-team">
-        <AdminFilterBar list={list} search={t('bo.settings.team.search')} quick={quick} count={query.data ? t('bo.settings.team.count', { count: query.data.total }) : undefined} />
+        <AdminFilterBar list={list} search={t('bo.settings.team.search')} quick={quick} panel={panel} count={query.data ? t('bo.settings.team.count', { count: query.data.total }) : undefined} />
         <AdminListBody
           testId="bo-settings-team-list"
-          filters={quick}
+          filters={[...quick, ...panel]}
           query={query}
           list={list}
           columns={columns}

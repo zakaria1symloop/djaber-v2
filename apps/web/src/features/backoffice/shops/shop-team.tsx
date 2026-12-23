@@ -2,6 +2,7 @@
 // /backoffice/shops/[id]?tab=team — tab « Équipe & accès » (Figma BO-02g `1157:47401`): the people of the shop, on
 // `GET /admin/users?workspaceId=` (so each row carries the account actions the API offers), with the same account dialogs
 // as the « Comptes » tab. The platform never reads a password and does not invite or remove members: the owner does.
+// Columns of the frame: PERSONNE (photo) · RÔLE · E-MAIL · 2FA · DERNIÈRE CONNEXION · APPAREILS · ÉTAT.
 import type { AdminUserRowDto, AdminWorkspaceDetailDto, AdminWorkspaceMemberDto } from '@djaber/shared';
 import { ActionsMenu, type Column } from '@djaber/ui';
 import { useAdminList } from '@/features/admin/api';
@@ -11,6 +12,7 @@ import { useUserActions } from '@/features/admin/users/actions';
 import { UserSheet } from '@/features/admin/users/sheet';
 import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
+import { BoThumb } from '../kit';
 import { accountMenu, accountStatus, useAccountColumns, useAccountFilters } from './accounts-tab';
 import { roleIn } from './logic';
 import { Line, Panel, Tiles } from './parts';
@@ -43,6 +45,7 @@ export function ShopTeam({ ws }: { ws: AdminWorkspaceDetailDto }) {
     cols.verified,
     cols.totp,
     cols.lastLogin,
+    cols.devices,
     cols.status,
   ];
   const items = (u: AdminUserRowDto, o: { sheet?: boolean } = {}) => accountMenu(actions.menu(u, o), t);
@@ -75,6 +78,7 @@ export function ShopTeam({ ws }: { ws: AdminWorkspaceDetailDto }) {
         onRowClick={(u) => list.openSheet(u.id)}
         card={(u) => (
           <div className="flex items-center gap-3 px-3 py-3">
+            <BoThumb src={u.avatarUrl} name={fullName(u) || u.email} />
             <button type="button" onClick={() => list.openSheet(u.id)} className="min-w-0 flex-1 text-start">
               <span className="block truncate font-medium">{fullName(u) || '—'}</span>
               <span className="block truncate ts-label-meta text-text-muted" dir="ltr">

@@ -8,3 +8,4 @@ export * from './social';
 export * from './reports';
 export * from './journal';
 export * from './settings';
+export * from './lookup';

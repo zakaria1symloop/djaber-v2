@@ -1,9 +1,11 @@
 'use client';
 // « Contenus » of Configuration (docs/specs/15-back-office-v3.md §5.10; Figma BO-08d `1165:46590`): the texts the shops
 // read — help pages, announcements, legal texts, e-mails (and the other kinds the platform holds). One sub-tab per
-// kind, ONE list each (`GET /admin/bo/settings/contents`: sortable on every column, filters by heading, missing
-// language, state, last writer and day). The editor of the open entry (`?sheet=<id>`), publish / unpublish with their
-// reason, the AI translation and the preview are those of the old « CMS » screen.
+// kind, ONE list each (`GET /admin/bo/settings/contents`: sortable on every column). The row of filters is the one of
+// the frame (Rubrique · Langue manquante · État · Modifié par · Modifié); « Tous les filtres » holds them all in two
+// sections (the content, its changes) and adds who created the entry and, for announcements, who reads it. The people
+// are picked among the administrators (`useBoRelationFilter`). The editor of the open entry (`?sheet=<id>`), publish /
+// unpublish with their reason, the AI translation and the preview are those of the old « CMS » screen.
 import type { BoSettingsContentsMeta, CmsEntryAdminDto, CmsPreviewLinkDto } from '@djaber/shared';
 import { ActionsMenu, Button, Checkbox, Field, FrameNote, Input, Select, toast, type Column } from '@djaber/ui';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
@@ -16,7 +18,7 @@ import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admi
 import { usePlatform } from '@/features/admin/platform';
 import { PublishCmsDialog, UnpublishCmsDialog } from '@/features/admin/reason-confirm';
 import { withAdminReasons } from '@/features/admin/reasons';
-import { AdminPill, shortName, useFormats } from '@/features/admin/ui';
+import { AdminPill, useFormats } from '@/features/admin/ui';
 import { useAdminSettings } from '@/features/admin-ops/api';
 import { BoPage, BoTabs } from '@/features/backoffice/kit';
 import { toMenuActions } from '@/lib/actions';
@@ -24,7 +26,8 @@ import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
-import { useSectionEyebrow, type SettingsNav } from './parts';
+import { useBoRelationFilter } from '../relation-filter';
+import { PersonCell, useSectionEyebrow, type SettingsNav } from './parts';
 import { BO_CONTENTS_LIST, BO_CONTENT_TABS, type BoContentTab } from './specs';
 
 const LOCALES = ['fr', 'ar', 'en'] as const;
@@ -59,23 +62,22 @@ export function ContentsSection({ nav }: { nav: SettingsNav }) {
   const [publishing, setPublishing] = useState<CmsEntryAdminDto | null>(null);
 
   const categories = meta?.categories;
-  const editors = meta?.editors;
-  const quick: AdminFilter[] = useMemo(
-    () => [
-      ...(categories?.length ? [{ kind: 'single' as const, key: 'category', label: t('bo.settings.contents.filter.category'), options: categories.map((c) => ({ value: c, label: c })) }] : []),
-      { kind: 'single', key: 'missingLocale', label: t('admin.cms.filter.missing'), options: LOCALES.map((v) => ({ value: v, label: v.toUpperCase() })) },
-      { kind: 'multi', key: 'status', label: t('bo.settings.col.state'), options: STATUSES.map((v) => ({ value: v, label: t(`admin.cms.status.${v}`) })) },
-    ],
-    [t, categories],
-  );
-  const panel: AdminFilter[] = useMemo(
-    () => [
-      ...(editors?.length ? [{ kind: 'single' as const, key: 'updatedById', label: t('bo.settings.contents.filter.updatedBy'), options: editors.map((e) => ({ value: e.id, label: e.name })) }] : []),
-      { kind: 'date', key: 'updated', label: t('bo.settings.contents.filter.updated'), from: 'from', to: 'to' },
-      ...(type === 'announcement' ? [{ kind: 'single' as const, key: 'target', label: t('admin.cms.field.target'), options: TARGETS.map((v) => ({ value: v, label: t(`admin.cms.target.${v}`) })) }] : []),
-    ],
-    [t, editors, type],
-  );
+  // « Tous les filtres » (BO-00b): two sections — the content itself, then who changed it and when
+  const g = { content: t('bo.settings.group.content'), change: t('bo.settings.group.change') };
+  const updatedBy = useBoRelationFilter(list, { key: 'updatedById', label: t('bo.settings.contents.filter.updatedBy'), entity: 'admin' });
+  const createdBy = useBoRelationFilter(list, { key: 'createdById', label: t('bo.settings.contents.filter.createdBy'), entity: 'admin' });
+  // the row of the frame: Rubrique · Langue manquante · État · Modifié par · Modifié
+  const quick: AdminFilter[] = [
+    ...(categories?.length ? [{ kind: 'single' as const, key: 'category', group: g.content, label: t('bo.settings.contents.filter.category'), options: categories.map((c) => ({ value: c, label: c })) }] : []),
+    { kind: 'single', key: 'missingLocale', group: g.content, label: t('admin.cms.filter.missing'), options: LOCALES.map((v) => ({ value: v, label: v.toUpperCase() })) },
+    { kind: 'multi', key: 'status', group: g.content, label: t('bo.settings.col.state'), options: STATUSES.map((v) => ({ value: v, label: t(`admin.cms.status.${v}`) })) },
+    { ...updatedBy, group: g.change },
+    { kind: 'date', key: 'updated', group: g.change, label: t('bo.settings.contents.filter.updated'), from: 'from', to: 'to' },
+  ];
+  const panel: AdminFilter[] = [
+    ...(type === 'announcement' ? [{ kind: 'single' as const, key: 'target', group: g.content, label: t('admin.cms.field.target'), options: TARGETS.map((v) => ({ value: v, label: t(`admin.cms.target.${v}`) })) }] : []),
+    { ...createdBy, group: g.change },
+  ];
 
   const preview = async (e: CmsEntryAdminDto) => {
     // an announcement has no public page: it is shown as the shops see it (banner, notification, public site)
@@ -166,7 +168,7 @@ export function ContentsSection({ nav }: { nav: SettingsNav }) {
         ]
       : []),
     { key: 'updatedAt', header: t('admin.cms.col.updated'), sortKey: 'updatedAt', cell: (e) => f.ago(e.updatedAt) },
-    { key: 'updatedBy', header: t('bo.settings.col.by'), sortKey: 'updatedBy', hideBelow: 'lg', cell: (e) => (e.updatedBy ? shortName(e.updatedBy) : '—') },
+    { key: 'updatedBy', header: t('bo.settings.col.by'), sortKey: 'updatedBy', hideBelow: 'lg', cell: (e) => <PersonCell person={e.updatedBy} /> },
   ];
 
   return (

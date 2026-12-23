@@ -19,7 +19,7 @@ import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
 import { useBoModerationSummary } from './api';
 import { APPEALS_SPEC, appealsQuery, BO_MOD_PATH } from './logic';
-import { Lead, RowSheet, useShopFilter } from './parts';
+import { Lead, RowSheet, useModGroups, useShopFilter } from './parts';
 
 type Appeal = BoModerationAppealRowDto;
 
@@ -36,14 +36,15 @@ export function AppealsTab() {
   const rows = useMemo(() => query.data?.rows ?? [], [query.data]);
   const handled = list.state.filters.handled === true;
   const shopFilter = useShopFilter(list, rows.map((r) => r.workspace));
+  const g = useModGroups();
   const name = (a: Appeal) => a.item.productName ?? t(`adminMod.type.${a.item.type}`);
   const refuser = (a: Appeal) => (a.refusedBy === 'person' ? shortName(a.item.reviewer) || t('bo.moderation.by.person') : t(`bo.moderation.by.${a.refusedBy}`));
 
   const quick: AdminFilter[] = [
-    { kind: 'multi', key: 'decision', label: t('bo.moderation.appeals.filter.reason'), options: ModerationDecisionValues.map((v) => ({ value: v, label: decisionLabel(t, v) })) },
-    { kind: 'multi', key: 'refusedBy', label: t('bo.moderation.appeals.col.refusedBy'), options: BO_MODERATION_DECIDERS.map((v) => ({ value: v, label: t(`bo.moderation.by.${v}`) })) },
-    shopFilter,
-    { kind: 'toggle', key: 'handled', label: t('bo.moderation.appeals.filter.handled') },
+    { kind: 'multi', key: 'decision', group: g.appeal, label: t('bo.moderation.appeals.filter.reason'), options: ModerationDecisionValues.map((v) => ({ value: v, label: decisionLabel(t, v) })) },
+    { kind: 'multi', key: 'refusedBy', group: g.appeal, label: t('bo.moderation.appeals.col.refusedBy'), options: BO_MODERATION_DECIDERS.map((v) => ({ value: v, label: t(`bo.moderation.by.${v}`) })) },
+    { ...shopFilter, group: g.shop },
+    { kind: 'toggle', key: 'handled', group: g.appeal, label: t('bo.moderation.appeals.filter.handled') },
   ];
 
   const menu = (a: Appeal): MenuAction[] => [

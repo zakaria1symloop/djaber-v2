@@ -2,21 +2,24 @@
 // /backoffice/social — « Réseaux sociaux » of the new back office (docs/specs/15-back-office-v3.md §5.7; Figma BO-10
 // `1135:47488`, BO-10b `1164:47226`): every Facebook page and Instagram account connected by a shop, on ONE list
 // (`GET /admin/bo/social/pages`). Tabs « Toutes | Facebook | Instagram | À refaire » in `?tab=`, tiles from
-// `GET /admin/bo/social/summary`, filters by relation (shop, plan, AI agent, state, period of the figures, last message),
-// sortable headers, one `Actions ⌄` per row; a row opens the record of the page in a side sheet (`?sheet=`).
+// `GET /admin/bo/social/summary`. Filters: on the row, in the order of the frame, the shop, the network, the AI agent, the
+// state, the plan and the last message; in « Tous les filtres », by section, also the owner of the shop, whether an
+// agent answers and the period of the figures. The shop, its owner, its plan and the agent are pickers that list RECORDS
+// (`useBoRelationFilter`). A row shows the picture of the page and the logo of its shop; sortable headers, one
+// `Actions ⌄` per row; a row opens the record of the page in a side sheet (`?sheet=`).
 // The figures are counts over the chosen period: never a customer's name, phone or message.
 // /backoffice/social/meta (BO-10c) is `BoMetaPage` (`meta-page.tsx`).
-import type { AdminWorkspaceAgentDto, BoSocialPageRowDto, BoSocialPagesMeta, BoSocialSummaryDto, PlanAdminDto } from '@djaber/shared';
-import { BO_SOCIAL_AGENT_STATES, BO_SOCIAL_PERIODS, ChannelStatusValues } from '@djaber/shared';
+import type { BoSocialPageRowDto, BoSocialPagesMeta, BoSocialSummaryDto } from '@djaber/shared';
+import { BO_SOCIAL_AGENT_STATES, BO_SOCIAL_PERIODS, ChannelPlatformValues, ChannelStatusValues } from '@djaber/shared';
 import { ActionsMenu, buttonClass, Ltr, MonoChip, OpsKpiStrip, OpsKpiTile, type Column, type MenuAction } from '@djaber/ui';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useAdminGet, useAdminInvalidate, useAdminList } from '@/features/admin/api';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
-import { WorkspacePicker } from '@/features/admin/pickers';
 import { usePlatform } from '@/features/admin/platform';
 import { useFormats } from '@/features/admin/ui';
 import { ReleaseDialog } from '@/features/admin/workspaces/dialogs';
-import { BoPage, BoTabs, useBoTab } from '@/features/backoffice/kit';
+import { BoIdentity, BoPage, BoTabs, useBoTab } from '@/features/backoffice/kit';
+import { useBoRelationFilter } from '@/features/backoffice/relation-filter';
 import { Link, useRouter } from '@/i18n/navigation';
 import { useT } from '@/lib/i18n';
 import { filterText } from '@/lib/list-state';
@@ -27,8 +30,6 @@ import { BO_SOCIAL_LIST, BO_SOCIAL_TABS } from './specs';
 
 export { BoMetaPage } from './meta-page';
 
-/** Names of the shops met on the screen: the chip of the « Boutique » filter reads a name, not an identifier. */
-const shopNames = new Map<string, string>();
 type Releasing = { id: string; name: string; workspaceName: string };
 
 export function BoSocialPage() {
@@ -44,55 +45,37 @@ export function BoSocialPage() {
   // the tab wins over a state filter left in the address
   const query = useAdminList<BoSocialPageRowDto, BoSocialPagesMeta>('/admin/bo/social/pages', { ...list.apiQuery(), ...tabQuery(tab) });
   const summary = useAdminGet<BoSocialSummaryDto>('/admin/bo/social/summary');
-  const plans = useAdminGet<PlanAdminDto[]>(can('admin.billing.read') ? '/admin/plans' : null);
   const [releasing, setReleasing] = useState<Releasing | null>(null);
 
-  const rows = query.data?.rows ?? [];
-  for (const r of rows) shopNames.set(r.workspace.id, r.workspace.name);
-  const wsId = filterText(s, 'workspaceId');
-  const wsName = wsId ? shopNames.get(wsId) : undefined;
-  // « Agent IA » names the agents of the shop once a shop is chosen
-  const agents = useAdminList<AdminWorkspaceAgentDto>(`/admin/workspaces/${wsId}/agents`, undefined, { enabled: !!wsId });
+  const wsId = filterText(s, 'workspaceId') || null;
   const canRelease = can('admin.workspaces.write');
   const sum = summary.data;
 
-  const quick: AdminFilter[] = useMemo(
-    () => [
-      {
-        kind: 'custom',
-        key: 'workspaceId',
-        label: t('bo.social.col.shop'),
-        active: wsId ? 1 : 0,
-        chip: wsName ?? wsId.slice(0, 8),
-        // the agents offered are those of the shop: leaving the shop leaves its agent too
-        clear: () => list.setFilters({ workspaceId: null, agentId: null }),
-        render: () => (
-          <WorkspacePicker
-            value={wsId || null}
-            initialLabel={wsName}
-            onChange={(id, w) => {
-              if (w) shopNames.set(w.id, w.name);
-              list.setFilters({ workspaceId: id, agentId: null });
-            }}
-          />
-        ),
-      },
-      { kind: 'single', key: 'agent', label: t('bo.social.col.agent'), options: BO_SOCIAL_AGENT_STATES.map((v) => ({ value: v, label: t(`bo.social.filter.agent.${v}`) })) },
-      // the tab « À refaire » is itself a state
-      ...(tab === 'reconnect' ? [] : [{ kind: 'multi' as const, key: 'status', label: t('bo.social.col.state'), options: ChannelStatusValues.map((v) => ({ value: v, label: t(`bo.social.status.${v}`) })) }]),
-      { kind: 'multi', key: 'planSlug', label: t('admin.common.plan'), options: [...(plans.data ?? []).map((p) => ({ value: p.slug, label: p.name })), ...((plans.data ?? []).some((p) => p.slug === 'free') ? [] : [{ value: 'free', label: t('bo.social.filter.planFree') }])] },
-      { kind: 'single', key: 'period', label: t('bo.social.filter.period'), chipLabel: t('bo.social.filter.periodChip'), options: BO_SOCIAL_PERIODS.map((p) => ({ value: p, label: t(`bo.social.period.${p}`) })) },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, tab, wsId, wsName, plans.data],
-  );
-  const panel: AdminFilter[] = useMemo(
-    () => [
-      ...(wsId ? [{ kind: 'single' as const, key: 'agentId', label: t('bo.social.filter.agentOfShop'), options: (agents.data?.rows ?? []).map((a) => ({ value: a.id, label: a.name })) }] : []),
-      { kind: 'date', key: 'lastMessage', label: t('bo.social.col.lastMessage'), from: 'lastMessageFrom', to: 'lastMessageTo' },
-    ],
-    [t, wsId, agents.data],
-  );
+  // the sections of « Tous les filtres », each named after the record its filters belong to
+  const g = { shop: t('bo.social.filterGroup.shop'), page: t('bo.social.filterGroup.page'), agent: t('bo.social.filterGroup.agent'), figures: t('bo.social.filterGroup.figures') };
+  // filters by relation: records searched on the server, their ids in the address
+  const shop = useBoRelationFilter(list, { key: 'workspaceId', label: t('bo.social.col.shop'), entity: 'workspace' });
+  const owner = useBoRelationFilter(list, { key: 'ownerId', label: t('bo.social.filter.owner'), entity: 'owner' });
+  const plan = useBoRelationFilter(list, { key: 'planId', label: t('admin.common.plan'), entity: 'plan', multi: true });
+  // « Agent IA » lists the agents of the chosen shop, of every shop when none is chosen
+  const agent = useBoRelationFilter(list, { key: 'agentId', label: t('bo.social.col.agent'), entity: 'agent', workspaceId: wsId });
+
+  // the row of the frame: Boutique · Réseau · Agent IA · État · Plan · Dernier message
+  const quick: AdminFilter[] = [
+    { ...shop, group: g.shop },
+    // the tabs « Facebook » and « Instagram » are themselves a network
+    ...(tab === 'facebook' || tab === 'instagram' ? [] : [{ kind: 'multi' as const, key: 'platform', label: t('bo.social.col.platform'), group: g.page, options: ChannelPlatformValues.map((v) => ({ value: v, label: t(`bo.social.platform.${v}`) })) }]),
+    { ...agent, group: g.agent },
+    // the tab « À refaire » is itself a state
+    ...(tab === 'reconnect' ? [] : [{ kind: 'multi' as const, key: 'status', label: t('bo.social.col.state'), group: g.page, options: ChannelStatusValues.map((v) => ({ value: v, label: t(`bo.social.status.${v}`) })) }]),
+    { ...plan, group: g.shop },
+    { kind: 'date', key: 'lastMessage', label: t('bo.social.col.lastMessage'), group: g.page, from: 'lastMessageFrom', to: 'lastMessageTo' },
+  ];
+  const panel: AdminFilter[] = [
+    { ...owner, group: g.shop },
+    { kind: 'single', key: 'agent', label: t('bo.social.filter.agentState'), group: g.agent, options: BO_SOCIAL_AGENT_STATES.map((v) => ({ value: v, label: t(`bo.social.filter.agent.${v}`) })) },
+    { kind: 'single', key: 'period', label: t('bo.social.filter.period'), chipLabel: t('bo.social.filter.periodChip'), group: g.figures, options: BO_SOCIAL_PERIODS.map((p) => ({ value: p, label: t(`bo.social.period.${p}`) })) },
+  ];
 
   const actions = (r: BoSocialPageRowDto): MenuAction[] => {
     const blocker = releaseBlocker(r);
@@ -119,13 +102,18 @@ export function BoSocialPage() {
       sortKey: 'name',
       hideable: false,
       className: 'max-w-[240px]',
+      // the picture Meta gave for the page at its connection; the initials when none is stored or it no longer loads
       cell: (r) => (
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate">{r.name}</span>
-          <span className="truncate ts-label-micro text-text-muted" title={r.externalId}>
-            {t('bo.social.col.id')} <Ltr>{shortExternalId(r.externalId)}</Ltr>
-          </span>
-        </span>
+        <BoIdentity
+          name={r.name}
+          src={r.avatarUrl}
+          title={`${r.name} · ${r.externalId}`}
+          sub={
+            <>
+              {t('bo.social.col.id')} <Ltr>{shortExternalId(r.externalId)}</Ltr>
+            </>
+          }
+        />
       ),
     },
     { key: 'platform', header: t('bo.social.col.platform'), sortKey: 'platform', hideBelow: 'lg', cell: (r) => t(`bo.social.platform.${r.platform}`) },
@@ -133,14 +121,11 @@ export function BoSocialPage() {
       key: 'workspace',
       header: t('bo.social.col.shop'),
       sortKey: 'workspace',
-      className: 'max-w-[170px]',
+      className: 'max-w-[190px]',
       cell: (r) => (
-        <span className="flex min-w-0 flex-col">
-          <Link href={`/backoffice/shops/${r.workspace.id}`} className="truncate hover:underline" onClick={(e) => e.stopPropagation()}>
-            {r.workspace.name}
-          </Link>
-          <span className="truncate ts-label-micro uppercase text-text-muted">{r.workspace.plan.name}</span>
-        </span>
+        <Link href={`/backoffice/shops/${r.workspace.id}`} className="block min-w-0 rounded-[8px] hover:opacity-80" onClick={(e) => e.stopPropagation()} data-testid={`bo-social-shop-${r.id}`}>
+          <BoIdentity name={r.workspace.name} sub={r.workspace.plan.name} src={r.workspace.logoUrl} size={24} />
+        </Link>
       ),
     },
     {
@@ -174,12 +159,12 @@ export function BoSocialPage() {
       hideBelow: 'lg',
       cell: (r) => (r.figures.aiRatePct === null ? '—' : `${r.figures.aiRatePct} %`),
     },
-    { key: 'orders', header: t('bo.social.col.orders'), sortKey: 'orders', align: 'end', ltr: true, hideBelow: 'xl', cell: (r) => f.num(r.figures.orders) },
+    { key: 'orders', header: t('bo.social.col.orders'), sortKey: 'orders', align: 'end', ltr: true, hideBelow: '2xl', cell: (r) => f.num(r.figures.orders) },
     {
       key: 'lastMessageAt',
       header: t('bo.social.col.lastMessage'),
       sortKey: 'lastMessageAt',
-      hideBelow: '2xl',
+      hideBelow: 'xl',
       cell: (r) =>
         r.lastMessageAt ? (
           <span className="whitespace-nowrap ts-label-meta text-text-secondary" title={f.dateTime(r.lastMessageAt)}>

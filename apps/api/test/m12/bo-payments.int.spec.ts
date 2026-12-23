@@ -197,3 +197,155 @@ describe('billing lists — filters and sorts of the back office', () => {
     await db.promoCode.deleteMany({ where: { id: { in: [a.id, b.id, c.id] } } });
   });
 });
+
+// Owner's test of 23/12/2026: « filters … based on models and relationship ». Each list is filtered by the records it is
+// tied to — the offer, the owner of the shop, the pack, the promo code, the administrator — picked by id (the ids the
+// lookup `GET /admin/bo/lookup/:entity` gives), and its rows carry the picture of the shop.
+describe('billing lists — filters by relation', () => {
+  const day = (d: Date) => new Date(d.getTime() + 3_600_000).toISOString().slice(0, 10);
+  const ids = (body: { data: { id: string }[] }) => body.data.map((r) => r.id);
+  const planId = async (slug: string) => (await db.plan.findUniqueOrThrow({ where: { slug } })).id;
+
+  it('subscriptions: the offer, the owner of the shop, the promo code of the discount; the row carries the logo and the code', async () => {
+    const read = await asPlatform(app, 'read');
+    const a = await asOwner(app);
+    const b = await asOwner(app);
+    const subA = await makePaid(app, a.workspaceId, 'starter');
+    const subB = await makePaid(app, b.workspaceId, 'pro');
+    await db.workspace.update({ where: { id: a.workspaceId }, data: { logoUrl: 'https://cdn.test/logo-a.png' } });
+    const promo = await db.promoCode.create({ data: { code: `REL${Date.now()}S`, kind: 'percent_discount', value: 20, periods: 3, createdById: read.userId } });
+    const redemption = await db.promoRedemption.create({ data: { promoCodeId: promo.id, workspaceId: a.workspaceId, userId: a.userId } });
+    await db.subscription.update({ where: { id: subA.id }, data: { promoRedemptionId: redemption.id } });
+    const [starter, pro] = [await planId('starter'), await planId('pro')];
+
+    const mine = (await read.get(`/admin/subscriptions?ownerId=${a.userId}`).expect(200)).body;
+    expect(ids(mine)).toEqual([subA.id]);
+    expect(mine.data[0]).toMatchObject({ workspace: { id: a.workspaceId, logoUrl: 'https://cdn.test/logo-a.png' }, promo: { id: promo.id, code: promo.code } });
+    const other = (await read.get(`/admin/subscriptions?ownerId=${b.userId}`).expect(200)).body;
+    expect(other.data[0]).toMatchObject({ id: subB.id, workspace: { logoUrl: null }, promo: null });
+    // the offer, one or several
+    const onStarter = ids((await read.get(`/admin/subscriptions?planId=${starter}&pageSize=100`).expect(200)).body);
+    expect(onStarter).toContain(subA.id);
+    expect(onStarter).not.toContain(subB.id);
+    expect((await read.get(`/admin/subscriptions?planId=${pro}&ownerId=${a.userId}`).expect(200)).body.meta.total).toBe(0);
+    expect((await read.get(`/admin/subscriptions?planId=${starter},${pro}&ownerId=${b.userId}`).expect(200)).body.meta.total).toBe(1);
+    // the slug filter of the old page still works beside it
+    expect((await read.get(`/admin/subscriptions?planSlug=starter&ownerId=${a.userId}`).expect(200)).body.meta.total).toBe(1);
+    // the promo code
+    expect(ids((await read.get(`/admin/subscriptions?promoId=${promo.id}`).expect(200)).body)).toEqual([subA.id]);
+    expect((await read.get(`/admin/subscriptions?promoId=${randomUUID()}`).expect(200)).body.meta.total).toBe(0);
+    for (const bad of ['planId=starter', 'ownerId=nope', 'promoId=nope', `planId=${starter},nope`]) expect((await read.get(`/admin/subscriptions?${bad}`).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    // the role is still checked: a merchant reads nothing
+    expect((await a.get(`/admin/subscriptions?ownerId=${a.userId}`).expect(403)).body.error.code).toBe('FORBIDDEN');
+    await db.subscription.update({ where: { id: subA.id }, data: { promoRedemptionId: null } });
+    await db.promoRedemption.deleteMany({ where: { promoCodeId: promo.id } });
+    await db.promoCode.delete({ where: { id: promo.id } });
+  });
+
+  it('invoices: the offer, the owner, the pack, who recorded a payment, how the shop pays, the term between two days', async () => {
+    const fin = await asPlatform(app, 'finance');
+    const other = await asPlatform(app, 'finance');
+    const { owner, sub } = await manualShop('starter');
+    await db.workspace.update({ where: { id: owner.workspaceId }, data: { logoUrl: 'https://cdn.test/logo-inv.png' } });
+    const due = new Date(Date.now() + 5 * DAY);
+    const paid = await db.invoice.create({ data: { workspaceId: owner.workspaceId, number: number(), kind: 'subscription', status: 'paid', amount: 1900, lines: [], subscriptionId: sub.id, method: 'manual_ccp', paidAt: new Date(), createdAt: ago(3) } });
+    await db.billingPayment.create({ data: { workspaceId: owner.workspaceId, invoiceId: paid.id, amount: 1900, status: 'paid', provider: 'manual', providerCheckoutId: `manual:${randomUUID()}`, recordedById: fin.userId, paidAt: new Date() } });
+    const coming = await db.invoice.create({ data: { workspaceId: owner.workspaceId, number: number(), kind: 'subscription', status: 'upcoming', amount: 1900, lines: [], subscriptionId: sub.id, dueAt: due, createdAt: ago(2) } });
+    const pack = await db.creditPack.findFirstOrThrow({ orderBy: { credits: 'asc' } });
+    const otherPack = await db.creditPack.findFirstOrThrow({ where: { id: { not: pack.id } } });
+    const purchase = await db.creditPackPurchase.create({ data: { workspaceId: owner.workspaceId, creditPackId: pack.id, channel: 'web', status: 'credited', amount: 500, purchasedById: owner.userId, creditedAt: new Date() } });
+    const packInvoice = await db.invoice.create({ data: { workspaceId: owner.workspaceId, number: number(), kind: 'credit_pack', status: 'paid', amount: 500, lines: [], creditPackPurchaseId: purchase.id, method: 'cib', paidAt: new Date(), createdAt: ago(1) } });
+    const card = await asOwner(app);
+    const cardSub = await makePaid(app, card.workspaceId, 'pro');
+    const cardInvoice = await db.invoice.create({ data: { workspaceId: card.workspaceId, number: number(), kind: 'subscription', status: 'upcoming', amount: 4900, lines: [], subscriptionId: cardSub.id, dueAt: new Date(Date.now() + 20 * DAY) } });
+    const [starter, pro] = [await planId('starter'), await planId('pro')];
+
+    // the owner of the shop: every invoice of the shops that person owns, with the logo of the shop
+    const mine = (await fin.get(`/admin/invoices?ownerId=${owner.userId}`).expect(200)).body;
+    expect(ids(mine)).toEqual([packInvoice.id, coming.id, paid.id]);
+    expect(mine.data[0].workspace).toMatchObject({ id: owner.workspaceId, logoUrl: 'https://cdn.test/logo-inv.png' });
+    expect(ids((await fin.get(`/admin/invoices?ownerId=${card.userId}`).expect(200)).body)).toEqual([cardInvoice.id]);
+    // the offer of the subscription the invoice bills (a pack invoice bills none)
+    expect(ids((await fin.get(`/admin/invoices?ownerId=${owner.userId}&planId=${starter}`).expect(200)).body)).toEqual([coming.id, paid.id]);
+    expect((await fin.get(`/admin/invoices?ownerId=${owner.userId}&planId=${pro}`).expect(200)).body.meta.total).toBe(0);
+    expect((await fin.get(`/admin/invoices?ownerId=${card.userId}&planId=${starter},${pro}`).expect(200)).body.meta.total).toBe(1);
+    // the pack
+    expect(ids((await fin.get(`/admin/invoices?packId=${pack.id}&workspaceId=${owner.workspaceId}`).expect(200)).body)).toEqual([packInvoice.id]);
+    expect((await fin.get(`/admin/invoices?packId=${otherPack.id}&workspaceId=${owner.workspaceId}`).expect(200)).body.meta.total).toBe(0);
+    // the administrator who recorded a payment
+    expect(ids((await fin.get(`/admin/invoices?recordedById=${fin.userId}`).expect(200)).body)).toEqual([paid.id]);
+    expect((await fin.get(`/admin/invoices?recordedById=${other.userId}`).expect(200)).body.meta.total).toBe(0);
+    // how the shop pays its subscription
+    expect(ids((await fin.get(`/admin/invoices?provider=manual&ownerId=${owner.userId}`).expect(200)).body)).toEqual([coming.id, paid.id]);
+    expect((await fin.get(`/admin/invoices?provider=chargily&ownerId=${owner.userId}`).expect(200)).body.meta.total).toBe(0);
+    expect(ids((await fin.get(`/admin/invoices?provider=chargily&ownerId=${card.userId}`).expect(200)).body)).toEqual([cardInvoice.id]);
+    // « to record » narrowed by the offer and the way of paying, as the tab does
+    expect(ids((await fin.get(`/admin/invoices?toRecord=true&provider=manual&planId=${starter}&ownerId=${owner.userId}`).expect(200)).body)).toEqual([coming.id]);
+    // the term between two days of Africa/Algiers (an invoice without a term is left out)
+    expect(ids((await fin.get(`/admin/invoices?ownerId=${owner.userId}&dueFrom=${day(due)}&dueTo=${day(due)}`).expect(200)).body)).toEqual([coming.id]);
+    expect((await fin.get(`/admin/invoices?ownerId=${owner.userId}&dueTo=${day(new Date(Date.now() - DAY))}`).expect(200)).body.meta.total).toBe(0);
+    for (const bad of ['planId=pro', 'ownerId=nope', 'packId=nope', 'recordedById=me', 'provider=bitcoin', 'dueFrom=23-12-2026', 'dueTo=tomorrow']) expect((await fin.get(`/admin/invoices?${bad}`).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    expect((await owner.get(`/admin/invoices?ownerId=${owner.userId}`).expect(403)).body.error.code).toBe('FORBIDDEN');
+    await (await asPlatform(app, 'read')).get(`/admin/invoices?recordedById=${fin.userId}`).expect(200);
+  });
+
+  it('pack purchases: the owner of the shop, the account that bought, the way of paying; the row carries the logo and the buyer', async () => {
+    const read = await asPlatform(app, 'read');
+    const owner = await asOwner(app);
+    const stranger = await asOwner(app);
+    await db.workspace.update({ where: { id: owner.workspaceId }, data: { logoUrl: 'https://cdn.test/logo-pack.png' } });
+    const pack = await db.creditPack.findFirstOrThrow();
+    const web = await db.creditPackPurchase.create({ data: { workspaceId: owner.workspaceId, creditPackId: pack.id, channel: 'web', status: 'credited', amount: 500, purchasedById: owner.userId, creditedAt: new Date(), createdAt: ago(2) } });
+    await db.invoice.create({ data: { workspaceId: owner.workspaceId, number: number(), kind: 'credit_pack', status: 'paid', amount: 500, lines: [], creditPackPurchaseId: web.id, method: 'edahabia', paidAt: new Date() } });
+    const store = await db.creditPackPurchase.create({ data: { workspaceId: owner.workspaceId, creditPackId: pack.id, channel: 'google_play', status: 'credited', amount: 600, purchasedById: owner.userId, storeTransactionId: `GPA.${randomUUID()}`, creditedAt: new Date(), createdAt: ago(1) } });
+    const foreign = await db.creditPackPurchase.create({ data: { workspaceId: stranger.workspaceId, creditPackId: pack.id, channel: 'web', status: 'pending', amount: 500, purchasedById: stranger.userId } });
+
+    const mine = (await read.get(`/admin/credit-packs/purchases?ownerId=${owner.userId}`).expect(200)).body;
+    expect(ids(mine)).toEqual([store.id, web.id]);
+    expect(mine.data[0]).toMatchObject({ workspace: { id: owner.workspaceId, logoUrl: 'https://cdn.test/logo-pack.png' }, purchasedBy: { id: owner.userId } });
+    expect(ids((await read.get(`/admin/credit-packs/purchases?purchasedById=${stranger.userId}`).expect(200)).body)).toEqual([foreign.id]);
+    expect((await read.get(`/admin/credit-packs/purchases?purchasedById=${stranger.userId}&ownerId=${owner.userId}`).expect(200)).body.meta.total).toBe(0);
+    // the way of paying is the one of the invoice: a store purchase has none
+    expect(ids((await read.get(`/admin/credit-packs/purchases?ownerId=${owner.userId}&method=edahabia`).expect(200)).body)).toEqual([web.id]);
+    expect((await read.get(`/admin/credit-packs/purchases?ownerId=${owner.userId}&method=cib`).expect(200)).body.meta.total).toBe(0);
+    expect((await read.get(`/admin/credit-packs/purchases?ownerId=${owner.userId}&method=cib,edahabia`).expect(200)).body.meta.total).toBe(1);
+    for (const bad of ['ownerId=nope', 'purchasedById=nope', 'method=bitcoin']) expect((await read.get(`/admin/credit-packs/purchases?${bad}`).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    expect((await owner.get(`/admin/credit-packs/purchases?ownerId=${owner.userId}`).expect(403)).body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('promo codes: who created the code, the shop it is reserved for, a shop that used it, an offer it is limited to, who may use it', async () => {
+    const fin = await asPlatform(app, 'finance');
+    const colleague = await asPlatform(app, 'finance');
+    const shop = await asOwner(app);
+    const user = await asOwner(app);
+    const tag = `REL${Date.now()}`;
+    const open = await db.promoCode.create({ data: { code: `${tag}A`, kind: 'percent_discount', value: 10, createdById: fin.userId, createdAt: ago(4) } });
+    const reserved = await db.promoCode.create({ data: { code: `${tag}B`, kind: 'fixed_discount', value: 500, target: 'workspace', targetWorkspaceId: shop.workspaceId, createdById: colleague.userId, createdAt: ago(3) } });
+    const proOnly = await db.promoCode.create({ data: { code: `${tag}C`, kind: 'percent_discount', value: 30, planSlugs: ['pro'], target: 'new_workspaces', createdById: fin.userId, createdAt: ago(2) } });
+    const used = await db.promoCode.create({ data: { code: `${tag}D`, kind: 'credits', value: 100, target: 'existing', createdById: fin.userId, createdAt: ago(1) } });
+    await db.promoRedemption.create({ data: { promoCodeId: used.id, workspaceId: user.workspaceId, userId: user.userId } });
+    const codes = async (filter: string) => (await fin.get(`/admin/promo-codes?q=${tag}&${filter}`).expect(200)).body.data.map((p: any) => p.code);
+    const [starter, pro] = [await planId('starter'), await planId('pro')];
+
+    expect(await codes(`createdById=${fin.userId}`)).toEqual([used.code, proOnly.code, open.code]);
+    expect(await codes(`createdById=${colleague.userId}`)).toEqual([reserved.code]);
+    expect(await codes(`targetWorkspaceId=${shop.workspaceId}`)).toEqual([reserved.code]);
+    expect(await codes(`targetWorkspaceId=${user.workspaceId}`)).toEqual([]);
+    expect(await codes(`usedByWorkspaceId=${user.workspaceId}`)).toEqual([used.code]);
+    expect(await codes(`usedByWorkspaceId=${shop.workspaceId}`)).toEqual([]);
+    // an offer the code is limited to (a code open to every offer names none)
+    expect(await codes(`planId=${pro}`)).toEqual([proOnly.code]);
+    expect(await codes(`planId=${starter}`)).toEqual([]);
+    expect(await codes(`planId=${starter},${pro}`)).toEqual([proOnly.code]);
+    // who may use it
+    expect(await codes('target=workspace')).toEqual([reserved.code]);
+    expect(await codes('target=new_workspaces,existing')).toEqual([used.code, proOnly.code]);
+    expect(await codes(`target=all&createdById=${fin.userId}`)).toEqual([open.code]);
+    // filters add up with the state of the old page
+    expect(await codes(`state=active&createdById=${colleague.userId}`)).toEqual([reserved.code]);
+    for (const bad of ['createdById=nope', 'targetWorkspaceId=nope', 'usedByWorkspaceId=nope', 'planId=pro', 'target=everyone']) expect((await fin.get(`/admin/promo-codes?${bad}`).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    expect((await shop.get(`/admin/promo-codes?createdById=${fin.userId}`).expect(403)).body.error.code).toBe('FORBIDDEN');
+    await db.promoRedemption.deleteMany({ where: { promoCodeId: used.id } });
+    await db.promoCode.deleteMany({ where: { id: { in: [open.id, reserved.id, proOnly.id, used.id] } } });
+  });
+});

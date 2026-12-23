@@ -153,6 +153,10 @@ describe('GET /admin/bo/ai/pricing-versions', () => {
       const asc = await data(sa, '/admin/bo/ai/pricing-versions?sort=version');
       expect(asc[asc.length - 1].version).toBe(next.version);
       expect((await sa.get('/admin/bo/ai/pricing-versions?sort=createdById').expect(422)).body.error.fields).toHaveProperty('sort');
+      // filter by relation: the administrator who saved the version
+      expect((await data(sa, `/admin/bo/ai/pricing-versions?createdById=${sa.userId}`)).map((v: { version: number }) => v.version)).toEqual([next.version]);
+      expect(await data(sa, `/admin/bo/ai/pricing-versions?createdById=${randomUUID()}`)).toEqual([]);
+      expect((await sa.get('/admin/bo/ai/pricing-versions?createdById=moi').expect(422)).body.error.fields).toHaveProperty('createdById');
     } finally {
       await db.creditPricing.delete({ where: { id: next.id } });
     }
@@ -293,5 +297,154 @@ describe('GET /admin/bo/ai/learning — Apprentissage', () => {
     expect((await full(reader, `/admin/bo/ai/learning?workspaceId=${owner.workspaceId}&planSlug=pro`)).meta.total).toBe(0);
     expect((await reader.get('/admin/bo/ai/learning?type=praise').expect(422)).body.error.fields).toHaveProperty(['type.0']);
     expect((await reader.get('/admin/bo/ai/learning?groupBy=model').expect(422)).body.error.fields).toHaveProperty('groupBy');
+  });
+});
+
+// Owner's test of 23/12/2026: every list is filtered by what it is linked to — the shop, its plan, the agent, the agent
+// template, the page and its network, the model and its provider — by the ID of the record (the pickers of the back
+// office list records), and a line of a shop / an agent / a page carries its picture.
+describe('admin/bo/ai — filters by relation and pictures (BO-09c, BO-09d, BO-09f, BO-09h)', () => {
+  const tag = () => randomUUID().slice(0, 8);
+  const LOGO = 'https://cdn.example.test/logo-shop.png';
+  const AVATAR = 'https://cdn.example.test/page.jpg';
+  /**
+   * One shop (plan pro, a logo) — an agent created from a template, a Facebook page with a picture, one conversation on
+   * the page: 2 answers to the customer (one reported), 1 agent test outside any conversation, 1 order created by the AI
+   * on the page, 1 insight and 1 proposed FAQ entry.
+   */
+  const relScene = async () => {
+    const t = tag();
+    const owner = await asOwner(app, 'pro');
+    const ws = owner.workspaceId;
+    await db.workspace.update({ where: { id: ws }, data: { name: `Maison ${t}`, logoUrl: LOGO } });
+    const preset = await db.agentPreset.create({ data: { key: `rel_${t}`, name: { fr: `Modèle ${t}` } } });
+    const [agent] = await agents(ws, 1);
+    await db.agent.update({ where: { id: agent!.id }, data: { name: `Nour ${t}`, presetId: preset.id } });
+    const page = await db.channel.create({ data: { workspaceId: ws, platform: 'facebook', externalId: `page-${randomUUID()}`, name: `Vitrine ${t}`, avatarUrl: AVATAR, connectedById: owner.userId, status: 'active' } });
+    const conv = await db.conversation.create({ data: { workspaceId: ws, channelId: page.id, externalSenderId: randomUUID() } });
+    const r = await route();
+    const base = { workspaceId: ws, agentId: agent!.id, modelId: r.primaryModelId, providerId: r.primaryModel.providerId };
+    const reported = await db.aiRun.create({ data: { ...base, conversationId: conv.id, batchKey: 'a', kind: 'reply', status: 'ok', inputTokens: 1000, outputTokens: 100, creditsCharged: 1, latencyMs: 800 } });
+    await db.aiRun.create({ data: { ...base, conversationId: conv.id, batchKey: 'b', kind: 'reply', status: 'ok', inputTokens: 1000, outputTokens: 100, creditsCharged: 1, latencyMs: 1200 } });
+    await db.aiRun.create({ data: { ...base, kind: 'test', status: 'ok', inputTokens: 500, outputTokens: 50 } });
+    await db.report.create({ data: { workspaceId: ws, type: 'ai_message', reporterKind: 'merchant_user', reporterUserId: owner.userId, aiRunId: reported.id, reason: 'ai_incorrect' } });
+    const client = await db.client.create({ data: { workspaceId: ws, name: 'Client Test', phone: '0661000000' } });
+    await db.order.create({ data: { workspaceId: ws, number: `CMD-${t}`, clientId: client.id, channelId: page.id, conversationId: conv.id, agentId: agent!.id, source: 'ai', clientName: 'Client Test', clientPhone: '0661000000', subtotal: 3000, total: 3400, status: 'new' } });
+    await db.agentInsight.create({ data: { workspaceId: ws, agentId: agent!.id, conversationId: conv.id, customerMessage: 'question', type: 'unknown_topic' } });
+    await db.agentFaq.create({ data: { workspaceId: ws, agentId: agent!.id, question: 'Q', answer: 'R', source: 'ai_suggested', isActive: false } });
+    const [pro, starter] = await Promise.all([db.plan.findUniqueOrThrow({ where: { slug: 'pro' } }), db.plan.findUniqueOrThrow({ where: { slug: 'starter' } })]);
+    return { t, owner, ws, agent: agent!, preset, page, model: r.primaryModel, pro, starter };
+  };
+  type Line = { key: string; [k: string]: unknown };
+
+  it('usage: filters by plan, agent, agent template, page, network, provider — by id; a line of a shop / an agent / a page has its picture, its answers, its reported answers and its AI orders', async () => {
+    const reader = await asPlatform(app, 'read');
+    const s = await relScene();
+    const totals = async (qs: string) => (await full(reader, `/admin/bo/ai/usage?groupBy=shop&workspaceId=${s.ws}&${qs}`)).meta.totals.runs;
+    expect(await totals(`planId=${s.pro.id}`)).toBe(3);
+    expect(await totals(`planId=${s.starter.id}`)).toBe(0);
+    expect(await totals(`planId=${s.starter.id},${s.pro.id}`)).toBe(3);
+    expect(await totals(`agentId=${s.agent.id}`)).toBe(3);
+    expect(await totals(`agentId=${randomUUID()}`)).toBe(0);
+    expect(await totals(`presetId=${s.preset.id}`)).toBe(3);
+    expect(await totals(`presetId=${randomUUID()}`)).toBe(0);
+    // the agent test belongs to no conversation, so to no page and no network
+    expect(await totals(`channelId=${s.page.id}`)).toBe(2);
+    expect(await totals(`channelId=${randomUUID()}`)).toBe(0);
+    expect(await totals('platform=facebook')).toBe(2);
+    expect(await totals('platform=instagram')).toBe(0);
+    expect(await totals(`providerId=${s.model.providerId}`)).toBe(3);
+    expect(await totals(`providerId=${randomUUID()}`)).toBe(0);
+    // every relation at once, without the shop: the template is used by this shop only
+    expect((await full(reader, `/admin/bo/ai/usage?groupBy=shop&presetId=${s.preset.id}&planId=${s.pro.id}&channelId=${s.page.id}`)).data.map((r: Line) => r.key)).toEqual([s.ws]);
+
+    const byShop = await data(reader, `/admin/bo/ai/usage?groupBy=shop&workspaceId=${s.ws}`);
+    expect(byShop).toEqual([expect.objectContaining({ key: s.ws, label: `Maison ${s.t}`, imageUrl: LOGO, workspaceId: s.ws, planId: null, runs: 3, replies: 2, flagged: 1, orders: 1 })]);
+    const byAgent = await data(reader, `/admin/bo/ai/usage?groupBy=agent&workspaceId=${s.ws}`);
+    expect(byAgent).toEqual([expect.objectContaining({ key: s.agent.id, label: `Nour ${s.t}`, sub: `Maison ${s.t}`, imageUrl: LOGO, workspaceId: s.ws, runs: 3, replies: 2, flagged: 1, orders: 1 })]);
+    const byPage = await data(reader, `/admin/bo/ai/usage?groupBy=page&workspaceId=${s.ws}&sort=-replies`);
+    expect(byPage).toEqual([expect.objectContaining({ key: s.page.id, label: `Vitrine ${s.t}`, sub: `Maison ${s.t}`, imageUrl: AVATAR, workspaceId: s.ws, runs: 2, replies: 2, flagged: 1, orders: 1 })]);
+    // a plan line gives the id its filter takes; a model line has no picture, no shop and no order of its own
+    expect(await data(reader, `/admin/bo/ai/usage?groupBy=plan&workspaceId=${s.ws}`)).toEqual([expect.objectContaining({ key: 'pro', planId: s.pro.id, imageUrl: null, workspaceId: null, orders: null })]);
+    expect(await data(reader, `/admin/bo/ai/usage?groupBy=model&workspaceId=${s.ws}`)).toEqual([expect.objectContaining({ key: s.model.id, imageUrl: null, workspaceId: null, planId: null, orders: null, replies: 2 })]);
+
+    // the search reads the shop, the agent, the page and the model
+    for (const q of [`Maison ${s.t}`, `Nour ${s.t}`, `Vitrine ${s.t}`]) expect((await data(reader, `/admin/bo/ai/usage?groupBy=shop&q=${encodeURIComponent(q)}`)).map((r: Line) => r.key)).toEqual([s.ws]);
+    expect((await data(reader, `/admin/bo/ai/usage?groupBy=shop&workspaceId=${s.ws}&q=${encodeURIComponent(s.model.displayName)}`)).map((r: Line) => r.key)).toEqual([s.ws]);
+  });
+
+  it('costs: the same filters; the orders created by the AI follow the agent and the page, « per order » is not given with a provider filter', async () => {
+    const reader = await asPlatform(app, 'finance');
+    const s = await relScene();
+    const one = await full(reader, `/admin/bo/ai/costs?groupBy=shop&agentId=${s.agent.id}&channelId=${s.page.id}&planId=${s.pro.id}`);
+    expect(one.data).toEqual([expect.objectContaining({ key: s.ws, imageUrl: LOGO, workspaceId: s.ws, runs: 2 })]);
+    expect(one.meta.totals).toMatchObject({ runs: 2, aiOrders: 1 });
+    expect(one.meta.totals.perOrder).toBe(one.meta.totals.cost);
+    expect((await full(reader, `/admin/bo/ai/costs?workspaceId=${s.ws}&channelId=${randomUUID()}`)).meta.totals).toMatchObject({ runs: 0, aiOrders: 0, perOrder: null });
+    expect((await full(reader, `/admin/bo/ai/costs?workspaceId=${s.ws}&providerId=${s.model.providerId}`)).meta.totals).toMatchObject({ runs: 3, perOrder: null });
+    expect((await full(reader, `/admin/bo/ai/costs?workspaceId=${s.ws}&presetId=${randomUUID()}`)).meta.total).toBe(0);
+    expect(await data(reader, `/admin/bo/ai/costs?groupBy=plan&workspaceId=${s.ws}`)).toEqual([expect.objectContaining({ key: 'pro', planId: s.pro.id })]);
+  });
+
+  it('quality: per page with its picture, the conversations, the orders the AI created and their rate; filters by template, page, network, provider', async () => {
+    const reader = await asPlatform(app, 'moderator');
+    const s = await relScene();
+    const byPage = await full(reader, `/admin/bo/ai/quality?groupBy=page&workspaceId=${s.ws}`);
+    expect(byPage.data).toEqual([expect.objectContaining({ key: s.page.id, label: `Vitrine ${s.t}`, sub: `Maison ${s.t}`, imageUrl: AVATAR, workspaceId: s.ws, replies: 2, conversations: 1, flagged: 1, orders: 1, orderRatePct: 100 })]);
+    expect(byPage.meta.totals).toMatchObject({ replies: 2, conversations: 1, flagged: 1 });
+    expect(await data(reader, `/admin/bo/ai/quality?groupBy=shop&presetId=${s.preset.id}&sort=-conversations`)).toEqual([expect.objectContaining({ key: s.ws, imageUrl: LOGO, orders: 1, conversations: 1 })]);
+    expect(await data(reader, `/admin/bo/ai/quality?groupBy=agent&channelId=${s.page.id}`)).toEqual([expect.objectContaining({ key: s.agent.id, imageUrl: LOGO, workspaceId: s.ws, orders: 1 })]);
+    expect(await data(reader, `/admin/bo/ai/quality?groupBy=model&workspaceId=${s.ws}&providerId=${s.model.providerId}`)).toEqual([expect.objectContaining({ key: s.model.id, imageUrl: null, orders: null, orderRatePct: null })]);
+    expect((await full(reader, `/admin/bo/ai/quality?workspaceId=${s.ws}&platform=instagram`)).meta.total).toBe(0);
+    expect((await full(reader, `/admin/bo/ai/quality?workspaceId=${s.ws}&planId=${s.starter.id}`)).meta.total).toBe(0);
+    expect((await full(reader, `/admin/bo/ai/quality?workspaceId=${s.ws}&agentId=${randomUUID()}`)).meta.total).toBe(0);
+  });
+
+  it('learning: filters by agent, agent template and plan (ids); a line has the logo of its shop', async () => {
+    const reader = await asPlatform(app, 'support');
+    const s = await relScene();
+    const body = await full(reader, `/admin/bo/ai/learning?agentId=${s.agent.id}`);
+    expect(body.data).toEqual([expect.objectContaining({ key: s.ws, imageUrl: LOGO, raised: 1, faqLearned: 1, faqWaiting: 1 })]);
+    expect((await data(reader, `/admin/bo/ai/learning?groupBy=agent&presetId=${s.preset.id}`)).map((r: Line) => [r.key, r.imageUrl])).toEqual([[s.agent.id, LOGO]]);
+    expect((await full(reader, `/admin/bo/ai/learning?workspaceId=${s.ws}&planId=${s.pro.id}`)).meta.total).toBe(1);
+    expect((await full(reader, `/admin/bo/ai/learning?workspaceId=${s.ws}&planId=${s.starter.id}`)).meta.total).toBe(0);
+    expect((await full(reader, `/admin/bo/ai/learning?workspaceId=${s.ws}&agentId=${randomUUID()}`)).meta.total).toBe(0);
+    expect((await full(reader, `/admin/bo/ai/learning?workspaceId=${s.ws}&presetId=${randomUUID()}`)).meta.total).toBe(0);
+    // the search reads the agent too
+    expect((await data(reader, `/admin/bo/ai/learning?q=${encodeURIComponent(`Nour ${s.t}`)}`)).map((r: Line) => r.key)).toEqual([s.ws]);
+    // a call has a page, an insight does not: the filter is not one of this list
+    expect((await reader.get(`/admin/bo/ai/learning?channelId=${s.page.id}`).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('agent templates (BO-09g): the list counts the shops and the agents that use a template', async () => {
+    const sa = await asPlatform(app, 'super_admin');
+    const s = await relScene();
+    // a second agent of the same shop and one agent of another shop, both created from the template
+    const [second] = await agents(s.ws, 1);
+    await db.agent.update({ where: { id: second!.id }, data: { presetId: s.preset.id } });
+    const other = await asOwner(app, 'starter');
+    const [elsewhere] = await agents(other.workspaceId, 1);
+    await db.agent.update({ where: { id: elsewhere!.id }, data: { presetId: s.preset.id } });
+    const unused = await db.agentPreset.create({ data: { key: `unused_${s.t}`, name: { fr: `Inutilisé ${s.t}` } } });
+    const list = await data(sa, '/admin/agent-presets');
+    expect(list.find((p: { id: string }) => p.id === s.preset.id)).toMatchObject({ agents: 3, shops: 2 });
+    expect(list.find((p: { id: string }) => p.id === unused.id)).toMatchObject({ agents: 0, shops: 0 });
+    // an agent that was deleted no longer counts
+    await db.agent.update({ where: { id: elsewhere!.id }, data: { deletedAt: new Date() } });
+    expect((await data(sa, '/admin/agent-presets')).find((p: { id: string }) => p.id === s.preset.id)).toMatchObject({ agents: 2, shops: 1 });
+  });
+
+  it('422 on an id that is not one, on an unknown network; a merchant is refused whatever the filter', async () => {
+    const reader = await asPlatform(app, 'read');
+    const bad = async (url: string, field: string) => expect([url, Object.keys((await reader.get(url).expect(422)).body.error.fields ?? {})]).toEqual([url, [field]]);
+    for (const list of ['usage', 'costs', 'quality']) {
+      for (const f of ['planId', 'agentId', 'presetId', 'channelId', 'providerId', 'modelId']) await bad(`/admin/bo/ai/${list}?${f}=abc`, `${f}.0`);
+      await bad(`/admin/bo/ai/${list}?platform=tiktok`, 'platform.0');
+    }
+    for (const f of ['planId', 'agentId', 'presetId']) await bad(`/admin/bo/ai/learning?${f}=42`, `${f}.0`);
+    await bad('/admin/bo/ai/costs?groupBy=page', 'groupBy');
+    const owner = await asOwner(app);
+    const plan = await db.plan.findUniqueOrThrow({ where: { slug: 'pro' } });
+    for (const list of ['usage', 'costs', 'quality', 'learning']) expect((await owner.get(`/admin/bo/ai/${list}?workspaceId=${owner.workspaceId}&planId=${plan.id}`).expect(403)).body.error.code).toBe('FORBIDDEN');
   });
 });

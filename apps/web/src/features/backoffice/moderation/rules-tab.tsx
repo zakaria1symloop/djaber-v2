@@ -30,7 +30,7 @@ import { filterText } from '@/lib/list-state';
 import { useListState } from '@/lib/use-list-state';
 import { useBoModerationSummary } from './api';
 import { BO_MOD_PATH, NUMBERS_SPEC, RULE_LIST_KINDS, RULE_LISTS, ruleListCount, ruleListHref, ruleListOf, RULES_SPEC, rulesQuery, type RuleList } from './logic';
-import { Lead } from './parts';
+import { Lead, useModGroups } from './parts';
 
 const isMultilingual = (k: ModerationRuleKind) => (MULTILINGUAL_KINDS as readonly string[]).includes(k);
 
@@ -90,12 +90,13 @@ function RuleEntries({ which }: { which: RuleList }) {
     void refresh();
   };
 
+  const g = useModGroups();
   const quick: AdminFilter[] = [
-    ...(kinds.length > 1 ? [{ kind: 'multi' as const, key: 'kind', label: t('adminMod.rules.kind'), options: kinds.map((k) => ({ value: k as string, label: t(`adminMod.rules.kind.${k}`) })) }] : []),
-    ...(multilingual ? [{ kind: 'multi' as const, key: 'locale', label: t('bo.moderation.rules.col.locale'), options: [...RULE_LOCALES.map((l) => ({ value: l as string, label: t(`bo.moderation.rules.locale.${l}`) })), { value: 'none', label: t('bo.moderation.rules.locale.none') }] }] : []),
+    ...(kinds.length > 1 ? [{ kind: 'multi' as const, key: 'kind', group: g.rule, label: t('adminMod.rules.kind'), options: kinds.map((k) => ({ value: k as string, label: t(`adminMod.rules.kind.${k}`) })) }] : []),
+    ...(multilingual ? [{ kind: 'multi' as const, key: 'locale', group: g.rule, label: t('bo.moderation.rules.col.locale'), options: [...RULE_LOCALES.map((l) => ({ value: l as string, label: t(`bo.moderation.rules.locale.${l}`) })), { value: 'none', label: t('bo.moderation.rules.locale.none') }] }] : []),
     {
       kind: 'single',
-      key: 'active',
+      key: 'active', group: g.rule,
       label: t('bo.moderation.rules.col.state'),
       options: [
         { value: 'true', label: t('bo.moderation.rules.state.on') },
@@ -262,10 +263,11 @@ function NumbersList() {
   const query = useAdminList<BlacklistRowDto>('/admin/blacklist', list.apiQuery(state ? {} : { active: true }));
   const [adding, setAdding] = useState(false);
   const [revoking, setRevoking] = useState<BlacklistRowDto | null>(null);
+  const g = useModGroups();
   const quick: AdminFilter[] = [
     {
       kind: 'single',
-      key: 'active',
+      key: 'active', group: g.rule,
       label: t('bo.moderation.rules.col.state'),
       options: [
         { value: 'true', label: t('bo.moderation.numbers.state.blocked') },

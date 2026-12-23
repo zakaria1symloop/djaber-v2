@@ -13,7 +13,7 @@ export const SHOP_TABS = ['summary', 'billing', 'team', 'ai', 'orders', 'journal
 export type ShopTab = (typeof SHOP_TABS)[number];
 
 /** BO-02 — `GET /admin/workspaces`. */
-export const BO_SHOPS_LIST: ListSpec = WORKSPACES_LIST;
+export const BO_SHOPS_LIST: ListSpec = { ...WORKSPACES_LIST, filters: { ...WORKSPACES_LIST.filters, ownerId: 'text', noOpenTicket: 'bool', reported: 'bool' } };
 
 /** BO-02d — `GET /admin/users` (the platform role is not a filter here: it belongs to Configuration › Équipe). */
 const { platformRole: _platformRole, ...ACCOUNT_FILTERS } = USERS_LIST.filters;
@@ -21,7 +21,7 @@ export const BO_ACCOUNTS_LIST: ListSpec = { ...USERS_LIST, filters: ACCOUNT_FILT
 
 /** BO-02f — `GET /admin/invoices?workspaceId=`. */
 export const BO_SHOP_INVOICES_LIST: ListSpec = {
-  filters: { kind: 'list', status: 'list', method: 'list', from: 'date', to: 'date' },
+  filters: { kind: 'list', status: 'list', method: 'list', planId: 'list', packId: 'list', recordedById: 'text', from: 'date', to: 'date' },
   sorts: ['date', 'number', 'amount', 'status'],
   defaultSort: '-date',
   tabs: ['billing'],
@@ -31,12 +31,17 @@ export const BO_SHOP_INVOICES_LIST: ListSpec = {
 const { workspaceId: _workspaceId, ...TEAM_FILTERS } = ACCOUNT_FILTERS;
 export const BO_SHOP_TEAM_LIST: ListSpec = { filters: TEAM_FILTERS, sorts: USERS_LIST.sorts, defaultSort: '-lastLoginAt', tabs: ['team'] };
 
-/** BO-02h — `GET /admin/workspaces/:id/channels` (every page of the shop in one answer: sorted on the screen). */
-export const BO_SHOP_PAGES_LIST: ListSpec = { filters: {}, sorts: ['name', 'platform', 'status', 'connectedAt', 'lastMessageAt'], defaultSort: 'name', tabs: ['ai'] };
+/** BO-02h — `GET /admin/bo/shops/:id/pages` (the pages of the shop, the agent on each, its figures of the last 30 days). */
+export const BO_SHOP_PAGES_LIST: ListSpec = {
+  filters: { platform: 'list', status: 'list', agentId: 'text', noAgent: 'bool' },
+  sorts: ['name', 'platform', 'agent', 'status', 'replies', 'orders', 'ratePct', 'reported', 'connectedAt', 'lastMessageAt'],
+  defaultSort: 'name',
+  tabs: ['ai'],
+};
 
 /** BO-02i — `GET /admin/bo/shops/:id/orders`. */
 export const BO_SHOP_ORDERS_LIST: ListSpec = {
-  filters: { status: 'list', source: 'list', provider: 'list', channelId: 'text', wilayaId: 'text', from: 'date', to: 'date' },
+  filters: { status: 'list', source: 'list', provider: 'list', channelId: 'text', wilayaId: 'text', createdById: 'text', agentId: 'text', from: 'date', to: 'date' },
   sorts: ['orderedAt', 'number', 'total', 'status'],
   defaultSort: '-orderedAt',
   tabs: ['orders'],
@@ -44,7 +49,7 @@ export const BO_SHOP_ORDERS_LIST: ListSpec = {
 
 /** BO-02k — `GET /admin/audit-logs?workspaceId=` (the shop is fixed by the page). */
 export const BO_SHOP_JOURNAL_LIST: ListSpec = {
-  filters: { actorId: 'text', action: 'list', impersonation: 'text', from: 'date', to: 'date' },
+  filters: { actorId: 'text', action: 'list', impersonation: 'text', adminOnly: 'bool', origin: 'text', from: 'date', to: 'date' },
   sorts: AUDIT_LIST.sorts,
   defaultSort: AUDIT_LIST.defaultSort,
   tabs: ['journal'],

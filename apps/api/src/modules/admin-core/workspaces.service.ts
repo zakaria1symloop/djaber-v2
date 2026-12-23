@@ -150,6 +150,9 @@ export class AdminWorkspacesService {
     if (q.courier?.length) and.push({ courierAccounts: { some: { provider: { in: q.courier }, isActive: true } } });
     if (q.platform?.length) and.push({ channels: { some: { platform: { in: q.platform }, status: { not: 'disconnected' } } } });
     if (q.needsReconnect) and.push({ channels: { some: { status: 'needs_reconnect' } } });
+    if (q.ownerId) and.push({ owner: { id: q.ownerId } });
+    if (q.noOpenTicket) and.push({ NOT: { supportTickets: { some: { status: { in: ['open', 'pending_customer'] } } } } });
+    if (q.reported) and.push({ reportsTargeted: { some: { status: { in: ['open', 'reviewing'] } } } });
     if (q.agentState === 'active') and.push({ agents: { some: { status: 'active', deletedAt: null } } });
     if (q.agentState === 'paused') and.push({ agents: { some: { status: 'paused', deletedAt: null } }, NOT: { agents: { some: { status: 'active', deletedAt: null } } } });
     if (q.agentState === 'none') and.push({ NOT: { agents: { some: { status: { in: ['active', 'paused'] }, deletedAt: null } } } });
@@ -260,6 +263,7 @@ export class AdminWorkspacesService {
         conversations30d: convs.find((c) => c.workspaceId === id)?._count._all ?? 0,
         createdAt: w.createdAt.toISOString(),
         lastActivityAt: iso(activity.find((a) => a.workspaceId === id)?.at ?? null),
+        logoUrl: w.logoUrl ?? null,
         periodEnd: sub && sub.plan.slug !== 'free' ? (sub.status === 'trial' ? sub.trialEndsAt ?? sub.currentPeriodEnd : sub.currentPeriodEnd).toISOString() : null,
         members: memberCounts.find((m) => m.workspaceId === id)?._count._all ?? 0,
         actions: this.actions(w, sub?.status ?? null, actor, (sub?.plan.slug ?? 'free') === 'free'),

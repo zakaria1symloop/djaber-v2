@@ -50,7 +50,8 @@ describe('GET /admin/bo/shops/:id/orders', () => {
     expect(res.meta).toMatchObject({ page: 1, pageSize: 25, total: 4 });
     expect(res.data.map((r: any) => r.id).sort()).toEqual([o1.id, o2.id, o3.id, o4.id].sort());
     const row = res.data.find((r: any) => r.id === o1.id);
-    expect(Object.keys(row).sort()).toEqual(['courier', 'id', 'number', 'orderedAt', 'page', 'source', 'status', 'total', 'wilayaId']);
+    // `createdBy` (23/12): the member of the shop's team who typed the order or its AI agent — never the customer
+    expect(Object.keys(row).sort()).toEqual(['courier', 'createdBy', 'id', 'number', 'orderedAt', 'page', 'source', 'status', 'total', 'wilayaId']);
     expect(row).toMatchObject({ number: o1.number, status: 'delivered', total: o1.total, courier: 'zrexpress', source: 'manual', page: null });
     // never the customer's name, phone or address — anywhere in the answer
     const text = JSON.stringify(res);
@@ -193,5 +194,165 @@ describe('GET /admin/users — role filter and sorts of the accounts tab', () =>
     expect((await sa.get(`/admin/users?workspaceId=${a.workspaceId}&memberRole=operator`).expect(200)).body.meta.total).toBe(0);
     for (const sort of ['name', '-status', 'emailVerified', '-totpEnabled', 'toString', 'nope']) await sa.get(`/admin/users?pageSize=5&sort=${sort}`).expect(200);
     await sa.get('/admin/users?memberRole=boss').expect(422);
+  });
+});
+
+// Owner's test of 23/12/2026: « filters should be detailed, built on the models and their relations » and « images are not
+// appearing ». The lists of a shop's record are filtered by the records they are linked to and carry the pictures.
+describe('GET /admin/bo/shops/:id/orders — who took the order (filters by relation)', () => {
+  it('filters by the member who typed the order and by the AI agent that took it; the row says who, never the customer', async () => {
+    const owner = await shop();
+    const { order: o1 } = await newOrder(owner);
+    const { order: o2 } = await newOrder(owner);
+    const agent = await db.agent.create({ data: { workspaceId: owner.workspaceId, name: 'Agent Ventes', modelId: (await db.aiRoute.findUniqueOrThrow({ where: { capability: 'text' } })).primaryModelId, status: 'active', isActive: true } });
+    const channel = await db.channel.create({ data: { workspaceId: owner.workspaceId, platform: 'facebook', externalId: `page-${randomUUID()}`, name: 'Page Ventes', avatarUrl: 'https://cdn.example.test/page.png', connectedById: owner.userId, status: 'active' } });
+    await db.order.update({ where: { id: o2.id }, data: { source: 'ai', agentId: agent.id, channelId: channel.id, createdById: null } });
+    await db.user.update({ where: { id: owner.userId }, data: { avatarUrl: 'https://cdn.example.test/owner.png' } });
+    const sa = await asPlatform(app, 'support');
+    const url = `/admin/bo/shops/${owner.workspaceId}/orders`;
+    const ids = async (qs: string) => (await sa.get(`${url}?${qs}`).expect(200)).body.data.map((r: any) => r.id) as string[];
+
+    expect(await ids(`createdById=${owner.userId}`)).toEqual([o1.id]);
+    expect(await ids(`createdById=${randomUUID()}`)).toEqual([]);
+    expect(await ids(`agentId=${agent.id}`)).toEqual([o2.id]);
+    expect(await ids(`agentId=${randomUUID()}`)).toEqual([]);
+    expect(await ids(`channelId=${channel.id}`)).toEqual([o2.id]);
+    // the figures of the period do not follow the list filters (as before)
+    expect((await sa.get(`${url}?agentId=${agent.id}`).expect(200)).body.meta.stats.orders).toBe(2);
+
+    const res = (await sa.get(url).expect(200)).body;
+    const byHand = res.data.find((r: any) => r.id === o1.id);
+    const byAi = res.data.find((r: any) => r.id === o2.id);
+    const me = await db.user.findUniqueOrThrow({ where: { id: owner.userId } });
+    expect(byHand.createdBy).toEqual({ kind: 'member', id: owner.userId, name: `${me.firstName} ${me.lastName}`.trim(), avatarUrl: 'https://cdn.example.test/owner.png' });
+    expect(byAi.createdBy).toEqual({ kind: 'agent', id: agent.id, name: 'Agent Ventes' });
+    expect(byAi.page).toEqual({ id: channel.id, name: 'Page Ventes', platform: 'facebook', avatarUrl: 'https://cdn.example.test/page.png' });
+    // still no identity of the customer anywhere
+    const stored = await db.order.findUniqueOrThrow({ where: { id: o1.id }, select: { clientName: true, clientPhone: true } });
+    const text = JSON.stringify(res);
+    expect(text).not.toContain(stored.clientName);
+    expect(text).not.toContain(stored.clientPhone);
+
+    await sa.get(`${url}?createdById=me`).expect(422);
+    await sa.get(`${url}?agentId=1`).expect(422);
+    // the right of the route is unchanged
+    await owner.get(`${url}?createdById=${owner.userId}`).expect(403);
+    await anonymous(app).get(`${url}?agentId=${agent.id}`).expect(401);
+  });
+});
+
+describe('GET /admin/bo/shops/:id/pages — the pages of a shop, their agent and their last 30 days', () => {
+  it('lists the pages with their picture, the agent that answers, its answers, orders, rate and reports; filters and sorts', async () => {
+    const owner = await shop();
+    const ws = owner.workspaceId;
+    const route = await db.aiRoute.findUniqueOrThrow({ where: { capability: 'text' }, include: { primaryModel: true } });
+    const agent = await db.agent.create({ data: { workspaceId: ws, name: 'Agent Page', modelId: route.primaryModelId, status: 'active', isActive: true } });
+    const k = randomUUID().slice(0, 8);
+    const fb = await db.channel.create({ data: { workspaceId: ws, platform: 'facebook', externalId: `fb-${k}`, name: `Alpha ${k}`, avatarUrl: 'https://cdn.example.test/fb.png', connectedById: owner.userId, status: 'active' } });
+    const ig = await db.channel.create({ data: { workspaceId: ws, platform: 'instagram', externalId: `ig-${k}#fb-${k}`, name: `Beta ${k}`, connectedById: owner.userId, status: 'needs_reconnect' } });
+    await db.agentChannel.create({ data: { agentId: agent.id, channelId: fb.id } });
+    const conv = await db.conversation.create({ data: { workspaceId: ws, channelId: fb.id, externalSenderId: randomUUID(), lastMessageAt: new Date() } });
+    const run = { workspaceId: ws, agentId: agent.id, modelId: route.primaryModelId, providerId: route.primaryModel.providerId, conversationId: conv.id };
+    for (const status of ['ok', 'ok', 'ok', 'handoff'] as const) await db.aiRun.create({ data: { ...run, kind: 'reply', status } });
+    await db.aiRun.create({ data: { ...run, kind: 'reply', status: 'error', error: 'provider_error' } });
+    // an answer older than 30 days is not counted
+    await db.aiRun.create({ data: { ...run, kind: 'reply', status: 'ok', startedAt: new Date(Date.now() - 40 * 86_400_000) } });
+    const { order } = await newOrder(owner);
+    await db.order.update({ where: { id: order.id }, data: { source: 'ai', agentId: agent.id, channelId: fb.id } });
+    await db.report.create({ data: { workspaceId: ws, type: 'conversation', reporterKind: 'merchant_user', reason: 'other', conversationId: conv.id } });
+
+    const sa = await asPlatform(app, 'read');
+    const url = `/admin/bo/shops/${ws}/pages`;
+    const res = (await sa.get(url).expect(200)).body;
+    expect(res.meta).toMatchObject({ page: 1, pageSize: 25, total: 2 });
+    expect(res.data).toEqual([
+      { id: fb.id, name: `Alpha ${k}`, avatarUrl: 'https://cdn.example.test/fb.png', platform: 'facebook', status: 'active', externalId: `fb-${k}`, pausedReason: null, agent: { id: agent.id, name: 'Agent Page', status: 'active' }, replies: 4, orders: 1, ratePct: 25, reported: 1, connectedAt: expect.any(String), lastMessageAt: expect.any(String) },
+      { id: ig.id, name: `Beta ${k}`, platform: 'instagram', status: 'needs_reconnect', externalId: `ig-${k}`, pausedReason: null, agent: null, replies: 0, orders: 0, ratePct: null, reported: 0, connectedAt: expect.any(String), lastMessageAt: null },
+    ]);
+    // never a token, never the words of a message, never a customer
+    expect(JSON.stringify(res)).not.toMatch(/accessToken|clientName|clientPhone|externalSenderId/);
+
+    const ids = async (qs: string) => (await sa.get(`${url}?${qs}`).expect(200)).body.data.map((r: any) => r.id) as string[];
+    expect(await ids('platform=instagram')).toEqual([ig.id]);
+    expect(await ids('status=needs_reconnect')).toEqual([ig.id]);
+    expect(await ids(`agentId=${agent.id}`)).toEqual([fb.id]);
+    expect(await ids(`agentId=${randomUUID()}`)).toEqual([]);
+    expect(await ids('noAgent=true')).toEqual([ig.id]);
+    expect(await ids(`q=beta ${k}`)).toEqual([ig.id]);
+    expect(await ids(`q=fb-${k}`)).toEqual([fb.id]);
+    // every column sorts, the computed ones too; a page without a value goes last in both directions
+    expect(await ids('sort=-name')).toEqual([ig.id, fb.id]);
+    expect(await ids('sort=-replies')).toEqual([fb.id, ig.id]);
+    expect(await ids('sort=replies')).toEqual([ig.id, fb.id]);
+    expect(await ids('sort=ratePct')).toEqual([fb.id, ig.id]);
+    expect(await ids('sort=-agent')).toEqual([fb.id, ig.id]);
+    expect(await ids('sort=nope')).toEqual([fb.id, ig.id]);
+    const paged = (await sa.get(`${url}?pageSize=1&page=2`).expect(200)).body;
+    expect(paged.data.map((r: any) => r.id)).toEqual([ig.id]);
+    expect(paged.meta).toMatchObject({ page: 2, pageSize: 1, total: 2 });
+    // the pages of another shop never show
+    const other = await shop();
+    expect((await sa.get(`/admin/bo/shops/${other.workspaceId}/pages`).expect(200)).body.data).toEqual([]);
+  });
+
+  it('422 on a bad query, 404 on an unknown shop, and the right of the route', async () => {
+    const owner = await shop();
+    const sa = await asPlatform(app);
+    const url = `/admin/bo/shops/${owner.workspaceId}/pages`;
+    expect((await sa.get(`${url}?platform=tiktok`).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    await sa.get(`${url}?status=sleeping`).expect(422);
+    await sa.get(`${url}?agentId=1`).expect(422);
+    await sa.get(`${url}?noAgent=maybe`).expect(422);
+    await sa.get(`${url}?pageSize=1000`).expect(422);
+    await sa.get(`${url}?accessToken=1`).expect(422);
+    await sa.get(`/admin/bo/shops/${randomUUID()}/pages`).expect(404);
+    await sa.get('/admin/bo/shops/not-a-uuid/pages').expect(404);
+    for (const role of PLATFORM_ROLES) await (await asPlatform(app, role)).get(url).expect(200);
+    await owner.get(url).expect(403);
+    await (await asPlatform(app, 'support', { totpEnabled: false })).get(url).expect(403);
+    await anonymous(app).get(url).expect(401);
+  });
+});
+
+describe('GET /admin/users and /admin/audit-logs — what the lists of a shop read', () => {
+  it('an account row carries the photo of the person and the sessions it has open', async () => {
+    const a = await shop();
+    const sa = await asPlatform(app);
+    await db.user.update({ where: { id: a.userId }, data: { avatarUrl: 'https://cdn.example.test/me.png' } });
+    const family = randomUUID();
+    const token = (n: number, over: Record<string, unknown> = {}) => db.refreshToken.create({ data: { userId: a.userId, familyId: family, tokenHash: `hash-${family}-${n}`, expiresAt: new Date(Date.now() + 86_400_000), ...over } as never });
+    await token(1);
+    await token(2); // the same browser, renewed: one session
+    await token(3, { familyId: randomUUID() });
+    await token(4, { familyId: randomUUID(), revokedAt: new Date() }); // signed out
+    await token(5, { familyId: randomUUID(), expiresAt: new Date(Date.now() - 1000) }); // expired
+    const row = (await sa.get(`/admin/users?workspaceId=${a.workspaceId}`).expect(200)).body.data.find((u: any) => u.id === a.userId);
+    expect(row).toMatchObject({ id: a.userId, avatarUrl: 'https://cdn.example.test/me.png', openSessions: 2 });
+    // the shop filter of the accounts tab is the id of a shop
+    await sa.get('/admin/users?workspaceId=my-shop').expect(422);
+    expect((await sa.get(`/admin/users?workspaceId=${randomUUID()}`).expect(200)).body.meta.total).toBe(0);
+    await a.get(`/admin/users?workspaceId=${a.workspaceId}`).expect(403);
+  });
+
+  it('the journal of a shop is narrowed to a person and to what Djaber’s team wrote (adminOnly)', async () => {
+    const a = await shop();
+    const sa = await asPlatform(app);
+    const t = randomUUID().slice(0, 8);
+    const line = (action: string, data: Record<string, unknown>) => db.auditLog.create({ data: { workspaceId: a.workspaceId, action: `${action}.${t}`, entity: 'Product', entityId: randomUUID(), ...data } as never });
+    const byOwner = await line('product.update', { actorType: 'user', actorId: a.userId, actorRole: 'owner' });
+    const byAdmin = await line('workspace.note', { actorType: 'admin', actorId: sa.userId, actorRole: 'super_admin' });
+    await line('stock.sync', { actorType: 'system' });
+    const url = `/admin/audit-logs?workspaceId=${a.workspaceId}`;
+    const ids = async (qs: string) => (await sa.get(`${url}&${qs}`).expect(200)).body.data.map((r: any) => r.id) as string[];
+
+    expect((await ids('pageSize=100')).length).toBeGreaterThanOrEqual(3);
+    expect(await ids('adminOnly=true')).toEqual([byAdmin.id]);
+    expect(await ids(`actorId=${a.userId}`)).toContain(byOwner.id);
+    expect(await ids(`actorId=${a.userId}`)).not.toContain(byAdmin.id);
+    expect(await ids(`actorId=${sa.userId}&adminOnly=true`)).toEqual([byAdmin.id]);
+    expect(await ids(`actorId=${a.userId}&adminOnly=true`)).toEqual([]);
+    await sa.get(`${url}&adminOnly=maybe`).expect(422);
+    await sa.get(`${url}&actorId=someone`).expect(422);
+    await a.get(`${url}&adminOnly=true`).expect(403);
   });
 });

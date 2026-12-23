@@ -17,15 +17,16 @@ import { CreatePlanDialog, DeletePlanDialog, MigratePlanDialog, PlanStateDialog 
 import { PlanEditor } from '@/features/admin/plans/editor';
 import { duplicateDraft, type PlanDraft } from '@/features/admin/plans/form';
 import { usePlatform } from '@/features/admin/platform';
-import { shortName, useFormats, useLimit } from '@/features/admin/ui';
+import { useFormats, useLimit } from '@/features/admin/ui';
 import { BoPage, BoTabs } from '@/features/backoffice/kit';
 import { Link } from '@/i18n/navigation';
 import { toMenuActions } from '@/lib/actions';
 import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
-import { OFFERS_LOCAL, OFFER_STATES, PACKS_LOCAL, PACK_CHANNELS, PACK_STATES, offerState, packChannels, packState, type LocalListConfig } from './logic';
-import { useLocalList, useSectionEyebrow, type SettingsNav } from './parts';
+import { useBoRelationFilter } from '../relation-filter';
+import { OFFERS_LOCAL, OFFER_STATES, PACKS_LOCAL, PACK_CHANNELS, PACK_STATES, dayFilters, offerState, packChannels, packState, type LocalListConfig } from './logic';
+import { PersonCell, useLocalList, useSectionEyebrow, type SettingsNav } from './parts';
 import { BO_OFFERS_LIST, BO_OFFER_TABS, BO_PACKS_LIST, BO_PRICING_LIST, type BoOfferTab } from './specs';
 
 type PacksQuery = UseQueryResult<AdminList<CreditPackAdminDto, { kpis?: AdminPacksKpis }>>;
@@ -117,7 +118,7 @@ function OffersTab({ plans, write, onCreate }: { plans: UseQueryResult<PlanAdmin
   const all = plans.data ?? [];
   const editing = all.find((p) => p.id === editId) ?? null;
 
-  const quick: AdminFilter[] = useMemo(() => [{ kind: 'multi', key: 'state', label: t('bo.settings.col.state'), options: OFFER_STATES.map((v) => ({ value: v, label: t(`bo.settings.offers.state.${v}`) })) }], [t]);
+  const quick: AdminFilter[] = useMemo(() => [{ kind: 'multi', key: 'state', group: t('bo.settings.group.offer'), label: t('bo.settings.col.state'), options: OFFER_STATES.map((v) => ({ value: v, label: t(`bo.settings.offers.state.${v}`) })) }], [t]);
   const pill = (p: PlanAdminDto) => {
     const s = offerState(p);
     // the short word in the list (the number of shops has its own column); the whole sentence on hover and in the filter
@@ -218,8 +219,8 @@ function PacksTab({ packs, write, onEdit }: { packs: PacksQuery; write: boolean;
 
   const quick: AdminFilter[] = useMemo(
     () => [
-      { kind: 'multi', key: 'state', label: t('bo.settings.col.state'), options: PACK_STATES.map((v) => ({ value: v, label: t(`bo.settings.packs.state.${v}`) })) },
-      { kind: 'multi', key: 'channel', label: t('bo.settings.packs.soldOn'), options: PACK_CHANNELS.map((v) => ({ value: v, label: t(`bo.settings.packs.channel.${v}`) })) },
+      { kind: 'multi', key: 'state', group: t('bo.settings.group.pack'), label: t('bo.settings.col.state'), options: PACK_STATES.map((v) => ({ value: v, label: t(`bo.settings.packs.state.${v}`) })) },
+      { kind: 'multi', key: 'channel', group: t('bo.settings.group.pack'), label: t('bo.settings.packs.soldOn'), options: PACK_CHANNELS.map((v) => ({ value: v, label: t(`bo.settings.packs.channel.${v}`) })) },
     ],
     [t],
   );
@@ -330,6 +331,11 @@ function PacksTab({ packs, write, onEdit }: { packs: PacksQuery; write: boolean;
 
 /* ---------- Versions de tarification (BO-08c) ---------- */
 const PRICING_LOCAL: LocalListConfig<CreditPricingDto> = {
+  filters: {
+    // the administrator who saved the version, and the day it applies from (Africa/Algiers)
+    createdById: (v, ids) => !!v.createdBy && ids.includes(v.createdBy.id),
+    ...dayFilters<CreditPricingDto>((v) => v.effectiveAt),
+  },
   sorts: {
     version: (v) => v.version,
     effectiveAt: (v) => Date.parse(v.effectiveAt) || 0,
@@ -343,6 +349,12 @@ function PricingTab({ pricing }: { pricing: UseQueryResult<CreditPricingDto[]> }
   const f = useFormats();
   const list = useListState(BO_PRICING_LIST);
   const query = useLocalList(pricing, pricing.data, list, PRICING_LOCAL);
+  const group = t('bo.settings.group.pricing');
+  const createdBy = useBoRelationFilter(list, { key: 'createdById', label: t('bo.settings.pricing.filter.createdBy'), entity: 'admin' });
+  const quick: AdminFilter[] = [
+    { ...createdBy, group },
+    { kind: 'date', key: 'effective', group, label: t('bo.settings.pricing.col.effectiveAt'), from: 'from', to: 'to' },
+  ];
   const columns: Column<CreditPricingDto>[] = [
     {
       key: 'version',
@@ -363,13 +375,14 @@ function PricingTab({ pricing }: { pricing: UseQueryResult<CreditPricingDto[]> }
     { key: 'costs', header: t('bo.settings.pricing.col.costs'), hideBelow: 'lg', cell: (v) => <span dir="auto">{t('bo.settings.pricing.costs', { text: f.dec(v.costs.text), image: f.dec(v.costs.image), voice: f.dec(v.costs.voice), order: f.dec(v.costs.order) })}</span> },
     { key: 'usdToDzd', header: t('bo.settings.pricing.col.usd'), sortKey: 'usdToDzd', ltr: true, hideBelow: 'xl', cell: (v) => t('bo.settings.packs.perCreditValue', { price: f.dec(v.usdToDzd) }) },
     { key: 'margin', header: t('bo.settings.pricing.col.margin'), sortKey: 'margin', ltr: true, hideBelow: 'xl', cell: (v) => (v.targetMarginPct === null ? '—' : `${f.dec(v.targetMarginPct, 1)} %`) },
-    { key: 'by', header: t('bo.settings.col.by'), hideBelow: 'lg', cell: (v) => (v.createdBy ? shortName(v.createdBy) : '—') },
+    { key: 'by', header: t('bo.settings.col.by'), hideBelow: 'lg', cell: (v) => <PersonCell person={v.createdBy} /> },
   ];
   return (
     <div className="flex flex-col gap-3" data-testid="bo-settings-tab-pricing">
-      <AdminFilterBar list={list} quick={[]} count={query.data ? t('bo.settings.pricing.count', { count: query.data.total }) : undefined} />
+      <AdminFilterBar list={list} quick={quick} count={query.data ? t('bo.settings.pricing.count', { count: query.data.total }) : undefined} />
       <AdminListBody
         testId="bo-settings-pricing-list"
+        filters={quick}
         query={query}
         list={list}
         columns={columns}

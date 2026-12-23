@@ -28,7 +28,7 @@ export const PRODUCTS_SPEC: ListSpec = {
   defaultSort: 'urgency',
 };
 export const SHOPS_SPEC: ListSpec = {
-  filters: { trustLevel: 'list', status: 'list', planSlug: 'list', proposal: 'text', wilayaId: 'text' },
+  filters: { trustLevel: 'list', status: 'list', planSlug: 'list', proposal: 'text', wilayaId: 'text', ownerId: 'text' },
   sorts: ['name', 'trustLevel', 'refused30d', 'reports30d', 'counterfeit90d'],
   defaultSort: '-refused30d',
   tabs: ['shops'],

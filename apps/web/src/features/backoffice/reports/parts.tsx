@@ -1,23 +1,23 @@
 'use client';
 // Small pieces shared by the tabs of « Rapports »: the comparison kept in the URL, the period picker of the header, the
-// filters the reports share (period, « Grouper par », shop, plan, wilaya…), the tiles drawn from `meta.kpis`, the one chart
-// drawn from `meta.chart`, the line that names the days a table was computed on and the cells of a figure.
-import { BoReportsPeriodValues, type AgentPresetAdminDto, type AiModelAdminDto, type BoReportsChartDto, type BoReportsKpiDto, type BoReportsMeta, type BoReportsRangeDto, type PlanAdminDto } from '@djaber/shared';
+// filters the reports share (period, « Grouper par », and the records a report is linked to: shop, owner, offer, wilaya,
+// AI agent, agent template, model, page), the tiles drawn from `meta.kpis`, the one chart drawn from `meta.chart`, the
+// line that names the days a table was computed on and the cells of a figure.
+import { BoReportsAgentStateValues, BoReportsPeriodValues, type BoReportsChartDto, type BoReportsKpiDto, type BoReportsMeta, type BoReportsRangeDto, type PlanAdminDto } from '@djaber/shared';
 import { BarChart, ChartPanel, FilterChips, FilterDateRange, FilterDropdown, LegendChip, Ltr, OpsKpiStrip, OpsKpiTile, type ChartTone } from '@djaber/ui';
 import { CalendarDays } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { useCallback, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { useAdminGet } from '@/features/admin/api';
 import type { AdminFilter } from '@/features/admin/list-kit';
-import { WorkspacePicker } from '@/features/admin/pickers';
 import { courierLabel, useFormats } from '@/features/admin/ui';
-import { useGeoWilayas } from '@/features/delivery/api';
-import { wilayaLabel } from '@/features/delivery/geo';
 import { Link, usePathname, useRouter } from '@/i18n/navigation';
-import { useLocaleCode, useT, type TFunction } from '@/lib/i18n';
-import { filterText } from '@/lib/list-state';
+import { useT, type TFunction } from '@/lib/i18n';
+import { filterList, filterText } from '@/lib/list-state';
 import { compactAmount } from '@/lib/money';
 import type { ListController } from '@/lib/use-list-state';
+import { BoThumb } from '../kit';
+import { useBoRelationFilter } from '../relation-filter';
 import { BO_REPORTS_DEFAULT_PERIOD, chartBars, dayTick, hourTick, isoWeek, kpiDelta, monthTick, periodOf, signed } from './logic';
 
 type Custom = Extract<AdminFilter, { kind: 'custom' }>;
@@ -100,34 +100,6 @@ export function periodFilter(t: TFunction, list: ListController, short: (iso: st
 }
 
 // --- filters --------------------------------------------------------------------------------------------------------------
-/** Names of the shops met on the screen: the chip of the « Boutique » filter reads a name, not an identifier. */
-const shopNames = new Map<string, string>();
-export const rememberShop = (id: string | null | undefined, name: string | null | undefined) => void (id && name ? shopNames.set(id, name) : null);
-
-/** « Boutique » — a real picker (`GET /admin/workspaces?q`), the chosen shop lives in the URL as `workspaceId`. */
-export function shopFilter(t: TFunction, list: ListController): Custom {
-  const id = filterText(list.state, 'workspaceId');
-  const name = id ? shopNames.get(id) : undefined;
-  return {
-    kind: 'custom',
-    key: 'workspaceId',
-    label: t('bo.reports.filter.shop'),
-    active: id ? 1 : 0,
-    chip: name ?? id.slice(0, 8),
-    clear: () => list.setFilter('workspaceId', null),
-    render: () => (
-      <WorkspacePicker
-        value={id || null}
-        initialLabel={name}
-        onChange={(next, w) => {
-          if (w) shopNames.set(w.id, w.name);
-          list.setFilter('workspaceId', next);
-        }}
-      />
-    ),
-  };
-}
-
 /**
  * « Grouper par » — changes the lines of the one table of the tab (never a second table) and goes back to the sort the
  * tab opens with. `values[0]` is the grouping shown when the address names none.
@@ -148,25 +120,66 @@ export function groupFilter(t: TFunction, list: ListController, values: readonly
 }
 
 const multi = (key: string, label: string, options: { value: string; label: string }[]): AdminFilter => ({ kind: 'multi', key, label, options });
+/** Puts a filter in a section of « Tous les filtres » (the section is named after what the filter narrows). */
+export const at = (group: string, f: AdminFilter): AdminFilter => ({ ...f, group });
 
 /**
- * The option lists the reports filter on, read from the catalogue of the platform: plans (`GET /admin/plans`), wilayas
- * (`GET /geo/wilayas`) and, for « IA », models and agent templates. The fixed lists (network, delivery company, origin of
- * an order, delivery mode, way of paying, mark) are the values the API accepts, named in the reader's language.
+ * The filters of the reports (owner's test of 23/12/2026: « filters built on the models and their relations »).
+ * A report is filtered by the RECORDS it is linked to — the shop, its owner, the offer, the wilaya, the AI agent, the
+ * agent template, the AI model, the page — each picked in a list searched on the server (`GET /admin/bo/lookup/…`),
+ * its id kept in the address. The fixed lists (network, delivery company, origin of an order, delivery mode, way of
+ * paying, mark, state of the agent) are the values the API accepts, named in the reader's language. Once a shop is
+ * chosen, the agents and the pages offered are those of that shop.
  */
-export function useReportFilters(o: { ai?: boolean } = {}) {
+export function useReportFilters(list: ListController) {
   const t = useT();
-  const locale = useLocaleCode();
   const plans = useAdminGet<PlanAdminDto[]>('/admin/plans');
-  const wilayas = useGeoWilayas();
-  const models = useAdminGet<AiModelAdminDto[]>(o.ai ? '/admin/ai-models' : null);
-  const presets = useAdminGet<AgentPresetAdminDto[]>(o.ai ? '/admin/agent-presets' : null);
-  const loc = locale as 'fr' | 'ar' | 'en';
+  const shopId = filterText(list.state, 'workspaceId') || null;
+  const shop = useBoRelationFilter(list, { key: 'workspaceId', label: t('bo.reports.filter.shop'), entity: 'workspace' });
+  const owner = useBoRelationFilter(list, { key: 'ownerId', label: t('bo.reports.filter.owner'), entity: 'owner' });
+  const plan = useBoRelationFilter(list, { key: 'planId', label: t('bo.reports.filter.plan'), entity: 'plan', multi: true });
+  const wilaya = useBoRelationFilter(list, { key: 'wilayaId', label: t('bo.reports.filter.wilaya'), entity: 'wilaya', multi: true });
+  const agent = useBoRelationFilter(list, { key: 'agentId', label: t('bo.reports.filter.agent'), entity: 'agent', multi: true, workspaceId: shopId });
+  const preset = useBoRelationFilter(list, { key: 'presetId', label: t('bo.reports.filter.preset'), entity: 'preset', multi: true });
+  const model = useBoRelationFilter(list, { key: 'modelId', label: t('bo.reports.filter.model'), entity: 'aiModel', multi: true });
+  const page = useBoRelationFilter(list, { key: 'channelId', label: t('bo.reports.filter.page'), entity: 'channel', multi: true, workspaceId: shopId });
+
+  // a link written before the offers were picked by their id (`planSlug=pro`) reads as the same offers, picked
+  const slugs = filterList(list.state, 'planSlug').join(',');
+  const known = plans.data;
+  useEffect(() => {
+    if (!slugs || !known) return;
+    const ids = slugs.split(',').flatMap((slug) => known.filter((p) => p.slug === slug).map((p) => p.id));
+    const next = [...new Set([...filterList(list.state, 'planId'), ...ids])];
+    list.setFilters({ planSlug: null, planId: next.length ? next : null });
+  }, [slugs, known, list]);
+
+  const section = useMemo(
+    () => ({
+      shop: t('bo.reports.section.shop'),
+      orders: t('bo.reports.section.orders'),
+      delivery: t('bo.reports.section.delivery'),
+      ai: t('bo.reports.section.ai'),
+      pages: t('bo.reports.section.pages'),
+      money: t('bo.reports.section.money'),
+      customers: t('bo.reports.section.customers'),
+      period: t('bo.reports.section.period'),
+    }),
+    [t],
+  );
   return {
-    plan: multi('planSlug', t('bo.reports.filter.plan'), (plans.data ?? []).filter((p) => !p.archivedAt).map((p) => ({ value: p.slug, label: p.name }))),
-    wilaya: multi('wilayaId', t('bo.reports.filter.wilaya'), (wilayas.data ?? []).map((w) => ({ value: String(w.id), label: wilayaLabel(w, locale) }))),
-    model: multi('modelId', t('bo.reports.filter.model'), (models.data ?? []).map((m) => ({ value: m.id, label: `${m.displayName} · ${m.provider}` }))),
-    preset: multi('presetId', t('bo.reports.filter.preset'), (presets.data ?? []).filter((p) => p.status !== 'archived').map((p) => ({ value: p.id, label: p.name[loc] || p.name.fr || p.key }))),
+    section,
+    shop,
+    owner,
+    plan,
+    wilaya,
+    agent,
+    preset,
+    model,
+    page,
+    /** the id of an offer from its slug (the key of a line « par offre »); undefined while the offers load */
+    planId: (slug: string): string | undefined => known?.find((p) => p.slug === slug)?.id,
+    agentState: { kind: 'single', key: 'agentState', label: t('bo.reports.filter.agentState'), options: BoReportsAgentStateValues.map((v) => ({ value: v, label: t(`bo.reports.agentState.${v}`) })) } satisfies AdminFilter as AdminFilter,
     courier: (values: readonly string[]) => multi('courier', t('bo.reports.filter.courier'), values.map((v) => ({ value: v, label: courierLabel(t, v) }))),
     platform: multi('platform', t('bo.reports.filter.platform'), ['facebook', 'instagram'].map((v) => ({ value: v, label: t(`channels.platform.${v}`) }))),
     source: (values: readonly string[]) => multi('source', t('bo.reports.filter.source'), values.map((v) => ({ value: v, label: t(`bo.reports.source.${v}`) }))),
@@ -275,6 +288,15 @@ export function NameCell({ label, sub, href }: { label: ReactNode; sub?: ReactNo
         <span className="truncate font-medium">{label}</span>
       )}
       {sub ? <span className="truncate ts-label-meta text-text-muted">{sub}</span> : null}
+    </span>
+  );
+}
+/** The first cell of a line that is a shop or a page: its picture (the initials when it has none), its name, a line under it. */
+export function PictureCell({ label, sub, src, href }: { label: string; sub?: ReactNode; src?: string | null; href?: string | null }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2.5">
+      <BoThumb src={src} name={label} />
+      <NameCell label={label} sub={sub} href={href} />
     </span>
   );
 }

@@ -1,14 +1,14 @@
 'use client';
 // BO-09g — « Agents types » (Figma `1163:48686`, docs/specs/15-back-office-v3.md §5.6): the agent templates the shops
 // choose from when they create an agent (`admin/agent-presets`). ONE list — search, filters by sector and state, sortable
-// headers — with the row menu Modifier · Dupliquer · Aperçu · Archiver · Restaurer · Supprimer; « Modifier » opens the
+// headers, the number of shops and of agents that use the template — with the row menu Modifier · Dupliquer · Aperçu · Archiver · Restaurer · Supprimer; « Modifier » opens the
 // editor of the previous admin (`features/admin/presets/editor`: text per language, versions, checks, publication) in
 // place of the list (`?sheet=<id>`, Back returns to the list). A new version is proposed to the shops, never imposed.
 import type { AgentPresetAdminDto } from '@djaber/shared';
 import { ActionsMenu, Button, Card, Field, Input, ListSkeleton, MonoChip, toast, type Column } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useConfirmAction } from '@/components/confirm-action';
 import { AdminQueryError } from '@/features/admin/admin-page';
 import { adminWrite, useAdminGet, useAdminInvalidate } from '@/features/admin/api';
@@ -19,12 +19,13 @@ import { PresetEditor } from '@/features/admin/presets/editor';
 import { PresetPreviewDialog, type PresetPreview } from '@/features/admin/presets/onboarding-preview';
 import { ReasonConfirmDialog, type ReasonConfirm } from '@/features/admin/reason-confirm';
 import { Num } from '@/features/admin/ui';
+import { useRouter } from '@/i18n/navigation';
 import { toMenuActions } from '@/lib/actions';
 import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
 import { presetKey, presetList, presetName, presetSectors, presetState } from './logic';
-import { useLocalList } from './parts';
+import { aiFilterGroups, useLocalList } from './parts';
 import { BO_AI_PRESETS_LIST } from './specs';
 
 type Loc = 'fr' | 'ar' | 'en';
@@ -38,6 +39,7 @@ export type PresetsAsk = { kind: 'new' } | { kind: 'onboarding' };
 export function PresetsTab({ ask, onAsked }: { ask: PresetsAsk | null; onAsked: () => void }) {
   const t = useT();
   const locale = useLocaleCode();
+  const router = useRouter();
   const { can } = usePlatform();
   const write = can('admin.presets.write');
   const list = useListState(BO_AI_PRESETS_LIST);
@@ -88,6 +90,8 @@ export function PresetsTab({ ask, onAsked }: { ask: PresetsAsk | null; onAsked: 
         edit: { label: t(write ? 'admin.presets.action.edit' : 'action.view'), onSelect: () => list.openSheet(p.id) },
         duplicate: { label: t('admin.presets.action.duplicate'), onSelect: () => setCreate({ copyFrom: p }), hidden: !write },
         preview: { label: t('admin.presets.action.preview'), onSelect: () => setPreview({ kind: 'one', preset: p }) },
+        // the agents created from the template, on « Qualité des réponses » (the filter by relation « Agent type »)
+        quality: { label: t('bo.ai.presets.action.quality'), onSelect: () => router.push(`/backoffice/ai?tab=quality&groupBy=agent&presetId=${p.id}`), local: true, hidden: !can('admin.ai.read') || !p.agents },
         archive: { label: t('admin.presets.action.archive'), onSelect: () => setReasoned(archiveReq(p, true)), hidden: !write, separated: true },
         restore: { label: t('admin.presets.action.restore'), onSelect: () => setReasoned(archiveReq(p, false)), hidden: !write, separated: true },
         delete: { label: t('admin.presets.action.delete'), destructive: true, onSelect: () => remove(p), hidden: !write },
@@ -100,14 +104,11 @@ export function PresetsTab({ ask, onAsked }: { ask: PresetsAsk | null; onAsked: 
   };
 
   const sectors = presetSectors(all.data ?? []);
-  const quick: AdminFilter[] = useMemo(
-    () => [
-      { kind: 'multi', key: 'sector', label: t('bo.ai.presets.filter.sector'), options: sectors.map((s) => ({ value: s, label: s })) },
-      { kind: 'multi', key: 'status', label: t('admin.common.status'), options: STATUSES.map((s) => ({ value: s, label: t(`admin.presets.status.${s}`) })) },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, sectors.join('|')],
-  );
+  const g = aiFilterGroups(t);
+  const quick: AdminFilter[] = [
+    { kind: 'multi', key: 'sector', label: t('bo.ai.presets.filter.sector'), group: g.preset, options: sectors.map((s) => ({ value: s, label: s })) },
+    { kind: 'multi', key: 'status', label: t('admin.common.status'), group: g.preset, options: STATUSES.map((s) => ({ value: s, label: t(`admin.presets.status.${s}`) })) },
+  ];
   const columns: Column<AgentPresetAdminDto>[] = [
     {
       key: 'name',
@@ -132,6 +133,7 @@ export function PresetsTab({ ask, onAsked }: { ask: PresetsAsk | null; onAsked: 
         </span>
       ),
     },
+    { key: 'shops', header: t('bo.ai.presets.col.shops'), sortKey: 'shops', align: 'end', cell: (p) => <Num value={p.shops ?? 0} /> },
     { key: 'agents', header: t('bo.ai.presets.col.agents'), sortKey: 'agents', align: 'end', cell: (p) => <Num value={p.agents} /> },
     { key: 'order', header: t('bo.ai.presets.col.order'), sortKey: 'order', align: 'end', hideBelow: 'lg', cell: (p) => <Num value={p.sortOrder} /> },
     {

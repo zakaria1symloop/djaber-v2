@@ -41,6 +41,8 @@ export type BoSocialAgentState = (typeof BO_SOCIAL_AGENT_STATES)[number];
  * Without `status` the pages that were disconnected (or released) are left out. `period` is the window of the figures of
  * each row (messages received, answered by the AI, orders); it never narrows the list. `lastMessageFrom` / `lastMessageTo`
  * are Africa/Algiers days, both included, on the last message exchanged on the page.
+ * Filters by relation (the pickers of the back office send ids): `workspaceId` the shop, `ownerId` its owner, `planId` the
+ * plan it is on today (`planSlug` stays for the links of before), `agentId` the agent that answers on the page.
  */
 export const BoSocialPagesQuerySchema = z
   .object({
@@ -51,9 +53,13 @@ export const BoSocialPagesQuerySchema = z
     platform: csv(z.enum(ChannelPlatformValues)).optional(),
     status: csv(z.enum(ChannelStatusValues)).optional(),
     workspaceId: id.optional(),
+    /** the owner of the shop the page belongs to */
+    ownerId: id.optional(),
     planSlug: csv(z.string().trim().min(1).max(60)).optional(),
+    /** the plan the shop is on today (a shop without a running subscription is on the free plan) */
+    planId: csv(id).optional(),
     agent: z.enum(BO_SOCIAL_AGENT_STATES).optional(),
-    /** one agent of a shop (the options are the agents of the shop chosen in `workspaceId`) */
+    /** the agent that answers on the page (the picker lists the agents of the shop chosen in `workspaceId`, or of every shop) */
     agentId: id.optional(),
     period: z.enum(BO_SOCIAL_PERIODS).default(BO_SOCIAL_DEFAULT_PERIOD),
     lastMessageFrom: day.optional(),
@@ -74,12 +80,14 @@ export type BoSocialPageRowDto = {
   platform: ChannelPlatform;
   /** the public identifier of the page / account at Meta (never a customer's) */
   externalId: string;
+  /** the picture of the page / account as Meta gave it at the connection (`Channel.avatarUrl`); null when none is stored */
+  avatarUrl: string | null;
   status: ChannelStatus;
   pausedReason: PausedReason | null;
   /** the page was detached from its shop by Djaber's team (« Libérer la page »): it cannot be released again */
   released: boolean;
   connectedAt: string;
-  workspace: { id: string; name: string; status: WorkspaceStatus; plan: { slug: string; name: string } };
+  workspace: { id: string; name: string; logoUrl: string | null; status: WorkspaceStatus; plan: { slug: string; name: string } };
   /** the AI agent that answers on the page, if any */
   agent: { id: string; name: string; status: AgentStatus; isActive: boolean } | null;
   figures: BoSocialPageFigures;

@@ -57,6 +57,7 @@ export class BoSettingsService {
       if (q.category) and.push({ category: q.category });
       if (q.target) and.push({ target: { path: ['scope'], equals: q.target } });
       if (q.updatedById) and.push({ locales: { some: { updatedById: q.updatedById } } });
+      if (q.createdById) and.push({ createdById: q.createdById });
       if (q.from) and.push({ updatedAt: { gte: algiersDayStart(q.from) } });
       if (q.to) and.push({ updatedAt: { lte: algiersDayEnd(q.to) } });
       if (q.q) and.push({ OR: [{ key: { contains: literal(q.q), mode: 'insensitive' } }, { locales: { some: { OR: [{ title: { contains: literal(q.q), mode: 'insensitive' } }, { body: { contains: literal(q.q), mode: 'insensitive' } }] } } }] });
@@ -103,15 +104,19 @@ export class BoSettingsService {
   // --- Tâches en échec (BO-08h) ----------------------------------------------------------------------------------------------
   /**
    * `GET /admin/bo/settings/failed-jobs` — the newest failed jobs of the chosen queues (every queue without the filter),
-   * `BO_SETTINGS_FAILED_JOBS_CAP` at most per queue, filtered by period and search, sorted, paged. A queue name that does
-   * not exist is refused (422) instead of answering an empty list.
+   * `BO_SETTINGS_FAILED_JOBS_CAP` at most per queue, filtered by period, search and shop (the `workspaceId` of the job's
+   * payload), sorted, paged. A queue name that does not exist is refused (422) instead of answering an empty list. Each
+   * row of the page carries the shop the job worked for (name and picture).
    */
   async failedJobs(q: BoSettingsFailedJobsQuery): Promise<Page<BoSettingsFailedJobRowDto> & { meta: BoSettingsFailedJobsMeta }> {
     const known = HEALTH_QUEUES as readonly string[];
     if (q.queue?.some((n) => !known.includes(n))) throw validationError({ queue: 'validation.invalid' });
     const names = q.queue?.length ? q.queue : known;
     const { jobs, counts } = await this.health.failedAcross(names, BO_SETTINGS_FAILED_JOBS_CAP);
-    const { rows, total } = pageFailedJobs(jobs, q);
+    const { rows: lines, total } = pageFailedJobs(jobs, q);
+    const shopIds = [...new Set(lines.flatMap((j) => j.workspaceId ?? []))];
+    const shops = shopIds.length ? await sys(() => prisma.workspace.findMany({ where: { id: { in: shopIds } }, select: { id: true, name: true, logoUrl: true } })) : [];
+    const rows = lines.map(({ workspaceId, ...job }) => ({ ...job, workspace: shops.find((w) => w.id === workspaceId) ?? null }));
     const capped = counts.some((c) => names.includes(c.name) && c.failed > BO_SETTINGS_FAILED_JOBS_CAP);
     return { ...page(rows, total, q), meta: { queues: counts, capped, cap: BO_SETTINGS_FAILED_JOBS_CAP } };
   }

@@ -232,6 +232,8 @@ export type MenuAction = {
   disabledReason?: string;
   /** mono note on the end side: where the action leads (PAGE PRODUIT, DIALOGUE) or its shortcut (Enter, Del) */
   hint?: string;
+  /** one short line under the label: what the action opens or does (Figma BO-02, BO-04 « Voir la fiche et décider — photos, texte… ») */
+  description?: string;
   /** draws a separator above the item */
   separated?: boolean;
   /** one-letter keyboard shortcut (C, R, E, A…): fires the action from the open menu or from the focused trigger */
@@ -317,7 +319,10 @@ export function ActionsMenu({
                 a.disabledReason && 'cursor-not-allowed opacity-45',
               )}
             >
-              <span>{a.label}</span>
+              <span className="min-w-0">
+                <span className="block">{a.label}</span>
+                {a.description ? <span className="mt-0.5 block text-[12px] font-normal leading-snug text-text-muted">{a.description}</span> : null}
+              </span>
               {a.hint ? <span className="ts-label-micro shrink-0 text-text-muted">{a.hint}</span> : null}
             </Dropdown.Item>
           ))}

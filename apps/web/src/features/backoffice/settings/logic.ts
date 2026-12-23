@@ -166,6 +166,8 @@ export const TEAM_LOCAL: LocalListConfig<TeamRow> = {
     role: (r, v) => v.includes(r.role),
     twoFa: (r, v) => r.twoFa !== null && v.includes(r.twoFa ? 'on' : 'off'),
     state: (r, v) => v.includes(r.state),
+    // « Invité par »: the invitations a given administrator sent (a member's account does not keep who invited it)
+    invitedById: (r, v) => !!r.invitation?.invitedBy && v.includes(r.invitation.invitedBy.id),
   },
   sorts: {
     person: (r) => r.name || r.email,
@@ -213,16 +215,31 @@ export const queueTotals = (queues: readonly Pick<QueueHealthDto, 'waiting' | 'd
   paused: queues.filter((q) => q.state === 'paused').length,
   unhealthy: queues.filter((q) => q.state === 'warning' || q.state === 'incident').length,
 });
+/** The day of an instant in Africa/Algiers (`YYYY-MM-DD`; UTC+1 all year, no summer time). */
+export const algiersDay = (iso: string): string => new Date(Date.parse(iso) + 3_600_000).toISOString().slice(0, 10);
+/** A filter « between two days » on a date of the row, for the lists filtered in the page: `from` / `to` are days of Africa/Algiers, both included; a row without the date is left out. */
+export const dayFilters = <Row>(at: (row: Row) => string | null | undefined): Record<'from' | 'to', (row: Row, values: string[]) => boolean> => ({
+  from: (r, [day]) => {
+    const iso = at(r);
+    return !!iso && !!day && algiersDay(iso) >= day;
+  },
+  to: (r, [day]) => {
+    const iso = at(r);
+    return !!iso && !!day && algiersDay(iso) <= day;
+  },
+});
 const QUEUE_STATE_ORDER = ['incident', 'warning', 'paused', 'ok'];
 export const QUEUES_LOCAL: LocalListConfig<QueueHealthDto> = {
   text: (q) => q.name,
-  filters: { state: (q, v) => v.includes(q.state) },
+  // `from` / `to`: the day of the last failure the queue still holds (BO-08h « Dernier échec »)
+  filters: { state: (q, v) => v.includes(q.state), ...dayFilters<QueueHealthDto>((q) => q.lastFailedAt) },
   sorts: {
     failed: (q) => q.failed,
     name: (q) => q.name,
     waiting: (q) => q.waiting,
     active: (q) => q.active,
     delayed: (q) => q.delayed,
+    lastSuccess: (q) => (q.lastCompletedAt ? Date.parse(q.lastCompletedAt) : null),
     state: (q) => QUEUE_STATE_ORDER.indexOf(q.state),
   },
 };

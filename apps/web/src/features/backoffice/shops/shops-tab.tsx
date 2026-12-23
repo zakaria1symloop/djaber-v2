@@ -1,7 +1,8 @@
 'use client';
 // /backoffice/shops — tab « Boutiques » (Figma BO-02 list `1131:46257`, BO-02c filters `1159:45318`, BO-00b list rules
-// `1153:47200`). One list on `GET /admin/workspaces`: search, quick dropdown filters, « Filtres » panel, active chips,
-// sortable headers, pagination — all in the URL. A row opens the record page of the shop; `Actions ⌄` = `row.actions`.
+// `1153:47200`). One list on `GET /admin/workspaces`: search, quick dropdown filters, « Tous les filtres » (every filter,
+// in sections named after the record it belongs to: the shop, its subscription, its activity, its AI / pages / couriers,
+// its follow-up; the owner is picked among the people), active chips, sortable headers, pagination — all in the URL. A row opens the record page of the shop; `Actions ⌄` = `row.actions`.
 import { CourierProviderValues, type AdminWorkspaceRowDto, type PlanAdminDto } from '@djaber/shared';
 import { ActionsMenu, Ltr, type Column } from '@djaber/ui';
 import { useMemo } from 'react';
@@ -14,6 +15,8 @@ import { wilayaLabel } from '@/features/delivery/geo';
 import { useRouter } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
+import { BoIdentity } from '../kit';
+import { useBoRelationFilter } from '../relation-filter';
 import { dueState } from './logic';
 import type { ShopActions } from './shop-actions';
 import { BO_SHOPS_LIST } from './specs';
@@ -32,33 +35,41 @@ export function ShopsTab({ actions, total, onCreate }: { actions: ShopActions; /
   const now = useMemo(() => new Date(), []);
   const openShop = (id: string) => router.push(shopHref(id));
 
+  // the sections of « Tous les filtres » (Figma BO-02c): one per record the filter belongs to
+  const g = useMemo(() => ({ shop: t('bo.shops.group.shop'), subscription: t('bo.shops.group.subscription'), activity: t('bo.shops.group.activity'), ai: t('bo.shops.group.ai'), follow: t('bo.shops.group.follow') }), [t]);
+  const owner = useBoRelationFilter(list, { key: 'ownerId', label: t('bo.shops.filter.owner'), entity: 'owner' });
   const quick: AdminFilter[] = useMemo(
     () => [
-      { kind: 'multi', key: 'planSlug', label: t('bo.shops.filter.plan'), options: (plans.data ?? []).map((p) => ({ value: p.slug, label: p.name })) },
-      { kind: 'multi', key: 'status', label: t('bo.shops.col.state'), options: (['active', 'suspended', 'deletion_scheduled'] as const).map((v) => ({ value: v, label: t(`enum.Workspace.status.${v}`) })) },
-      { kind: 'multi', key: 'subscriptionStatus', label: t('admin.ws.filter.subscription'), options: (['trial', 'active', 'dunning', 'expired', 'cancelled'] as const).map((v) => ({ value: v, label: t(`enum.Subscription.status.${v}`) })) },
-      { kind: 'date', key: 'created', label: t('bo.shops.filter.created'), from: 'createdFrom', to: 'createdTo' },
-      { kind: 'single', key: 'wilayaId', label: t('admin.ws.filter.wilaya'), options: (wilayas.data ?? []).map((w) => ({ value: String(w.id), label: wilayaLabel(w, locale) })) },
-      { kind: 'single', key: 'agentState', label: t('bo.shops.filter.agent'), options: (['active', 'paused', 'none'] as const).map((v) => ({ value: v, label: t(`bo.shops.filter.agent.${v}`) })) },
-      { kind: 'multi', key: 'platform', label: t('bo.shops.filter.network'), options: (['facebook', 'instagram'] as const).map((v) => ({ value: v, label: t(`bo.shops.network.${v}`) })) },
-      { kind: 'multi', key: 'courier', label: t('bo.shops.filter.courier'), options: CourierProviderValues.map((v) => ({ value: v, label: courierLabel(t, v) })) },
+      { kind: 'multi', key: 'planSlug', group: g.shop, label: t('bo.shops.filter.plan'), options: (plans.data ?? []).map((p) => ({ value: p.slug, label: p.name })) },
+      { kind: 'multi', key: 'status', group: g.shop, label: t('bo.shops.col.state'), options: (['active', 'suspended', 'deletion_scheduled'] as const).map((v) => ({ value: v, label: t(`enum.Workspace.status.${v}`) })) },
+      { kind: 'multi', key: 'subscriptionStatus', group: g.subscription, label: t('admin.ws.filter.subscription'), options: (['trial', 'active', 'dunning', 'expired', 'cancelled'] as const).map((v) => ({ value: v, label: t(`enum.Subscription.status.${v}`) })) },
+      { kind: 'date', key: 'created', group: g.shop, label: t('bo.shops.filter.created'), from: 'createdFrom', to: 'createdTo' },
+      { kind: 'single', key: 'wilayaId', group: g.shop, label: t('admin.ws.filter.wilaya'), options: (wilayas.data ?? []).map((w) => ({ value: String(w.id), label: wilayaLabel(w, locale) })) },
+      { kind: 'single', key: 'agentState', group: g.ai, label: t('bo.shops.filter.agent'), options: (['active', 'paused', 'none'] as const).map((v) => ({ value: v, label: t(`bo.shops.filter.agent.${v}`) })) },
+      { kind: 'multi', key: 'platform', group: g.ai, label: t('bo.shops.filter.network'), options: (['facebook', 'instagram'] as const).map((v) => ({ value: v, label: t(`bo.shops.network.${v}`) })) },
+      { kind: 'multi', key: 'courier', group: g.ai, label: t('bo.shops.filter.courier'), options: CourierProviderValues.map((v) => ({ value: v, label: courierLabel(t, v) })) },
     ],
-    [t, plans.data, wilayas.data, locale],
+    [t, g, plans.data, wilayas.data, locale],
   );
-  const panel: AdminFilter[] = useMemo(
+  const rest: AdminFilter[] = useMemo(
     () => [
-      { kind: 'multi', key: 'trustLevel', label: t('admin.ws.filter.trust'), options: (['new', 'standard', 'trusted', 'watch'] as const).map((v) => ({ value: v, label: t(`enum.Workspace.trustLevel.${v}`) })) },
-      { kind: 'single', key: 'renewal', label: t('bo.shops.filter.renewal'), options: (['today', '7d', '30d', 'overdue'] as const).map((v) => ({ value: v, label: t(`bo.shops.filter.renewal.${v}`) })) },
-      { kind: 'range', key: 'orders', label: t('bo.shops.filter.orders'), min: 'minOrders', max: 'maxOrders' },
-      { kind: 'range', key: 'revenue', label: t('bo.shops.filter.revenue'), min: 'minRevenue', max: 'maxRevenue', unit: 'DA' },
-      { kind: 'single', key: 'credits', label: t('bo.shops.filter.credits'), options: (['lt20', 'exhausted'] as const).map((v) => ({ value: v, label: t(`admin.ws.filter.credits.${v}`) })) },
-      { kind: 'toggle', key: 'needsReconnect', label: t('bo.shops.filter.reconnect') },
-      { kind: 'single', key: 'inactiveDays', label: t('admin.ws.filter.activity'), options: ['7', '30', '90'].map((v) => ({ value: v, label: t('admin.ws.filter.inactive', { days: Number(v) }) })) },
-      { kind: 'range', key: 'pages', label: t('admin.ws.col.pages'), min: 'minPages', max: 'maxPages' },
-      { kind: 'range', key: 'products', label: t('admin.ws.filter.products'), min: 'minProducts', max: 'maxProducts' },
+      { kind: 'multi', key: 'trustLevel', group: g.shop, label: t('admin.ws.filter.trust'), options: (['new', 'standard', 'trusted', 'watch'] as const).map((v) => ({ value: v, label: t(`enum.Workspace.trustLevel.${v}`) })) },
+      { kind: 'single', key: 'renewal', group: g.subscription, label: t('bo.shops.filter.renewal'), options: (['today', '7d', '30d', 'overdue'] as const).map((v) => ({ value: v, label: t(`bo.shops.filter.renewal.${v}`) })) },
+      { kind: 'range', key: 'orders', group: g.activity, label: t('bo.shops.filter.orders'), min: 'minOrders', max: 'maxOrders' },
+      { kind: 'range', key: 'revenue', group: g.activity, label: t('bo.shops.filter.revenue'), min: 'minRevenue', max: 'maxRevenue', unit: 'DA' },
+      { kind: 'single', key: 'credits', group: g.ai, label: t('bo.shops.filter.credits'), options: (['lt20', 'exhausted'] as const).map((v) => ({ value: v, label: t(`admin.ws.filter.credits.${v}`) })) },
+      { kind: 'toggle', key: 'needsReconnect', group: g.ai, label: t('bo.shops.filter.reconnect') },
+      { kind: 'single', key: 'inactiveDays', group: g.activity, label: t('admin.ws.filter.activity'), options: ['7', '30', '90'].map((v) => ({ value: v, label: t('admin.ws.filter.inactive', { days: Number(v) }) })) },
+      { kind: 'range', key: 'pages', group: g.activity, label: t('admin.ws.col.pages'), min: 'minPages', max: 'maxPages' },
+      { kind: 'range', key: 'products', group: g.activity, label: t('admin.ws.filter.products'), min: 'minProducts', max: 'maxProducts' },
+      { kind: 'toggle', key: 'noOpenTicket', group: g.follow, label: t('bo.shops.filter.noTicket'), hint: t('bo.shops.filter.noTicket.hint') },
+      { kind: 'toggle', key: 'reported', group: g.follow, label: t('bo.shops.filter.reported'), hint: t('bo.shops.filter.reported.hint') },
     ],
-    [t],
+    [t, g],
   );
+  // the owner is a person: picked among the owners, right after the shop's own filters
+  const panel: AdminFilter[] = useMemo(() => [{ ...owner, group: g.shop }, ...rest], [owner, rest, g]);
+
 
   /** the line under the name: who owns the shop and how many people work in it */
   const under = (r: AdminWorkspaceRowDto) => {
@@ -83,12 +94,7 @@ export function ShopsTab({ actions, total, onCreate }: { actions: ShopActions; /
       sortKey: 'name',
       hideable: false,
       className: 'max-w-[260px]',
-      cell: (r) => (
-        <span className="block min-w-0" title={`${r.name} · ${r.owner.email}`}>
-          <span className="block truncate text-[14px] font-medium">{r.name}</span>
-          <span className="block truncate ts-label-micro uppercase text-text-muted">{under(r)}</span>
-        </span>
-      ),
+      cell: (r) => <BoIdentity name={r.name} sub={under(r)} src={r.logoUrl} title={`${r.name} · ${r.owner.email}`} />,
     },
     {
       key: 'plan',

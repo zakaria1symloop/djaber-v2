@@ -1,68 +1,66 @@
 'use client';
-// Small pieces shared by the tabs of « Paiements »: the shop cell and its filter, the way of paying in words, the open
-// invoice sheet in the URL (`?sheet=<invoice id>`), opening an invoice PDF.
+// Small pieces shared by the tabs of « Paiements »: the shop cell (picture, name, one line), the sections of « Tous les
+// filtres », the way of paying in words, the open invoice sheet in the URL (`?sheet=<invoice id>`), opening an invoice PDF.
 import type { AdminInvoiceRowDto } from '@djaber/shared';
 import { MonoChip, Pill, toast } from '@djaber/ui';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, type ReactNode } from 'react';
-import type { AdminFilter } from '@/features/admin/list-kit';
-import { WorkspacePicker } from '@/features/admin/pickers';
-import { AdminPill } from '@/features/admin/ui';
+import { useCallback, useMemo, type ReactNode } from 'react';
+import { AdminPill, shortName } from '@/features/admin/ui';
+import { BoIdentity, BoThumb } from '@/features/backoffice/kit';
 import { openPdf } from '@/features/billing/api';
 import { Link } from '@/i18n/navigation';
 import { apiBlob } from '@/lib/api';
-import type { TFunction } from '@/lib/i18n';
-import { filterText } from '@/lib/list-state';
-import type { ListController } from '@/lib/use-list-state';
+import { useT, type TFunction } from '@/lib/i18n';
 import { invoicePill, partlyPaid } from './logic';
 
 /** The record of a shop in the back office (Boutiques › the shop). */
 export const shopHref = (workspaceId: string) => `/backoffice/shops/${workspaceId}`;
 
-/** Shop name (a link to its record) over a small grey line (its owner, its plan…). */
-export function ShopCell({ id, name, sub }: { id: string; name: string; sub?: ReactNode }) {
+/** The shop of a row: its picture, its name (a link to its record) and one small line (its owner, its plan, who bought…). */
+export function ShopCell({ id, name, logoUrl, sub }: { id: string; name: string; logoUrl?: string | null; sub?: ReactNode }) {
   return (
-    <span className="flex min-w-0 flex-col">
-      <Link href={shopHref(id)} className="truncate font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
-        {name}
-      </Link>
-      {sub ? <span className="truncate ts-label-meta uppercase text-text-muted">{sub}</span> : null}
+    <Link href={shopHref(id)} className="block min-w-0 max-w-[260px] hover:underline" onClick={(e) => e.stopPropagation()}>
+      <BoIdentity name={name} sub={sub} src={logoUrl} />
+    </Link>
+  );
+}
+
+/** A person of Djaber's team in a cell: the photo (or the initials) before the short name. */
+export function PersonCell({ person }: { person: { firstName: string; lastName: string; avatarUrl?: string | null } | null | undefined }) {
+  const name = shortName(person);
+  if (!person || !name) return <span className="text-text-muted">—</span>;
+  return (
+    <span className="flex min-w-0 items-center gap-2" title={name}>
+      <BoThumb src={person.avatarUrl} name={name} size={24} />
+      <span className="truncate">{name}</span>
     </span>
   );
 }
 
-/** Names of the shops met on the screen: the chip of the « Boutique » filter reads a name, not an identifier. */
-const shopNames = new Map<string, string>();
-export const rememberShop = (id: string, name: string) => void shopNames.set(id, name);
-
-/** « Boutique » — a real picker (`GET /admin/workspaces?q`), the chosen shop lives in the URL as `workspaceId`. */
-export function shopFilter(t: TFunction, list: ListController, known: readonly { id: string; name: string }[] = []): Extract<AdminFilter, { kind: 'custom' }> {
-  for (const k of known) shopNames.set(k.id, k.name);
-  const id = filterText(list.state, 'workspaceId');
-  const name = id ? shopNames.get(id) : undefined;
-  return {
-    kind: 'custom',
-    key: 'workspaceId',
-    label: t('bo.payments.col.shop'),
-    active: id ? 1 : 0,
-    chip: name ?? id.slice(0, 8),
-    clear: () => list.setFilter('workspaceId', null),
-    render: () => (
-      <WorkspacePicker
-        value={id || null}
-        initialLabel={name}
-        onChange={(next, w) => {
-          if (w) shopNames.set(w.id, w.name);
-          list.setFilter('workspaceId', next);
-        }}
-      />
-    ),
-  };
+/**
+ * The sections of « Tous les filtres » on the five lists (BO-00b): each filter sits under the record it belongs to — the
+ * subscription, the invoice, the purchase, the promo code, the payment, the shop.
+ */
+export function usePaymentGroups() {
+  const t = useT();
+  return useMemo(
+    () => ({
+      subscription: t('bo.payments.group.subscription'),
+      invoice: t('bo.payments.group.invoice'),
+      purchase: t('bo.payments.group.purchase'),
+      promo: t('bo.payments.group.promo'),
+      payment: t('bo.payments.group.payment'),
+      shop: t('bo.payments.group.shop'),
+    }),
+    [t],
+  );
 }
 
 /** `manual_ccp` ⇒ « CCP », `cib` ⇒ « Carte CIB », `chargily` ⇒ « Carte (Chargily) »; an unknown code is shown as it is. */
 export const methodLabel = (t: TFunction, method: string | null | undefined): string => (!method ? '—' : t.has(`bo.payments.method.${method}`) ? t(`bo.payments.method.${method}`) : method);
 export const PAYMENT_METHODS = ['cib', 'edahabia', 'manual_transfer', 'manual_ccp', 'manual_cash', 'google_play', 'app_store'] as const;
+/** How a shop pays its subscription: by card on the site, or by hand (transfer, CCP, cash — recorded by an administrator). */
+export const SUBSCRIPTION_PROVIDERS = ['chargily', 'manual'] as const;
 export const INVOICE_STATUSES = ['upcoming', 'unpaid', 'paid', 'void', 'refunded'] as const;
 export const INVOICE_KINDS = ['subscription', 'credit_pack', 'manual'] as const;
 

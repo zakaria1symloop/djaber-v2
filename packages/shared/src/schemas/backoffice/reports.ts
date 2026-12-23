@@ -45,7 +45,32 @@ const period = {
   /** « Comparer à la période d'avant »: the tiles also carry the figure of the same number of days just before */
   compare: flag,
 };
-const shop = { workspaceId: uuid.optional(), planSlug: csv(slug).optional() };
+const uuids = csv(uuid).optional();
+/**
+ * Filters by relation (owner's test of 23/12/2026: a list is filtered by the records it is linked to). The value is the id
+ * of a record picked in `GET admin/bo/lookup/<entity>`; the older slug filters keep working beside them.
+ */
+const plan = {
+  planSlug: csv(slug).optional(),
+  /** the offer, picked among the offers (`planSlug` keeps working) */
+  planId: uuids,
+};
+const shop = { workspaceId: uuid.optional(), ...plan };
+/** « Agent IA » of a shop: one that answers, only paused ones, none. */
+export const BoReportsAgentStateValues = ['active', 'paused', 'none'] as const;
+/** What a shop has, for the tabs whose lines are shops. */
+const shopLinks = {
+  /** the person who owns the shop */
+  ownerId: uuid.optional(),
+  /** the shop has an active account at one of these delivery companies */
+  courier: csv(z.enum(['zrexpress', 'yalidine', 'ecotrack'])).optional(),
+  /** the shop has a connected page on one of these networks */
+  platform: csv(z.enum(['facebook', 'instagram'])).optional(),
+  /** « Agent IA »: the shop has an agent that answers (`active`), only paused ones (`paused`) or none (`none`) */
+  agentState: z.enum(BoReportsAgentStateValues).optional(),
+  /** « Agent type »: the shop has an agent made from one of these templates */
+  presetId: uuids,
+};
 
 export const BoReportsCourierValues = ['zrexpress', 'yalidine', 'ecotrack', 'manual'] as const;
 export type BoReportsCourier = (typeof BoReportsCourierValues)[number];
@@ -77,10 +102,7 @@ export const BoReportsOverviewQuerySchema = z
     sort: sortOf(BoReportsOverviewSorts),
     /** wilaya of the shop */
     wilayaId: wilayaIds,
-    /** the shop has an active account at one of these delivery companies */
-    courier: csv(z.enum(['zrexpress', 'yalidine', 'ecotrack'])).optional(),
-    /** the shop has a connected page on one of these networks */
-    platform: csv(z.enum(BoReportsPlatformValues)).optional(),
+    ...shopLinks,
   })
   .strict();
 export type BoReportsOverviewQuery = z.infer<typeof BoReportsOverviewQuerySchema>;
@@ -91,6 +113,8 @@ export type BoReportsOverviewRowDto = {
   name: string;
   planSlug: string;
   planName: string;
+  /** the logo of the shop (its picture in the table); absent when it has none */
+  logoUrl?: string;
   wilaya: BoReportsWilayaRef | null;
   orders: number;
   deliveredPct: number | null;
@@ -107,10 +131,10 @@ export type BoReportsOverviewRowDto = {
 // --- Boutiques (BO-11b) -------------------------------------------------------------------------------------------------------
 export const BoReportsShopsSorts = ['name', 'plan', 'createdAt', 'orders', 'revenue', 'aiReplies', 'lastActivityAt'] as const;
 export const BoReportsShopsQuerySchema = z
-  .object({ ...paging, ...period, planSlug: csv(slug).optional(), q: search, sort: sortOf(BoReportsShopsSorts), wilayaId: wilayaIds, createdFrom: day.optional(), createdTo: day.optional() })
+  .object({ ...paging, ...period, ...plan, q: search, sort: sortOf(BoReportsShopsSorts), /** wilaya of the shop */ wilayaId: wilayaIds, createdFrom: day.optional(), createdTo: day.optional(), ...shopLinks })
   .strict();
 export type BoReportsShopsQuery = z.infer<typeof BoReportsShopsQuerySchema>;
-export type BoReportsShopRowDto = { id: string; name: string; planSlug: string; planName: string; createdAt: string; orders: number; revenue: number; aiReplies: number; lastActivityAt: string | null };
+export type BoReportsShopRowDto = { id: string; name: string; /** the logo of the shop; absent when it has none */ logoUrl?: string; planSlug: string; planName: string; createdAt: string; orders: number; revenue: number; aiReplies: number; lastActivityAt: string | null };
 
 // --- Ventes & commandes (BO-11c) ----------------------------------------------------------------------------------------------
 export const BoReportsSalesGroupValues = ['wilaya', 'shop', 'plan', 'source'] as const;
@@ -130,6 +154,12 @@ export const BoReportsSalesQuerySchema = z
     source: csv(z.enum(BoReportsOrderSourceValues)).optional(),
     /** the order has a parcel at one of these delivery companies (`manual` = a parcel of the shop itself) */
     courier: csv(z.enum(BoReportsCourierValues)).optional(),
+    /** network of the page the order came from */
+    platform: csv(z.enum(BoReportsPlatformValues)).optional(),
+    /** the page the order came from */
+    channelId: uuids,
+    /** the AI agent that created the order */
+    agentId: uuids,
   })
   .strict();
 export type BoReportsSalesQuery = z.infer<typeof BoReportsSalesQuerySchema>;
@@ -138,7 +168,7 @@ export type BoReportsSalesQuery = z.infer<typeof BoReportsSalesQuerySchema>;
  * wilaya (+ its code), of a shop (+ its plan) or of a plan; null for a source (the screen names the code).
  * The three rates are shares of the orders placed in the period; `sales` = Σ total of the orders delivered in it (04 §4).
  */
-export type BoReportsSalesRowDto = { key: string; label: string | null; sub: string | null; orders: number; confirmedPct: number | null; deliveredPct: number | null; returnedPct: number | null; sales: number; basket: number | null };
+export type BoReportsSalesRowDto = { key: string; label: string | null; sub: string | null; /** the logo of the shop, on a line per shop that has one */ logoUrl?: string; orders: number; confirmedPct: number | null; deliveredPct: number | null; returnedPct: number | null; sales: number; basket: number | null };
 
 // --- IA (BO-11d) --------------------------------------------------------------------------------------------------------------
 export const BoReportsAiGroupValues = ['plan', 'shop', 'model'] as const;
@@ -157,6 +187,10 @@ export const BoReportsAiQuerySchema = z
     presetId: csv(uuid).optional(),
     /** network of the page the conversation is on */
     platform: csv(z.enum(BoReportsPlatformValues)).optional(),
+    /** the page the conversation is on (and the page an order of the AI came from) */
+    channelId: uuids,
+    /** the AI agent that answered (and that created the order) */
+    agentId: uuids,
   })
   .strict();
 export type BoReportsAiQuery = z.infer<typeof BoReportsAiQuerySchema>;
@@ -169,6 +203,8 @@ export type BoReportsAiRowDto = {
   key: string;
   label: string | null;
   sub: string | null;
+  /** the logo of the shop, on a line per shop that has one */
+  logoUrl?: string;
   shops: number;
   replies: number;
   aiOrders: number | null;
@@ -207,13 +243,26 @@ export type BoReportsDeliveryRowDto = { key: BoReportsCourier | string; shops: n
 
 // --- Réseaux sociaux (BO-11f) -------------------------------------------------------------------------------------------------
 export const BoReportsSocialSorts = ['name', 'platform', 'messages', 'aiPct', 'conversations', 'orders', 'ratePct'] as const;
-export const BoReportsSocialQuerySchema = z.object({ ...paging, ...period, ...shop, q: search, sort: sortOf(BoReportsSocialSorts), platform: csv(z.enum(BoReportsPlatformValues)).optional() }).strict();
+export const BoReportsSocialQuerySchema = z
+  .object({
+    ...paging,
+    ...period,
+    ...shop,
+    q: search,
+    sort: sortOf(BoReportsSocialSorts),
+    platform: csv(z.enum(BoReportsPlatformValues)).optional(),
+    /** one or several pages */
+    channelId: uuids,
+    /** the AI agent that answers on the page */
+    agentId: uuids,
+  })
+  .strict();
 export type BoReportsSocialQuery = z.infer<typeof BoReportsSocialQuerySchema>;
 /**
  * One page (a Facebook page or an Instagram account of a shop). `messages`: received from customers; `aiPct`: share of the
  * replies written by the AI (the others by a person); `ratePct`: orders ÷ conversations.
  */
-export type BoReportsSocialRowDto = { id: string; name: string; platform: string; shop: { id: string; name: string }; messages: number; aiPct: number | null; conversations: number; orders: number; ratePct: number | null };
+export type BoReportsSocialRowDto = { id: string; name: string; /** the picture of the page; absent when Meta gave none */ avatarUrl?: string; platform: string; shop: { id: string; name: string }; messages: number; aiPct: number | null; conversations: number; orders: number; ratePct: number | null };
 
 // --- Revenus Djaber (BO-11g) --------------------------------------------------------------------------------------------------
 export const BoReportsRevenueSorts = ['label', 'shops', 'revenue', 'sharePct', 'unpaid', 'newSubs', 'departures'] as const;
@@ -292,7 +341,8 @@ export type BoReportsExportRowDto = {
   /** the days the file covers, when the export has a period */
   from: string | null;
   to: string | null;
-  requestedBy: { id: string; firstName: string; lastName: string } | null;
+  /** who asked for the file: a member of the platform team (`avatarUrl` absent when the person has no photo) */
+  requestedBy: { id: string; firstName: string; lastName: string; avatarUrl?: string } | null;
   createdAt: string;
   status: (typeof BoReportsExportStatusValues)[number];
   rows: number | null;

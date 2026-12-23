@@ -1,20 +1,26 @@
 'use client';
 // /backoffice/support?tab=incidents — tab « Incidents » (Figma BO-05e `1161:50491`): the incidents shown on the public
-// status page. ONE list on `GET /admin/bo/support/incidents`: search on the title, filters by state, service and period,
-// sortable headers, pagination — all in the URL. A row opens the existing incident dialog (`?sheet=<id>`: timeline, new
-// update, resolution); « Déclarer un incident » is the existing declaration dialog. Reads `admin.health.read`, writes
+// status page. ONE list on `GET /admin/bo/support/incidents`: search on the title, the filters of the frame on the row
+// (state, service, period), « Tous les filtres » adds the severity, « with linked tickets » and the member of the team who
+// declared the incident (picked among the people). Sortable headers, pagination — all in the URL. A row opens the existing
+// incident dialog (`?sheet=<id>`: timeline, new update, resolution); « Voir les tickets liés » opens the tickets filtered
+// on the incident; « Déclarer un incident » is the existing declaration dialog. Reads `admin.health.read`, writes
 // `admin.health.write`.
-import { IncidentStatusValues, STATUS_COMPONENTS, type IncidentDto } from '@djaber/shared';
+import { IncidentSeverityValues, IncidentStatusValues, STATUS_COMPONENTS, type IncidentDto } from '@djaber/shared';
 import { ActionsMenu, Pill, StatePill, type Column, type MenuAction, type Tone } from '@djaber/ui';
-import { useLocalized, useWrite } from '@/features/admin-ops/common';
+import { useMemo } from 'react';
+import { useLocalized, userName, useWrite } from '@/features/admin-ops/common';
 import { DeclareIncidentDialog, IncidentDialog } from '@/features/admin-ops/incident-dialogs';
 import { useAdminList } from '@/features/admin/api';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
 import { Num, useFormats } from '@/features/admin/ui';
+import { BoIdentity } from '@/features/backoffice/kit';
+import { useBoRelationFilter } from '@/features/backoffice/relation-filter';
+import { useRouter } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
 import { BO_SUPPORT, useSupportRefresh } from './api';
-import { BO_INCIDENTS_LIST } from './specs';
+import { BO_INCIDENTS_LIST, incidentTicketsHref } from './specs';
 
 const SEVERITY_TONE: Record<IncidentDto['severity'], Tone> = { minor: 'neutral', major: 'warning', critical: 'danger' };
 
@@ -22,6 +28,7 @@ export function IncidentsTab({ create, onCreate, onCloseCreate }: { /** the head
   const t = useT();
   const f = useFormats();
   const locale = useLocaleCode();
+  const router = useRouter();
   const pick = useLocalized();
   const write = useWrite('admin.health.write');
   const refresh = useSupportRefresh();
@@ -31,11 +38,19 @@ export function IncidentsTab({ create, onCreate, onCloseCreate }: { /** the head
   const shown = sheetId ? (query.data?.rows.find((i) => i.id === sheetId) ?? null) : null;
   const component = (c: string) => (t.has(`adminHealth.component.${c}`) ? t(`adminHealth.component.${c}`) : c);
 
+  const g = useMemo(() => ({ incident: t('bo.support.group.incident'), tickets: t('bo.support.group.tickets'), team: t('bo.support.group.team') }), [t]);
+  const declaredBy = useBoRelationFilter(list, { key: 'createdById', label: t('bo.support.incidents.filter.author'), entity: 'admin' });
   const quick: AdminFilter[] = [
-    { kind: 'multi', key: 'status', label: t('bo.support.col.state'), options: IncidentStatusValues.map((v) => ({ value: v, label: t(`adminHealth.incidentStatus.${v}`) })) },
-    { kind: 'multi', key: 'component', label: t('bo.support.incidents.filter.service'), options: STATUS_COMPONENTS.map((v) => ({ value: v, label: component(v) })) },
-    { kind: 'date', key: 'started', label: t('bo.support.filter.period'), from: 'startedFrom', to: 'startedTo' },
+    { kind: 'multi', key: 'status', group: g.incident, label: t('bo.support.col.state'), options: IncidentStatusValues.map((v) => ({ value: v, label: t(`adminHealth.incidentStatus.${v}`) })) },
+    { kind: 'multi', key: 'component', group: g.incident, label: t('bo.support.incidents.filter.service'), options: STATUS_COMPONENTS.map((v) => ({ value: v, label: component(v) })) },
+    { kind: 'date', key: 'started', group: g.incident, label: t('bo.support.filter.period'), from: 'startedFrom', to: 'startedTo' },
   ];
+  const panel: AdminFilter[] = [
+    { kind: 'multi', key: 'severity', group: g.incident, label: t('bo.support.incidents.col.severity'), options: IncidentSeverityValues.map((v) => ({ value: v, label: t(`adminHealth.severity.${v}`) })) },
+    { kind: 'toggle', key: 'withTickets', group: g.tickets, label: t('bo.support.incidents.filter.withTickets'), hint: t('bo.support.incidents.filter.withTickets.hint') },
+    { ...declaredBy, group: g.team },
+  ];
+  const filters = [...quick, ...panel];
   const columns: Column<IncidentDto>[] = [
     {
       key: 'title',
@@ -64,11 +79,14 @@ export function IncidentsTab({ create, onCreate, onCloseCreate }: { /** the head
         </span>
       ),
     },
+    { key: 'author', header: t('bo.support.incidents.filter.author'), hideBelow: '2xl', className: 'max-w-[180px]', cell: (r) => <BoIdentity name={userName(r.createdBy)} src={r.createdBy.avatarUrl} size={24} /> },
   ];
   const menu = (r: IncidentDto) => {
     const items: MenuAction[] = [{ key: 'open', label: t('bo.support.incidents.action.open'), onSelect: () => list.openSheet(r.id), primary: true }];
     // publishing an update and resolving live in the incident dialog; a resolved incident only reads
     if (write.allowed && r.status !== 'resolved') items.push({ key: 'update', label: t('adminHealth.incident.update.submit'), onSelect: write.offline ? undefined : () => list.openSheet(r.id), disabledReason: write.disabledReason });
+    // the tickets support linked to this incident: the ticket list, filtered on its relation to the incident
+    if (r.tickets > 0) items.push({ key: 'tickets', label: t('bo.support.incidents.action.tickets', { count: r.tickets }), onSelect: () => router.push(incidentTicketsHref(r.id)) });
     items.push({ key: 'status_page', label: t('bo.support.incidents.action.statusPage'), onSelect: () => window.open(`/${locale}/status`, '_blank', 'noopener'), separated: true });
     return <ActionsMenu label={t('action.actions')} heading={pick(r.title)} actions={items} />;
   };
@@ -76,10 +94,10 @@ export function IncidentsTab({ create, onCreate, onCloseCreate }: { /** the head
 
   return (
     <div className="flex flex-col gap-3" data-testid="bo-support-tab-incidents">
-      <AdminFilterBar list={list} search={t('bo.support.incidents.search')} quick={quick} count={total === undefined ? undefined : t('bo.support.incidents.count', { count: total })} />
+      <AdminFilterBar list={list} search={t('bo.support.incidents.search')} quick={quick} panel={panel} count={total === undefined ? undefined : t('bo.support.incidents.count', { count: total })} />
       <AdminListBody<IncidentDto>
         testId="bo-support-incidents"
-        filters={quick}
+        filters={filters}
         query={query}
         list={list}
         columns={columns}

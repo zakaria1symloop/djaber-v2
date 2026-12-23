@@ -2,42 +2,40 @@
 // New back office — « Modération »: small parts shared by the tabs (shop filter, sheet frame, sentence above a list).
 import type { AdminWorkspaceRowDto } from '@djaber/shared';
 import { SideSheet } from '@djaber/ui';
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useMemo, type ComponentProps, type ReactNode } from 'react';
 import type { AdminFilter } from '@/features/admin/list-kit';
-import { WorkspacePicker } from '@/features/admin/pickers';
 import type { TrustLevelDialog } from '@/features/admin/workspaces/dialogs';
 import { useT } from '@/lib/i18n';
-import { filterText } from '@/lib/list-state';
 import type { ListController } from '@/lib/use-list-state';
+import { useBoRelationFilter } from '../relation-filter';
 import { sheetNeighbours } from './logic';
 
 /**
- * « Boutique » filter (`workspaceId`): a searched picker of the shops. The chip names the shop — from the pick, else from
- * a row of the list (a link that arrives with `?workspaceId=`), never a piece of its id when a name is known.
+ * « Boutique » filter (`workspaceId`): the shops of the platform, searched on the server as the administrator types
+ * (`useBoRelationFilter`, `GET /admin/bo/lookup/workspace`). The chip names the shop, also on a link that arrives with
+ * `?workspaceId=`. `_known` is kept for the callers: the names now come from the lookup.
  */
-export function useShopFilter(list: ListController, known: readonly ({ id: string; name: string } | null | undefined)[]): AdminFilter {
+export function useShopFilter(list: ListController, _known?: readonly ({ id: string; name: string } | null | undefined)[]): AdminFilter {
   const t = useT();
-  const [picked, setPicked] = useState<string | undefined>(undefined);
-  const id = filterText(list.state, 'workspaceId');
-  const label = picked ?? known.find((w) => w?.id === id)?.name;
-  return {
-    kind: 'custom',
-    key: 'workspaceId',
-    label: t('bo.moderation.filter.shop'),
-    active: id ? 1 : 0,
-    chip: label ?? id.slice(0, 8),
-    clear: () => list.setFilter('workspaceId', null),
-    render: () => (
-      <WorkspacePicker
-        value={id || null}
-        initialLabel={label}
-        onChange={(v, w) => {
-          setPicked(w?.name);
-          list.setFilter('workspaceId', v);
-        }}
-      />
-    ),
-  };
+  return useBoRelationFilter(list, { key: 'workspaceId', label: t('bo.moderation.filter.shop'), entity: 'workspace' });
+}
+
+/** The sections of « Tous les filtres » in Modération: one per record a filter belongs to. */
+export function useModGroups() {
+  const t = useT();
+  return useMemo(
+    () => ({
+      shop: t('bo.moderation.group.shop'),
+      product: t('bo.moderation.group.product'),
+      ai: t('bo.moderation.group.ai'),
+      report: t('bo.moderation.group.report'),
+      appeal: t('bo.moderation.group.appeal'),
+      decision: t('bo.moderation.group.decision'),
+      follow: t('bo.moderation.group.follow'),
+      rule: t('bo.moderation.group.rule'),
+    }),
+    [t],
+  );
 }
 
 type DialogShop = NonNullable<ComponentProps<typeof TrustLevelDialog>['ws']>;
@@ -48,7 +46,7 @@ type DialogShop = NonNullable<ComponentProps<typeof TrustLevelDialog>['ws']>;
 export const dialogShop = (s: { id: string; name: string; trustLevel: string }): DialogShop => ({ id: s.id, name: s.name, trustLevel: s.trustLevel as AdminWorkspaceRowDto['trustLevel'] }) as DialogShop;
 
 /** Side sheet of the row in `?sheet=`: title, « Précédent / Suivant » over the rows of the page, the panel inside. */
-export function RowSheet({ list, ids, title, subtitle, headerAction, children, testId }: { list: ListController; ids: readonly string[]; title: string; subtitle?: ReactNode; headerAction?: ReactNode; children: ReactNode; testId: string }) {
+export function RowSheet({ list, ids, title, subtitle, headerAction, children, testId, width = 460 }: { list: ListController; ids: readonly string[]; title: string; subtitle?: ReactNode; headerAction?: ReactNode; children: ReactNode; /** px; the product sheet is wider (photos, variants) */ width?: 460 | 540; testId: string }) {
   const t = useT();
   const current = list.state.sheet;
   const nav = sheetNeighbours(ids, current);
@@ -59,7 +57,7 @@ export function RowSheet({ list, ids, title, subtitle, headerAction, children, t
       title={title}
       subtitle={subtitle}
       headerAction={headerAction}
-      width={460}
+      width={width}
       closeLabel={t('action.close')}
       nav={{
         onPrev: nav.prev ? () => list.openSheet(nav.prev) : undefined,

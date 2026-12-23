@@ -24,7 +24,7 @@ import { algiersDayEnd, algiersDayStart } from '../../../core/time/algiers';
 import { sys } from '../../admin-ops/admin-ops.util';
 import { leftTheShop } from '../../delivery/own-delivery';
 import { boReportsRange, daysOf, fillPoints, isRangeError, kpi, likePattern, pct, rangeDto, ratio, round1, sortOf, weekStart, weeksOf, type BoReportsRange, type BoReportsSpan } from './bo-reports.logic';
-import { churnedCount, dayOf, dir, isConsumption, isReply, lastActivity, lineSearch, none, num, numOrNull, orderWhere, planJoins, planName, planSlug, shopJoins, shopWhere, sql, wilayaName, within, type OrderScope, type ShopScope, type Sql } from './bo-reports.sql';
+import { churnedCount, dayOf, dir, isConsumption, isReply, lastActivity, lineSearch, narrowsOrders, none, num, numOrNull, orderOnly, orderWhere, planJoins, planName, planSlug, shopJoins, shopWhere, sql, wilayaName, within, type OrderScope, type ShopScope, type Sql } from './bo-reports.sql';
 
 type Answer<Row> = Page<Row> & { meta: BoReportsMeta };
 type N = { n: number };
@@ -37,6 +37,8 @@ export const rangeOf = (q: { period: '7d' | '30d' | '90d' | '365d'; from?: strin
   return r;
 };
 const one = async (q: Sql): Promise<number> => num((await prisma.$queryRaw<N[]>(q))[0]?.n);
+/** A picture is sent only when there is one (a line without a logo has no `logoUrl` key). */
+export const picture = (url: string | null | undefined): { logoUrl?: string } => (url ? { logoUrl: url } : {});
 
 // --- the orders of a span, measured once ------------------------------------------------------------------------------------
 type OrderAgg = { orders: number; ai_orders: number; ordered_value: number; revenue: number; shipped: number; delivered: number; returned: number; rating: number | null };
@@ -101,7 +103,7 @@ export class BoReportsOrdersService {
   async overview(q: BoReportsOverviewQuery, now = new Date()): Promise<Answer<BoReportsOverviewRowDto>> {
     const range = rangeOf(q, now);
     return sys(async () => {
-      const scope: ShopScope = { workspaceId: q.workspaceId, planSlug: q.planSlug, shopWilayaId: q.wilayaId, shopCourier: q.courier, shopPlatform: q.platform };
+      const scope: ShopScope = { workspaceId: q.workspaceId, planSlug: q.planSlug, planId: q.planId, ownerId: q.ownerId, agentState: q.agentState, shopPresetId: q.presetId, shopWilayaId: q.wilayaId, shopCourier: q.courier, shopPlatform: q.platform };
       const s = sortOf(q.sort, ['name', 'orders', 'deliveredPct', 'returnedPct', 'revenue', 'aiOrders', 'credits', 'rating'], '-orders');
       const order: Record<string, Sql> = {
         name: sql`lower(w.name)`,
@@ -117,7 +119,7 @@ export class BoReportsOrdersService {
       const { skip, take } = toSkipTake(q);
       const chartOf = (r: BoReportsSpan) =>
         prisma.$queryRaw<{ key: string; value: number }[]>(sql`SELECT ${dayOf(sql`o."orderedAt"`)} AS key, count(*)::int AS value FROM "Order" o ${shopJoins(sql`o`)} WHERE ${within(sql`o."orderedAt"`, r)} ${shopWhere(scope)} GROUP BY 1`);
-      type Row = OrderAgg & { id: string; name: string; plan_slug: string; plan_name: string | null; wilaya_id: number | null; wilaya_code: string | null; wilaya_name: string | null; credits: number };
+      type Row = OrderAgg & { id: string; name: string; logo_url: string | null; plan_slug: string; plan_name: string | null; wilaya_id: number | null; wilaya_code: string | null; wilaya_name: string | null; credits: number };
       const [cur, prev, activeShops, rows, total, series, prevSeries] = await Promise.all([
         this.overviewFigures(range, scope),
         range.previous ? this.overviewFigures(range.previous, scope) : null,
@@ -126,7 +128,7 @@ export class BoReportsOrdersService {
         prisma.$queryRaw<Row[]>(sql`
           WITH oa AS (SELECT o."workspaceId" AS ws, ${orderMeasures(range)} FROM "Order" o WHERE ${orderTouched(range)} GROUP BY 1),
                ca AS (SELECT l."workspaceId" AS ws, (-sum(l."credits"))::float8 AS credits FROM "CreditLedger" l WHERE ${isConsumption} AND ${within(sql`l."createdAt"`, range)} GROUP BY 1)
-          SELECT w.id, w.name, ${planSlug} AS plan_slug, p.name::text AS plan_name, wi.id AS wilaya_id, wi.code AS wilaya_code, ${wilayaName()} AS wilaya_name,
+          SELECT w.id, w.name, w."logoUrl" AS logo_url, ${planSlug} AS plan_slug, p.name::text AS plan_name, wi.id AS wilaya_id, wi.code AS wilaya_code, ${wilayaName()} AS wilaya_name,
                  coalesce(oa.orders, 0)::int AS orders, coalesce(oa.ai_orders, 0)::int AS ai_orders, coalesce(oa.ordered_value, 0)::float8 AS ordered_value, coalesce(oa.revenue, 0)::float8 AS revenue,
                  coalesce(oa.shipped, 0)::int AS shipped, coalesce(oa.delivered, 0)::int AS delivered, coalesce(oa.returned, 0)::int AS returned, oa.rating, coalesce(ca.credits, 0)::float8 AS credits
           FROM "Workspace" w ${planJoins} LEFT JOIN "Wilaya" wi ON wi.id = w."senderWilayaId" LEFT JOIN oa ON oa.ws = w.id LEFT JOIN ca ON ca.ws = w.id
@@ -144,6 +146,7 @@ export class BoReportsOrdersService {
               name: r.name,
               planSlug: r.plan_slug,
               planName: planName(r.plan_name),
+              ...picture(r.logo_url),
               wilaya: r.wilaya_id ? { id: r.wilaya_id, code: r.wilaya_code ?? '', name: r.wilaya_name ?? '' } : null,
               orders: num(r.orders),
               deliveredPct: pct(num(r.delivered), num(r.shipped)),
@@ -188,7 +191,7 @@ export class BoReportsOrdersService {
     const range = rangeOf(q, now);
     if (q.createdFrom && q.createdTo && q.createdTo < q.createdFrom) throw validationError({ createdTo: 'validation.end_before_start' });
     return sys(async () => {
-      const scope: ShopScope = { planSlug: q.planSlug, shopWilayaId: q.wilayaId, createdGte: q.createdFrom ? algiersDayStart(q.createdFrom) : undefined, createdLt: q.createdTo ? algiersDayEnd(q.createdTo) : undefined };
+      const scope: ShopScope = { planSlug: q.planSlug, planId: q.planId, ownerId: q.ownerId, agentState: q.agentState, shopPresetId: q.presetId, shopCourier: q.courier, shopPlatform: q.platform, shopWilayaId: q.wilayaId, createdGte: q.createdFrom ? algiersDayStart(q.createdFrom) : undefined, createdLt: q.createdTo ? algiersDayEnd(q.createdTo) : undefined };
       const s = sortOf(q.sort, ['name', 'plan', 'createdAt', 'orders', 'revenue', 'aiReplies', 'lastActivityAt'], '-revenue');
       const order: Record<string, Sql> = {
         name: sql`lower(w.name)`,
@@ -202,7 +205,7 @@ export class BoReportsOrdersService {
       const where = sql`WHERE true ${shopWhere(scope)} ${q.q ? sql`AND w.name ILIKE ${likePattern(q.q)}` : none}`;
       const { skip, take } = toSkipTake(q);
       const created = (r: BoReportsSpan) => one(sql`SELECT count(*)::int AS n FROM "Workspace" w ${planJoins} WHERE ${within(sql`w."createdAt"`, r)} ${shopWhere(scope)}`);
-      type Row = { id: string; name: string; plan_slug: string; plan_name: string | null; created_at: Date; orders: number; revenue: number; replies: number; last_activity: Date | null };
+      type Row = { id: string; name: string; logo_url: string | null; plan_slug: string; plan_name: string | null; created_at: Date; orders: number; revenue: number; replies: number; last_activity: Date | null };
       const weekAgo = new Date(now.getTime() - 7 * DAY_MS);
       const [newShops, prevNew, departures, prevDepartures, active7d, noOrders, rows, total, weeks] = await Promise.all([
         created(range),
@@ -216,7 +219,7 @@ export class BoReportsOrdersService {
                              coalesce(sum(o."total") FILTER (WHERE o."status" = 'delivered' AND ${within(sql`o."deliveredAt"`, range)}), 0)::float8 AS revenue
                       FROM "Order" o WHERE (${within(sql`o."orderedAt"`, range)} OR ${within(sql`o."deliveredAt"`, range)}) GROUP BY 1),
                ra AS (SELECT r."workspaceId" AS ws, count(*)::int AS replies FROM "AiRun" r WHERE ${isReply} AND ${within(sql`r."startedAt"`, range)} GROUP BY 1)
-          SELECT w.id, w.name, ${planSlug} AS plan_slug, p.name::text AS plan_name, w."createdAt" AS created_at,
+          SELECT w.id, w.name, w."logoUrl" AS logo_url, ${planSlug} AS plan_slug, p.name::text AS plan_name, w."createdAt" AS created_at,
                  coalesce(oa.orders, 0)::int AS orders, coalesce(oa.revenue, 0)::float8 AS revenue, coalesce(ra.replies, 0)::int AS replies, ${lastActivity} AS last_activity
           FROM "Workspace" w ${planJoins} LEFT JOIN oa ON oa.ws = w.id LEFT JOIN ra ON ra.ws = w.id
           ${where} ORDER BY ${order[s.key]!} ${dir(s.dir)} NULLS LAST, lower(w.name) ASC, w.id ASC LIMIT ${take} OFFSET ${skip}`),
@@ -229,7 +232,7 @@ export class BoReportsOrdersService {
       const cmp = !!range.previous;
       return {
         ...page(
-          rows.map((r): BoReportsShopRowDto => ({ id: r.id, name: r.name, planSlug: r.plan_slug, planName: planName(r.plan_name), createdAt: r.created_at.toISOString(), orders: num(r.orders), revenue: num(r.revenue), aiReplies: num(r.replies), lastActivityAt: r.last_activity ? r.last_activity.toISOString() : null })),
+          rows.map((r): BoReportsShopRowDto => ({ id: r.id, name: r.name, ...picture(r.logo_url), planSlug: r.plan_slug, planName: planName(r.plan_name), createdAt: r.created_at.toISOString(), orders: num(r.orders), revenue: num(r.revenue), aiReplies: num(r.replies), lastActivityAt: r.last_activity ? r.last_activity.toISOString() : null })),
           total,
           q,
         ),
@@ -249,7 +252,7 @@ export class BoReportsOrdersService {
   async sales(q: BoReportsSalesQuery, now = new Date()): Promise<Answer<BoReportsSalesRowDto>> {
     const range = rangeOf(q, now);
     return sys(async () => {
-      const scope: OrderScope = { workspaceId: q.workspaceId, planSlug: q.planSlug, wilayaId: q.wilayaId, source: q.source, courier: q.courier };
+      const scope: OrderScope = { workspaceId: q.workspaceId, planSlug: q.planSlug, planId: q.planId, wilayaId: q.wilayaId, source: q.source, courier: q.courier, platform: q.platform, channelId: q.channelId, agentId: q.agentId };
       const dims: Record<BoReportsSalesQuery['groupBy'], { key: Sql; label: Sql; sub: Sql }> = {
         wilaya: { key: sql`coalesce(o."wilayaId"::text, 'none')`, label: sql`max(${wilayaName()})`, sub: sql`max(wi.code)` },
         shop: { key: sql`w.id::text`, label: sql`max(w.name)`, sub: sql`max(p.name::text)` },
@@ -258,7 +261,9 @@ export class BoReportsOrdersService {
       };
       const d = dims[q.groupBy];
       const from = (r: BoReportsSpan): Sql => sql`FROM "Order" o ${shopJoins(sql`o`)} LEFT JOIN "Wilaya" wi ON wi.id = o."wilayaId" WHERE (${within(sql`o."orderedAt"`, r)} OR ${within(sql`o."deliveredAt"`, r)}) ${orderWhere(scope)}`;
-      const grouped = sql`SELECT ${d.key} AS key, ${d.label} AS label, ${d.sub} AS sub, ${salesMeasures(range)} ${from(range)} GROUP BY 1`;
+      // the logo of the shop, on a line per shop
+      const logo = q.groupBy === 'shop' ? sql`max(w."logoUrl")` : sql`NULL::text`;
+      const grouped = sql`SELECT ${d.key} AS key, ${d.label} AS label, ${d.sub} AS sub, ${logo} AS logo_url, ${salesMeasures(range)} ${from(range)} GROUP BY 1`;
       const s = sortOf(q.sort, ['label', 'orders', 'confirmedPct', 'deliveredPct', 'returnedPct', 'sales', 'basket'], '-orders');
       const order: Record<string, Sql> = {
         label: sql`lower(coalesce(t.label, t.key))`,
@@ -272,7 +277,7 @@ export class BoReportsOrdersService {
       const { skip, take } = toSkipTake(q);
       const totals = (r: BoReportsSpan) => prisma.$queryRaw<SalesAgg[]>(sql`SELECT ${salesMeasures(r)} ${from(r)}`);
       const perDay = (r: BoReportsSpan) => prisma.$queryRaw<{ key: string; value: number }[]>(sql`SELECT ${dayOf(sql`o."orderedAt"`)} AS key, count(*)::int AS value FROM "Order" o ${shopJoins(sql`o`)} WHERE ${within(sql`o."orderedAt"`, r)} ${orderWhere(scope)} GROUP BY 1`);
-      type Row = SalesAgg & { key: string; label: string | null; sub: string | null };
+      type Row = SalesAgg & { key: string; label: string | null; sub: string | null; logo_url: string | null };
       const [rows, total, cur, prev, series, prevSeries] = await Promise.all([
         prisma.$queryRaw<Row[]>(sql`SELECT * FROM (${grouped}) t WHERE true ${lineSearch(q.q)} ORDER BY ${order[s.key]!} ${dir(s.dir)} NULLS LAST, t.key ASC LIMIT ${take} OFFSET ${skip}`),
         one(sql`SELECT count(*)::int AS n FROM (${grouped}) t WHERE true ${lineSearch(q.q)}`),
@@ -294,7 +299,7 @@ export class BoReportsOrdersService {
       const cmp = !!range.previous;
       const named = (r: Row) => (q.groupBy === 'plan' ? { label: planName(r.label), sub: null } : q.groupBy === 'shop' ? { label: r.label, sub: planName(r.sub) } : { label: r.label, sub: r.sub });
       return {
-        ...page(rows.map((r): BoReportsSalesRowDto => ({ key: r.key, ...named(r), ...figures(r) })), total, q),
+        ...page(rows.map((r): BoReportsSalesRowDto => ({ key: r.key, ...named(r), ...picture(r.logo_url), ...figures(r) })), total, q),
         meta: {
           range: rangeDto(range),
           previous: range.previous ? rangeDto(range.previous) : null,
@@ -321,8 +326,13 @@ export class BoReportsOrdersService {
   async customers(q: BoReportsCustomersQuery, now = new Date()): Promise<Answer<BoReportsCustomersRowDto>> {
     const range = rangeOf(q, now);
     return sys(async () => {
-      const shop: ShopScope = { workspaceId: q.workspaceId, planSlug: q.planSlug };
+      const shop: ShopScope = { workspaceId: q.workspaceId, planSlug: q.planSlug, planId: q.planId };
       const scope: OrderScope = { ...shop, wilayaId: q.wilayaId, platform: q.platform, rating: q.rating };
+      // a filter on the orders (wilaya, network, mark) narrows the buyers too: the tiles count the buyers who have such an
+      // order, so that the tiles, the chart and the table always describe the same people (owner's test of 23/12)
+      const narrowed = narrowsOrders(scope);
+      const ordered = (client: Sql): Sql => (narrowed ? sql`AND EXISTS (SELECT 1 FROM "Order" o WHERE o."clientId" = ${client} ${orderOnly(scope)})` : none);
+      const anyShop = !q.workspaceId && !q.planSlug?.length && !q.planId?.length;
       const grouped = sql`
         SELECT o."wilayaId"::text AS key, max(wi.code) AS sub, max(${wilayaName()}) AS label, count(DISTINCT o."clientId")::int AS clients, count(*)::int AS orders,
                count(*) FILTER (WHERE o."status" = 'delivered')::int AS delivered, count(*) FILTER (WHERE o."status" = 'returned')::int AS returned,
@@ -342,23 +352,28 @@ export class BoReportsOrdersService {
       const { skip, take } = toSkipTake(q);
       // a buyer of a shop: not deleted, not merged into another one, not the placeholder of an unknown sender
       const buyer = sql`cl."deletedAt" IS NULL AND cl."mergedIntoId" IS NULL AND NOT cl."isPlaceholder"`;
-      const created = (r: BoReportsSpan) => one(sql`SELECT count(*)::int AS n FROM "Client" cl ${shopJoins(sql`cl`)} WHERE ${buyer} AND ${within(sql`cl."createdAt"`, r)} ${shopWhere(shop)}`);
+      const created = (r: BoReportsSpan) => one(sql`SELECT count(*)::int AS n FROM "Client" cl ${shopJoins(sql`cl`)} WHERE ${buyer} AND ${within(sql`cl."createdAt"`, r)} ${shopWhere(shop)} ${ordered(sql`cl.id`)}`);
       const ratingOf = async (r: BoReportsSpan) =>
         round1(numOrNull((await prisma.$queryRaw<{ n: number | null }[]>(sql`SELECT avg(o."reviewRating")::float8 AS n FROM "Order" o ${shopJoins(sql`o`)} WHERE o."reviewRating" IS NOT NULL AND ${within(sql`o."reviewAnsweredAt"`, r)} ${orderWhere(scope)}`))[0]?.n));
-      const requests = (r: BoReportsSpan) =>
-        one(sql`SELECT count(*)::int AS n FROM "DataDeletionRequest" dr WHERE ${within(sql`dr."requestedAt"`, r)} ${q.workspaceId ? sql`AND dr."workspaceId" = ${q.workspaceId}::uuid` : none}`);
+      // a deletion request names a shop at most (no wilaya, no network, no mark): it follows the shop and its offer, and
+      // has no figure under a filter on the orders (the tile reads « — », never a number the filter did not narrow)
+      const requests = (r: BoReportsSpan): Promise<number | null> =>
+        narrowed
+          ? Promise.resolve(null)
+          : one(sql`SELECT count(*)::int AS n FROM "DataDeletionRequest" dr WHERE ${within(sql`dr."requestedAt"`, r)}
+                     ${anyShop ? none : sql`AND EXISTS (SELECT 1 FROM "Workspace" w ${planJoins} WHERE w.id = dr."workspaceId" ${shopWhere(shop, false)})`}`);
       type Row = { key: string; label: string | null; sub: string | null; clients: number; orders: number; delivered: number; returned: number; repeat_buyers: number; rating: number | null };
       const [rows, total, stock, newClients, prevNew, rating, prevRating, blocked, deletions, prevDeletions, marks] = await Promise.all([
         prisma.$queryRaw<Row[]>(sql`SELECT * FROM (${grouped}) t WHERE true ${lineSearch(q.q)} ORDER BY ${order[s.key]!} ${dir(s.dir)} NULLS LAST, t.key ASC LIMIT ${take} OFFSET ${skip}`),
         one(sql`SELECT count(*)::int AS n FROM (${grouped}) t WHERE true ${lineSearch(q.q)}`),
         prisma.$queryRaw<{ clients: number; buyers: number; repeat_buyers: number }[]>(sql`
           SELECT count(*)::int AS clients, count(*) FILTER (WHERE cl."orderCount" >= 1)::int AS buyers, count(*) FILTER (WHERE cl."orderCount" >= 2)::int AS repeat_buyers
-          FROM "Client" cl ${shopJoins(sql`cl`)} WHERE ${buyer} ${shopWhere(shop)}`),
+          FROM "Client" cl ${shopJoins(sql`cl`)} WHERE ${buyer} ${shopWhere(shop)} ${ordered(sql`cl.id`)}`),
         created(range),
         range.previous ? created(range.previous) : null,
         ratingOf(range),
         range.previous ? ratingOf(range.previous) : null,
-        one(sql`SELECT count(*)::int AS n FROM "CustomerBlock" cb ${shopJoins(sql`cb`)} WHERE cb."unblockedAt" IS NULL ${shopWhere(shop)}`),
+        one(sql`SELECT count(*)::int AS n FROM "CustomerBlock" cb ${shopJoins(sql`cb`)} WHERE cb."unblockedAt" IS NULL ${shopWhere(shop)} ${ordered(sql`cb."clientId"`)}`),
         requests(range),
         range.previous ? requests(range.previous) : null,
         prisma.$queryRaw<{ key: string; value: number }[]>(sql`

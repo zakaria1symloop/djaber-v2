@@ -3,7 +3,10 @@
 // over the period and ONE table, its orders, on `GET /admin/bo/shops/:id/orders`. Read-only, and WITHOUT the customer's
 // name or phone: platform staff do not read customers' identities here (spec 15 §5.2). To change an order, the
 // administrator opens the shop and acts as its owner — written in the journal.
-import { OrderSourceValues, OrderStatusValues, ShipmentProviderValues, type AdminWorkspaceChannelDto, type AdminWorkspaceDetailDto, type BoShopsOrderRowDto, type BoShopsOrdersStatsDto } from '@djaber/shared';
+// Filters (owner's test of 23/12/2026): the row of the frame — État · Créée par · Transporteur · Wilaya · 📅 Période —
+// where « Créée par » picks a member of the shop and « Wilaya » a wilaya; « Tous les filtres » adds the origin of the
+// order, the AI agent that took it and the page it came from, in sections. The frame's column « CLIENT » is not drawn.
+import { OrderSourceValues, OrderStatusValues, ShipmentProviderValues, type AdminWorkspaceDetailDto, type BoShopsOrderRowDto, type BoShopsOrdersStatsDto } from '@djaber/shared';
 import { FrameNote, Ltr, StatusPill, type Column } from '@djaber/ui';
 import { useMemo } from 'react';
 import { useAdminList } from '@/features/admin/api';
@@ -13,6 +16,8 @@ import { useGeoWilayas } from '@/features/delivery/api';
 import { wilayaLabel } from '@/features/delivery/geo';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
+import { BoThumb } from '../kit';
+import { useBoRelationFilter } from '../relation-filter';
 import { pctText } from './logic';
 import { Panel, Tiles } from './parts';
 import { BO_SHOP_ORDERS_LIST } from './specs';
@@ -23,7 +28,6 @@ export function ShopOrders({ ws }: { ws: AdminWorkspaceDetailDto }) {
   const locale = useLocaleCode();
   const list = useListState(BO_SHOP_ORDERS_LIST);
   const query = useAdminList<BoShopsOrderRowDto, { stats?: BoShopsOrdersStatsDto }>(`/admin/bo/shops/${ws.id}/orders`, list.apiQuery());
-  const pages = useAdminList<AdminWorkspaceChannelDto>(`/admin/workspaces/${ws.id}/channels`);
   const wilayas = useGeoWilayas();
   const stats = query.data?.meta?.stats ?? null;
   const wilayaName = (id: number | null) => {
@@ -32,17 +36,24 @@ export function ShopOrders({ ws }: { ws: AdminWorkspaceDetailDto }) {
     return w ? wilayaLabel(w, locale) : String(id);
   };
 
-  const quick: AdminFilter[] = useMemo(
-    () => [
-      { kind: 'multi', key: 'status', label: t('bo.shops.col.state'), options: OrderStatusValues.map((v) => ({ value: v, label: t(`enum.Order.status.${v}`) })) },
-      { kind: 'multi', key: 'source', label: t('bo.shops.orders.col.source'), options: OrderSourceValues.map((v) => ({ value: v, label: t(`enum.Order.source.${v}`) })) },
-      { kind: 'multi', key: 'provider', label: t('bo.shops.filter.courier'), options: ShipmentProviderValues.map((v) => ({ value: v, label: courierLabel(t, v) })) },
-      { kind: 'single', key: 'channelId', label: t('bo.shops.ai.col.page'), options: (pages.data?.rows ?? []).map((c) => ({ value: c.id, label: c.name })) },
-      { kind: 'single', key: 'wilayaId', label: t('admin.ws.filter.wilaya'), options: (wilayas.data ?? []).map((w) => ({ value: String(w.id), label: wilayaLabel(w, locale) })) },
-      { kind: 'date', key: 'period', label: t('admin.subs.filter.period'), from: 'from', to: 'to' },
-    ],
-    [t, pages.data, wilayas.data, locale],
-  );
+  // the records an order is linked to, each picked in a list of the shop's own records
+  const member = useBoRelationFilter(list, { key: 'createdById', label: t('bo.shops.orders.col.source'), entity: 'member', workspaceId: ws.id });
+  const wilaya = useBoRelationFilter(list, { key: 'wilayaId', label: t('admin.ws.filter.wilaya'), entity: 'wilaya' });
+  const agent = useBoRelationFilter(list, { key: 'agentId', label: t('bo.shops.filter.agent'), entity: 'agent', workspaceId: ws.id });
+  const page = useBoRelationFilter(list, { key: 'channelId', label: t('bo.shops.ai.col.page'), entity: 'channel', workspaceId: ws.id });
+  const g = useMemo(() => ({ order: t('bo.shops.group.order'), origin: t('bo.shops.group.origin'), delivery: t('bo.shops.group.delivery') }), [t]);
+  const quick: AdminFilter[] = [
+    { kind: 'multi', key: 'status', group: g.order, label: t('bo.shops.col.state'), options: OrderStatusValues.map((v) => ({ value: v, label: t(`enum.Order.status.${v}`) })) },
+    { ...member, group: g.origin },
+    { kind: 'multi', key: 'provider', group: g.delivery, label: t('bo.shops.filter.courier'), options: ShipmentProviderValues.map((v) => ({ value: v, label: courierLabel(t, v) })) },
+    { ...wilaya, group: g.delivery },
+    { kind: 'date', key: 'period', group: g.order, label: t('admin.subs.filter.period'), from: 'from', to: 'to' },
+  ];
+  const panel: AdminFilter[] = [
+    { kind: 'multi', key: 'source', group: g.origin, label: t('bo.shops.orders.filter.source'), options: OrderSourceValues.map((v) => ({ value: v, label: t(`enum.Order.source.${v}`) })) },
+    { ...agent, group: g.origin },
+    { ...page, group: g.origin },
+  ];
   const columns: Column<BoShopsOrderRowDto>[] = [
     { key: 'number', header: t('admin.subs.col.number'), sortKey: 'number', hideable: false, cell: (o) => <Ltr className="font-mono text-[12px]">{o.number}</Ltr> },
     { key: 'orderedAt', header: t('admin.subs.col.date'), sortKey: 'orderedAt', cell: (o) => <span className="whitespace-nowrap">{f.shortTime(o.orderedAt)}</span> },
@@ -52,14 +63,34 @@ export function ShopOrders({ ws }: { ws: AdminWorkspaceDetailDto }) {
       key: 'source',
       header: t('bo.shops.orders.col.source'),
       hideBelow: 'lg',
-      cell: (o) => (
-        <StatusPill enumKey="Order.source" value={o.source}>
-          {t(`enum.Order.source.${o.source}`)}
-        </StatusPill>
-      ),
+      className: 'max-w-[220px]',
+      // « Créée par »: the member of the shop who typed it (photo and name), the AI agent that took it, else where it came from
+      cell: (o) =>
+        o.createdBy?.kind === 'member' ? (
+          <span className="flex min-w-0 items-center gap-2" title={o.createdBy.name}>
+            <BoThumb src={o.createdBy.avatarUrl} name={o.createdBy.name} size={24} />
+            <span className="truncate">{o.createdBy.name}</span>
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-2" title={o.createdBy?.name}>
+            <StatusPill enumKey="Order.source" value={o.source}>
+              {t(`enum.Order.source.${o.source}`)}
+            </StatusPill>
+            {o.createdBy ? <span className="truncate text-text-secondary">{o.createdBy.name}</span> : null}
+          </span>
+        ),
     },
     { key: 'courier', header: t('bo.shops.filter.courier'), cell: (o) => (o.courier ? courierLabel(t, o.courier) : <span className="text-text-muted">—</span>) },
-    { key: 'page', header: t('bo.shops.ai.col.page'), hideBelow: 'xl', className: 'max-w-[200px]', cell: (o) => (o.page ? <span className="block truncate" title={o.page.name}>{o.page.name}</span> : <span className="text-text-muted">—</span>) },
+    { key: 'page', header: t('bo.shops.ai.col.page'), hideBelow: 'xl', className: 'max-w-[200px]', cell: (o) =>
+        o.page ? (
+          <span className="flex min-w-0 items-center gap-2" title={o.page.name}>
+            <BoThumb src={o.page.avatarUrl} name={o.page.name} size={24} />
+            <span className="truncate">{o.page.name}</span>
+          </span>
+        ) : (
+          <span className="text-text-muted">—</span>
+        ),
+    },
     {
       key: 'status',
       header: t('bo.shops.col.state'),
@@ -111,10 +142,10 @@ export function ShopOrders({ ws }: { ws: AdminWorkspaceDetailDto }) {
           )}
         </Panel>
       ) : null}
-      <AdminFilterBar list={list} search={t('bo.shops.orders.search')} quick={quick} count={query.data ? t('bo.shops.orders.count', { count: query.data.total }) : undefined} />
+      <AdminFilterBar list={list} search={t('bo.shops.orders.search')} quick={quick} panel={panel} count={query.data ? t('bo.shops.orders.count', { count: query.data.total }) : undefined} />
       <AdminListBody
         testId="bo-shop-orders-list"
-        filters={quick}
+        filters={[...quick, ...panel]}
         query={query}
         list={list}
         columns={columns}

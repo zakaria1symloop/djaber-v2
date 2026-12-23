@@ -9,10 +9,11 @@ import { BoSocialModule } from './social/bo-social.module';
 import { BoReportsModule } from './reports/bo-reports.module';
 import { BoJournalModule } from './journal/bo-journal.module';
 import { BoSettingsModule } from './settings/bo-settings.module';
+import { BoLookupModule } from './lookup/bo-lookup.module';
 
 /**
  * New back office (m12, docs/specs/15-back-office-v3.md): one sub-module per area of the menu, so the areas are written
  * side by side. The screens read the existing `admin/…` routes first; only what is missing lives here, under `admin/bo/<area>/…`.
  */
-@Module({ imports: [BoHomeModule, BoShopsModule, BoModerationModule, BoSupportModule, BoPaymentsModule, BoAiModule, BoSocialModule, BoReportsModule, BoJournalModule, BoSettingsModule] })
+@Module({ imports: [BoHomeModule, BoShopsModule, BoModerationModule, BoSupportModule, BoPaymentsModule, BoAiModule, BoSocialModule, BoReportsModule, BoJournalModule, BoSettingsModule, BoLookupModule] })
 export class BackofficeModule {}

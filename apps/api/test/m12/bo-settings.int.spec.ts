@@ -211,3 +211,106 @@ describe('POST /admin/bo/settings/failed-jobs/:jobId/discard', () => {
     await keep.q.close();
   });
 });
+
+// Owner's test of 23/12/2026: « filters … based on models and relationship », « images are not appearing ». The lists of
+// Configuration are filtered by the records they are tied to (the administrator who created a content, the shop a failed
+// job worked for) and carry the pictures the screen draws (the shop of a failed job, the photo of a team member).
+describe('Configuration — filters by relation and pictures', () => {
+  it('contents: the administrator who created the entry, beside the one who last wrote it; 422 on a bad id', async () => {
+    const author = await platform('super_admin');
+    const editor = await platform('super_admin');
+    const tag = uniq();
+    const mine = (await author.post('/admin/cms', { key: `rel-a-${tag}`, type: 'help', locales: { fr: { title: `Relation A ${tag}`, body: 'Corps' } } }).expect(201)).body.data as { id: string };
+    const theirs = (await editor.post('/admin/cms', { key: `rel-b-${tag}`, type: 'help', locales: { fr: { title: `Relation B ${tag}`, body: 'Corps' } } }).expect(201)).body.data as { id: string };
+    const url = (qs: string) => `/admin/bo/settings/contents?type=help&q=${encodeURIComponent(`Relation`)}&${qs}`;
+    const idsOf = async (qs: string) => (await author.get(url(qs)).expect(200)).body.data.map((e: any) => e.id);
+    expect(await idsOf(`createdById=${author.userId}`)).toEqual([mine.id]);
+    expect(await idsOf(`createdById=${editor.userId}`)).toEqual([theirs.id]);
+    expect(await idsOf(`createdById=${randomUUID()}`)).toEqual([]);
+    // both people filters add up: created by one, last written by the other ⇒ nothing here
+    expect(await idsOf(`createdById=${author.userId}&updatedById=${editor.userId}`)).toEqual([]);
+    expect(await idsOf(`createdById=${author.userId}&updatedById=${author.userId}`)).toEqual([mine.id]);
+    // the row names the last writer with their photo field, for the « Par » column
+    expect((await author.get(url(`createdById=${author.userId}`)).expect(200)).body.data[0].updatedBy).toMatchObject({ id: author.userId, avatarUrl: null });
+    expect((await author.get('/admin/bo/settings/contents?type=help&createdById=nope').expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    await (await platform('read')).get(url(`createdById=${author.userId}`)).expect(200);
+    await refused(`/admin/bo/settings/contents?type=help&createdById=${author.userId}`);
+  });
+
+  it('failed jobs: the shop the job worked for — filter by shop, name and logo on the row, none for a job of the platform', async () => {
+    const sa = await platform('super_admin');
+    const shop = await asOwner(app);
+    const otherShop = await asOwner(app);
+    await db.workspace.update({ where: { id: shop.workspaceId }, data: { name: `Boutique échec ${uniq()}`, logoUrl: 'https://cdn.test/logo-job.png' } });
+    const forShop = await failedJob('courier', { workspaceId: shop.workspaceId, shipmentId: randomUUID() });
+    const forOther = await failedJob('courier', { workspaceId: otherShop.workspaceId, shipmentId: randomUUID() });
+    const forPlatform = await failedJob('payments', { n: 1 });
+    // a payload that names something that is not a shop id is a job without a shop
+    const odd = await failedJob('payments', { workspaceId: 'not-a-uuid' });
+
+    const mine = (await sa.get(`/admin/bo/settings/failed-jobs?workspaceId=${shop.workspaceId}&pageSize=100`).expect(200)).body;
+    expect(mine.data.map((j: any) => j.id)).toEqual([forShop.id]);
+    expect(mine.meta.total).toBe(1);
+    const ws = await db.workspace.findUniqueOrThrow({ where: { id: shop.workspaceId } });
+    expect(mine.data[0].workspace).toEqual({ id: shop.workspaceId, name: ws.name, logoUrl: 'https://cdn.test/logo-job.png' });
+    // the row never leaks the raw payload field
+    expect(mine.data[0]).not.toHaveProperty('workspaceId');
+    expect(mine.data[0]).not.toHaveProperty('data');
+    // the filter adds up with the queue, and the counts of the queues stay those of every queue
+    expect((await sa.get(`/admin/bo/settings/failed-jobs?workspaceId=${shop.workspaceId}&queue=payments`).expect(200)).body.meta.total).toBe(0);
+    expect(mine.meta.queues.find((q: any) => q.name === 'payments').failed).toBeGreaterThanOrEqual(2);
+    expect((await sa.get(`/admin/bo/settings/failed-jobs?workspaceId=${randomUUID()}`).expect(200)).body.meta.total).toBe(0);
+
+    const all = (await sa.get('/admin/bo/settings/failed-jobs?pageSize=100').expect(200)).body.data;
+    expect(all.find((j: any) => j.id === forOther.id).workspace).toMatchObject({ id: otherShop.workspaceId, logoUrl: null });
+    expect(all.find((j: any) => j.id === forPlatform.id).workspace).toBeNull();
+    expect(all.find((j: any) => j.id === odd.id).workspace).toBeNull();
+
+    expect((await sa.get('/admin/bo/settings/failed-jobs?workspaceId=nope').expect(422)).body.error.code).toBe('VALIDATION_ERROR');
+    await (await platform('read')).get(`/admin/bo/settings/failed-jobs?workspaceId=${shop.workspaceId}`).expect(200);
+    await refused(`/admin/bo/settings/failed-jobs?workspaceId=${shop.workspaceId}`);
+    for (const j of [forShop, forOther, forPlatform, odd]) {
+      await sa.post(`/admin/bo/settings/failed-jobs/${j.id}/discard`, { queue: j === forShop || j === forOther ? 'courier' : 'payments' }).expect(200);
+      await j.q.close();
+    }
+  });
+
+  it('queues: each one says when its last job succeeded and when its last one failed (BO-08h)', async () => {
+    const sa = await platform('super_admin');
+    const before = Date.now();
+    const failed = await failedJob('courier', { n: 1 });
+    // a job that succeeds on the same queue
+    const connection = bullConnection(app.app.get(ConfigService).get('REDIS_URL'));
+    const okName = `bo-settings-ok-${uniq()}`;
+    const okId = `bs-ok-${randomUUID()}`;
+    const worker = new Worker('courier', async () => 'done', { connection, autorun: true });
+    await failed.q.add(okName, {}, { jobId: okId, attempts: 1 });
+    for (let i = 0; i < 100 && (await failed.q.getJob(okId).then((j) => j?.getState())) !== 'completed'; i++) await sleep(50);
+    await worker.close();
+
+    const queues = (await sa.get('/admin/health').expect(200)).body.data.queues as { name: string; lastCompletedAt: string | null; lastFailedAt: string | null }[];
+    const courier = queues.find((q) => q.name === 'courier')!;
+    expect(Date.parse(courier.lastFailedAt!)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(courier.lastCompletedAt!)).toBeGreaterThanOrEqual(before);
+    // every queue carries both fields; a queue that kept no job says null, not a made-up date
+    for (const q of queues) {
+      expect(q).toHaveProperty('lastCompletedAt');
+      expect(q).toHaveProperty('lastFailedAt');
+      expect(q.lastFailedAt === null || !Number.isNaN(Date.parse(q.lastFailedAt))).toBe(true);
+    }
+    await (await asOwner(app)).get('/admin/health').expect(403);
+    await sa.post(`/admin/bo/settings/failed-jobs/${failed.id}/discard`, { queue: 'courier' }).expect(200);
+    await (await failed.q.getJob(okId))?.remove();
+    await failed.q.close();
+  });
+
+  it('team: a member is listed with their photo (null when they have none)', async () => {
+    const sa = await platform('super_admin');
+    const withPhoto = await platform('support');
+    await db.user.update({ where: { id: withPhoto.userId }, data: { avatarUrl: 'https://cdn.test/avatar.png' } });
+    const members = (await sa.get('/admin/platform-members').expect(200)).body.data.members as { userId: string; avatarUrl: string | null }[];
+    expect(members.find((m) => m.userId === withPhoto.userId)).toMatchObject({ avatarUrl: 'https://cdn.test/avatar.png' });
+    expect(members.find((m) => m.userId === sa.userId)).toMatchObject({ avatarUrl: null });
+    await (await asOwner(app)).get('/admin/platform-members').expect(403);
+  });
+});

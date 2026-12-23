@@ -149,6 +149,42 @@ describe('GET /admin/audit-logs — origin, sorts and session (BO-07)', () => {
     expect((await mine('-action'))[0]!.id).toBe(s.rows.system.id);
   });
 
+  it('filters by the role the person held; a line carries the picture of the person and the logo of the shop', async () => {
+    const s = await scene();
+    const avatar = `https://cdn.example/avatar-${s.t}.png`;
+    const logo = `https://cdn.example/logo-${s.t}.png`;
+    await db.user.update({ where: { id: s.owner.userId }, data: { avatarUrl: avatar } });
+    await db.workspace.update({ where: { id: s.ws }, data: { logoUrl: logo } });
+    await db.auditLog.update({ where: { id: s.rows.shop.id }, data: { actorRole: 'owner' } });
+    await db.auditLog.update({ where: { id: s.rows.team.id }, data: { actorRole: 'super_admin' } });
+    await db.auditLog.update({ where: { id: s.rows.inShop.id }, data: { actorRole: 'super_admin' } });
+    const read = await asPlatform(app, 'read');
+    const mine = async (query: string) => (await list(read, s.ws, query)).filter((r) => r.action.endsWith(`.${s.t}`));
+
+    expect((await mine('actorRole=owner')).map((r) => r.id)).toEqual([s.rows.shop.id]);
+    expect((await mine('actorRole=super_admin')).map((r) => r.id).sort()).toEqual([s.rows.team.id, s.rows.inShop.id].sort());
+    expect((await mine('actorRole=owner,super_admin')).length).toBe(3);
+    expect(await mine('actorRole=operator')).toEqual([]);
+    // with the person: the lines this administrator wrote as a super admin, inside the shop
+    expect((await mine(`actorRole=super_admin&actorId=${s.admin.userId}&impersonation=only`)).map((r) => r.id)).toEqual([s.rows.inShop.id]);
+
+    const shopLine = (await mine('actorRole=owner'))[0] as unknown as { actor: { avatarUrl?: string | null }; target: { workspace?: { id: string; logoUrl?: string | null } } };
+    expect(shopLine.actor.avatarUrl).toBe(avatar);
+    expect(shopLine.target.workspace).toMatchObject({ id: s.ws, logoUrl: logo });
+    const teamLine = (await mine('actorRole=super_admin')).find((r) => r.id === s.rows.team.id) as unknown as { actor: { avatarUrl?: string | null } };
+    expect(teamLine.actor.avatarUrl).toBeNull();
+    // the system has no picture
+    const auto = (await mine('origin=system'))[0] as unknown as { actor: Record<string, unknown> };
+    expect('avatarUrl' in auto.actor).toBe(false);
+    const detail = (await read.get(`/admin/audit-logs/${s.rows.shop.id}`).expect(200)).body.data;
+    expect(detail.actor.avatarUrl).toBe(avatar);
+    expect(detail.target.workspace.logoUrl).toBe(logo);
+
+    expect(Object.keys((await read.get(`/admin/audit-logs?actorRole=boss&${RANGE}`).expect(422)).body.error.fields).some((k) => k.split('.')[0] === 'actorRole')).toBe(true);
+    expect((await read.get(`/admin/audit-logs?actorId=abc&${RANGE}`).expect(422)).body.error.fields.actorId).toBeDefined();
+    expect((await read.get(`/admin/audit-logs?workspaceId=abc&${RANGE}`).expect(422)).body.error.fields.workspaceId).toBeDefined();
+  });
+
   it('a merchant never reads the journal of the platform', async () => {
     const owner = await asOwner(app);
     expect((await owner.get('/admin/audit-logs?origin=in_shop').expect(403)).body.error.code).toBe('FORBIDDEN');
@@ -188,6 +224,20 @@ describe('POST /admin/audit-logs/export — options of the dialog (BO-07c)', () 
     expect(signature).toMatch(/^# sha256=[0-9a-f]{64}$/);
     expect(header!.split(',')).not.toContain('before');
     expect(header!.split(',')).not.toContain('after');
+  });
+
+  it('exports the lines of the roles the list is filtered on', async () => {
+    const s = await scene();
+    await db.auditLog.update({ where: { id: s.rows.shop.id }, data: { actorRole: 'owner' } });
+    await db.auditLog.update({ where: { id: s.rows.team.id }, data: { actorRole: 'support' } });
+    const fin = await asPlatform(app, 'finance');
+    const body = { format: 'json', from: '2026-01-01', to: '2030-12-31', workspaceId: s.ws };
+    const job = (await fin.post('/admin/audit-logs/export', { ...body, actorRole: ['owner'] }).expect(202)).body.data;
+    await drainAll(app, ['job']);
+    const file = JSON.parse(await fileOf(job.jobId));
+    expect(file.entries.map((e: Row) => e.id)).toEqual([s.rows.shop.id]);
+    expect(Object.keys((await fin.post('/admin/audit-logs/export', { ...body, actorRole: ['boss'] }).expect(422)).body.error.fields).some((k) => k.split('.')[0] === 'actorRole')).toBe(true);
+    expect((await fin.post('/admin/audit-logs/export', { ...body, actorRole: 'owner' }).expect(422)).body.error.code).toBe('VALIDATION_ERROR');
   });
 
   it('refuses an unknown origin, a reason that is too long, a role without the export key', async () => {

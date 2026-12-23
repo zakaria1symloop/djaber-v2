@@ -197,7 +197,7 @@ describe('GET /admin/bo/moderation/shops — shops to watch', () => {
     const one = (await sa.get(`${BASE}/shops?q=${encodeURIComponent(ws.name)}`).expect(200)).body;
     expect(one.meta.total).toBeGreaterThanOrEqual(1);
     const row = one.data.find((r: any) => r.id === owner.workspaceId);
-    expect(Object.keys(row).sort()).toEqual(['counterfeit90d', 'createdAt', 'id', 'name', 'owner', 'plan', 'proposal', 'refused30d', 'reports30d', 'status', 'trustChangedAt', 'trustLevel']);
+    expect(Object.keys(row).sort()).toEqual(['counterfeit90d', 'createdAt', 'id', 'logoUrl', 'name', 'owner', 'plan', 'proposal', 'refused30d', 'reports30d', 'status', 'trustChangedAt', 'trustLevel']);
     expect(row).toMatchObject({ name: ws.name, status: 'active', trustLevel: 'standard', refused30d: 1, counterfeit90d: 1, reports30d: 0, proposal: null });
     expect(row.plan.slug).toEqual(expect.any(String));
     // the owner is named (a merchant, not a customer); never an e-mail or a phone in this list
@@ -334,6 +334,58 @@ describe('GET /admin/bo/moderation/summary — the figures above the lists', () 
 
   it('403 without the key (the route takes no parameter)', async () => {
     await readByStaffOnly(`${BASE}/summary`);
+  });
+});
+
+describe('GET /admin/moderation/items/:id — the whole product before a decision (owner\'s test of 23/12/2026)', () => {
+  it('gives the reference, the stock, the variants, the photos, the key words, who created it and the last decisions on the shop', async () => {
+    const owner = await shop();
+    const mod = await asPlatform(app, 'moderator');
+    // an earlier refusal on the same shop: it must show in the history of the shop, newest first
+    const earlier = await doubtfulProduct(owner);
+    await mod.post(`/admin/moderation/items/${(await itemOf(earlier.id)).id}/reject`, refusal).expect(200);
+
+    const product = await doubtfulProduct(owner);
+    await db.product.update({ where: { id: product.id }, data: { keywords: ['montre', 'ساعة'], oldPrice: 9900, weightGrams: 180, sellOutOfStock: true, hasVariants: true } });
+    await db.productVariant.createMany({
+      data: [
+        { workspaceId: owner.workspaceId, productId: product.id, name: 'Noir', sku: `MN-${uniq()}`, price: 7500, stock: 4 },
+        { workspaceId: owner.workspaceId, productId: product.id, name: 'Argent', price: 7900, stock: 0, isActive: false },
+      ],
+    });
+    await db.productImage.createMany({
+      data: [
+        { productId: product.id, storageKey: `k/${uniq()}`, url: `http://files.test/${uniq()}.webp`, width: 1080, height: 1350, sortOrder: 0, isPrimary: true, aiCaption: 'Une montre noire sur fond blanc' },
+        { productId: product.id, storageKey: `k/${uniq()}`, url: `http://files.test/${uniq()}.webp`, width: 800, height: 800, sortOrder: 1 },
+      ],
+    });
+    const item = await itemOf(product.id);
+
+    const detail = (await mod.get(`/admin/moderation/items/${item.id}`).expect(200)).body.data;
+    const sheet = detail.productSheet;
+    expect(sheet).toMatchObject({ sku: product.sku, active: true, oldPrice: 9900, weightGrams: 180, keywords: ['montre', 'ساعة'], trackStock: true, sellOutOfStock: true, stock: 4, orders: 0 });
+    expect(typeof sheet.createdAt).toBe('string');
+    expect(sheet.createdBy).toBeTruthy();
+    expect(sheet.variants.map((v: { name: string; price: number; stock: number; active: boolean }) => [v.name, v.price, v.stock, v.active])).toEqual([
+      ['Noir', 7500, 4, true],
+      ['Argent', 7900, 0, false],
+    ]);
+    expect(sheet.images.map((i: { width: number; height: number; primary: boolean; caption: string | null }) => [i.width, i.height, i.primary, i.caption])).toEqual([
+      [1080, 1350, true, 'Une montre noire sur fond blanc'],
+      [800, 800, false, null],
+    ]);
+    // the cost price is the shop's own figure: never in the sheet
+    expect(JSON.stringify(sheet)).not.toContain('costPrice');
+    // the history of the shop: the earlier refusal, not the item itself
+    expect(detail.shopHistory.map((h: { id: string }) => h.id)).not.toContain(item.id);
+    expect(detail.shopHistory[0]).toMatchObject({ name: earlier.name, status: 'rejected', decision: 'counterfeit', byAi: false });
+
+    // a deleted product keeps its review readable, without a sheet
+    await db.product.update({ where: { id: product.id }, data: { deletedAt: new Date() } });
+    expect((await mod.get(`/admin/moderation/items/${item.id}`).expect(200)).body.data.productSheet).toBeNull();
+    // every platform role reads it; a shop owner does not
+    await (await asPlatform(app, 'read')).get(`/admin/moderation/items/${item.id}`).expect(200);
+    await owner.get(`/admin/moderation/items/${item.id}`).expect(403);
   });
 });
 

@@ -31,6 +31,7 @@ import {
   boSupportDeletionOrigin,
   boSupportDeletionState,
   boSupportDeletionValues,
+  boSupportFilterCanned,
   boSupportFilterDeletions,
   boSupportIncidentRank,
   boSupportPage,
@@ -112,17 +113,17 @@ export class BoSupportService {
     ]);
     const uses = new Map(used.map((u) => [u.cannedReplyKey, u._count._all]));
     const needle = q.q?.toLocaleLowerCase('fr');
-    const rows: BoSupportCannedRowDto[] = all
-      .map((c) => ({ ...c, used30d: uses.get(c.key) ?? 0 }))
-      .filter((c) => !q.category?.length || (c.category !== null && (q.category as string[]).includes(c.category)))
-      .filter((c) => !q.locale || boSupportCannedLocales(c.body).includes(q.locale))
-      .filter((c) => !needle || [c.key, c.title, ...Object.values(c.body as Record<string, string | undefined>)].some((v) => typeof v === 'string' && v.toLocaleLowerCase('fr').includes(needle)));
+    const rows: BoSupportCannedRowDto[] = boSupportFilterCanned(
+      all.map((c) => ({ ...c, used30d: uses.get(c.key) ?? 0 })),
+      q,
+    ).filter((c) => !needle || [c.key, c.title, ...Object.values(c.body as Record<string, string | undefined>)].some((v) => typeof v === 'string' && v.toLocaleLowerCase('fr').includes(needle)));
     const sorted = boSupportSort(
       rows,
       q.sort,
       {
         title: (c) => c.title,
         key: (c) => c.key,
+        category: (c) => c.category,
         locales: (c) => boSupportCannedLocales(c.body).length,
         used: (c) => c.used30d,
         updatedAt: (c) => new Date(c.updatedAt).getTime(),
@@ -144,14 +145,23 @@ export class BoSupportService {
         q.kind === 'customer_data'
           ? []
           : prisma.accountDeletionRequest.findMany({
-              select: { id: true, source: true, status: true, requestedAt: true, user: { select: { firstName: true, lastName: true, email: true, memberships: { select: { workspace: { select: { id: true, name: true } } } } } } },
+              select: {
+                id: true,
+                source: true,
+                status: true,
+                requestedAt: true,
+                userId: true,
+                processedById: true,
+                user: { select: { firstName: true, lastName: true, email: true, memberships: { select: { workspace: { select: { id: true, name: true, logoUrl: true } } } } } },
+              },
               orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }],
             }),
         q.kind === 'account' ? [] : prisma.dataDeletionRequest.findMany({ orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }] }),
       ]);
       const shopIds = [...new Set(data.map((d) => d.workspaceId).filter((x): x is string => !!x))];
-      const shops = shopIds.length ? await prisma.workspace.findMany({ where: { id: { in: shopIds } }, select: { id: true, name: true } }) : [];
+      const shops = shopIds.length ? await prisma.workspace.findMany({ where: { id: { in: shopIds } }, select: { id: true, name: true, logoUrl: true } }) : [];
       const shopName = new Map(shops.map((s) => [s.id, s.name]));
+      const shopLogo = new Map(shops.map((s) => [s.id, s.logoUrl]));
       const rows: BoSupportDeletionLite[] = [
         ...accounts.map((a) => ({
           key: `account:${a.id}`,
@@ -163,7 +173,9 @@ export class BoSupportService {
           code: null,
           person: `${a.user.firstName ?? ''} ${a.user.lastName ?? ''}`.trim() || null,
           email: a.user.email,
-          workspaces: a.user.memberships.map((m) => ({ id: m.workspace.id, name: m.workspace.name })),
+          workspaces: a.user.memberships.map((m) => ({ id: m.workspace.id, name: m.workspace.name, logoUrl: m.workspace.logoUrl })),
+          userId: a.userId,
+          adminId: a.processedById,
         })),
         ...data.map((d) => ({
           key: `customer_data:${d.id}`,
@@ -176,7 +188,9 @@ export class BoSupportService {
           person: null,
           email: null,
           // a shop deleted since keeps the row in the filter by its id, without a name
-          workspaces: d.workspaceId ? [{ id: d.workspaceId, name: shopName.get(d.workspaceId) ?? '' }] : [],
+          workspaces: d.workspaceId ? [{ id: d.workspaceId, name: shopName.get(d.workspaceId) ?? '', logoUrl: shopLogo.get(d.workspaceId) ?? null }] : [],
+          userId: null,
+          adminId: d.requestedById,
         })),
       ].sort((a, b) => b.requestedAt.getTime() - a.requestedAt.getTime());
       return { lite: rows, dataRows: new Map(data.map((d) => [d.id, d])) };
@@ -194,7 +208,8 @@ export class BoSupportService {
           requestedAt: r.requestedAt.toISOString(),
           origin: r.origin,
           state: r.state,
-          workspace: shop,
+          workspace: shop ? { id: shop.id, name: shop.name } : null,
+          shops: r.workspaces.filter((w) => w.name).map((w) => ({ id: w.id, name: w.name, logoUrl: w.logoUrl ?? null })),
           account: r.kind === 'account' ? await sys(() => users.deletionRequest(r.id, actor)) : null,
           data: r.kind === 'customer_data' ? this.presentData(dataRows.get(r.id)!) : null,
         };
@@ -232,6 +247,9 @@ export class BoSupportService {
     const where: Prisma.IncidentWhereInput = {
       ...(q.status?.length ? { status: { in: q.status } } : {}),
       ...(q.component?.length ? { components: { hasSome: q.component } } : {}),
+      ...(q.severity?.length ? { severity: { in: q.severity } } : {}),
+      ...(q.createdById ? { createdById: q.createdById } : {}),
+      ...(q.withTickets ? { tickets: { some: {} } } : {}),
       ...(q.startedFrom || q.startedTo
         ? { startedAt: { ...(q.startedFrom ? { gte: dayStart(q.startedFrom) } : {}), ...(q.startedTo ? { lt: new Date(dayStart(q.startedTo).getTime() + DAY) } : {}) } }
         : {}),

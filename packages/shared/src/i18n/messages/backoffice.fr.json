@@ -122,5 +122,18 @@
   "nav.bo.settings": "Configuration",
   "nav.bo.shops": "Boutiques",
   "nav.bo.social": "Réseaux sociaux",
-  "nav.bo.support": "Support"
+  "nav.bo.support": "Support",
+  "bo.filter.relation.search": "Chercher : {what}",
+  "bo.filter.relation.none": "Aucun résultat",
+  "bo.filter.relation.loading": "Recherche…",
+  "bo.filter.relation.more": "Les premiers résultats seulement : tapez un nom pour en voir d’autres.",
+  "bo.thumb.none": "Sans image",
+  "bo.thumb.photos": "{count, plural, =0 {aucune photo} one {# photo} other {# photos}}",
+  "bo.filter.all": "Tous les filtres",
+  "bo.filter.allCount": "Tous les filtres · {count}",
+  "bo.filter.set": "{count, plural, =0 {Aucun filtre posé} one {# filtre posé} other {# filtres posés}}",
+  "bo.filter.see": "Voir {what}",
+  "bo.filter.nothing": "Aucun filtre n’est posé.",
+  "bo.filter.group.main": "Liste",
+  "bo.filter.searchIn": "Chercher : {what}"
 }

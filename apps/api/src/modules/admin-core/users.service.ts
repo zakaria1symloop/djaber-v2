@@ -97,7 +97,9 @@ export class AdminUsersService {
     const sortKey = q.sort?.replace(/^-/, '');
     const orderBy = [{ [(sortKey && Object.hasOwn(USER_SORTS, sortKey) ? USER_SORTS[sortKey] : undefined) ?? 'createdAt']: q.sort && !q.sort.startsWith('-') ? 'asc' : 'desc' }, { id: 'desc' as const }];
     const [total, rows] = await Promise.all([prisma.user.count({ where }), prisma.user.findMany({ where, orderBy: orderBy as never, ...toSkipTake(q), include: { memberships: { include: { workspace: { select: { id: true, name: true } } } } } })]);
-    return page(rows.map((u) => this.row(u, actor)), total, q);
+    // « Appareils » (BO-02g): the sessions each person has open — one per browser or phone still signed in
+    const open = rows.length ? await prisma.refreshToken.findMany({ where: { userId: { in: rows.map((u) => u.id) }, revokedAt: null, expiresAt: { gt: new Date() } }, distinct: ['familyId'], select: { userId: true } }) : [];
+    return page(rows.map((u) => ({ ...this.row(u, actor), openSessions: open.filter((s) => s.userId === u.id).length })), total, q);
   }
 
   private row(u: Prisma.UserGetPayload<{ include: { memberships: { include: { workspace: { select: { id: true; name: true } } } } } }>, actor: AdminActor): AdminUserRowDto {
@@ -106,6 +108,7 @@ export class AdminUsersService {
       firstName: u.firstName,
       lastName: u.lastName,
       email: u.email,
+      avatarUrl: u.avatarUrl ?? null,
       phone: u.phone,
       emailVerified: !!u.emailVerifiedAt,
       totpEnabled: u.totpEnabled,
@@ -261,6 +264,7 @@ export class AdminUsersService {
           firstName: u.firstName,
           lastName: u.lastName,
           email: u.email,
+          avatarUrl: u.avatarUrl ?? null,
           platformRole: u.platformRole,
           totpEnabled: u.totpEnabled,
           accessBlocked: u.status !== 'active' || (!u.totpEnabled && !twoFaExempt(u.email)),

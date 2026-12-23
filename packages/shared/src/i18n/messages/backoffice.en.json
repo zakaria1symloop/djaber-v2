@@ -122,5 +122,18 @@
   "nav.bo.settings": "Configuration",
   "nav.bo.shops": "Shops",
   "nav.bo.social": "Social networks",
-  "nav.bo.support": "Support"
+  "nav.bo.support": "Support",
+  "bo.filter.relation.search": "Search: {what}",
+  "bo.filter.relation.none": "No result",
+  "bo.filter.relation.loading": "Searching…",
+  "bo.filter.relation.more": "First results only: type a name to see others.",
+  "bo.thumb.none": "No picture",
+  "bo.thumb.photos": "{count, plural, =0 {no photo} one {# photo} other {# photos}}",
+  "bo.filter.all": "All filters",
+  "bo.filter.allCount": "All filters · {count}",
+  "bo.filter.set": "{count, plural, =0 {No filter set} one {# filter set} other {# filters set}}",
+  "bo.filter.see": "See {what}",
+  "bo.filter.nothing": "No filter is set.",
+  "bo.filter.group.main": "List",
+  "bo.filter.searchIn": "Search: {what}"
 }

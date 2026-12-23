@@ -2,7 +2,8 @@
 // BO-09e — « Calculateur » (Figma `1163:46495`, docs/specs/15-back-office-v3.md §5.6): the price calculator of the credits
 // (assumptions → real cost, revenue and margin of a message, an image and a voice note; `POST /admin/ai-pricing/simulate`,
 // nothing saved) and « Enregistrer une version de grille » (`POST /admin/ai-pricing/versions`, the dialog of the previous
-// admin), then ONE list: every pricing version with the one in force (`GET /admin/bo/ai/pricing-versions`).
+// admin), then ONE list: every pricing version with the one in force, filtered by the administrator who saved it — a
+// picker that lists the platform team (`GET /admin/bo/ai/pricing-versions`).
 import type { AiPricingDto, AiPricingSimulateInput, AiPricingSimulationDto, BoAiPricingVersionDto } from '@djaber/shared';
 import { ActionsMenu, Button, Field, FrameNote, Input, ListSkeleton, MonoChip, OpsKpiTile, OpsPanel, toast, type Column } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
@@ -11,12 +12,14 @@ import { AdminQueryError } from '@/features/admin/admin-page';
 import { calcErrors, calcNumber, type CalcForm } from '@/features/admin/ai/calculator';
 import { PricingVersionDialog } from '@/features/admin/ai/dialogs';
 import { adminWrite, useAdminGet, useAdminInvalidate, useAdminList } from '@/features/admin/api';
-import { AdminListBody } from '@/features/admin/list-kit';
+import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
 import { usePlatform } from '@/features/admin/platform';
 import { Num, shortName, useFormats } from '@/features/admin/ui';
 import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
+import { useBoRelationFilter } from '../relation-filter';
+import { aiFilterGroups } from './parts';
 import { BO_AI_PRICING_LIST } from './specs';
 
 const EMPTY: CalcForm = { usdToDzd: '', creditPriceDzd: '', avgTokensPerMessage: '', targetMarginPct: '', text: '', image: '', voice: '' };
@@ -31,6 +34,8 @@ export function CalculatorTab() {
   const list = useListState(BO_AI_PRICING_LIST);
   const pricing = useAdminGet<AiPricingDto>('/admin/ai-pricing');
   const versions = useAdminList<Version>('/admin/bo/ai/pricing-versions', list.apiQuery());
+  const savedBy = useBoRelationFilter(list, { key: 'createdById', label: t('bo.ai.filter.savedBy'), entity: 'admin' });
+  const quick: AdminFilter[] = [{ ...savedBy, group: aiFilterGroups(t).version }];
   const invalidate = useAdminInvalidate();
   const [form, setForm] = useState<CalcForm>(EMPTY);
   // the figures on screen are those of other values since the last edit; errors show on a field once it is edited
@@ -168,12 +173,11 @@ export function CalculatorTab() {
         )}
       </OpsPanel>
 
-      <div className="flex items-center justify-between gap-3">
-        <div className="ts-label-micro uppercase text-text-muted">{t('bo.ai.calc.versions')}</div>
-        {versions.data ? <span className="ts-label-micro text-text-muted" data-testid="list-count">{t('admin.common.count', { count: versions.data.total })}</span> : null}
-      </div>
+      <div className="ts-label-micro uppercase text-text-muted">{t('bo.ai.calc.versions')}</div>
+      <AdminFilterBar list={list} quick={quick} count={versions.data ? t('admin.common.count', { count: versions.data.total }) : undefined} />
       <AdminListBody
         testId="bo-ai-pricing-list"
+        filters={quick}
         query={versions}
         list={list}
         columns={columns}

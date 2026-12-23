@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { AdminQueryError } from '@/features/admin/admin-page';
 import { useAdminGet } from '@/features/admin/api';
 import { useFormats } from '@/features/admin/ui';
+import { BoThumb } from '@/features/backoffice/kit';
 import { Link } from '@/i18n/navigation';
 import { useT, type TFunction } from '@/lib/i18n';
 import { actionKey, changedFields, deviceOf, journalOrigin, roleKey, sessionMinutes, sessionOpen, shownValue } from './logic';
@@ -86,13 +87,20 @@ export function JournalSheet({ id, onClose, onSession }: { id: string | null; on
         <div className="flex flex-col gap-5" data-testid="bo-journal-detail">
           <dl className="flex flex-col gap-4">
             <Block label={t('bo.journal.col.who')} chip={origin ? <MonoChip tone={ORIGIN_TONE[origin]}>{t(`bo.journal.origin.chip.${origin}`)}</MonoChip> : null}>
-              {actorName(d, t)}
-              {role ? <span className="font-normal text-text-secondary"> · {role}</span> : null}
+              <span className="flex min-w-0 items-center gap-2">
+                {/* a person has a photo; the system, the AI and an API key have none */}
+                {d.actor.id ? <BoThumb src={d.actor.avatarUrl} name={actorName(d, t)} size={28} /> : null}
+                <span className="min-w-0">
+                  {actorName(d, t)}
+                  {role ? <span className="font-normal text-text-secondary"> · {role}</span> : null}
+                </span>
+              </span>
             </Block>
             {ws || session ? (
               <Block label={t('bo.journal.detail.where')} chip={session ? <MonoChip tone="warning">{t('bo.journal.inShop.chip')}</MonoChip> : null}>
-                <span data-testid="bo-journal-detail-where">
-                  {session ? t(`bo.journal.detail.inShop.${session.mode}`, { shop: ws?.name ?? '—' }) : t('bo.journal.detail.shop', { shop: ws?.name ?? '—' })}
+                <span data-testid="bo-journal-detail-where" className="flex min-w-0 items-center gap-2">
+                  {ws ? <BoThumb src={ws.logoUrl} name={ws.name} size={28} /> : null}
+                  <span className="min-w-0">{session ? t(`bo.journal.detail.inShop.${session.mode}`, { shop: ws?.name ?? '—' }) : t('bo.journal.detail.shop', { shop: ws?.name ?? '—' })}</span>
                 </span>
               </Block>
             ) : null}

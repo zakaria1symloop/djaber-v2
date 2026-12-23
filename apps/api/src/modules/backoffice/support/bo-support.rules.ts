@@ -48,13 +48,17 @@ export type BoSupportDeletionLite = {
   /** accounts: the e-mail (search only) */
   email: string | null;
   /** shops of the row: the one a customer request is limited to, the ones the merchant belongs to */
-  workspaces: { id: string; name: string }[];
+  workspaces: { id: string; name: string; logoUrl?: string | null }[];
+  /** accounts: the merchant who asks; customer data: nobody (the customer has no account) */
+  userId?: string | null;
+  /** the administrator who registered the request (customer data) or last acted on it (accounts) */
+  adminId?: string | null;
 };
 
 const dayStart = (day: string) => new Date(`${day}T00:00:00+01:00`).getTime();
 const norm = (s: string) => s.toLocaleLowerCase('fr');
 
-export const boSupportFilterDeletions = (rows: BoSupportDeletionLite[], q: Pick<BoSupportDeletionsQuery, 'kind' | 'origin' | 'state' | 'workspaceId' | 'requestedFrom' | 'requestedTo' | 'q'>): BoSupportDeletionLite[] => {
+export const boSupportFilterDeletions = (rows: BoSupportDeletionLite[], q: Pick<BoSupportDeletionsQuery, 'kind' | 'origin' | 'state' | 'workspaceId' | 'userId' | 'adminId' | 'requestedFrom' | 'requestedTo' | 'q'>): BoSupportDeletionLite[] => {
   const from = q.requestedFrom ? dayStart(q.requestedFrom) : null;
   const to = q.requestedTo ? dayStart(q.requestedTo) + 86_400_000 : null;
   const needle = q.q ? norm(q.q) : null;
@@ -63,6 +67,8 @@ export const boSupportFilterDeletions = (rows: BoSupportDeletionLite[], q: Pick<
     if (q.origin?.length && !q.origin.includes(r.origin)) return false;
     if (q.state?.length && !q.state.includes(r.state)) return false;
     if (q.workspaceId && !r.workspaces.some((w) => w.id === q.workspaceId)) return false;
+    if (q.userId && r.userId !== q.userId) return false;
+    if (q.adminId && r.adminId !== q.adminId) return false;
     const at = r.requestedAt.getTime();
     if (from !== null && at < from) return false;
     if (to !== null && at >= to) return false;
@@ -107,6 +113,27 @@ export const boSupportDeletionValues: Record<string, (r: BoSupportDeletionLite) 
 export const boSupportCannedLocales = (body: unknown): string[] => {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   return ['fr', 'ar', 'en'].filter((l) => typeof b[l] === 'string' && (b[l] as string).trim().length > 0);
+};
+
+/** The filters of the canned replies the database cannot apply (the texts are one JSON value, the use is counted apart). */
+export const boSupportFilterCanned = <T extends { category: string | null; body: unknown; used30d: number; updatedAt: string; createdBy: { id: string } }>(
+  rows: T[],
+  q: { category?: string[]; locale?: string; missingLocale?: string; unused?: boolean; createdById?: string; updatedFrom?: string; updatedTo?: string },
+): T[] => {
+  const from = q.updatedFrom ? dayStart(q.updatedFrom) : null;
+  const to = q.updatedTo ? dayStart(q.updatedTo) + 86_400_000 : null;
+  return rows.filter((c) => {
+    if (q.category?.length && (c.category === null || !q.category.includes(c.category))) return false;
+    const locales = boSupportCannedLocales(c.body);
+    if (q.locale && !locales.includes(q.locale)) return false;
+    if (q.missingLocale && locales.includes(q.missingLocale)) return false;
+    if (q.unused && c.used30d > 0) return false;
+    if (q.createdById && c.createdBy.id !== q.createdById) return false;
+    const at = new Date(c.updatedAt).getTime();
+    if (from !== null && at < from) return false;
+    if (to !== null && at >= to) return false;
+    return true;
+  });
 };
 
 export const boSupportIncidentRank = { status: (s: string) => (IncidentStatusValues as readonly string[]).indexOf(s), severity: (s: string) => (IncidentSeverityValues as readonly string[]).indexOf(s) };

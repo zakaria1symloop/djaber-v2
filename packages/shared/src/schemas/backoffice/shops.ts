@@ -1,7 +1,7 @@
 // New back office (m12, docs/specs/15-back-office-v3.md) — area « shops »: zod schemas and DTO types of the `admin/bo/shops/…` routes.
 // Every exported name starts with `BoShops` (one flat namespace in `@djaber/shared`).
 import { z } from 'zod';
-import { OrderSourceValues, OrderStatusValues, ShipmentProviderValues } from '../../enums';
+import { ChannelPlatformValues, ChannelStatusValues, OrderSourceValues, OrderStatusValues, ShipmentProviderValues } from '../../enums';
 import { WILAYA_COUNT } from '../../geo';
 
 const csv = <T extends z.ZodTypeAny>(item: T) => z.preprocess((v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v), z.array(item));
@@ -40,6 +40,11 @@ export const BoShopsOrdersQuerySchema = z
     channelId: z.string().uuid('validation.id').optional(),
     /** delivery wilaya (1–58) */
     wilayaId: z.coerce.number().int().min(1).max(WILAYA_COUNT).optional(),
+    // owner's test of 23/12 (a list is filtered by its relations) — records picked by id:
+    /** the member of the shop who created the order by hand */
+    createdById: z.string().uuid('validation.id').optional(),
+    /** the AI agent that created the order */
+    agentId: z.string().uuid('validation.id').optional(),
     from: day.optional(),
     to: day.optional(),
     /** order number */
@@ -64,8 +69,13 @@ export type BoShopsOrderRowDto = {
   wilayaId: number | null;
   /** courier of the latest parcel; null while no parcel exists */
   courier: (typeof ShipmentProviderValues)[number] | null;
-  /** the page the order came from */
-  page: { id: string; name: string; platform: string } | null;
+  /** the page the order came from (`avatarUrl` absent when Meta gave no picture) */
+  page: { id: string; name: string; platform: string; avatarUrl?: string } | null;
+  /**
+   * « Créée par »: the member of the shop who typed the order (`member`) or the AI agent that took it (`agent`); null for
+   * an order that came by the API, an import or the public page. A member of the shop's team, never the customer.
+   */
+  createdBy: { kind: 'member'; id: string; name: string; avatarUrl?: string } | { kind: 'agent'; id: string; name: string } | null;
 };
 
 /** `meta.stats` of `GET /admin/bo/shops/:id/orders` — the shop's figures over the period (they do not follow the list filters). */
@@ -88,6 +98,55 @@ export type BoShopsOrdersStatsDto = {
   averageBasket: number | null;
   /** parcels created in the period, per courier */
   byCourier: { provider: (typeof ShipmentProviderValues)[number]; parcels: number; delivered: number; returned: number }[];
+};
+
+// --- BO-02h « Agents IA & pages »: the pages of one shop ------------------------------------------------------------------------
+/** Days the figures of a page cover (« RÉPONSES 30 J »). */
+export const BO_SHOPS_PAGES_DAYS = 30;
+/** Sort fields of `GET /admin/bo/shops/:id/pages` (`sort=name` by default). */
+export const BO_SHOPS_PAGE_SORTS = ['name', 'platform', 'agent', 'status', 'replies', 'orders', 'ratePct', 'reported', 'connectedAt', 'lastMessageAt'] as const;
+/**
+ * `GET /admin/bo/shops/:id/pages` (`admin.workspaces.read`) — the Facebook and Instagram pages of one shop with the AI
+ * agent that answers on each and what it did over the last `BO_SHOPS_PAGES_DAYS` days.
+ */
+export const BoShopsPagesQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(25),
+    sort: z.string().regex(/^-?[a-zA-Z0-9]+$/, 'validation.invalid').optional(),
+    platform: csv(z.enum(ChannelPlatformValues)).optional(),
+    status: csv(z.enum(ChannelStatusValues)).optional(),
+    /** the AI agent that answers on the page */
+    agentId: z.string().uuid('validation.id').optional(),
+    /** « Sans agent »: the pages no agent answers on */
+    noAgent: z.preprocess((v) => (v === 'true' || v === '1' ? true : v === 'false' || v === '0' ? false : v), z.boolean()).optional(),
+    /** name of the page or its Meta id */
+    q: z.string().trim().max(60, 'validation.length').optional(),
+  })
+  .strict();
+export type BoShopsPagesQuery = z.infer<typeof BoShopsPagesQuerySchema>;
+/**
+ * One page of the shop. `replies`: answers of the AI on the page over the last 30 days (a run that failed is not one);
+ * `orders`: orders the AI took from the page; `ratePct`: orders ÷ answers; `reported`: reports opened on a conversation
+ * of the page — all over the same 30 days. Counts only: never a customer, never the words of a message.
+ */
+export type BoShopsPageRowDto = {
+  id: string;
+  name: string;
+  /** the picture of the page; absent when Meta gave none */
+  avatarUrl?: string;
+  platform: (typeof ChannelPlatformValues)[number];
+  status: (typeof ChannelStatusValues)[number];
+  /** the id Meta gives the page */
+  externalId: string;
+  pausedReason: string | null;
+  agent: { id: string; name: string; status: string } | null;
+  replies: number;
+  orders: number;
+  ratePct: number | null;
+  reported: number;
+  connectedAt: string;
+  lastMessageAt: string | null;
 };
 
 /** Bounds of a period in Africa/Algiers days: the days asked for, else the last `BO_SHOPS_ORDERS_DEFAULT_DAYS` days ending `today`. */

@@ -45,6 +45,8 @@ export const BoSettingsContentsQuerySchema = z
     category: z.string().trim().min(1).max(80, 'validation.length').optional(),
     target: z.string().trim().max(40, 'validation.length').optional(),
     updatedById: z.string().uuid('validation.id').optional(),
+    /** the administrator who created the entry (owner's test of 23/12: a list is filtered by its relations) */
+    createdById: z.string().uuid('validation.id').optional(),
     from: day.optional(),
     to: day.optional(),
     q,
@@ -77,14 +79,19 @@ export const BO_SETTINGS_FAILED_JOBS_CAP = 500;
 /**
  * `GET /admin/bo/settings/failed-jobs` (`admin.health.read`) — the failed jobs of every queue in one list (the existing
  * `GET /admin/queues/:name/failed` reads one queue and takes no filter). `queue`: names of queues; `from` / `to`: the day
- * of the failure (Africa/Algiers); `q`: part of the job name or of the error.
+ * of the failure (Africa/Algiers); `q`: part of the job name or of the error; `workspaceId`: the shop the job worked
+ * for (the `workspaceId` of its payload — a job of the platform itself has none).
  */
 export const BoSettingsFailedJobsQuerySchema = z
-  .object({ ...paging, sort: sort(BO_SETTINGS_FAILED_JOB_SORTS), queue: csv(z.string().trim().min(1).max(40)).optional(), from: day.optional(), to: day.optional(), q })
+  .object({ ...paging, sort: sort(BO_SETTINGS_FAILED_JOB_SORTS), queue: csv(z.string().trim().min(1).max(40)).optional(), workspaceId: z.string().uuid('validation.id').optional(), from: day.optional(), to: day.optional(), q })
   .strict();
 export type BoSettingsFailedJobsQuery = z.infer<typeof BoSettingsFailedJobsQuerySchema>;
-/** A row of the list: the job without its payload and its trace (read with `GET /admin/queues/failed/:jobId`). Reasons are masked as there. */
-export type BoSettingsFailedJobRowDto = Omit<FailedJobDto, 'data' | 'stacktrace'>;
+/**
+ * A row of the list: the job without its payload and its trace (read with `GET /admin/queues/failed/:jobId`). Reasons are
+ * masked as there. `workspace`: the shop the job worked for, with its picture; null for a job of the platform itself or
+ * of a shop that no longer exists.
+ */
+export type BoSettingsFailedJobRowDto = Omit<FailedJobDto, 'data' | 'stacktrace'> & { workspace?: { id: string; name: string; logoUrl: string | null } | null };
 /** `meta`: the failed count of every queue (the options of the « File » filter), and whether a queue holds more than the list reads. */
 export type BoSettingsFailedJobsMeta = { queues: { name: string; failed: number }[]; capped: boolean; cap: number };
 /** `POST /admin/bo/settings/failed-jobs/:jobId/discard` (`admin.health.write`) — removes ONE failed job for good (no replay). */

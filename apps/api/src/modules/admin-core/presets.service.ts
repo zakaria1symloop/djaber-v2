@@ -93,8 +93,12 @@ export class PresetAdminService {
   private readonly include = { versions: { include: { publishedBy: { select: userSelect } }, orderBy: { version: 'desc' as const } } };
 
   async list(actor: AdminActor): Promise<AgentPresetAdminDto[]> {
-    const [rows, counts] = await Promise.all([prisma.agentPreset.findMany({ include: this.include, orderBy: [{ archivedAt: { sort: 'asc', nulls: 'first' } }, { sortOrder: 'asc' }] }), prisma.agent.groupBy({ by: ['presetId'], where: { deletedAt: null, presetId: { not: null } }, _count: { _all: true } })]);
-    return rows.map((p) => this.dto(p, counts.find((c) => c.presetId === p.id)?._count._all ?? 0, actor, false));
+    // one line per (template, shop): its agents — summed for « agents », counted for « shops » (back office BO-09g)
+    const [rows, counts] = await Promise.all([prisma.agentPreset.findMany({ include: this.include, orderBy: [{ archivedAt: { sort: 'asc', nulls: 'first' } }, { sortOrder: 'asc' }] }), prisma.agent.groupBy({ by: ['presetId', 'workspaceId'], where: { deletedAt: null, presetId: { not: null } }, _count: { _all: true } })]);
+    return rows.map((p) => {
+      const mine = counts.filter((c) => c.presetId === p.id);
+      return { ...this.dto(p, mine.reduce((sum, c) => sum + c._count._all, 0), actor, false), shops: mine.length };
+    });
   }
 
   private async row(id: string) {

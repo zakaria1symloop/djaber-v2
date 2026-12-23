@@ -4,7 +4,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { keyOfUrl, StorageService } from '../../../core/storage/storage.service';
 import { attachmentName } from '../../uploads/image-upload.service';
-import { prisma, Prisma, TenantContext, type SupportTicket, type TicketStatus, type Tx } from '@djaber/db';
+import { prisma, Prisma, TenantContext, type SubscriptionStatus, type SupportTicket, type TicketStatus, type Tx } from '@djaber/db';
 import {
   TICKET_AUTO_CLOSE_DAYS,
   TICKET_SLA_HOURS,
@@ -102,7 +102,7 @@ const ticketInclude = {
   messages: { orderBy: [{ at: 'asc' }, { id: 'asc' }], include: { author: userRefSelect } },
   user: { select: { id: true, firstName: true, lastName: true, avatarUrl: true, email: true, lastSeenPlatform: true } },
   assignee: userRefSelect,
-  workspace: { select: { id: true, name: true, status: true } },
+  workspace: { select: { id: true, name: true, status: true, logoUrl: true } },
   incident: { select: { id: true, title: true } },
 } as const satisfies Prisma.SupportTicketInclude;
 type TicketRow = Prisma.SupportTicketGetPayload<{ include: typeof ticketInclude }>;
@@ -437,7 +437,7 @@ export class SupportTicketService implements OnModuleInit {
       satisfactionNote: t.satisfactionNote,
       messages: withMessages ? t.messages.map((m) => this.presentMessage(m, true)) : [],
       context: (t.context ?? {}) as Record<string, string>,
-      workspace: t.workspace ? { id: t.workspace.id, name: t.workspace.name, plan, status: t.workspace.status } : null,
+      workspace: t.workspace ? { id: t.workspace.id, name: t.workspace.name, plan, status: t.workspace.status, logoUrl: t.workspace.logoUrl ?? null } : null,
       user: { ...toUserRef(t.user)!, email: t.user.email, role, platform: t.user.lastSeenPlatform ?? t.channel },
       assignee: toUserRef(t.assignee),
       firstResponseAt: iso(t.firstResponseAt),
@@ -468,6 +468,16 @@ export class SupportTicketService implements OnModuleInit {
     if (q.planSlug?.length) {
       const subs = await prisma.subscription.findMany({ where: { status: { in: ['trial', 'active', 'dunning'] }, plan: { slug: { in: q.planSlug } } }, select: { workspaceId: true } });
       and.push({ workspaceId: { in: [...new Set(subs.map((s) => s.workspaceId))] } });
+    }
+    // new back office (15 §5.4): the relations of a ticket, picked among the records — who opened it, its incident, the offer of its shop
+    if (q.userId) and.push({ userId: q.userId });
+    if (q.incidentId) and.push({ incidentId: q.incidentId });
+    if (q.planId?.length) {
+      const live = { status: { in: ['trial', 'active', 'dunning'] as SubscriptionStatus[] } };
+      // a shop without a running subscription is on the free offer (`presentAdmin`): the free offer names those shops too
+      const free = await prisma.plan.count({ where: { id: { in: q.planId }, slug: 'free' } });
+      const onPlan: Prisma.SupportTicketWhereInput = { workspace: { subscriptions: { some: { ...live, planId: { in: q.planId } } } } };
+      and.push(free ? { OR: [onPlan, { workspace: { subscriptions: { none: live } } }] } : onPlan);
     }
     if (q.q) and.push({ OR: [{ number: { contains: q.q, mode: 'insensitive' } }, { subject: { contains: q.q, mode: 'insensitive' } }, { workspace: { name: { contains: q.q, mode: 'insensitive' } } }, { user: { email: { contains: q.q, mode: 'insensitive' } } }] });
     return and.length ? { AND: and } : {};

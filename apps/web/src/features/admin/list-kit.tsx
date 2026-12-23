@@ -3,12 +3,13 @@
 // count on the end side), active chips, then exactly one of skeleton / error / empty / filtered-empty / table, the
 // offline banner over stale data, pagination 25/50/100. Every value lives in the URL (`useListState`).
 import { formatDateTime, type AppLocale } from '@djaber/shared';
-import { ActiveFilters, Button, Card, cn, DataTable, EmptyState, FilterChips, FilterDateRange, FilterDropdown, FilterGroup, FilterPanel, FilterRange, SearchInput, type Column, type FilterOption } from '@djaber/ui';
+import { ActiveFilters, Button, Card, cn, DataTable, EmptyState, FilterCheckList, FilterChips, FilterDateRange, FilterDropdown, FilterGroup, FilterPanel, FilterRange, SearchInput, Switch, type Column, type FilterOption } from '@djaber/ui';
 import type { UseQueryResult } from '@tanstack/react-query';
-import { SlidersHorizontal } from 'lucide-react';
+import { CalendarDays, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ListFilteredEmpty, ListLoading, OfflineBanner } from '@/components/global-states';
 import { ListPagination } from '@/features/catalog/ui';
+import { usePathname } from '@/i18n/navigation';
 import { apiSession } from '@/lib/api';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { filterList, filterText } from '@/lib/list-state';
@@ -16,14 +17,24 @@ import type { ListController } from '@/lib/use-list-state';
 import { AdminQueryError } from './admin-page';
 import type { AdminList } from './api';
 
-export type AdminFilter =
-  /** `chipLabel`: name used on the active chip when `label` already shows the value (« Période : 7 j » — J13-9) */
-  | { kind: 'multi' | 'single'; key: string; label: string; chipLabel?: string; options: FilterOption[] }
-  | { kind: 'range'; key: string; label: string; min: string; max: string; unit?: string }
-  | { kind: 'date'; key: string; label: string; from: string; to: string }
-  | { kind: 'toggle'; key: string; label: string }
-  /** free body (entity pickers); `active` = number shown on the chip, `chip` = label of the active chip */
-  | { kind: 'custom'; key: string; label: string; render: () => ReactNode; active: number; chip?: string; clear: () => void };
+/**
+ * `group`: the section of « Tous les filtres » the filter sits in — the record it belongs to (« Boutique », « Abonnement »,
+ * « IA, réseaux et livraison »…). The back office groups its panel by it (docs/specs/15-back-office-v3.md §3).
+ */
+type Grouped = { group?: string };
+export type AdminFilter = Grouped &
+  (
+    | /** `chipLabel`: name used on the active chip when `label` already shows the value (« Période : 7 j » — J13-9) */
+    { kind: 'multi' | 'single'; key: string; label: string; chipLabel?: string; options: FilterOption[] }
+    | { kind: 'range'; key: string; label: string; min: string; max: string; unit?: string }
+    | { kind: 'date'; key: string; label: string; from: string; to: string }
+    | { kind: 'toggle'; key: string; label: string; hint?: string }
+    /** free body (entity pickers); `active` = number shown on the chip, `chip` = label of the active chip */
+    | { kind: 'custom'; key: string; label: string; render: () => ReactNode; active: number; chip?: string; clear: () => void }
+  );
+
+/** The new back office (`/backoffice/*`) draws the complete filter panel of its Figma frames; the old admin keeps its own. */
+const useBackoffice = () => usePathname().startsWith('/backoffice');
 
 /** True while the browser (or the API client) reports no connection. */
 export function useOnline() {
@@ -46,12 +57,32 @@ export function useOnline() {
   return online;
 }
 
-function FilterBody({ f, list }: { f: AdminFilter; list: ListController }) {
+/** Options above this number are listed with a search box instead of chips. */
+const CHIPS_MAX = 6;
+
+function FilterBody({ f, list, where = 'panel' }: { f: AdminFilter; list: ListController; where?: 'dropdown' | 'panel' }) {
   const t = useT();
+  const bo = useBackoffice();
   const s = list.state;
   if (f.kind === 'custom') return <>{f.render()}</>;
-  if (f.kind === 'multi' || f.kind === 'single')
-    return <FilterChips label={f.label} multiple={f.kind === 'multi'} options={f.options} value={filterList(s, f.key)} onChange={(v) => list.setFilter(f.key, f.kind === 'multi' ? v : (v[0] ?? null))} />;
+  if (f.kind === 'multi' || f.kind === 'single') {
+    const value = filterList(s, f.key);
+    // back office: a dropdown is a check list (Figma BO-02c); a long list is searched (wilayas, models, actions)
+    if (bo && (where === 'dropdown' || f.options.length > CHIPS_MAX))
+      return (
+        <div className={where === 'dropdown' ? 'w-64 max-w-full' : undefined}>
+          <FilterCheckList
+            options={f.options}
+            value={value}
+            onChange={(next) => list.setFilter(f.key, f.kind === 'multi' ? (next.length ? next : null) : (next.filter((v) => !value.includes(v)).slice(-1)[0] ?? null))}
+            searchPlaceholder={f.options.length > CHIPS_MAX ? t('bo.filter.searchIn', { what: f.label }) : undefined}
+            emptyLabel={t('bo.filter.relation.none')}
+            maxHeight={where === 'dropdown' ? 280 : 200}
+          />
+        </div>
+      );
+    return <FilterChips label={f.label} multiple={f.kind === 'multi'} options={f.options} value={value} onChange={(v) => list.setFilter(f.key, f.kind === 'multi' ? v : (v[0] ?? null))} />;
+  }
   if (f.kind === 'range')
     return (
       <FilterRange
@@ -74,7 +105,29 @@ function FilterBody({ f, list }: { f: AdminFilter; list: ListController }) {
         labels={{ from: t('common.from'), to: t('common.to'), presets: f.label }}
       />
     );
+  if (bo)
+    return (
+      <label className="flex cursor-pointer items-start justify-between gap-4" data-testid={`filter-switch-${f.key}`}>
+        <span className="min-w-0">
+          <span className="block text-[14px]">{f.label}</span>
+          {f.kind === 'toggle' && f.hint ? <span className="mt-0.5 block ts-label-meta text-text-muted">{f.hint}</span> : null}
+        </span>
+        <Switch checked={s.filters[f.key] === true} onCheckedChange={(v) => list.setFilter(f.key, v ? true : null)} label={f.label} />
+      </label>
+    );
   return <FilterChips label={f.label} options={[{ value: '1', label: f.label }]} value={s.filters[f.key] === true ? ['1'] : []} onChange={(v) => list.setFilter(f.key, v.length ? true : null)} />;
+}
+
+/** The sections of « Tous les filtres », in the order the filters name them; a filter with no group joins the first one. */
+export function filterSections(filters: AdminFilter[], fallback: string): { label: string; filters: AdminFilter[] }[] {
+  const sections: { label: string; filters: AdminFilter[] }[] = [];
+  for (const f of filters) {
+    const label = f.group ?? sections[0]?.label ?? fallback;
+    const at = sections.find((x) => x.label === label);
+    if (at) at.filters.push(f);
+    else sections.push({ label, filters: [f] });
+  }
+  return sections;
 }
 
 const activeOf = (f: AdminFilter, list: ListController): number => {
@@ -86,36 +139,70 @@ const activeOf = (f: AdminFilter, list: ListController): number => {
   return s.filters[f.key] === true ? 1 : 0;
 };
 
-/** search · quick dropdowns · Filtres (n) · count on the end side; no `search` = a list whose API has no `q` (no search box) */
+/**
+ * search · quick dropdowns · Filtres (n) · count on the end side; no `search` = a list whose API has no `q` (no search box).
+ * In the back office the panel is « Tous les filtres » (Figma BO-02c, BO-00b): EVERY filter of the list — the ones of the
+ * row and the others — in sections named after the record they belong to, switches for yes/no filters, how many are set
+ * and how many lines they leave, « Tout effacer » greyed when nothing is set.
+ */
 export function AdminFilterBar({ list, search, quick, panel = [], count, end }: { list: ListController; search?: string; quick: AdminFilter[]; panel?: AdminFilter[]; count?: string; end?: ReactNode }) {
   const t = useT();
+  const bo = useBackoffice();
   const [open, setOpen] = useState(false);
+  const all = [...quick, ...panel];
+  const active = all.reduce((n, f) => n + (activeOf(f, list) ? 1 : 0), 0);
+  const inPanel = bo ? all : panel;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         {search !== undefined ? <SearchInput value={list.state.q} onChange={(q) => list.set({ q })} label={t('action.search')} placeholder={search} clearLabel={t('list.clearSearch')} className="min-w-56 flex-1 md:max-w-80" /> : null}
         {quick.map((f) => (
-          <FilterDropdown key={f.key} label={f.label} count={activeOf(f, list) || undefined}>
-            <FilterBody f={f} list={list} />
+          <FilterDropdown key={f.key} label={f.label} count={activeOf(f, list) || undefined} icon={bo && f.kind === 'date' ? <CalendarDays className="size-4 text-text-muted" aria-hidden /> : undefined}>
+            <FilterBody f={f} list={list} where="dropdown" />
           </FilterDropdown>
         ))}
-        {panel.length ? (
-          <Button onClick={() => setOpen(true)} data-testid="open-filters">
+        {inPanel.length ? (
+          <Button onClick={() => setOpen(true)} data-testid="open-filters" className={bo && active ? 'border-line-lit' : undefined}>
             <SlidersHorizontal className="size-4" aria-hidden />
-            {list.activeCount ? t('action.filtersCount', { count: list.activeCount }) : t('action.filters')}
+            {bo ? (active ? t('bo.filter.allCount', { count: active }) : t('bo.filter.all')) : list.activeCount ? t('action.filtersCount', { count: list.activeCount }) : t('action.filters')}
           </Button>
         ) : null}
         {end}
         {count ? <span className="ms-auto ts-label-micro text-text-muted" data-testid="list-count">{count}</span> : null}
       </div>
-      <AdminActiveChips list={list} filters={[...quick, ...panel]} />
-      {panel.length ? (
-        <FilterPanel open={open} onClose={() => setOpen(false)} title={t('action.filters')} resetLabel={t('action.clearAll')} onReset={() => clearFilters(list)} applyLabel={t('action.apply')} closeLabel={t('action.close')}>
-          {panel.map((f) => (
-            <FilterGroup key={f.key} label={f.label}>
-              <FilterBody f={f} list={list} />
-            </FilterGroup>
-          ))}
+      <AdminActiveChips list={list} filters={all} />
+      {inPanel.length ? (
+        <FilterPanel
+          open={open}
+          onClose={() => setOpen(false)}
+          title={bo ? t('bo.filter.all') : t('action.filters')}
+          summary={bo ? [t('bo.filter.set', { count: active }), count].filter(Boolean).join(' · ') : undefined}
+          resetLabel={t('action.clearAll')}
+          onReset={() => clearFilters(list)}
+          resetDisabledReason={bo && !active && !list.state.q.trim() ? t('bo.filter.nothing') : undefined}
+          applyLabel={bo && count ? t('bo.filter.see', { what: count.toLocaleLowerCase() }) : t('action.apply')}
+          closeLabel={t('action.close')}
+        >
+          {bo
+            ? filterSections(inPanel, t('bo.filter.group.main')).map((section) => (
+                <section key={section.label} className="flex flex-col gap-4" data-testid="filter-section">
+                  <h3 className="border-b border-line-hairline pb-1.5 ts-label-micro uppercase tracking-[0.14em] text-text-secondary">{section.label}</h3>
+                  {section.filters.map((f) =>
+                    f.kind === 'toggle' ? (
+                      <FilterBody key={f.key} f={f} list={list} />
+                    ) : (
+                      <FilterGroup key={f.key} label={f.label}>
+                        <FilterBody f={f} list={list} />
+                      </FilterGroup>
+                    ),
+                  )}
+                </section>
+              ))
+            : inPanel.map((f) => (
+                <FilterGroup key={f.key} label={f.label}>
+                  <FilterBody f={f} list={list} />
+                </FilterGroup>
+              ))}
         </FilterPanel>
       ) : null}
     </div>

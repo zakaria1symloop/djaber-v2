@@ -25,6 +25,8 @@ import { usePlatform } from '@/features/admin/platform';
 import { useFormats } from '@/features/admin/ui';
 import { useT, type TFunction } from '@/lib/i18n';
 import type { ListController } from '@/lib/use-list-state';
+import { BoIdentity } from '../kit';
+import { useBoRelationFilter } from '../relation-filter';
 import { BO_REPORTS_DEFAULT_PERIOD, canExport, exportRangeProblem, exportState, type ExportState } from './logic';
 
 const PATH = '/admin/bo/reports/exports';
@@ -50,12 +52,16 @@ export function ExportsTab({ list }: { list: ListController }) {
     return () => window.clearInterval(h);
   }, [preparing, refetch]);
 
+  // BO-11i: Rapport · Demandé par · DU → AU; the state of the file is in « Tous les filtres ». « Demandé par » is a member
+  // of the platform team, picked among them (filters by relation, owner's test of 23/12/2026).
+  const g = { file: t('bo.reports.section.export'), who: t('bo.reports.section.requester') };
+  const requester = useBoRelationFilter(list, { key: 'requestedById', label: t('bo.reports.exports.filter.requestedBy'), entity: 'admin' });
   const quick: AdminFilter[] = [
-    { kind: 'multi', key: 'report', label: t('bo.reports.exports.filter.report'), options: BoReportsExportKindValues.map((k) => ({ value: k, label: exportKindLabel(t, k) })) },
-    { kind: 'single', key: 'requestedById', label: t('bo.reports.exports.filter.requestedBy'), options: (query.data?.meta.requesters ?? []).map((u) => ({ value: u.id, label: `${u.firstName} ${u.lastName}`.trim() })) },
-    { kind: 'multi', key: 'status', label: t('bo.reports.exports.filter.status'), options: BoReportsExportStatusValues.map((s) => ({ value: s, label: t(`bo.reports.exports.status.${s}`) })) },
-    { kind: 'date', key: 'created', label: t('bo.reports.exports.filter.date'), from: 'from', to: 'to' },
+    { kind: 'multi', key: 'report', label: t('bo.reports.exports.filter.report'), group: g.file, options: BoReportsExportKindValues.map((k) => ({ value: k, label: exportKindLabel(t, k) })) },
+    { ...requester, group: g.who },
+    { kind: 'date', key: 'created', label: t('bo.reports.exports.filter.date'), group: g.file, from: 'from', to: 'to' },
   ];
+  const panel: AdminFilter[] = [{ kind: 'multi', key: 'status', label: t('bo.reports.exports.filter.status'), group: g.file, options: BoReportsExportStatusValues.map((s) => ({ value: s, label: t(`bo.reports.exports.status.${s}`) })) }];
   const columns: Column<BoReportsExportRowDto>[] = [
     {
       key: 'export',
@@ -71,7 +77,7 @@ export function ExportsTab({ list }: { list: ListController }) {
         </span>
       ),
     },
-    { key: 'requestedBy', header: t('bo.reports.exports.col.requestedBy'), sortKey: 'requestedBy', cell: (r) => (r.requestedBy ? `${r.requestedBy.firstName} ${r.requestedBy.lastName}`.trim() : <span className="text-text-muted">—</span>) },
+    { key: 'requestedBy', header: t('bo.reports.exports.col.requestedBy'), sortKey: 'requestedBy', cell: (r) => (r.requestedBy ? <BoIdentity name={`${r.requestedBy.firstName} ${r.requestedBy.lastName}`.trim() || '—'} src={r.requestedBy.avatarUrl} size={28} /> : <span className="text-text-muted">—</span>) },
     { key: 'createdAt', header: t('bo.reports.exports.col.date'), sortKey: 'createdAt', cell: (r) => <span className="whitespace-nowrap">{f.shortTime(r.createdAt)}</span> },
     {
       key: 'status',
@@ -101,10 +107,10 @@ export function ExportsTab({ list }: { list: ListController }) {
   const mayCreate = BoReportsReportValues.some((r) => canExport(can, r));
   return (
     <div className="flex flex-col gap-3" data-testid="bo-reports-tab-exports">
-      <AdminFilterBar list={list} quick={quick} count={query.data ? t('admin.common.count', { count: query.data.total }) : undefined} />
+      <AdminFilterBar list={list} quick={quick} panel={panel} count={query.data ? t('admin.common.count', { count: query.data.total }) : undefined} />
       <AdminListBody
         testId="bo-reports-list-exports"
-        filters={quick}
+        filters={[...quick, ...panel]}
         query={query}
         list={list}
         columns={columns}

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { rawPrisma as db } from '@djaber/db';
 import type { BoReportsKpiDto, BoReportsMeta } from '@djaber/shared';
 import { anonymous, asOwner, asPlatform, type Actor } from '../support/actors';
+import { StorageService } from '../../src/core/storage/storage.service';
 import { createTestApp, type TestApp } from '../support/app';
 import { forbidNetwork } from '../support/m3';
 import { idem, newOrder, seedFees } from '../support/m5';
@@ -396,5 +397,230 @@ describe('admin/bo/reports/exports — Exports', () => {
     await post(finance, { report: 'revenue' }).expect(202);
     expect((await post(finance, { report: 'overview' }).expect(403)).body.error.code).toBe('FORBIDDEN');
     await drainAll(app, ['job']);
+  });
+});
+
+// Owner's test of 23/12/2026: « filters should be detailed, built on the models and their relations ». A report is filtered
+// by the records it is linked to (the offer, the owner, the AI agent, the agent template, the page) picked by their id, and
+// a filter moves the tiles, the chart and the table together.
+describe('admin/bo/reports — filters by relation and pictures', () => {
+  it('filters every tab by the offer picked by its id (planId), beside planSlug', async () => {
+    const sa = await asPlatform(app, 'read');
+    const s = await shopWithActivity();
+    const ws = s.owner.workspaceId;
+    const pro = await db.plan.findUniqueOrThrow({ where: { slug: 'pro' } });
+    const starter = await db.plan.findUniqueOrThrow({ where: { slug: 'starter' } });
+
+    const overview = await read(sa, `overview?workspaceId=${ws}&planId=${pro.id}`);
+    expect(overview.meta.total).toBe(1);
+    expect(kpis(overview.meta)).toMatchObject({ orders: 3, activeShops: 1 });
+    expect(overview.meta.chart.points.at(-1)).toMatchObject({ value: 3 });
+    // another offer: no line, no order in the tiles, an empty chart — the three move together
+    const none = await read(sa, `overview?workspaceId=${ws}&planId=${starter.id}`);
+    expect(none.meta.total).toBe(0);
+    expect(kpis(none.meta)).toMatchObject({ orders: 0, activeShops: 0, messagesIn: 0 });
+    expect(none.meta.chart.points.every((p) => p.value === 0)).toBe(true);
+    // several offers at once
+    expect((await read(sa, `overview?workspaceId=${ws}&planId=${starter.id},${pro.id}`)).meta.total).toBe(1);
+
+    expect((await read(sa, `shops?q=${s.k}&planId=${pro.id}`)).meta.total).toBe(1);
+    expect((await read(sa, `shops?q=${s.k}&planId=${starter.id}`)).meta.total).toBe(0);
+    for (const tab of ['sales', 'ai', 'delivery', 'customers'] as const) {
+      expect((await read(sa, `${tab}?workspaceId=${ws}&planId=${pro.id}`)).meta.total).toBeGreaterThan(0);
+      expect((await read(sa, `${tab}?workspaceId=${ws}&planId=${starter.id}`)).meta.total).toBe(0);
+    }
+    expect(kpis((await read(sa, `sales?workspaceId=${ws}&planId=${starter.id}`)).meta).orders).toBe(0);
+    expect(kpis((await read(sa, `ai?workspaceId=${ws}&planId=${starter.id}`)).meta).aiReplies).toBe(0);
+    expect(kpis((await read(sa, `delivery?workspaceId=${ws}&planId=${starter.id}`)).meta).parcels).toBe(0);
+    expect((await read(sa, `social?workspaceId=${ws}&planId=${pro.id}`)).meta.total).toBe(1);
+    const noPage = await read(sa, `social?workspaceId=${ws}&planId=${starter.id}`);
+    expect(noPage.meta.total).toBe(0);
+    expect(kpis(noPage.meta).messagesIn).toBe(0);
+    // the money of the platform: the offer an invoice bills
+    const revenue = await read(sa, `revenue?workspaceId=${ws}&planId=${pro.id}`);
+    expect(kpis(revenue.meta)).toMatchObject({ djaberRevenue: 2900, unpaid: 1900 });
+    const other = await read(sa, `revenue?workspaceId=${ws}&planId=${starter.id}`);
+    expect(kpis(other.meta)).toMatchObject({ djaberRevenue: 0, unpaid: 0, mrr: 0, aiCost: 0 });
+    expect(other.data.filter((r) => r.revenue > 0)).toEqual([]);
+  });
+
+  it('filters the shops by their owner, their AI agent and its template (overview and shops)', async () => {
+    const sa = await asPlatform(app);
+    const s = await shopWithActivity();
+    const ws = s.owner.workspaceId;
+    const stranger = await asOwner(app);
+    const agent = await db.agent.findFirstOrThrow({ where: { workspaceId: ws } });
+    for (const tab of ['overview', 'shops'] as const) {
+      expect((await read(sa, `${tab}?q=${s.k}&ownerId=${s.owner.userId}`)).data.map((r) => r.id)).toEqual([ws]);
+      expect((await read(sa, `${tab}?q=${s.k}&ownerId=${stranger.userId}`)).meta.total).toBe(0);
+    }
+    // the tiles follow: the orders of the shops of that owner only
+    expect(kpis((await read(sa, `overview?ownerId=${s.owner.userId}`)).meta)).toMatchObject({ orders: 3, activeShops: 1 });
+
+    // « Agent IA »: an agent that answers, only paused ones, none
+    const stateOf = async (state: string) => (await read(sa, `overview?q=${s.k}&agentState=${state}`)).meta.total;
+    await db.agent.updateMany({ where: { workspaceId: ws }, data: { status: 'active' } });
+    expect([await stateOf('active'), await stateOf('paused'), await stateOf('none')]).toEqual([1, 0, 0]);
+    await db.agent.updateMany({ where: { workspaceId: ws }, data: { status: 'paused' } });
+    expect([await stateOf('active'), await stateOf('paused'), await stateOf('none')]).toEqual([0, 1, 0]);
+    expect((await read(sa, `shops?q=${s.k}&agentState=paused`)).meta.total).toBe(1);
+    await db.agent.updateMany({ where: { workspaceId: ws }, data: { status: 'draft' } });
+    expect([await stateOf('active'), await stateOf('paused'), await stateOf('none')]).toEqual([0, 0, 1]);
+
+    // « Agent type »: the template the agent was made from
+    const preset = await db.agentPreset.findFirst();
+    if (preset) {
+      await db.agent.update({ where: { id: agent.id }, data: { presetId: preset.id } });
+      expect((await read(sa, `overview?q=${s.k}&presetId=${preset.id}`)).meta.total).toBe(1);
+      expect((await read(sa, `shops?q=${s.k}&presetId=${preset.id}`)).meta.total).toBe(1);
+    }
+    expect((await read(sa, `overview?q=${s.k}&presetId=${randomUUID()}`)).meta.total).toBe(0);
+    // the shops report gained the delivery company and the network of the shop
+    expect((await read(sa, `shops?q=${s.k}&platform=facebook`)).meta.total).toBe(1);
+    expect((await read(sa, `shops?q=${s.k}&platform=instagram`)).meta.total).toBe(0);
+    expect((await read(sa, `shops?q=${s.k}&courier=yalidine`)).meta.total).toBe(0);
+  });
+
+  it('filters sales, AI and social by the page and by the AI agent', async () => {
+    const sa = await asPlatform(app, 'support');
+    const s = await shopWithActivity();
+    const ws = s.owner.workspaceId;
+    // the agent of the shop's AI runs
+    const agent = { id: (await db.aiRun.findFirstOrThrow({ where: { workspaceId: ws }, select: { agentId: true } })).agentId! };
+    await db.order.update({ where: { id: s.orders[0]!.id }, data: { agentId: agent.id } });
+    await db.agentChannel.create({ data: { agentId: agent.id, channelId: s.channel.id } });
+    const elsewhere = randomUUID();
+
+    // sales: one of the three orders came from the page, taken by the agent
+    const fromPage = await read(sa, `sales?workspaceId=${ws}&channelId=${s.channel.id}`);
+    expect(kpis(fromPage.meta).orders).toBe(1);
+    expect(fromPage.data).toEqual([expect.objectContaining({ key: '16', orders: 1 })]);
+    expect(fromPage.meta.chart.points.at(-1)).toMatchObject({ value: 1 });
+    expect(kpis((await read(sa, `sales?workspaceId=${ws}&agentId=${agent.id}`)).meta).orders).toBe(1);
+    expect(kpis((await read(sa, `sales?workspaceId=${ws}&platform=facebook`)).meta).orders).toBe(1);
+    expect((await read(sa, `sales?workspaceId=${ws}&platform=instagram`)).meta.total).toBe(0);
+    const nothing = await read(sa, `sales?workspaceId=${ws}&channelId=${elsewhere}`);
+    expect(nothing.meta.total).toBe(0);
+    expect(kpis(nothing.meta).orders).toBe(0);
+
+    // AI: the replies of the agent, on the page
+    const byAgent = await read(sa, `ai?groupBy=shop&workspaceId=${ws}&agentId=${agent.id}&channelId=${s.channel.id}`);
+    expect(byAgent.data).toEqual([expect.objectContaining({ key: ws, replies: 2, aiOrders: 1 })]);
+    expect(kpis(byAgent.meta)).toMatchObject({ aiReplies: 2, aiOrders: 1 });
+    const noAgent = await read(sa, `ai?groupBy=shop&workspaceId=${ws}&agentId=${elsewhere}`);
+    expect(noAgent.meta.total).toBe(0);
+    expect(kpis(noAgent.meta)).toMatchObject({ aiReplies: 0, aiOrders: 0, aiCost: 0 });
+    expect(noAgent.meta.chart.points.every((p) => p.value === 0)).toBe(true);
+    expect((await read(sa, `ai?workspaceId=${ws}&channelId=${elsewhere}`)).meta.total).toBe(0);
+
+    // social: the pages picked, the pages an agent answers on
+    const page = await read(sa, `social?workspaceId=${ws}&channelId=${s.channel.id}&agentId=${agent.id}`);
+    expect(page.data.map((r) => r.id)).toEqual([s.channel.id]);
+    expect(kpis(page.meta)).toMatchObject({ messagesIn: 2, conversations: 1 });
+    const noSocial = await read(sa, `social?workspaceId=${ws}&agentId=${elsewhere}`);
+    expect(noSocial.meta.total).toBe(0);
+    expect(kpis(noSocial.meta)).toMatchObject({ messagesIn: 0, conversations: 0 });
+    expect(noSocial.meta.chart.points.reduce((n, p) => n + p.value, 0)).toBe(0);
+    expect((await read(sa, `social?workspaceId=${ws}&channelId=${elsewhere}`)).meta.total).toBe(0);
+  });
+
+  it('customers: a filter on the orders narrows the tiles with the table and the chart; revenue: the cost of the AI follows', async () => {
+    const sa = await asPlatform(app, 'finance');
+    const s = await shopWithActivity();
+    const ws = s.owner.workspaceId;
+    const client = await db.client.findFirstOrThrow({ where: { workspaceId: ws } });
+    await db.customerBlock.create({ data: { workspaceId: ws, clientId: client.id, phone: client.phone } });
+    await db.dataDeletionRequest.create({ data: { confirmationCode: `del-${s.k}`, workspaceId: ws } });
+
+    const all = kpis((await read(sa, `customers?workspaceId=${ws}`)).meta);
+    expect(all).toMatchObject({ clients: 3, newClients: 3, blocked: 1, deletionRequests: 1 });
+    // a wilaya nobody ordered in: no line, no mark, and no buyer in the tiles either
+    const far = await read(sa, `customers?workspaceId=${ws}&wilayaId=31`);
+    expect(far.meta.total).toBe(0);
+    expect(kpis(far.meta)).toMatchObject({ clients: 0, newClients: 0, blocked: 0, rating: null });
+    expect(far.meta.chart.points.every((p) => p.value === 0)).toBe(true);
+    // the wilaya of the three orders: the same buyers as without the filter
+    expect(kpis((await read(sa, `customers?workspaceId=${ws}&wilayaId=16`)).meta)).toMatchObject({ clients: 3, newClients: 3 });
+    // one order was marked 5/5: one buyer, one line, one mark
+    const five = await read(sa, `customers?workspaceId=${ws}&rating=5`);
+    expect(five.data[0]).toMatchObject({ orders: 1, clients: 1 });
+    expect(kpis(five.meta)).toMatchObject({ clients: 1, newClients: 1, rating: 5 });
+    // a deletion request has no wilaya, network or mark: no figure under such a filter (« — », never an unfiltered number)
+    expect(kpis(five.meta).deletionRequests).toBeNull();
+    // it follows the shop and its offer
+    const starter = await db.plan.findUniqueOrThrow({ where: { slug: 'starter' } });
+    expect(kpis((await read(sa, `customers?workspaceId=${ws}&planId=${starter.id}`)).meta)).toMatchObject({ clients: 0, deletionRequests: 0 });
+
+    // revenue: a way of paying says nothing of a reply — the cost of the AI has no figure then, as the recurring revenue
+    expect(kpis((await read(sa, `revenue?workspaceId=${ws}`)).meta).aiCost).toEqual(expect.any(Number));
+    expect(kpis((await read(sa, `revenue?workspaceId=${ws}&method=manual_ccp`)).meta)).toMatchObject({ djaberRevenue: 2900, mrr: null, aiCost: null });
+    expect(kpis((await read(sa, `revenue?workspaceId=${ws}&planSlug=starter`)).meta).aiCost).toBe(0);
+  });
+
+  it('sends the logo of a shop, the picture of a page and the photo of who asked — and keeps them out of the files', async () => {
+    const sa = await asPlatform(app);
+    const s = await shopWithActivity();
+    const ws = s.owner.workspaceId;
+    const logo = `https://cdn.example.test/logo-${s.k}.png`;
+    const avatar = `https://cdn.example.test/page-${s.k}.png`;
+    const photo = `https://cdn.example.test/admin-${s.k}.png`;
+    // a shop without a logo has no `logoUrl` key at all
+    expect((await read(sa, `overview?workspaceId=${ws}`)).data[0]).not.toHaveProperty('logoUrl');
+    await db.workspace.update({ where: { id: ws }, data: { logoUrl: logo } });
+    await db.channel.update({ where: { id: s.channel.id }, data: { avatarUrl: avatar } });
+    await db.user.update({ where: { id: sa.userId }, data: { avatarUrl: photo } });
+
+    expect((await read(sa, `overview?workspaceId=${ws}`)).data[0]).toMatchObject({ id: ws, logoUrl: logo });
+    expect((await read(sa, `shops?q=${s.k}`)).data[0]).toMatchObject({ id: ws, logoUrl: logo });
+    expect((await read(sa, `sales?groupBy=shop&workspaceId=${ws}`)).data[0]).toMatchObject({ key: ws, logoUrl: logo });
+    expect((await read(sa, `ai?groupBy=shop&workspaceId=${ws}`)).data[0]).toMatchObject({ key: ws, logoUrl: logo });
+    // a line that is not a shop carries no picture
+    expect((await read(sa, `sales?workspaceId=${ws}`)).data[0]).not.toHaveProperty('logoUrl');
+    expect((await read(sa, `ai?workspaceId=${ws}`)).data[0]).not.toHaveProperty('logoUrl');
+    expect((await read(sa, `social?workspaceId=${ws}`)).data[0]).toMatchObject({ id: s.channel.id, avatarUrl: avatar });
+
+    const created = await sa.post('/admin/bo/reports/exports', { report: 'overview', query: { workspaceId: ws } }).set(idem()).expect(202);
+    await drainAll(app, ['job']);
+    const line = (await read(sa, `exports?requestedById=${sa.userId}`)).data.find((r) => r.id === created.body.data.jobId);
+    expect(line).toMatchObject({ status: 'done', rows: 1, requestedBy: { id: sa.userId, avatarUrl: photo } });
+    // the file: the figures of the table, not the address of a picture
+    const job = await db.job.findUniqueOrThrow({ where: { id: created.body.data.jobId }, include: { resultUpload: true } });
+    const file = (await app.app.get(StorageService).get(job.resultUpload!.storageKey)).body.toString('utf8');
+    expect(file).toContain(s.name);
+    expect(file).not.toContain('logoUrl');
+    expect(file).not.toContain(logo);
+  });
+
+  it('refuses an id that is not one (422) and keeps the rights of the routes', async () => {
+    const sa = await asPlatform(app);
+    const bad = async (url: string, field?: string) => {
+      const res = await sa.get(`/admin/bo/reports/${url}`).expect(422);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      if (field) expect(Object.keys(res.body.error.fields ?? {}).some((k) => k === field || k.startsWith(`${field}.`))).toBe(true);
+    };
+    for (const tab of TABS) await bad(`${tab}?planId=pro`, 'planId');
+    for (const tab of ['overview', 'shops']) {
+      await bad(`${tab}?ownerId=1`, 'ownerId');
+      await bad(`${tab}?presetId=sales`, 'presetId');
+      await bad(`${tab}?agentState=sleeping`, 'agentState');
+    }
+    for (const tab of ['sales', 'ai', 'social']) {
+      await bad(`${tab}?agentId=1`, 'agentId');
+      await bad(`${tab}?channelId=page-1`, 'channelId');
+    }
+    await bad('shops?courier=dhl', 'courier');
+    await bad('sales?platform=tiktok', 'platform');
+    // a filter a tab does not have is still refused
+    await bad(`delivery?agentId=${randomUUID()}`);
+    await bad(`revenue?ownerId=${randomUUID()}`);
+
+    // the new filters do not open the routes: a merchant and a visitor are refused, every platform role reads
+    const owner = await asOwner(app);
+    const plan = await db.plan.findUniqueOrThrow({ where: { slug: 'pro' } });
+    for (const url of [`overview?planId=${plan.id}&agentState=active`, `sales?agentId=${randomUUID()}`, `social?channelId=${randomUUID()}`]) {
+      for (const role of PLATFORM_ROLES) await (await asPlatform(app, role)).get(`/admin/bo/reports/${url}`).expect(200);
+      expect((await owner.get(`/admin/bo/reports/${url}`).expect(403)).body.error.code).toBe('FORBIDDEN');
+      await anonymous(app).get(`/admin/bo/reports/${url}`).expect(401);
+    }
   });
 });

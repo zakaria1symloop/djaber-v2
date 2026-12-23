@@ -2,7 +2,7 @@
 // BO-09 — « Consignes générales » (Figma `1135:45318`, docs/specs/15-back-office-v3.md §5.6): the instructions every AI
 // agent of every shop follows, written by Djaber's administrators. One editor (character counter, « Enregistrer » with a
 // reason — each save is a version and a line of the Journal), then ONE list: the versions (who, when, why) with « Voir »
-// and « Restaurer ». The text applies to every shop from its next message (`GET|PUT /admin/bo/ai/instructions`,
+// and « Restaurer », filtered by the administrator who saved them (a picker that lists the platform team). The text applies to every shop from its next message (`GET|PUT /admin/bo/ai/instructions`,
 // `POST /admin/bo/ai/instructions/restore`).
 import type { AppLocale, BoAiInstructionsDto, BoAiInstructionsVersionDto } from '@djaber/shared';
 import { ActionsMenu, Button, Card, FormAlert, FrameNote, MonoChip, SheetSection, SideSheet, Skeleton, Textarea, toast, type Column } from '@djaber/ui';
@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { AdminQueryError } from '@/features/admin/admin-page';
 import { adminKey, adminWrite, useAdminGet, useAdminInvalidate, type AdminList } from '@/features/admin/api';
 import { AdminDialog, NO_ERRORS, ReasonField, reasonOk, toServerErrors, useOnOpen, type ServerErrors } from '@/features/admin/dialog-kit';
-import { AdminFilterBar, AdminListBody } from '@/features/admin/list-kit';
+import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
 import { usePlatform } from '@/features/admin/platform';
 import { Num, shortName, useFormats } from '@/features/admin/ui';
 import { api } from '@/lib/api';
@@ -19,7 +19,9 @@ import { conflictOf } from '@/lib/conflict';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { relativeTime } from '@/lib/time';
 import { useListState } from '@/lib/use-list-state';
+import { useBoRelationFilter } from '../relation-filter';
 import { canRestore, firstLine, instructionsDraft, localList, normalizeInstructions } from './logic';
+import { aiFilterGroups } from './parts';
 import { BO_AI_VERSIONS_LIST } from './specs';
 
 const PATH = '/admin/bo/ai/instructions';
@@ -36,8 +38,10 @@ export function InstructionsTab({ draft, onDraft }: { draft: string | null; onDr
   const versions = useQuery({
     queryKey: adminKey(PATH, {}),
     queryFn: () => api<BoAiInstructionsDto>(PATH),
-    select: (d): AdminList<Version, unknown> => ({ ...localList(d.versions, list.state, { text: (v) => `v${v.version} ${v.reason ?? ''} ${who(v)}`, sortValue: { version: (v) => v.version, chars: (v) => v.chars, by: (v) => who(v) } }), meta: {} }),
+    select: (d): AdminList<Version, unknown> => ({ ...localList(d.versions, list.state, { text: (v) => `v${v.version} ${v.reason ?? ''} ${who(v)}`, values: { changedById: (v) => v.changedBy?.id ?? '' }, sortValue: { version: (v) => v.version, chars: (v) => v.chars, by: (v) => who(v) } }), meta: {} }),
   });
+  const savedBy = useBoRelationFilter(list, { key: 'changedById', label: t('bo.ai.filter.savedBy'), entity: 'admin', multi: true });
+  const quick: AdminFilter[] = [{ ...savedBy, group: aiFilterGroups(t).version }];
   const [saving, setSaving] = useState(false);
   const [restoring, setRestoring] = useState<Version | null>(null);
 
@@ -131,9 +135,10 @@ export function InstructionsTab({ draft, onDraft }: { draft: string | null; onDr
         </Card>
       ) : null}
 
-      <AdminFilterBar list={list} search={t('bo.ai.instructions.search')} quick={[]} count={data ? t('bo.ai.instructions.versionsCount', { shown: data.versions.length, total: data.versionsTotal }) : undefined} />
+      <AdminFilterBar list={list} search={t('bo.ai.instructions.search')} quick={quick} count={data ? t('bo.ai.instructions.versionsCount', { shown: data.versions.length, total: data.versionsTotal }) : undefined} />
       <AdminListBody
         testId="bo-ai-instructions-versions"
+        filters={quick}
         query={versions}
         list={list}
         columns={columns}

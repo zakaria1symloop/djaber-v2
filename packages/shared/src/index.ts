@@ -10,3 +10,4 @@ export * from './i18n/stored-text';
 export * from './permissions';
 export * from './autonomy';
 export * from './impersonation';
+export * from './backoffice-routes';

@@ -29,6 +29,8 @@ const FROM = Prisma.sql`
 const LIVE_SHOP = Prisma.sql`w."deletedAt" IS NULL AND w."status"::text <> 'purged'`;
 /** Slug of the plan the shop is on now (`free` without a running subscription). */
 const PLAN_SLUG = Prisma.sql`coalesce((SELECT p."slug" FROM "Subscription" s JOIN "Plan" p ON p.id = s."planId" WHERE s."workspaceId" = c."workspaceId" AND s."status" IN ('trial', 'active', 'dunning') ORDER BY s."createdAt" DESC LIMIT 1), 'free')`;
+/** Id of that plan; a shop without a running subscription is on the free plan. */
+const PLAN_ID = Prisma.sql`coalesce((SELECT s."planId" FROM "Subscription" s WHERE s."workspaceId" = c."workspaceId" AND s."status" IN ('trial', 'active', 'dunning') ORDER BY s."createdAt" DESC LIMIT 1), (SELECT fp.id FROM "Plan" fp WHERE fp."slug" = 'free'))`;
 const LAST_MESSAGE = Prisma.sql`(SELECT max(cv."lastMessageAt") FROM "Conversation" cv WHERE cv."channelId" = c.id)`;
 /** « Answered by the AI »: the next message really sent on the conversation after the customer's one was written by the AI agent. */
 const AI_ANSWERED = Prisma.sql`(SELECT x."author" FROM "Message" x WHERE x."conversationId" = m."conversationId" AND x."direction" = 'out' AND x."deliveryStatus" = 'sent' AND x."sentAt" > m."sentAt" ORDER BY x."sentAt" ASC LIMIT 1) = 'ai'`;
@@ -59,7 +61,9 @@ export class BoSocialService {
     else conds.push(Prisma.sql`c."status"::text <> 'disconnected'`);
     if (q.platform?.length) conds.push(Prisma.sql`c."platform"::text IN (${Prisma.join(q.platform)})`);
     if (q.workspaceId) conds.push(Prisma.sql`c."workspaceId" = ${q.workspaceId}::uuid`);
+    if (q.ownerId) conds.push(Prisma.sql`EXISTS (SELECT 1 FROM "User" o WHERE o."ownedWorkspaceId" = w.id AND o.id = ${q.ownerId}::uuid)`);
     if (q.planSlug?.length) conds.push(Prisma.sql`${PLAN_SLUG} IN (${Prisma.join(q.planSlug)})`);
+    if (q.planId?.length) conds.push(Prisma.sql`${PLAN_ID} = ANY(${q.planId}::uuid[])`);
     if (q.agent === 'with') conds.push(Prisma.sql`a.id IS NOT NULL`);
     if (q.agent === 'without') conds.push(Prisma.sql`a.id IS NULL`);
     if (q.agent === 'paused') conds.push(Prisma.sql`a.id IS NOT NULL AND (a."isActive" = false OR a."status"::text <> 'active')`);
@@ -116,10 +120,11 @@ export class BoSocialService {
           name: true,
           platform: true,
           externalId: true,
+          avatarUrl: true,
           status: true,
           pausedReason: true,
           createdAt: true,
-          workspace: { select: { id: true, name: true, status: true } },
+          workspace: { select: { id: true, name: true, logoUrl: true, status: true } },
           agentChannels: { select: { agent: { select: { id: true, name: true, status: true, isActive: true, deletedAt: true } } } },
         },
       });
@@ -146,11 +151,12 @@ export class BoSocialService {
             name: c.name,
             platform: c.platform,
             externalId: publicExternalId(c.externalId),
+            avatarUrl: c.avatarUrl ?? null,
             status: c.status,
             pausedReason: c.pausedReason,
             released: isReleased(c.externalId),
             connectedAt: c.createdAt.toISOString(),
-            workspace: { id: c.workspace.id, name: c.workspace.name, status: c.workspace.status, plan: sub ? { slug: sub.plan.slug, name: pickLocal(sub.plan.name) } : { slug: 'free', name: free } },
+            workspace: { id: c.workspace.id, name: c.workspace.name, logoUrl: c.workspace.logoUrl ?? null, status: c.workspace.status, plan: sub ? { slug: sub.plan.slug, name: pickLocal(sub.plan.name) } : { slug: 'free', name: free } },
             agent: agent ? { id: agent.id, name: agent.name, status: agent.status, isActive: agent.isActive } : null,
             figures: pageFigures(f),
             lastMessageAt: iso(f?.lastMessageAt ?? null),

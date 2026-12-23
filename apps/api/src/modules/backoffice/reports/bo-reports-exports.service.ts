@@ -47,6 +47,8 @@ export const exportKeyOf = (report: BoReportsReport): PlatformPermission => (rep
 export const mayExport = (role: string | undefined, report: BoReportsReport): boolean => canPlatform(role, exportKeyOf(report)) || canPlatform(role, 'admin.overview.write');
 
 type Payload = { name?: string; report?: string; query?: Record<string, unknown>; format?: string; from?: string; to?: string };
+/** A file holds the figures of the table, not the pictures the screen draws beside a name. */
+const withoutPictures = ({ logoUrl: _logo, avatarUrl: _avatar, ...row }: Record<string, unknown>): Record<string, unknown> => row;
 
 @Injectable()
 export class BoReportsExportsService implements OnModuleInit {
@@ -113,7 +115,7 @@ export class BoReportsExportsService implements OnModuleInit {
     for (let n = 1; rows.length < BO_REPORTS_EXPORT_MAX_ROWS; n++) {
       const res = await this.read(report, { ...p.query, page: n, pageSize: PAGE });
       total = res.total;
-      rows.push(...res.data.slice(0, BO_REPORTS_EXPORT_MAX_ROWS - rows.length));
+      rows.push(...res.data.slice(0, BO_REPORTS_EXPORT_MAX_ROWS - rows.length).map(withoutPictures));
       if (res.data.length < PAGE || rows.length >= total) break;
     }
     const body = toCsv(rows, csvHeader(rows));
@@ -138,11 +140,11 @@ export class BoReportsExportsService implements OnModuleInit {
       const s = sortOf(q.sort, ['createdAt', 'status', 'requestedBy'], '-createdAt');
       const order: Record<string, Sql> = { createdAt: sql`j."createdAt"`, status: sql`j."status"::text`, requestedBy: sql`lower(coalesce(u."firstName", '') || ' ' || coalesce(u."lastName", ''))` };
       const { skip, take } = toSkipTake(q);
-      type Row = { id: string; kind: string | null; status: BoReportsExportRowDto['status']; payload: Prisma.JsonValue; result: Prisma.JsonValue; created_at: Date; expires_at: Date | null; created_by: string | null; first_name: string | null; last_name: string | null; storage_key: string | null };
+      type Row = { id: string; kind: string | null; status: BoReportsExportRowDto['status']; payload: Prisma.JsonValue; result: Prisma.JsonValue; created_at: Date; expires_at: Date | null; created_by: string | null; first_name: string | null; last_name: string | null; avatar_url: string | null; storage_key: string | null };
       const [rows, total, requesters] = await Promise.all([
         prisma.$queryRaw<Row[]>(sql`
           SELECT j.id, ${kindOf} AS kind, j."status"::text AS status, j."payload" AS payload, j."result" AS result, j."createdAt" AS created_at, j."expiresAt" AS expires_at, j."createdById" AS created_by,
-                 u."firstName" AS first_name, u."lastName" AS last_name, up."storageKey" AS storage_key
+                 u."firstName" AS first_name, u."lastName" AS last_name, u."avatarUrl" AS avatar_url, up."storageKey" AS storage_key
           ${base} ${where} ORDER BY ${order[s.key]!} ${dir(s.dir)} NULLS LAST, j."createdAt" DESC, j.id DESC LIMIT ${take} OFFSET ${skip}`),
         prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n ${base} ${where}`),
         // the option list of « Demandé par »: the administrators who asked for at least one of these files
@@ -164,7 +166,7 @@ export class BoReportsExportsService implements OnModuleInit {
               format: typeof result.format === 'string' ? result.format : typeof p.format === 'string' ? p.format : 'csv',
               from: typeof p.from === 'string' ? p.from : null,
               to: typeof p.to === 'string' ? p.to : null,
-              requestedBy: r.created_by ? { id: r.created_by, firstName: r.first_name ?? '', lastName: r.last_name ?? '' } : null,
+              requestedBy: r.created_by ? { id: r.created_by, firstName: r.first_name ?? '', lastName: r.last_name ?? '', ...(r.avatar_url ? { avatarUrl: r.avatar_url } : {}) } : null,
               createdAt: r.created_at.toISOString(),
               status: r.status,
               rows: typeof result.rows === 'number' ? result.rows : null,

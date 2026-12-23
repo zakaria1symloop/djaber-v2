@@ -4,13 +4,15 @@
 // routes first; these routes give only what those do not: the counters of the four tabs, the use of the canned replies, the
 // two kinds of deletion requests in one sorted list, the incidents with search / filters / sort, and the priority of a ticket.
 import { z } from 'zod';
-import { IncidentStatusValues, TicketCategoryValues, TicketPriorityValues } from '../../enums';
+import { IncidentSeverityValues, IncidentStatusValues, TicketCategoryValues, TicketPriorityValues } from '../../enums';
 import type { AdminDataDeletionRequestDto, DeletionRequestAdminDto } from '../admin';
 import type { CannedReplyDto } from '../admin-ops';
 
 const id = z.string({ required_error: 'validation.required', invalid_type_error: 'validation.id' }).uuid('validation.id');
 const csv = <T extends z.ZodTypeAny>(item: T) => z.preprocess((v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v), z.array(item));
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'validation.date');
+/** a switch of « Tous les filtres »: `1` / `true` when it is on (the screen sends nothing when it is off) */
+const flag = z.preprocess((v) => (v === 'true' || v === '1' ? true : v === 'false' || v === '0' ? false : v), z.boolean());
 const search = z.string().trim().min(2, 'validation.length').max(100, 'validation.length').optional();
 const paging = {
   page: z.coerce.number().int().min(1).default(1),
@@ -32,7 +34,7 @@ export type BoSupportSummaryDto = {
 };
 
 // --- GET admin/bo/support/canned-replies ---------------------------------------------------------------------------------------
-export const BoSupportCannedSorts = ['title', 'key', 'locales', 'used', 'updatedAt'] as const;
+export const BoSupportCannedSorts = ['title', 'key', 'category', 'locales', 'used', 'updatedAt'] as const;
 export const BoSupportLocaleValues = ['fr', 'ar', 'en'] as const;
 export const BoSupportCannedQuerySchema = z
   .object({
@@ -42,6 +44,15 @@ export const BoSupportCannedQuerySchema = z
     category: csv(z.enum(TicketCategoryValues)).optional(),
     /** the replies that have a text in this language */
     locale: z.enum(BoSupportLocaleValues).optional(),
+    /** the replies that have NO text in this language (what is left to translate) */
+    missingLocale: z.enum(BoSupportLocaleValues).optional(),
+    /** the replies nobody sent in the last 30 days */
+    unused: flag.optional(),
+    /** the member of the platform team who wrote the reply (`CannedReply.createdById`) */
+    createdById: id.optional(),
+    /** last change — days of `Africa/Algiers`, both included */
+    updatedFrom: day.optional(),
+    updatedTo: day.optional(),
   })
   .strict();
 export type BoSupportCannedQuery = z.infer<typeof BoSupportCannedQuerySchema>;
@@ -68,6 +79,13 @@ export const BoSupportDeletionsQuerySchema = z
     origin: csv(z.enum(BoSupportDeletionOriginValues)).optional(),
     state: csv(z.enum(BoSupportDeletionStateValues)).optional(),
     workspaceId: id.optional(),
+    /** the merchant who asks to delete the account (`AccountDeletionRequest.userId`): account requests only */
+    userId: id.optional(),
+    /**
+     * the administrator behind the request: the one who registered a customer's request received by e-mail
+     * (`DataDeletionRequest.requestedById`) or the last one who acted on an account request (`AccountDeletionRequest.processedById`)
+     */
+    adminId: id.optional(),
     /** days of `Africa/Algiers`, both included */
     requestedFrom: day.optional(),
     requestedTo: day.optional(),
@@ -87,6 +105,11 @@ export type BoSupportDeletionRowDto = {
   state: BoSupportDeletionState;
   /** customer data: the shop the request is limited to (null = every shop); accounts: null (see `account.workspaces`) */
   workspace: { id: string; name: string } | null;
+  /**
+   * the shops of the row with their logo (the picture of the « Boutique » cell): the one a customer request is limited to,
+   * the ones the merchant belongs to. A shop deleted since is left out.
+   */
+  shops: { id: string; name: string; logoUrl: string | null }[];
   account: DeletionRequestAdminDto | null;
   data: AdminDataDeletionRequestDto | null;
 };
@@ -101,6 +124,11 @@ export const BoSupportIncidentsQuerySchema = z
     status: csv(z.enum(IncidentStatusValues)).optional(),
     /** components of the public status page (`STATUS_COMPONENTS`) or queue names */
     component: csv(z.string().trim().min(1).max(60)).optional(),
+    severity: csv(z.enum(IncidentSeverityValues)).optional(),
+    /** the member of the platform team who declared the incident (`Incident.createdById`) */
+    createdById: id.optional(),
+    /** the incidents at least one support ticket is linked to */
+    withTickets: flag.optional(),
     /** days of `Africa/Algiers`, both included */
     startedFrom: day.optional(),
     startedTo: day.optional(),

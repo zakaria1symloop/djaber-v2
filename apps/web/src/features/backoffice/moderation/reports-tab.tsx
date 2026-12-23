@@ -18,7 +18,7 @@ import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
 import { useBoReportStats } from './api';
 import { AI_ANSWERS_SPEC, CUSTOMERS_SPEC, MERCHANT_REPORTS_SPEC, REPORT_KIND_TAB, REPORT_KIND_TYPES, reportedText, type ReportKind, reportsQuery } from './logic';
-import { Lead, RowSheet, useShopFilter } from './parts';
+import { Lead, RowSheet, useModGroups, useShopFilter } from './parts';
 
 const SEVERITY_TONE = { high: 'danger', medium: 'warning', low: 'neutral' } as const;
 const STATUS_TONE = { open: 'warning', reviewing: 'info', actioned: 'success', dismissed: 'neutral' } as const;
@@ -39,6 +39,7 @@ export function ReportsTab({ kind }: { kind: ReportKind }) {
   const rows = useMemo(() => query.data?.rows ?? [], [query.data]);
   const handled = list.state.filters.handled === true;
   const shopFilter = useShopFilter(list, rows.map((r) => r.workspace));
+  const g = useModGroups();
 
   const assign = async (r: ReportAdminDto, assigneeId: string | null) => {
     try {
@@ -51,16 +52,16 @@ export function ReportsTab({ kind }: { kind: ReportKind }) {
   };
 
   const quick: AdminFilter[] = [
-    ...(REPORT_KIND_TYPES[kind].length > 1 ? [{ kind: 'multi' as const, key: 'type', label: t('adminSafety.filter.type'), options: REPORT_KIND_TYPES[kind].map((v) => ({ value: v as string, label: t(`adminSafety.type.${v}`) })) }] : []),
-    { kind: 'multi', key: 'reason', label: t('bo.moderation.col.reason'), options: ReportReasonValues.map((v) => ({ value: v, label: t(`adminSafety.reason.${v}`) })) },
-    ...(kind !== 'ai' ? [{ kind: 'multi' as const, key: 'severity', label: t('adminSafety.filter.severity'), options: SeverityValues.map((v) => ({ value: v as string, label: t(`adminSafety.severity.${v}`) })) }] : []),
-    { kind: 'multi', key: 'reporterKind', label: t('bo.moderation.reports.filter.reporter'), options: ReporterKindValues.map((v) => ({ value: v, label: t(`adminSafety.origin.${v}`) })) },
-    shopFilter,
-    { kind: 'toggle', key: 'handled', label: t('bo.moderation.filter.handled') },
+    ...(REPORT_KIND_TYPES[kind].length > 1 ? [{ kind: 'multi' as const, key: 'type', group: g.report, label: t('adminSafety.filter.type'), options: REPORT_KIND_TYPES[kind].map((v) => ({ value: v as string, label: t(`adminSafety.type.${v}`) })) }] : []),
+    { kind: 'multi', key: 'reason', group: g.report, label: t('bo.moderation.col.reason'), options: ReportReasonValues.map((v) => ({ value: v, label: t(`adminSafety.reason.${v}`) })) },
+    ...(kind !== 'ai' ? [{ kind: 'multi' as const, key: 'severity', group: g.report, label: t('adminSafety.filter.severity'), options: SeverityValues.map((v) => ({ value: v as string, label: t(`adminSafety.severity.${v}`) })) }] : []),
+    { kind: 'multi', key: 'reporterKind', group: g.report, label: t('bo.moderation.reports.filter.reporter'), options: ReporterKindValues.map((v) => ({ value: v, label: t(`adminSafety.origin.${v}`) })) },
+    { ...shopFilter, group: g.shop },
+    { kind: 'toggle', key: 'handled', group: g.report, label: t('bo.moderation.filter.handled') },
   ];
   const panel: AdminFilter[] = [
-    { kind: 'date', key: 'received', label: t('bo.moderation.filter.received'), from: 'from', to: 'to' },
-    ...(kind === 'ai' ? [{ kind: 'multi' as const, key: 'severity', label: t('adminSafety.filter.severity'), options: SeverityValues.map((v) => ({ value: v as string, label: t(`adminSafety.severity.${v}`) })) }] : []),
+    { kind: 'date', key: 'received', group: g.report, label: t('bo.moderation.filter.received'), from: 'from', to: 'to' },
+    ...(kind === 'ai' ? [{ kind: 'multi' as const, key: 'severity', group: g.report, label: t('adminSafety.filter.severity'), options: SeverityValues.map((v) => ({ value: v as string, label: t(`adminSafety.severity.${v}`) })) }] : []),
   ];
 
   const menu = (r: ReportAdminDto): MenuAction[] => {

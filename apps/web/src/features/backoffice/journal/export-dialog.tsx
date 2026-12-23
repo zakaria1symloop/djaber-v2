@@ -11,7 +11,7 @@ import { useFormats } from '@/features/admin/ui';
 import { useT } from '@/lib/i18n';
 import { exportRange, exportRangeProblem } from './logic';
 
-export type JournalExportFilters = { from: string; to: string; period: string; workspaceId: string; actorId: string; origin: string; impersonationSessionId: string; q: string; action: string[]; entity: string[] };
+export type JournalExportFilters = { from: string; to: string; period: string; workspaceId: string; actorId: string; origin: string; impersonationSessionId: string; q: string; action: string[]; entity: string[]; /** the « Rôle » filter */ actorRole: string[]; /** the switch « Dans une boutique par l'équipe » */ inShop: boolean };
 type Scope = 'filtered' | 'all';
 type Format = AdminAuditExportInput['format'];
 const REASON_MAX = 500;
@@ -53,6 +53,8 @@ export function JournalExportDialog({ open, onClose, filters, total, filtered }:
         if (filters.impersonationSessionId) body.impersonationSessionId = filters.impersonationSessionId;
         if (filters.action.length) body.action = filters.action;
         if (filters.entity.length) body.entity = filters.entity;
+        if (filters.actorRole.length) body.actorRole = filters.actorRole;
+        if (filters.inShop) body.impersonation = 'only';
         if (filters.q) body.q = filters.q;
       }
       const job = await adminWrite<{ jobId: string }>('/admin/audit-logs/export', 'POST', body, true);
@@ -61,7 +63,7 @@ export function JournalExportDialog({ open, onClose, filters, total, filtered }:
       void invalidate('/admin/audit-logs');
       void track(() => Promise.resolve(job), { running: t('admin.audit.export.running'), done: t('admin.audit.export.done') });
     } catch (e) {
-      setErrors(toServerErrors(e, t, ['from', 'to', 'reason', 'action', 'entity']));
+      setErrors(toServerErrors(e, t, ['from', 'to', 'reason', 'action', 'entity', 'actorRole']));
     } finally {
       setPending(false);
     }
@@ -79,7 +81,7 @@ export function JournalExportDialog({ open, onClose, filters, total, filtered }:
       disabled={problem !== null}
       disabledReason={problem ? t(`bo.journal.export.problem.${problem}`) : null}
       pending={pending}
-      error={errors.form ?? errors.fields.action ?? errors.fields.entity ?? null}
+      error={errors.form ?? errors.fields.action ?? errors.fields.entity ?? errors.fields.actorRole ?? null}
       onSubmit={() => void submit()}
     >
       <Field label={t('bo.journal.export.what')} hint={scope === 'filtered' && total !== null ? t('bo.journal.export.filteredHint', { count: total, countText: f.num(total) }) : scope === 'all' ? t('bo.journal.export.allHint') : undefined}>

@@ -2,6 +2,8 @@
 // /backoffice/shops/[id]?tab=billing — tab « Abonnement & paiements » (Figma BO-02f `1157:46346`): the subscription of the
 // shop (`GET /admin/workspaces/:id/subscription`) with one action per line, then ONE table: its invoices
 // (`GET /admin/invoices?workspaceId=`) with their PDF and « Marquer payée ».
+// Filters: the row of the frame — Type · État · Moyen · 📅 Période; « Tous les filtres » adds the records an invoice is
+// linked to (the offer it bills, the credit pack, the administrator who recorded a payment on it), in sections.
 import { PaymentMethodBillingValues, type AdminInvoiceRowDto, type AdminSubscriptionRowDto, type AdminWorkspaceDetailDto } from '@djaber/shared';
 import { ActionsMenu, ListSkeleton, Ltr, Pill, toast, type Column } from '@djaber/ui';
 import { useMemo, useState } from 'react';
@@ -18,6 +20,7 @@ import { toMenuActions } from '@/lib/actions';
 import { apiBlob } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
+import { useBoRelationFilter } from '../relation-filter';
 import { dueState } from './logic';
 import { ActionButton, Line, Panel, Tiles } from './parts';
 import type { ShopActions } from './shop-actions';
@@ -37,6 +40,15 @@ export function ShopBilling({ ws, actions }: { ws: AdminWorkspaceDetailDto; acti
   const invoices = useAdminList<AdminInvoiceRowDto>('/admin/invoices', list.apiQuery({ workspaceId: ws.id }));
   const [subAction, setSubAction] = useState<SubAction | null>(null);
   const [pay, setPay] = useState<InvoiceRef | null>(null);
+  // filters by relation (owner's test of 23/12/2026): the offer and the pack an invoice bills, who recorded its payment
+  const plan = useBoRelationFilter(list, { key: 'planId', label: t('bo.shops.billing.filter.plan'), entity: 'plan', multi: true });
+  const pack = useBoRelationFilter(list, { key: 'packId', label: t('bo.shops.billing.filter.pack'), entity: 'pack', multi: true });
+  const recordedBy = useBoRelationFilter(list, { key: 'recordedById', label: t('bo.shops.billing.filter.recordedBy'), entity: 'admin' });
+  const panel: AdminFilter[] = [
+    { ...plan, group: t('bo.shops.group.invoice') },
+    { ...pack, group: t('bo.shops.group.invoice') },
+    { ...recordedBy, group: t('bo.shops.group.payment') },
+  ];
   const now = useMemo(() => new Date(), []);
 
   /** an action of the subscription row (`sub.actions`), for a button of the panel */
@@ -54,10 +66,10 @@ export function ShopBilling({ ws, actions }: { ws: AdminWorkspaceDetailDto; acti
 
   const quick: AdminFilter[] = useMemo(
     () => [
-      { kind: 'multi', key: 'kind', label: t('admin.subs.filter.kind'), options: (['subscription', 'credit_pack', 'manual'] as const).map((v) => ({ value: v, label: t(`admin.subs.kind.${v}`) })) },
-      { kind: 'multi', key: 'status', label: t('bo.shops.col.state'), options: (['upcoming', 'unpaid', 'paid', 'void', 'refunded'] as const).map((v) => ({ value: v, label: t(`enum.Invoice.status.${v}`) })) },
-      { kind: 'multi', key: 'method', label: t('bo.shops.billing.method'), options: PaymentMethodBillingValues.map((v) => ({ value: v, label: paymentMethodLabel(t, v) })) },
-      { kind: 'date', key: 'period', label: t('admin.subs.filter.period'), from: 'from', to: 'to' },
+      { kind: 'multi', key: 'kind', group: t('bo.shops.group.invoice'), label: t('admin.subs.filter.kind'), options: (['subscription', 'credit_pack', 'manual'] as const).map((v) => ({ value: v, label: t(`admin.subs.kind.${v}`) })) },
+      { kind: 'multi', key: 'status', group: t('bo.shops.group.invoice'), label: t('bo.shops.col.state'), options: (['upcoming', 'unpaid', 'paid', 'void', 'refunded'] as const).map((v) => ({ value: v, label: t(`enum.Invoice.status.${v}`) })) },
+      { kind: 'multi', key: 'method', group: t('bo.shops.group.payment'), label: t('bo.shops.billing.method'), options: PaymentMethodBillingValues.map((v) => ({ value: v, label: paymentMethodLabel(t, v) })) },
+      { kind: 'date', key: 'period', group: t('bo.shops.group.invoice'), label: t('admin.subs.filter.period'), from: 'from', to: 'to' },
     ],
     [t],
   );
@@ -209,10 +221,10 @@ export function ShopBilling({ ws, actions }: { ws: AdminWorkspaceDetailDto; acti
           </Panel>
         </>
       )}
-      <AdminFilterBar list={list} search={t('bo.shops.billing.search')} quick={quick} count={invoices.data ? t('bo.shops.billing.count', { count: invoices.data.total }) : undefined} />
+      <AdminFilterBar list={list} search={t('bo.shops.billing.search')} quick={quick} panel={panel} count={invoices.data ? t('bo.shops.billing.count', { count: invoices.data.total }) : undefined} />
       <AdminListBody
         testId="bo-shop-invoices-list"
-        filters={quick}
+        filters={[...quick, ...panel]}
         query={invoices}
         list={list}
         columns={columns}

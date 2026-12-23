@@ -1,15 +1,17 @@
 'use client';
 // « Tâches en échec » of Configuration (docs/specs/15-back-office-v3.md §5.10; Figma BO-08h `1165:48899`): what the
 // platform does alone in the background, and what failed. Two sub-tabs, ONE list each:
-// · « Échecs » — the failed jobs of every queue (`GET /admin/bo/settings/failed-jobs`: filter by queue and period,
-//   search, sort); a row opens its error, payload and trace (`?sheet=<queue>:<id>`), « Relancer » puts it back in its
-//   queue (`admin.health.replay`), « Abandonner » removes it for good (`admin.health.write`, confirmed).
-// · « Tâches » — the queues of `GET /admin/health` with what waits, runs and failed; pause / resume, replay or drop all
-//   the failures of a queue, run a scheduled task now: the actions of the old « Jobs & santé » screen.
+// · « Échecs » — the failed jobs of every queue (`GET /admin/bo/settings/failed-jobs`: filter by queue, period and
+//   shop — the shop the job worked for, picked among the records and shown with its picture; search, sort); a row opens
+//   its error, payload and trace (`?sheet=<queue>:<id>`), « Relancer » puts it back in its queue
+//   (`admin.health.replay`), « Abandonner » removes it for good (`admin.health.write`, confirmed).
+// · « Tâches » — the queues of `GET /admin/health` with what waits, runs and failed, the last success, filters by state
+//   and by day of the last failure; pause / resume, replay or drop all the failures of a queue, run a scheduled task
+//   now: the actions of the old « Jobs & santé » screen.
 import { formatDateTime, formatNumber, QUEUE_REPLAY_ALL_MAX, type BoSettingsDiscardJobDto, type BoSettingsFailedJobRowDto, type BoSettingsFailedJobsMeta, type QueueHealthDto } from '@djaber/shared';
 import { ActionsMenu, Button, buttonClass, ConfirmDialog, FormAlert, FrameNote, Ltr, OpsKpiStrip, OpsKpiTile, SideSheet, Skeleton, StatePill, toast, type Column, type MenuAction } from '@djaber/ui';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useConfirmAction } from '@/components/confirm-action';
 import { adminList, adminWrite } from '@/features/admin/api';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
@@ -17,13 +19,15 @@ import { usePlatform } from '@/features/admin/platform';
 import { opsApi, opsKeys, useHealth } from '@/features/admin-ops/api';
 import { SchedulersDialog } from '@/features/admin-ops/health-page';
 import { queueState, replayDone, replayIsCapped } from '@/features/admin-ops/logic';
-import { BoPage, BoTabs } from '@/features/backoffice/kit';
+import { BoIdentity, BoPage, BoTabs } from '@/features/backoffice/kit';
+import { Link } from '@/i18n/navigation';
 import { useOffline } from '@/features/orders/offline';
 import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { filterList } from '@/lib/list-state';
 import { useListState } from '@/lib/use-list-state';
 import { useWsEvent } from '@/lib/ws';
+import { useBoRelationFilter } from '../relation-filter';
 import { jobSheetId, parseJobSheetId, queueTotals, QUEUES_LOCAL } from './logic';
 import { useLocalList, useSectionEyebrow, type SettingsNav } from './parts';
 import { BO_FAILED_JOBS_LIST, BO_JOB_TABS, BO_QUEUES_LIST, type BoJobTab } from './specs';
@@ -149,9 +153,13 @@ function FailedTab({ offline, refresh }: { offline: boolean; refresh: () => Prom
   const meta = query.data?.meta;
   const chosen = filterList(list.state, 'queue');
   // the queues that hold failures (and the ones already chosen), with their count
+  // « Tous les filtres » (BO-00b): two sections — the failed job, the shop it worked for
+  const g = { job: t('bo.settings.group.job'), shop: t('bo.settings.group.shop') };
+  const shop = useBoRelationFilter(list, { key: 'workspaceId', label: t('bo.settings.jobs.col.shop'), entity: 'workspace' });
   const quick: AdminFilter[] = [
-    { kind: 'multi', key: 'queue', label: t('bo.settings.jobs.filter.queue'), options: (meta?.queues ?? []).filter((x) => x.failed > 0 || chosen.includes(x.name)).map((x) => ({ value: x.name, label: `${queueLabel(x.name)} (${formatNumber(x.failed)})` })) },
-    { kind: 'date', key: 'period', label: t('bo.settings.jobs.filter.period'), from: 'from', to: 'to' },
+    { kind: 'multi', key: 'queue', group: g.job, label: t('bo.settings.jobs.filter.queue'), options: (meta?.queues ?? []).filter((x) => x.failed > 0 || chosen.includes(x.name)).map((x) => ({ value: x.name, label: `${queueLabel(x.name)} (${formatNumber(x.failed)})` })) },
+    { kind: 'date', key: 'period', group: g.job, label: t('bo.settings.jobs.filter.period'), from: 'from', to: 'to' },
+    { ...shop, group: g.shop },
   ];
   const [busy, setBusy] = useState<string | null>(null);
   const replay = async (j: { id: string; queue: string }, after?: () => void) => {
@@ -201,6 +209,21 @@ function FailedTab({ offline, refresh }: { offline: boolean; refresh: () => Prom
       ),
     },
     { key: 'queue', header: t('bo.settings.jobs.col.queue'), sortKey: 'queue', cell: (j) => queueLabel(j.queue) },
+    {
+      key: 'shop',
+      header: t('bo.settings.jobs.col.shop'),
+      hideBelow: 'lg',
+      className: 'max-w-[220px]',
+      // a job of the platform itself (reports, clean-ups, schedules) works for no shop
+      cell: (j) =>
+        j.workspace ? (
+          <Link href={`/backoffice/shops/${j.workspace.id}`} className="block min-w-0 hover:underline" onClick={(e) => e.stopPropagation()}>
+            <BoIdentity name={j.workspace.name} src={j.workspace.logoUrl} size={24} />
+          </Link>
+        ) : (
+          <span className="text-text-muted">{t('bo.settings.jobs.noShop')}</span>
+        ),
+    },
     { key: 'attempts', header: t('bo.settings.jobs.col.attempts'), sortKey: 'attempts', hideBelow: 'lg', cell: (j) => <span dir="auto">{t('bo.settings.jobs.attempts', { attempts: j.attemptsMade, replays: j.replays })}</span> },
     { key: 'failedAt', header: t('bo.settings.jobs.col.failedAt'), sortKey: 'failedAt', ltr: true, cell: (j) => formatDateTime(j.finishedOn ?? j.timestamp, locale) },
   ];
@@ -360,7 +383,13 @@ function QueuesTab({ health, offline, refresh, onSeeFailures }: { health: Health
   };
   const act = (q: QueueHealthDto, action: QueueAction) => (action === 'drain-failed' || action === 'replay-failed' || action === 'pause' ? setConfirm({ queue: q, action }) : action === 'run-now' ? setSchedulers(true) : void runQueue(q, action));
 
-  const quick: AdminFilter[] = useMemo(() => [{ kind: 'multi', key: 'state', label: t('bo.settings.col.state'), options: (['ok', 'warning', 'incident', 'paused'] as const).map((v) => ({ value: v, label: t(`bo.settings.jobs.state.${v}`) })) }], [t]);
+  const locale = useLocaleCode() as 'fr' | 'ar' | 'en';
+  // the row of the frame: État · Dernier échec (« Famille »: a queue has no family)
+  const group = t('bo.settings.group.task');
+  const quick: AdminFilter[] = [
+    { kind: 'multi', key: 'state', group, label: t('bo.settings.col.state'), options: (['ok', 'warning', 'incident', 'paused'] as const).map((v) => ({ value: v, label: t(`bo.settings.jobs.state.${v}`) })) },
+    { kind: 'date', key: 'lastFailure', group, label: t('bo.settings.jobs.filter.lastFailure'), from: 'from', to: 'to' },
+  ];
   const columns: Column<QueueHealthDto>[] = [
     {
       key: 'name',
@@ -382,6 +411,13 @@ function QueuesTab({ health, offline, refresh, onSeeFailures }: { health: Health
     { key: 'active', header: t('bo.settings.jobs.col.active'), sortKey: 'active', ltr: true, hideBelow: 'lg', cell: (q) => formatNumber(q.active) },
     { key: 'failed', header: t('bo.settings.jobs.col.failed'), sortKey: 'failed', ltr: true, cell: (q) => <span className={q.failed ? 'text-accent-alert' : undefined}>{formatNumber(q.failed)}</span> },
     { key: 'delayed', header: t('bo.settings.jobs.col.delayed'), sortKey: 'delayed', ltr: true, hideBelow: 'lg', cell: (q) => formatNumber(q.delayed) },
+    {
+      key: 'lastSuccess',
+      header: t('bo.settings.jobs.col.lastSuccess'),
+      sortKey: 'lastSuccess',
+      // a success is kept for a short while only: no date means none is left, not that the task never worked
+      cell: (q) => (q.lastCompletedAt ? <Ltr>{formatDateTime(q.lastCompletedAt, locale)}</Ltr> : <span className="text-text-muted" title={t('bo.settings.jobs.noRecentSuccess')}>—</span>),
+    },
     {
       key: 'state',
       header: t('bo.settings.col.state'),

@@ -2,10 +2,11 @@
 // BO-09d — « Coûts » (Figma `1163:45318`, docs/specs/15-back-office-v3.md §5.6): what the AI costs Djaber (tokens × the
 // provider price of the model, in DZD at the exchange rate in force) against what the shops paid in credits, and the
 // margin — ONE chart (cost per day) and ONE table whose lines « Grouper par » changes: model · use · provider · shop ·
-// plan · day (`GET /admin/bo/ai/costs`; days of Africa/Algiers, integer DZD). Read-only.
+// plan · day. Filters: on the row the grouping, the use of the call and the plan (Figma order), then the period; in « Tous
+// les filtres », by relation (pickers that list records): the shop, its agent, the agent template, the page and its
+// network, the model and its provider (`GET /admin/bo/ai/costs`; days of Africa/Algiers, integer DZD). Read-only.
 import { AiRunKindValues, BoAiCostGroupValues, type BoAiCostMeta, type BoAiCostRowDto } from '@djaber/shared';
 import { ActionsMenu, FrameNote, OpsKpiStrip, OpsKpiTile, type Column } from '@djaber/ui';
-import { useMemo } from 'react';
 import { useAdminList } from '@/features/admin/api';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
 import { Money, Num, useFormats } from '@/features/admin/ui';
@@ -14,7 +15,7 @@ import { useT } from '@/lib/i18n';
 import { compactAmount } from '@/lib/money';
 import { useListState } from '@/lib/use-list-state';
 import { centimesToDa, rangedQuery } from './logic';
-import { DayChart, drill, GroupCell, groupFilter, groupHeading, groupOf, hasAny, periodFilter, RangeLine, rememberShop, shopFilter, shopHref, useCatalogFilters, aiUseLabel } from './parts';
+import { aiFilterGroups, aiUseLabel, DayChart, drill, GroupCell, groupFilter, groupHeading, groupOf, hasAny, periodFilter, RangeLine, shopHref, useAiRelations } from './parts';
 import { BO_AI_COSTS_LIST } from './specs';
 
 const GROUP = { fallback: 'model', biggest: '-cost' } as const;
@@ -27,19 +28,17 @@ export function CostsTab() {
   const list = useListState(BO_AI_COSTS_LIST);
   const groupBy = groupOf(list, BoAiCostGroupValues, 'model');
   const costs = useAdminList<Row, BoAiCostMeta>('/admin/bo/ai/costs', rangedQuery(list.apiQuery()));
-  const catalog = useCatalogFilters();
+  const rel = useAiRelations(list);
   const meta = costs.data?.meta;
   const totals = meta?.totals;
-  if (groupBy === 'shop') for (const r of costs.data?.rows ?? []) rememberShop(r.key, r.label);
 
-  const period = periodFilter(t, list, f.short);
-  const group = groupFilter(t, list, { values: BoAiCostGroupValues, ...GROUP });
-  const shop = shopFilter(t, list);
-  const quick: AdminFilter[] = useMemo(
-    () => [period, group, shop, catalog.plan, ...(catalog.model ? [catalog.model] : []), { kind: 'multi', key: 'use', label: t('bo.ai.filter.use'), options: AiRunKindValues.map((k) => ({ value: k, label: aiUseLabel(t, k) })) }],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, period.chip, period.active, group.chip, shop.active, shop.chip, catalog.plan, catalog.model],
-  );
+  const g = aiFilterGroups(t);
+  const period: AdminFilter = { ...periodFilter(t, list, f.short), group: g.period };
+  const group: AdminFilter = { ...groupFilter(t, list, { values: BoAiCostGroupValues, ...GROUP }), group: g.view };
+  const use: AdminFilter = { kind: 'multi', key: 'use', label: t('bo.ai.filter.use'), group: g.model, options: AiRunKindValues.map((k) => ({ value: k, label: aiUseLabel(t, k) })) };
+  // the row of the frame (Grouper par · Usage · Plan), then the period; every other relation in the panel
+  const quick: AdminFilter[] = [group, use, rel.plan, period];
+  const panel: AdminFilter[] = [rel.shop, rel.agent, rel.preset, rel.page, rel.network, rel.model, rel.provider];
   /** « 0,45 DA » — the cost of one call is far under a dinar */
   const da = (n: number) => <span dir="ltr">{`${compactAmount(n, f.locale)} DA`}</span>;
   const small = (centimes: number | null) => {
@@ -83,15 +82,16 @@ export function CostsTab() {
           : groupBy === 'use'
             ? [{ key: 'byModel', label: t('bo.ai.action.byModel'), onSelect: to({ use: [r.key] }, 'model') }, { key: 'byShop', label: t('bo.ai.action.byShop'), onSelect: to({ use: [r.key] }, 'shop') }]
             : groupBy === 'plan'
-              ? [{ key: 'byShop', label: t('bo.ai.action.byShop'), onSelect: to({ planSlug: [r.key] }, 'shop') }]
+              ? // the filter of a plan takes its id; the line of a plan is keyed by its slug
+                [{ key: 'byShop', label: t('bo.ai.action.byShop'), onSelect: to({ planId: r.planId ? [r.planId] : null }, 'shop'), disabledReason: r.planId ? undefined : t('bo.ai.action.noPlan') }]
               : groupBy === 'day'
                 ? [{ key: 'byModel', label: t('bo.ai.action.byModel'), onSelect: to({ from: r.key, to: r.key, period: null }, 'model') }, { key: 'byShop', label: t('bo.ai.action.byShop'), onSelect: to({ from: r.key, to: r.key, period: null }, 'shop') }]
-                : // a provider is not a filter of the route: its models are read on the « model » grouping
-                  [{ key: 'byModel', label: t('bo.ai.action.allModels'), onSelect: to({}, 'model') }];
+                : // a provider: its models, its shops
+                  [{ key: 'byModel', label: t('bo.ai.action.byModel'), onSelect: to({ providerId: [r.key] }, 'model') }, { key: 'byShop', label: t('bo.ai.action.byShop'), onSelect: to({ providerId: [r.key] }, 'shop') }];
     return <ActionsMenu label={t('action.actions')} heading={groupHeading(t, groupBy, r, f.date)} actions={actions} />;
   };
 
-  const partial = hasAny(list, ['modelId', 'use']);
+  const partial = hasAny(list, ['modelId', 'providerId', 'use']);
   return (
     <div className="flex flex-col gap-3" data-testid="bo-ai-tab-costs">
       <OpsKpiStrip label={t('bo.ai.costs.kpis')} className="xl:grid-cols-6">
@@ -116,10 +116,10 @@ export function CostsTab() {
         format={(n) => f.money(n)}
         footer={totals ? <span className="ts-label-micro text-text-muted" data-testid="bo-ai-costs-total">{t('bo.ai.costs.totalLabel')} <span dir="ltr" className="[unicode-bidi:isolate]">{`${f.money(totals.cost)} · ${f.dec(totals.costUsd, 2)} USD`}</span></span> : undefined}
       />
-      <AdminFilterBar list={list} search={t('bo.ai.search.shop')} quick={quick} end={<RangeLine range={meta?.range} />} count={costs.data ? t('admin.common.count', { count: costs.data.total }) : undefined} />
+      <AdminFilterBar list={list} search={t('bo.ai.search.costs')} quick={quick} panel={panel} end={<RangeLine range={meta?.range} />} count={costs.data ? t('admin.common.count', { count: costs.data.total }) : undefined} />
       <AdminListBody
         testId="bo-ai-costs-list"
-        filters={quick}
+        filters={[...quick, ...panel]}
         query={costs}
         list={list}
         columns={columns}

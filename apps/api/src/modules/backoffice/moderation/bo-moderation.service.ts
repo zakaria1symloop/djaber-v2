@@ -48,7 +48,7 @@ import {
 import { literal } from '../bo-search';
 
 const DAY = 86_400_000;
-type ShopSql = { id: string; name: string; status: BoModerationShopRowDto['status']; trustLevel: BoModerationShopRowDto['trustLevel']; createdAt: Date; refused30d: number; counterfeit90d: number; reports30d: number };
+type ShopSql = { id: string; name: string; logoUrl: string | null; status: BoModerationShopRowDto['status']; trustLevel: BoModerationShopRowDto['trustLevel']; createdAt: Date; refused30d: number; counterfeit90d: number; reports30d: number };
 
 @Injectable()
 export class BoModerationService {
@@ -123,6 +123,7 @@ export class BoModerationService {
       if (q.trustLevel?.length) conds.push(Prisma.sql`w."trustLevel"::text IN (${Prisma.join(q.trustLevel)})`);
       if (q.status?.length) conds.push(Prisma.sql`w."status"::text IN (${Prisma.join(q.status)})`);
       if (q.wilayaId) conds.push(Prisma.sql`w."senderWilayaId" = ${q.wilayaId}`);
+      if (q.ownerId) conds.push(Prisma.sql`EXISTS (SELECT 1 FROM "User" u WHERE u."ownedWorkspaceId" = w."id" AND u."id" = ${q.ownerId}::uuid)`);
       if (q.planSlug?.length) {
         const current = Prisma.sql`sb."workspaceId" = w."id" AND sb."status"::text IN (${Prisma.join([...CURRENT_SUBSCRIPTIONS])})`;
         const onPlan = Prisma.sql`EXISTS (SELECT 1 FROM "Subscription" sb JOIN "Plan" p ON p."id" = sb."planId" WHERE ${current} AND p."slug" IN (${Prisma.join(q.planSlug)}))`;
@@ -134,7 +135,7 @@ export class BoModerationService {
       }
       const filter = conds.length ? Prisma.sql`AND ${Prisma.join(conds, ' AND ')}` : Prisma.empty;
       const base = Prisma.sql`
-        SELECT w."id", w."name", w."status"::text AS "status", w."trustLevel"::text AS "trustLevel", w."createdAt",
+        SELECT w."id", w."name", w."logoUrl", w."status"::text AS "status", w."trustLevel"::text AS "trustLevel", w."createdAt",
           (SELECT count(*) FROM "ModerationItem" m WHERE m."workspaceId" = w."id" AND m."status" IN ('rejected','appealed','appeal_rejected') AND m."decidedAt" >= now() - interval '30 days')::int AS "refused30d",
           (SELECT count(*) FROM "ModerationItem" m WHERE m."workspaceId" = w."id" AND m."decision" = 'counterfeit' AND m."status" IN ('rejected','appealed','appeal_rejected') AND m."decidedAt" >= now() - interval '90 days')::int AS "counterfeit90d",
           (SELECT count(*) FROM "Report" r WHERE r."targetWorkspaceId" = w."id" AND r."type" = 'merchant' AND r."createdAt" >= now() - interval '30 days')::int AS "reports30d"
@@ -170,6 +171,7 @@ export class BoModerationService {
           counterfeit90d: r.counterfeit90d,
           reports30d: r.reports30d,
           proposal: shopProposal(r, SUSPENSION_COUNTERFEIT),
+          logoUrl: r.logoUrl ?? null,
         };
       });
       return page(data, count[0]?.n ?? 0, q);

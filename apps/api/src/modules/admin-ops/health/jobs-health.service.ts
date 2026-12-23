@@ -57,6 +57,14 @@ export const maskJobData = (v: unknown, depth = 0): unknown => {
   return r;
 };
 
+/** A failed job in a list: no payload, no trace; `workspaceId` = the shop the job worked for (its payload names it), null for a job of the platform itself. */
+export type FailedJobLine = Omit<FailedJobDto, 'data' | 'stacktrace'> & { workspaceId: string | null };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const jobWorkspaceId = (data: unknown): string | null => {
+  const id = data && typeof data === 'object' ? (data as { workspaceId?: unknown }).workspaceId : null;
+  return typeof id === 'string' && UUID.test(id) ? id : null;
+};
+
 @Injectable()
 export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
   private scheduler?: Queue;
@@ -97,6 +105,11 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
     const failedLastHour = failed.filter((j) => (j.finishedOn ?? 0) >= since).length;
     const incident = incidentQueues.has(name);
     const state = queueState({ paused, incident, failedLastHour, p95Ms, baselineMs: QUEUE_BASELINE_P95_MS[name] ?? 10_000 });
+    // back office V3 (BO-08h): when the newest job still held succeeded / failed (a success is kept 1 h, a failure 7 days)
+    const newest = (jobs: Job[]) => {
+      const at = jobs.reduce((max, j) => Math.max(max, j.finishedOn ?? 0), 0);
+      return at ? new Date(at).toISOString() : null;
+    };
     return {
       name,
       waiting: (counts.waiting ?? 0) + (counts.paused ?? 0) + (counts.prioritized ?? 0),
@@ -108,6 +121,8 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
       state,
       note: state === 'warning' && failedLastHour > FAILED_WARN_PER_HOUR ? `failed_last_hour:${failedLastHour}` : state === 'warning' ? `p95_over_baseline:${QUEUE_BASELINE_P95_MS[name] ?? 10_000}` : null,
       pausable: !UNPAUSABLE.has(name),
+      lastCompletedAt: newest(completed),
+      lastFailedAt: newest(failed),
     };
   }
 
@@ -332,12 +347,12 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
    * is `failedJob`), and the real failed count of EVERY queue (the options of the « File » filter). Reasons are masked as in
    * `present`; the replay counters of a queue are read in one call.
    */
-  async failedAcross(names: readonly string[], cap: number): Promise<{ jobs: Omit<FailedJobDto, 'data' | 'stacktrace'>[]; counts: { name: string; failed: number }[] }> {
+  async failedAcross(names: readonly string[], cap: number): Promise<{ jobs: FailedJobLine[]; counts: { name: string; failed: number }[] }> {
     const wanted = new Set(names);
     const lists = await Promise.all(
       HEALTH_QUEUES.map(async (name) => {
         const q = this.queue(name);
-        if (!wanted.has(name)) return { name, failed: await q.getFailedCount(), jobs: [] as Omit<FailedJobDto, 'data' | 'stacktrace'>[] };
+        if (!wanted.has(name)) return { name, failed: await q.getFailedCount(), jobs: [] as FailedJobLine[] };
         const [jobs, failed, replays] = await Promise.all([q.getFailed(0, cap - 1), q.getFailedCount(), this.redis.client.hgetall(REPLAYS_KEY(name)).catch(() => ({}) as Record<string, string>)]);
         return {
           name,
@@ -351,6 +366,7 @@ export class JobsHealthService implements OnModuleInit, OnModuleDestroy {
             timestamp: new Date(j.timestamp).toISOString(),
             finishedOn: j.finishedOn ? new Date(j.finishedOn).toISOString() : null,
             replays: Number(replays[String(j.id)] ?? 0),
+            workspaceId: jobWorkspaceId(j.data),
           })),
         };
       }),

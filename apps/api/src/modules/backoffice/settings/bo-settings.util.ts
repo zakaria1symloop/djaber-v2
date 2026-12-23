@@ -16,17 +16,18 @@ export const sortOf = <K extends string>(sort: string | undefined, fallback: `${
 export const failedAt = (j: Pick<BoSettingsFailedJobRowDto, 'finishedOn' | 'timestamp'>): number => Date.parse(j.finishedOn ?? j.timestamp) || 0;
 
 /**
- * The failed jobs of the list: kept when they failed inside `from … to` (days of Africa/Algiers, both ends included) and
- * when `q` is part of their name or of their error (case ignored); sorted (`failedAt` newest first by default, ties by
+ * The failed jobs of the list: kept when they failed inside `from … to` (days of Africa/Algiers, both ends included),
+ * when `q` is part of their name or of their error (case ignored) and when they worked for the shop `workspaceId`; sorted (`failedAt` newest first by default, ties by
  * id so that two pages never share a row); then the page. `total` counts the rows kept, before the page.
  */
-export function pageFailedJobs<T extends BoSettingsFailedJobRowDto>(jobs: readonly T[], q: { from?: string; to?: string; q?: string; sort?: string; page: number; pageSize: number }): { rows: T[]; total: number } {
+export function pageFailedJobs<T extends Omit<BoSettingsFailedJobRowDto, 'workspace'> & { workspaceId?: string | null }>(jobs: readonly T[], q: { from?: string; to?: string; q?: string; workspaceId?: string; sort?: string; page: number; pageSize: number }): { rows: T[]; total: number } {
   const from = q.from ? algiersDayStart(q.from).getTime() : -Infinity;
   const to = q.to ? algiersDayEnd(q.to).getTime() : Infinity;
   const needle = (q.q ?? '').trim().toLowerCase();
   const kept = jobs.filter((j) => {
     const at = failedAt(j);
     if (at < from || at > to) return false;
+    if (q.workspaceId && j.workspaceId !== q.workspaceId) return false;
     return !needle || j.name.toLowerCase().includes(needle) || (j.failedReason ?? '').toLowerCase().includes(needle);
   });
   const { key, desc } = sortOf<'failedAt' | 'queue' | 'attempts'>(q.sort, '-failedAt');

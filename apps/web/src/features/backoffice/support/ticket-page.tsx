@@ -20,7 +20,7 @@ import { useAdminGet } from '@/features/admin/api';
 import { usePlatform } from '@/features/admin/platform';
 import { AdminPill, courierLabel, fullName, useFormats } from '@/features/admin/ui';
 import { creditsText, workspacePill } from '@/features/admin/workspaces/status';
-import { BoPage } from '@/features/backoffice/kit';
+import { BoIdentity, BoPage, BoThumb } from '@/features/backoffice/kit';
 import { labelContextLines } from '@/features/help/logic';
 import { Link } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
@@ -125,7 +125,11 @@ function Thread({ ticket }: { ticket: AdminTicketDto }) {
             data-internal={m.isInternal || undefined}
             className={cn('border-s-2 ps-3', m.isInternal ? 'border-accent-starred' : m.authorKind === 'support' ? 'border-accent-inbound' : m.authorKind === 'system' ? 'border-line-hairline' : 'border-line-edge')}
           >
-            <div className="ts-label-micro text-text-muted">{authorLine(m)}</div>
+            <div className="flex items-center gap-1.5 ts-label-micro text-text-muted">
+              {/* the photo of the person who wrote: the merchant or the member of the team */}
+              {m.authorKind !== 'system' && m.author ? <BoThumb src={m.author.avatarUrl} name={fullName(m.author)} size={20} /> : null}
+              <span className="min-w-0">{authorLine(m)}</span>
+            </div>
             {/* the context message is stored as `key: value` lines: support reads the labels of the contact form */}
             <p className={cn('mt-1 whitespace-pre-wrap text-[14px]', m.authorKind === 'system' ? 'text-text-secondary' : 'text-text-primary')}>{m.authorKind === 'system' ? labelContextLines(m.body, (k) => t(`help.contact.context.${k}`)) : m.body}</p>
             {m.attachments.length ? (
@@ -436,7 +440,7 @@ function Side({ ticket, actions }: { ticket: AdminTicketDto; actions: Actions })
                 ))}
               </Select>
             ) : ticket.assignee ? (
-              fullName(ticket.assignee)
+              <BoIdentity name={fullName(ticket.assignee)} src={ticket.assignee.avatarUrl} size={24} />
             ) : (
               <span className="text-text-muted">{t('adminSupport.filter.assignee.none')}</span>
             )}
@@ -476,8 +480,13 @@ function Side({ ticket, actions }: { ticket: AdminTicketDto; actions: Actions })
             </span>
           </Block>
           <Block label={t('bo.support.ticket.requester')}>
-            <span className="block">{[fullName(ticket.user), ticket.user.role ? t(`enum.Membership.role.${ticket.user.role}`) : null, ticket.user.platform || null].filter(Boolean).join(' · ')}</span>
-            <Ltr className="block truncate text-[13px] text-text-muted">{ticket.user.email}</Ltr>
+            <BoIdentity
+              name={fullName(ticket.user) || ticket.user.email}
+              src={ticket.user.avatarUrl}
+              title={`${fullName(ticket.user)} · ${ticket.user.email}`}
+              sub={[ticket.user.role ? t(`enum.Membership.role.${ticket.user.role}`) : null, ticket.user.platform || null].filter(Boolean).join(' · ') || undefined}
+            />
+            <Ltr className="mt-1 block truncate text-[13px] text-text-muted">{ticket.user.email}</Ltr>
           </Block>
           {ticket.context.lastError ? (
             <Block label={t('help.contact.context.lastError')}>
@@ -498,7 +507,10 @@ function Side({ ticket, actions }: { ticket: AdminTicketDto; actions: Actions })
           <div className="flex flex-col gap-4">
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-[15px] font-medium">{shop.name}</span>
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <BoThumb src={shop.logoUrl} name={shop.name} size={36} />
+                  <span className="min-w-0 truncate text-[15px] font-medium">{shop.name}</span>
+                </span>
                 {pill ? (
                   <AdminPill group={pill.group} value={pill.value}>
                     {t(pill.key)}

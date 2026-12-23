@@ -9,6 +9,8 @@ import {
   QUEUES_LOCAL,
   ROLE_CAPABILITIES,
   TEAM_LOCAL,
+  algiersDay,
+  dayFilters,
   jobSheetId,
   localList,
   offerState,
@@ -193,6 +195,26 @@ describe('team', () => {
   });
 });
 
+describe('team — the administrator who invited', () => {
+  it('« Invité par » keeps the invitations that administrator sent; a member\'s account does not say who invited it', () => {
+    const who = { id: 'a1', firstName: 'Amel', lastName: 'B.', email: 'amel@djaber.ai', avatarUrl: null };
+    const team: PlatformTeamDto = {
+      members: [{ userId: 'u1', firstName: 'Amel', lastName: 'B.', email: 'amel@djaber.ai', avatarUrl: 'https://cdn.test/a.png', platformRole: 'super_admin', totpEnabled: true, accessBlocked: false, lastAction: null, lastLoginAt: null, actions: [] }],
+      invitations: [
+        { id: 'i1', email: 'nour@djaber.ai', platformRole: 'finance', invitedBy: who, expiresAt: '2026-12-30T00:00:00.000Z', createdAt: '2026-12-22T00:00:00.000Z', acceptedAt: null },
+        { id: 'i2', email: 'sami@djaber.ai', platformRole: 'read', invitedBy: { ...who, id: 'a2' }, expiresAt: '2026-12-30T00:00:00.000Z', createdAt: '2026-12-22T00:00:00.000Z', acceptedAt: null },
+        { id: 'i3', email: 'lina@djaber.ai', platformRole: 'read', invitedBy: null, expiresAt: '2026-12-30T00:00:00.000Z', createdAt: '2026-12-22T00:00:00.000Z', acceptedAt: null },
+      ],
+    };
+    const rows = teamRows(team, null);
+    expect(localList(rows, state({ sort: 'person', filters: { invitedById: 'a1' } }), TEAM_LOCAL).rows.map((r) => r.id)).toEqual(['i:i1']);
+    expect(localList(rows, state({ sort: 'person', filters: { invitedById: 'nobody' } }), TEAM_LOCAL).total).toBe(0);
+    // the photo of a member travels with the row
+    expect(rows[0]!.member?.avatarUrl).toBe('https://cdn.test/a.png');
+    expect(BO_TEAM_LIST.filters).toHaveProperty('invitedById', 'text');
+  });
+});
+
 describe('administrator inside a shop', () => {
   it('moving one switch keeps the other three', () => {
     const next = withImpersonationSwitch({ ...IMPERSONATION_POLICY_DEFAULTS, members: true }, 'secrets', true);
@@ -217,5 +239,35 @@ describe('failed jobs and queues', () => {
     expect(localList(queues, state({ sort: '-failed' }), QUEUES_LOCAL).rows.map((x) => x.name)).toEqual(['outbox', 'payments', 'media', 'jobs']);
     expect(localList(queues, state({ sort: 'state' }), QUEUES_LOCAL).rows.map((x) => x.name)).toEqual(['outbox', 'payments', 'media', 'jobs']);
     expect(localList(queues, state({ filters: { state: ['paused'] } }), QUEUES_LOCAL).rows.map((x) => x.name)).toEqual(['media']);
+  });
+
+  it('a day is read in Africa/Algiers: 23:30 UTC is already the next day', () => {
+    expect(algiersDay('2026-12-22T23:30:00.000Z')).toBe('2026-12-23');
+    expect(algiersDay('2026-12-22T22:59:59.000Z')).toBe('2026-12-22');
+    const f = dayFilters<{ at: string | null }>((r) => r.at);
+    expect(f.from({ at: '2026-12-22T23:30:00.000Z' }, ['2026-12-23'])).toBe(true);
+    expect(f.to({ at: '2026-12-22T23:30:00.000Z' }, ['2026-12-22'])).toBe(false);
+    // a row without the date is never inside a period
+    expect(f.from({ at: null }, ['2000-01-01'])).toBe(false);
+    expect(f.to({ at: null }, ['2999-01-01'])).toBe(false);
+  });
+
+  it('queues: « Dernier échec » between two days, « Dernière réussite » sortable with the unknown last', () => {
+    const q = (o: Partial<QueueHealthDto>) => ({ name: 'q', waiting: 0, active: 0, failed: 0, delayed: 0, completedLastHour: 0, p95Ms: 0, state: 'ok', note: null, pausable: true, lastCompletedAt: null, lastFailedAt: null, ...o }) as QueueHealthDto;
+    const queues = [
+      q({ name: 'payments', lastFailedAt: '2026-12-21T10:00:00.000Z', lastCompletedAt: '2026-12-23T08:00:00.000Z' }),
+      q({ name: 'courier', lastFailedAt: '2026-12-22T23:30:00.000Z', lastCompletedAt: '2026-12-23T09:00:00.000Z' }),
+      q({ name: 'media' }),
+    ];
+    const names = (s: Partial<ListState>) => localList(queues, state(s), QUEUES_LOCAL).rows.map((x) => x.name);
+    expect(names({ filters: { from: '2026-12-23', to: '2026-12-23' } })).toEqual(['courier']);
+    expect(names({ filters: { to: '2026-12-21' } })).toEqual(['payments']);
+    expect(names({ filters: { from: '2026-12-21' } })).toEqual(['courier', 'payments']);
+    // a queue that kept no failure is in no period
+    expect(names({ filters: { from: '2000-01-01' } })).not.toContain('media');
+    expect(names({ sort: '-lastSuccess' })).toEqual(['courier', 'payments', 'media']);
+    expect(names({ sort: 'lastSuccess' })).toEqual(['payments', 'courier', 'media']);
+    expect(BO_QUEUES_LIST.sorts).toContain('lastSuccess');
+    expect(BO_QUEUES_LIST.filters).toMatchObject({ from: 'date', to: 'date' });
   });
 });

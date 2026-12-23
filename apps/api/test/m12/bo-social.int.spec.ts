@@ -234,6 +234,72 @@ describe('GET /admin/bo/social/pages', () => {
   });
 });
 
+// Owner's test of 23/12/2026: the list is filtered by what a page is linked to — its shop, the owner and the plan of that
+// shop, the agent that answers on it — by the ID of the record, and a row carries the picture of the page and the logo of
+// its shop.
+describe('GET /admin/bo/social/pages — filters by relation and pictures (BO-10)', () => {
+  const LOGO = 'https://cdn.example.test/shop-logo.png';
+  const AVATAR = 'https://cdn.example.test/page-alpha.jpg';
+
+  it('filters by the owner of the shop, by the plan (id) and by the agent, across every shop', async () => {
+    const s = await scene();
+    const other = await asOwner(app, 'starter');
+    const elsewhere = await db.channel.create({ data: { workspaceId: other.workspaceId, platform: 'facebook', externalId: metaId(), name: `Omega ${s.t}`, connectedById: other.userId, status: 'active' } });
+    const read = await asPlatform(app, 'read');
+    const [pro, starter] = await Promise.all([db.plan.findUniqueOrThrow({ where: { slug: 'pro' } }), db.plan.findUniqueOrThrow({ where: { slug: 'starter' } })]);
+    const ids = async (query: string) => (await pages(read, `sort=name&pageSize=100&${query}`)).data.map((r) => r.id);
+
+    // the owner: the pages of the shop that person owns, and no other
+    expect(await ids(`ownerId=${s.owner.userId}`)).toEqual([s.alpha.id, s.beta.id, s.gamma.id]);
+    expect(await ids(`ownerId=${other.userId}`)).toEqual([elsewhere.id]);
+    expect(await ids(`ownerId=${randomUUID()}`)).toEqual([]);
+    // a platform member owns no shop
+    expect(await ids(`ownerId=${read.userId}`)).toEqual([]);
+
+    // the plan the shop is on today, by its id — one or several
+    expect(await ids(`workspaceId=${s.ws}&planId=${pro.id}`)).toEqual([s.alpha.id, s.beta.id, s.gamma.id]);
+    expect(await ids(`workspaceId=${s.ws}&planId=${starter.id}`)).toEqual([]);
+    expect(await ids(`workspaceId=${other.workspaceId}&planId=${starter.id}`)).toEqual([elsewhere.id]);
+    expect(await ids(`q=${s.t}&planId=${starter.id},${pro.id}`)).toEqual([s.alpha.id, s.beta.id, s.gamma.id, elsewhere.id]);
+    expect(await ids(`q=${s.t}&planId=${starter.id}`)).toEqual([elsewhere.id]);
+
+    // the agent that answers, without naming the shop (the picker lists the agents of every shop)
+    expect(await ids(`agentId=${s.agentOn.id}`)).toEqual([s.alpha.id]);
+    expect(await ids(`agentId=${s.agentOff.id}&ownerId=${s.owner.userId}&planId=${pro.id}`)).toEqual([s.beta.id]);
+    expect(await ids(`agentId=${s.agentOn.id}&ownerId=${other.userId}`)).toEqual([]);
+  });
+
+  it('a row carries the picture of the page and the logo of its shop, null when none is stored', async () => {
+    const s = await scene();
+    await db.channel.update({ where: { id: s.alpha.id }, data: { avatarUrl: AVATAR } });
+    await db.workspace.update({ where: { id: s.ws }, data: { logoUrl: LOGO } });
+    const read = await asPlatform(app, 'read');
+    const rows = (await read.get(`/admin/bo/social/pages?workspaceId=${s.ws}&sort=name`).expect(200)).body.data;
+    expect(rows.map((r: { avatarUrl: string | null; workspace: { logoUrl: string | null } }) => [r.avatarUrl, r.workspace.logoUrl])).toEqual([
+      [AVATAR, LOGO],
+      [null, LOGO],
+      [null, LOGO],
+    ]);
+    const record = (await read.get(`/admin/bo/social/pages/${s.alpha.id}`).expect(200)).body.data;
+    expect(record).toMatchObject({ avatarUrl: AVATAR, workspace: { id: s.ws, logoUrl: LOGO } });
+  });
+
+  it('422 on an id that is not one; the role is still asked for', async () => {
+    const s = await scene();
+    const sa = await asPlatform(app, 'super_admin');
+    const bad = async (query: string, field: string) => {
+      const fields = Object.keys((await sa.get(`/admin/bo/social/pages?${query}`).expect(422)).body.error.fields ?? {});
+      expect([query, fields.some((k) => k === field || k.startsWith(`${field}.`))]).toEqual([query, true]);
+    };
+    await bad('ownerId=42', 'ownerId');
+    await bad('planId=pro', 'planId');
+    await bad(`planId=${randomUUID()},nope`, 'planId');
+    await bad('agentId=lina', 'agentId');
+    const plan = await db.plan.findUniqueOrThrow({ where: { slug: 'pro' } });
+    expect((await s.owner.get(`/admin/bo/social/pages?ownerId=${s.owner.userId}&planId=${plan.id}`).expect(403)).body.error.code).toBe('FORBIDDEN');
+  });
+});
+
 describe('GET /admin/bo/social/pages/:id', () => {
   it('gives the record of a page: connection, permissions, agent, figures, refused sends, last error, history', async () => {
     const s = await scene();

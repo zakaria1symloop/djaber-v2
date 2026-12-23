@@ -29,7 +29,7 @@ import { OWN_DELIVERY } from '../../delivery/own-delivery';
 import { creditsToDzd, marginPct, usdToDzd } from '../ai/bo-ai.logic';
 import { leftToReceive } from '../payments/bo-payments.util';
 import { daysOf, fillPoints, kpi, likePattern, matches, monthsBack, pct, rangeDto, ratio, round1, sortOf, sortPage, type BoReportsSpan } from './bo-reports.logic';
-import { rangeOf } from './bo-reports-orders.service';
+import { picture, rangeOf } from './bo-reports-orders.service';
 import { costUsd, dayOf, dir, isReply, lineSearch, none, num, numOrNull, orderWhere, planName, planSlug, shopJoins, shopWhere, sql, within, type OrderScope, type ShopScope, type Sql } from './bo-reports.sql';
 
 type N = { n: number };
@@ -52,15 +52,17 @@ export class BoReportsActivityService {
     const range = rangeOf(q, now);
     return sys(async () => {
       const rates = await this.rates(now);
-      const shop: ShopScope = { workspaceId: q.workspaceId, planSlug: q.planSlug };
+      const shop: ShopScope = { workspaceId: q.workspaceId, planSlug: q.planSlug, planId: q.planId };
       // an order has no model: with a line per model, or a model filter, the orders of the AI cannot be attributed
       const attributable = q.groupBy !== 'model' && !q.modelId?.length;
       const runWhere = sql`
         ${shopWhere(shop)}
         ${q.modelId?.length ? sql`AND r."modelId" = ANY(${q.modelId}::uuid[])` : none}
         ${q.presetId?.length ? sql`AND EXISTS (SELECT 1 FROM "Agent" ag WHERE ag.id = r."agentId" AND ag."presetId" = ANY(${q.presetId}::uuid[]))` : none}
-        ${q.platform?.length ? sql`AND EXISTS (SELECT 1 FROM "Conversation" rc JOIN "Channel" rch ON rch.id = rc."channelId" WHERE rc.id = r."conversationId" AND rch."platform"::text = ANY(${q.platform}::text[]))` : none}`;
-      const orderScope: OrderScope = { ...shop, platform: q.platform };
+        ${q.platform?.length ? sql`AND EXISTS (SELECT 1 FROM "Conversation" rc JOIN "Channel" rch ON rch.id = rc."channelId" WHERE rc.id = r."conversationId" AND rch."platform"::text = ANY(${q.platform}::text[]))` : none}
+        ${q.agentId?.length ? sql`AND r."agentId" = ANY(${q.agentId}::uuid[])` : none}
+        ${q.channelId?.length ? sql`AND EXISTS (SELECT 1 FROM "Conversation" rcc WHERE rcc.id = r."conversationId" AND rcc."channelId" = ANY(${q.channelId}::uuid[]))` : none}`;
+      const orderScope: OrderScope = { ...shop, platform: q.platform, agentId: q.agentId, channelId: q.channelId };
       const aiOrderWhere = sql`${orderWhere(orderScope)} ${q.presetId?.length ? sql`AND EXISTS (SELECT 1 FROM "Agent" oag WHERE oag.id = o."agentId" AND oag."presetId" = ANY(${q.presetId}::uuid[]))` : none}`;
       const runFrom = (r: BoReportsSpan): Sql => sql`FROM "AiRun" r JOIN "AiModel" m ON m.id = r."modelId" ${shopJoins(sql`r`)} WHERE ${within(sql`r."startedAt"`, r)} ${runWhere}`;
       const orderFrom = (r: BoReportsSpan): Sql => sql`FROM "Order" o ${shopJoins(sql`o`)} WHERE o."source" = 'ai' AND ${within(sql`o."orderedAt"`, r)} ${aiOrderWhere}`;
@@ -71,12 +73,14 @@ export class BoReportsActivityService {
         model: { key: sql`r."modelId"::text`, label: sql`max(m."displayName")`, sub: sql`max(m."modelId")` },
       };
       const d = dims[q.groupBy];
-      const runs = sql`SELECT ${d.key} AS key, ${d.label} AS label, ${d.sub} AS sub, ${measures} ${runFrom(range)} GROUP BY 1`;
+      // the logo of the shop, on a line per shop
+      const logo = q.groupBy === 'shop' ? sql`max(w."logoUrl")` : sql`NULL::text`;
+      const runs = sql`SELECT ${d.key} AS key, ${d.label} AS label, ${d.sub} AS sub, ${logo} AS logo_url, ${measures} ${runFrom(range)} GROUP BY 1`;
       const merged = attributable
-        ? sql`SELECT coalesce(a.key, b.key) AS key, coalesce(a.label, b.label) AS label, coalesce(a.sub, b.sub) AS sub, coalesce(a.shops, 0)::int AS shops, coalesce(a.replies, 0)::int AS replies,
+        ? sql`SELECT coalesce(a.key, b.key) AS key, coalesce(a.label, b.label) AS label, coalesce(a.sub, b.sub) AS sub, coalesce(a.logo_url, b.logo_url) AS logo_url, coalesce(a.shops, 0)::int AS shops, coalesce(a.replies, 0)::int AS replies,
                      coalesce(a.credits, 0)::float8 AS credits, coalesce(a.cost_usd, 0)::float8 AS cost_usd, coalesce(b.ai_orders, 0)::int AS ai_orders
-              FROM (${runs}) a FULL JOIN (SELECT ${d.key} AS key, ${d.label} AS label, ${d.sub} AS sub, count(*)::int AS ai_orders ${orderFrom(range)} GROUP BY 1) b ON a.key = b.key`
-        : sql`SELECT a.key, a.label, a.sub, a.shops, a.replies, a.credits, a.cost_usd, NULL::int AS ai_orders FROM (${runs}) a`;
+              FROM (${runs}) a FULL JOIN (SELECT ${d.key} AS key, ${d.label} AS label, ${d.sub} AS sub, ${logo} AS logo_url, count(*)::int AS ai_orders ${orderFrom(range)} GROUP BY 1) b ON a.key = b.key`
+        : sql`SELECT a.key, a.label, a.sub, a.logo_url, a.shops, a.replies, a.credits, a.cost_usd, NULL::int AS ai_orders FROM (${runs}) a`;
       const value = sql`(t.credits * ${rates.creditPriceDzd}::float8)`;
       const s = sortOf(q.sort, ['label', 'shops', 'replies', 'aiOrders', 'ratePct', 'credits', 'cost', 'creditsValue', 'marginPct'], '-cost');
       const order: Record<string, Sql> = {
@@ -91,7 +95,7 @@ export class BoReportsActivityService {
         marginPct: sql`CASE WHEN ${value} > 0 THEN (${value} - t.cost_usd * ${rates.usdToDzd}::float8) / ${value} END`,
       };
       const { skip, take } = toSkipTake(q);
-      type Row = { key: string; label: string | null; sub: string | null; shops: number; replies: number; credits: number; cost_usd: number; ai_orders: number | null };
+      type Row = { key: string; label: string | null; sub: string | null; logo_url: string | null; shops: number; replies: number; credits: number; cost_usd: number; ai_orders: number | null };
       type Totals = { replies: number; credits: number; cost_usd: number };
       const figures = async (r: BoReportsSpan) => {
         const [t, orders] = await Promise.all([
@@ -129,6 +133,7 @@ export class BoReportsActivityService {
             return {
               key: r.key,
               ...named(r),
+              ...picture(r.logo_url),
               shops: num(r.shops),
               replies: num(r.replies),
               aiOrders,
@@ -190,7 +195,7 @@ export class BoReportsActivityService {
   async delivery(q: BoReportsDeliveryQuery, now = new Date()): Promise<Page<BoReportsDeliveryRowDto> & { meta: BoReportsMeta }> {
     const range = rangeOf(q, now);
     return sys(async () => {
-      const scope: OrderScope = { workspaceId: q.workspaceId, planSlug: q.planSlug, wilayaId: q.wilayaId, mode: q.mode };
+      const scope: OrderScope = { workspaceId: q.workspaceId, planSlug: q.planSlug, planId: q.planId, wilayaId: q.wilayaId, mode: q.mode };
       const [cur, prev] = await Promise.all([this.parcels(range, scope, q.courier), range.previous ? this.parcels(range.previous, scope, q.courier) : null]);
       type Agg = (typeof cur)[number];
       const figures = (t: Agg | undefined) => ({
@@ -244,8 +249,12 @@ export class BoReportsActivityService {
   async social(q: BoReportsSocialQuery, now = new Date()): Promise<Page<BoReportsSocialRowDto> & { meta: BoReportsMeta }> {
     const range = rangeOf(q, now);
     return sys(async () => {
-      const shop: ShopScope = { workspaceId: q.workspaceId, planSlug: q.planSlug };
-      const net = q.platform?.length ? sql`AND ch."platform"::text = ANY(${q.platform}::text[])` : none;
+      const shop: ShopScope = { workspaceId: q.workspaceId, planSlug: q.planSlug, planId: q.planId };
+      // what narrows the pages: their network, the pages picked, the AI agent that answers on them
+      const net = sql`
+        ${q.platform?.length ? sql`AND ch."platform"::text = ANY(${q.platform}::text[])` : none}
+        ${q.channelId?.length ? sql`AND ch.id = ANY(${q.channelId}::uuid[])` : none}
+        ${q.agentId?.length ? sql`AND EXISTS (SELECT 1 FROM "AgentChannel" ach WHERE ach."channelId" = ch.id AND ach."agentId" = ANY(${q.agentId}::uuid[]))` : none}`;
       const measures = sql`
         count(*) FILTER (WHERE m."direction" = 'in')::int AS messages, count(*) FILTER (WHERE m."author" = 'ai')::int AS ai, count(*) FILTER (WHERE m."author" = 'human')::int AS human,
         count(DISTINCT m."conversationId") FILTER (WHERE m."direction" = 'in')::int AS conversations`;
@@ -289,11 +298,11 @@ export class BoReportsActivityService {
              oa AS (SELECT o."channelId" AS ch, count(*)::int AS orders FROM "Order" o WHERE o."channelId" IS NOT NULL AND ${within(sql`o."orderedAt"`, range)} GROUP BY 1)`;
       const from = sql`FROM "Channel" ch ${shopJoins(sql`ch`)} LEFT JOIN ma ON ma.ch = ch.id LEFT JOIN oa ON oa.ch = ch.id ${where}`;
       const { skip, take } = toSkipTake(q);
-      type Row = { id: string; name: string; platform: string; ws_id: string; ws_name: string; messages: number; ai: number; human: number; conversations: number; orders: number };
+      type Row = { id: string; name: string; avatar_url: string | null; platform: string; ws_id: string; ws_name: string; messages: number; ai: number; human: number; conversations: number; orders: number };
       const [rows, total, cur, prev, hours] = await Promise.all([
         prisma.$queryRaw<Row[]>(sql`
           ${withs}
-          SELECT ch.id, ch.name, ch."platform"::text AS platform, w.id AS ws_id, w.name AS ws_name, coalesce(ma.messages, 0)::int AS messages, coalesce(ma.ai, 0)::int AS ai, coalesce(ma.human, 0)::int AS human,
+          SELECT ch.id, ch.name, ch."avatarUrl" AS avatar_url, ch."platform"::text AS platform, w.id AS ws_id, w.name AS ws_name, coalesce(ma.messages, 0)::int AS messages, coalesce(ma.ai, 0)::int AS ai, coalesce(ma.human, 0)::int AS human,
                  coalesce(ma.conversations, 0)::int AS conversations, coalesce(oa.orders, 0)::int AS orders
           ${from} ORDER BY ${order[s.key]!} ${dir(s.dir)} NULLS LAST, lower(ch.name) ASC, ch.id ASC LIMIT ${take} OFFSET ${skip}`),
         one(sql`${withs} SELECT count(*)::int AS n ${from}`),
@@ -308,6 +317,7 @@ export class BoReportsActivityService {
             (r): BoReportsSocialRowDto => ({
               id: r.id,
               name: r.name,
+              ...(r.avatar_url ? { avatarUrl: r.avatar_url } : {}),
               platform: r.platform,
               shop: { id: r.ws_id, name: r.ws_name },
               messages: num(r.messages),
@@ -351,6 +361,7 @@ export class BoReportsActivityService {
       const offerWhere = sql`
         ${shopWhere(shop, false)}
         ${q.planSlug?.length ? sql`AND ip.slug = ANY(${q.planSlug}::text[])` : none}
+        ${q.planId?.length ? sql`AND ip.id = ANY(${q.planId}::uuid[])` : none}
         ${q.method?.length ? sql`AND inv."method"::text = ANY(${q.method}::text[])` : none}`;
       const paidFrom = (r: { gte: Date; lt: Date }): Sql => sql`
         FROM "BillingPayment" bp JOIN "Workspace" w ON w.id = bp."workspaceId" LEFT JOIN "Invoice" inv ON inv.id = bp."invoiceId" ${offerJoins}
@@ -361,11 +372,16 @@ export class BoReportsActivityService {
           SELECT ${kind} AS kind, ip.slug, max(ip.name::text) AS plan_name, isub."billingCycle"::text AS cycle, count(DISTINCT bp."workspaceId")::int AS shops, coalesce(sum(bp."amount"), 0)::float8 AS revenue
           ${paidFrom(r)} GROUP BY 1, 2, 4`);
       // subscriptions started / shops gone back to the free plan are not tied to a way of paying: left out under that filter
-      const planOnly = sql`${shopWhere(shop, false)} ${q.planSlug?.length ? sql`AND np.slug = ANY(${q.planSlug}::text[])` : none}`;
+      const planOnly = sql`${shopWhere(shop, false)} ${q.planSlug?.length ? sql`AND np.slug = ANY(${q.planSlug}::text[])` : none} ${q.planId?.length ? sql`AND np.id = ANY(${q.planId}::uuid[])` : none}`;
       const months = monthsBack(range.to, BO_REPORTS_REVENUE_MONTHS);
       const chartFrom = { gte: algiersDayStart(`${months[0]}-01`), lt: range.lt };
-      const aiCost = async (r: BoReportsSpan) =>
-        usdToDzd(num((await prisma.$queryRaw<N[]>(sql`SELECT ${costUsd} AS n FROM "AiRun" r JOIN "AiModel" m ON m.id = r."modelId" JOIN "Workspace" w ON w.id = r."workspaceId" WHERE ${within(sql`r."startedAt"`, r)} ${shopWhere(shop, false)}`))[0]?.n), rates.usdToDzd);
+      // the cost of the AI follows the filters like the other tiles (owner's test of 23/12): under an offer it is the cost
+      // of the shops that are on that offer today; a way of paying says nothing of a reply, so the tile has no figure then
+      const costScope: ShopScope = { ...shop, planSlug: q.planSlug, planId: q.planId };
+      const aiCost = async (r: BoReportsSpan): Promise<number | null> =>
+        q.method?.length
+          ? null
+          : usdToDzd(num((await prisma.$queryRaw<N[]>(sql`SELECT ${costUsd} AS n FROM "AiRun" r JOIN "AiModel" m ON m.id = r."modelId" ${shopJoins(sql`r`)} WHERE ${within(sql`r."startedAt"`, r)} ${shopWhere(costScope, false)}`))[0]?.n), rates.usdToDzd);
       const [cur, prev, unpaid, started, gone, mrr, cost, prevCost, perMonth] = await Promise.all([
         paid(range),
         range.previous ? paid(range.previous) : null,

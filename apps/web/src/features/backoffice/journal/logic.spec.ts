@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { actionKey, actionTone, algiersDay, changedFields, deviceOf, exportRange, exportRangeProblem, journalOrigin, roleKey, sessionMinutes, sessionOpen, shownValue } from './logic';
+import { AUDIT_ACTOR_ROLES, MemberRoleValues, PlatformRoleValues } from '@djaber/shared';
+import { actionKey, actionTone, algiersDay, changedFields, deviceOf, exportRange, exportRangeProblem, journalApiQuery, journalOrigin, roleKey, sessionMinutes, sessionOpen, shownValue, TEAM_ROLES } from './logic';
 
 const line = (type: string, impersonationSessionId: string | null = null, role: string | null = null) => ({ actor: { type, role }, context: { impersonationSessionId } });
 
@@ -108,5 +109,18 @@ describe('bo journal — export', () => {
     expect(exportRangeProblem('', '2026-12-24')).toBe('missing');
     expect(exportRangeProblem('2026-12-24', '2026-12-01')).toBe('inverted');
     expect(exportRangeProblem('2026-12-01', '2026-12-24')).toBeNull();
+  });
+});
+
+describe('bo journal — the filters sent to the API', () => {
+  it('the switch « Dans une boutique par l\'équipe » is sent as `impersonation=only`, never as `inShop`', () => {
+    expect(journalApiQuery({ inShop: true, actorId: 'u1', page: 1 })).toEqual({ impersonation: 'only', actorId: 'u1', page: 1 });
+    expect(journalApiQuery({ actorRole: ['owner'], sort: '-at' })).toEqual({ actorRole: ['owner'], sort: '-at' });
+  });
+  it('every role of the « Rôle » filter is a role of the team or a role in a shop', () => {
+    const team = AUDIT_ACTOR_ROLES.filter((r) => TEAM_ROLES.includes(r));
+    const shop = AUDIT_ACTOR_ROLES.filter((r) => !TEAM_ROLES.includes(r));
+    expect([...team].sort()).toEqual(PlatformRoleValues.filter((r) => r !== 'none').sort());
+    expect([...shop].sort()).toEqual([...MemberRoleValues].sort());
   });
 });

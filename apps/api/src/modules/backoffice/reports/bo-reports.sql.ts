@@ -24,10 +24,22 @@ export const planJoins: Sql = sql`LEFT JOIN "Subscription" s ON s."workspaceId" 
 /** The shop of a row (`owner` = the alias of the table that carries `workspaceId`) and its plan. */
 export const shopJoins = (owner: Sql): Sql => sql`JOIN "Workspace" w ON w.id = ${owner}."workspaceId" ${planJoins}`;
 export const planSlug: Sql = sql`coalesce(p.slug, 'free')`;
+/** The id of that plan: a shop without a running subscription is on the free plan. */
+export const planId: Sql = sql`coalesce(p.id, (SELECT fp.id FROM "Plan" fp WHERE fp.slug = 'free'))`;
+/** An agent of the shop `w` that is not deleted, in one of these states (`sa` = "Agent"). */
+const shopAgent = (states: string[]): Sql => sql`EXISTS (SELECT 1 FROM "Agent" sa WHERE sa."workspaceId" = w.id AND sa."deletedAt" IS NULL AND sa."status"::text = ANY(${states}::text[]))`;
 
 export type ShopScope = {
   workspaceId?: string;
   planSlug?: string[];
+  /** the offer the shop is on today, by its id (filters by relation) */
+  planId?: string[];
+  /** the person who owns the shop */
+  ownerId?: string;
+  /** the shop has an agent that answers / only paused ones / none (the rule of the shops list, `AdminWorkspacesService`) */
+  agentState?: 'active' | 'paused' | 'none';
+  /** the shop has an agent made from one of these templates */
+  shopPresetId?: string[];
   /** wilaya of the shop */
   shopWilayaId?: number[];
   /** the shop has an active account at one of these delivery companies */
@@ -45,6 +57,12 @@ export const shopWhere = (s: ShopScope, live = true): Sql => sql`
   ${live ? sql`AND w."deletedAt" IS NULL` : none}
   ${s.workspaceId ? sql`AND w.id = ${s.workspaceId}::uuid` : none}
   ${s.planSlug?.length ? sql`AND ${planSlug} = ANY(${s.planSlug}::text[])` : none}
+  ${s.planId?.length ? sql`AND ${planId} = ANY(${s.planId}::uuid[])` : none}
+  ${s.ownerId ? sql`AND EXISTS (SELECT 1 FROM "User" so WHERE so."ownedWorkspaceId" = w.id AND so.id = ${s.ownerId}::uuid)` : none}
+  ${s.agentState === 'active' ? sql`AND ${shopAgent(['active'])}` : none}
+  ${s.agentState === 'paused' ? sql`AND ${shopAgent(['paused'])} AND NOT ${shopAgent(['active'])}` : none}
+  ${s.agentState === 'none' ? sql`AND NOT ${shopAgent(['active', 'paused'])}` : none}
+  ${s.shopPresetId?.length ? sql`AND EXISTS (SELECT 1 FROM "Agent" sp WHERE sp."workspaceId" = w.id AND sp."deletedAt" IS NULL AND sp."presetId" = ANY(${s.shopPresetId}::uuid[]))` : none}
   ${s.shopWilayaId?.length ? sql`AND w."senderWilayaId" = ANY(${s.shopWilayaId}::int[])` : none}
   ${s.shopCourier?.length ? sql`AND EXISTS (SELECT 1 FROM "CourierAccount" sca WHERE sca."workspaceId" = w.id AND sca."isActive" AND sca."provider"::text = ANY(${s.shopCourier}::text[]))` : none}
   ${s.shopPlatform?.length ? sql`AND EXISTS (SELECT 1 FROM "Channel" sch WHERE sch."workspaceId" = w.id AND sch."status" <> 'disconnected' AND sch."platform"::text = ANY(${s.shopPlatform}::text[]))` : none}
@@ -61,18 +79,28 @@ export type OrderScope = ShopScope & {
   platform?: string[];
   rating?: number[];
   mode?: string[];
+  /** the page the order came from */
+  channelId?: string[];
+  /** the AI agent that created the order */
+  agentId?: string[];
 };
+/** Does the scope narrow the orders themselves (their wilaya, origin, parcel, page, agent, mark, mode), beyond their shop? */
+export const narrowsOrders = (s: OrderScope): boolean =>
+  !!(s.wilayaId?.length || s.source?.length || s.courier?.length || s.platform?.length || s.rating?.length || s.mode?.length || s.channelId?.length || s.agentId?.length);
 /** `AND …` conditions on the order `o` and on its shop. */
-export const orderWhere = (s: OrderScope): Sql => {
+export const orderWhere = (s: OrderScope): Sql => sql`${shopWhere(s)} ${orderOnly(s)}`;
+/** `AND …` conditions on the order `o` alone (its shop is narrowed elsewhere). */
+export const orderOnly = (s: OrderScope): Sql => {
   const home = s.mode?.includes('home');
   const desk = s.mode?.includes('stopdesk');
   return sql`
-  ${shopWhere(s)}
   ${s.wilayaId?.length ? sql`AND o."wilayaId" = ANY(${s.wilayaId}::int[])` : none}
   ${s.source?.length ? sql`AND o."source"::text = ANY(${s.source}::text[])` : none}
   ${s.courier?.length ? sql`AND EXISTS (SELECT 1 FROM "Shipment" fs WHERE fs."orderId" = o.id AND fs."status" <> 'cancelled' AND fs."provider"::text = ANY(${s.courier}::text[]))` : none}
   ${s.platform?.length ? sql`AND EXISTS (SELECT 1 FROM "Channel" och WHERE och.id = o."channelId" AND och."platform"::text = ANY(${s.platform}::text[]))` : none}
   ${s.rating?.length ? sql`AND o."reviewRating" = ANY(${s.rating}::int[])` : none}
+  ${s.channelId?.length ? sql`AND o."channelId" = ANY(${s.channelId}::uuid[])` : none}
+  ${s.agentId?.length ? sql`AND o."agentId" = ANY(${s.agentId}::uuid[])` : none}
   ${home && !desk ? sql`AND NOT o."isStopdesk"` : none}
   ${desk && !home ? sql`AND o."isStopdesk"` : none}`;
 };

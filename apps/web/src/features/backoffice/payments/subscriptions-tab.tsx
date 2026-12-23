@@ -1,12 +1,14 @@
 'use client';
 // BO-06 — « Abonnements » (Figma `1133:45318`, docs/specs/15-back-office-v3.md §5.5): KPI tiles, then ONE list of the
-// subscriptions (`GET /admin/subscriptions`, one row per shop) with filters by relation (state, plan, shop, way of paying,
-// term, cycle, renewal), sortable headers and one `Actions ⌄` per row built from the server descriptors. The writes are the
-// tested dialogs of the old desk; « Enregistrer un paiement » opens the invoice sheet of the screen.
-import type { AdminSubscriptionKpis, AdminSubscriptionRowDto, PlanAdminDto } from '@djaber/shared';
+// subscriptions (`GET /admin/subscriptions`, one row per shop). The row of filters is the one of the frame (État · Plan ·
+// Période · Boutique · Moyen de paiement); « Tous les filtres » holds them all in sections (the subscription, the shop,
+// the payment). The plan, the shop, its owner and the promo code are picked among the records (`useBoRelationFilter`).
+// Sortable headers, one `Actions ⌄` per row built from the server descriptors. The writes are the tested dialogs of the
+// old desk; « Enregistrer un paiement » opens the invoice sheet of the screen.
+import type { AdminSubscriptionKpis, AdminSubscriptionRowDto } from '@djaber/shared';
 import { ActionsMenu, OpsKpiStrip, OpsKpiTile, type Column } from '@djaber/ui';
-import { useMemo, useState } from 'react';
-import { useAdminGet, useAdminInvalidate, useAdminList } from '@/features/admin/api';
+import { useState } from 'react';
+import { useAdminInvalidate, useAdminList } from '@/features/admin/api';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
 import { usePlatform } from '@/features/admin/platform';
 import { SubscriptionActionDialog, SubscriptionDialog, type SubAction } from '@/features/admin/subscriptions/dialogs';
@@ -17,7 +19,8 @@ import { toMenuActions } from '@/lib/actions';
 import { useT } from '@/lib/i18n';
 import { compactAmount } from '@/lib/money';
 import { useListState } from '@/lib/use-list-state';
-import { methodLabel, PlanChip, rememberShop, ShopCell, shopFilter, shopHref } from './parts';
+import { useBoRelationFilter } from '../relation-filter';
+import { methodLabel, PlanChip, ShopCell, shopHref, SUBSCRIPTION_PROVIDERS, usePaymentGroups } from './parts';
 import { BO_SUBSCRIPTIONS_LIST } from './specs';
 
 const STATUSES = ['trial', 'active', 'dunning', 'expired', 'cancelled'] as const;
@@ -44,36 +47,32 @@ export function SubscriptionsTab({
   const invalidate = useAdminInvalidate();
   const list = useListState(BO_SUBSCRIPTIONS_LIST);
   const subs = useAdminList<AdminSubscriptionRowDto, { kpis?: AdminSubscriptionKpis }>('/admin/subscriptions', list.apiQuery());
-  const plans = useAdminGet<PlanAdminDto[]>('/admin/plans');
   const kpis = subs.data?.meta?.kpis;
   const [editing, setEditing] = useState<AdminSubscriptionRowDto | null>(null);
   const [action, setAction] = useState<{ sub: AdminSubscriptionRowDto; action: SubAction } | null>(null);
   const [planFor, setPlanFor] = useState<AdminSubscriptionRowDto | null>(null);
   const rows = subs.data?.rows ?? [];
 
-  const shop = shopFilter(
-    t,
-    list,
-    rows.map((s) => s.workspace),
-  );
-  const quick: AdminFilter[] = useMemo(
-    () => [
-      { kind: 'multi', key: 'status', label: t('admin.subs.col.state'), options: STATUSES.map((v) => ({ value: v, label: t(`enum.Subscription.status.${v}`) })) },
-      { kind: 'multi', key: 'planSlug', label: t('admin.common.plan'), options: (plans.data ?? []).map((p) => ({ value: p.slug, label: p.name })) },
-      { kind: 'date', key: 'term', label: t('bo.payments.col.due'), from: 'from', to: 'to' },
-      shop,
-      { kind: 'multi', key: 'method', label: t('bo.payments.filter.method'), options: (['chargily', 'manual'] as const).map((v) => ({ value: v, label: t(`bo.payments.method.${v}`) })) },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, plans.data, shop.active, shop.chip],
-  );
-  const panel: AdminFilter[] = useMemo(
-    () => [
-      { kind: 'multi', key: 'cycle', label: t('admin.common.cycle'), options: (['monthly', 'yearly'] as const).map((v) => ({ value: v, label: t(`admin.common.cycleOpt.${v}`) })) },
-      { kind: 'single', key: 'renewal', label: t('admin.subs.filter.renewal'), options: (['lt7d', 'overdue'] as const).map((v) => ({ value: v, label: t(`admin.subs.renewal.${v}`) })) },
-    ],
-    [t],
-  );
+  // « Tous les filtres » (BO-00b): one section per record — the subscription, the shop, the payment
+  const g = usePaymentGroups();
+  const plan = useBoRelationFilter(list, { key: 'planId', label: t('admin.common.plan'), entity: 'plan', multi: true });
+  const shop = useBoRelationFilter(list, { key: 'workspaceId', label: t('bo.payments.col.shop'), entity: 'workspace' });
+  const owner = useBoRelationFilter(list, { key: 'ownerId', label: t('bo.payments.filter.owner'), entity: 'owner' });
+  const promo = useBoRelationFilter(list, { key: 'promoId', label: t('bo.payments.filter.promo'), entity: 'promo', multi: true });
+  // the row of the frame: État · Plan · Période · Boutique · Moyen de paiement
+  const quick: AdminFilter[] = [
+    { kind: 'multi', key: 'status', group: g.subscription, label: t('admin.subs.col.state'), options: STATUSES.map((v) => ({ value: v, label: t(`enum.Subscription.status.${v}`) })) },
+    { ...plan, group: g.subscription },
+    { kind: 'date', key: 'term', group: g.subscription, label: t('admin.subs.filter.period'), from: 'from', to: 'to' },
+    { ...shop, group: g.shop },
+    { kind: 'multi', key: 'method', group: g.payment, label: t('bo.payments.filter.method'), options: SUBSCRIPTION_PROVIDERS.map((v) => ({ value: v, label: t(`bo.payments.method.${v}`) })) },
+  ];
+  const panel: AdminFilter[] = [
+    { kind: 'multi', key: 'cycle', group: g.subscription, label: t('admin.common.cycle'), options: (['monthly', 'yearly'] as const).map((v) => ({ value: v, label: t(`admin.common.cycleOpt.${v}`) })) },
+    { kind: 'single', key: 'renewal', group: g.subscription, label: t('admin.subs.filter.renewal'), options: (['lt7d', 'overdue'] as const).map((v) => ({ value: v, label: t(`admin.subs.renewal.${v}`) })) },
+    { ...promo, group: g.subscription },
+    { ...owner, group: g.shop },
+  ];
 
   const statePill = (s: AdminSubscriptionRowDto) =>
     s.status === 'dunning' && s.dunningStage ? (
@@ -94,7 +93,7 @@ export function SubscriptionsTab({
     return { date: s.currentPeriodEnd };
   };
   const columns: Column<AdminSubscriptionRowDto>[] = [
-    { key: 'shop', header: t('bo.payments.col.shop'), sortKey: 'workspace', hideable: false, cell: (s) => <ShopCell id={s.workspace.id} name={s.workspace.name} sub={s.owner ? shortName(s.owner) : undefined} /> },
+    { key: 'shop', header: t('bo.payments.col.shop'), sortKey: 'workspace', hideable: false, cell: (s) => <ShopCell id={s.workspace.id} name={s.workspace.name} logoUrl={s.workspace.logoUrl} sub={s.owner ? shortName(s.owner) : undefined} /> },
     {
       key: 'plan',
       header: t('admin.common.plan'),
@@ -103,6 +102,11 @@ export function SubscriptionsTab({
         <span className="flex flex-col items-start gap-0.5" title={s.nextPlan ? t('admin.subs.bookedHint', { date: f.short(s.currentPeriodEnd) }) : undefined}>
           <PlanChip name={s.plan.name} />
           {s.nextPlan ? <span className="ts-label-meta text-text-muted">{t('admin.subs.booked', { from: s.plan.name, to: s.nextPlan.name })}</span> : null}
+          {s.promo ? (
+            <span className="ts-label-meta text-text-muted" data-testid="bo-payments-sub-promo">
+              {t('bo.payments.subs.promo')} <span dir="ltr" className="font-mono">{s.promo.code}</span>
+            </span>
+          ) : null}
         </span>
       ),
     },
@@ -168,8 +172,6 @@ export function SubscriptionsTab({
       />
     );
   };
-  for (const s of rows) rememberShop(s.workspace.id, s.workspace.name);
-
   return (
     <div className="flex flex-col gap-3" data-testid="bo-payments-tab-subscriptions">
       <OpsKpiStrip label={t('admin.subs.kpis')}>

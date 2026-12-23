@@ -17,7 +17,7 @@ import { usePathname, useRouter } from '@/i18n/navigation';
 import { useT } from '@/lib/i18n';
 import { BoInvoiceSheet } from './invoice-sheet';
 import { InvoicesTab } from './invoices-tab';
-import { rememberShop, useInvoiceSheet } from './parts';
+import { useInvoiceSheet } from './parts';
 import { PromosTab } from './promos-tab';
 import { PurchasesTab } from './purchases-tab';
 import { BO_PAYMENT_TABS, type BoPaymentTab } from './specs';
@@ -112,10 +112,8 @@ export function BoPaymentsPage() {
           openInvoice={openInvoice}
           creating={creating === 'subscription'}
           onCreatingDone={created}
-          showInvoices={(ws) => {
-            rememberShop(ws.id, ws.name);
-            router.replace(`${pathname}?tab=invoices&workspaceId=${encodeURIComponent(ws.id)}`, { scroll: false });
-          }}
+          // the name on the chip of the « Boutique » filter is read from the records (`useBoRelationFilter`)
+          showInvoices={(ws) => router.replace(`${pathname}?tab=invoices&workspaceId=${encodeURIComponent(ws.id)}`, { scroll: false })}
         />
       ) : tab === 'invoices' ? (
         <InvoicesTab openInvoice={openInvoice} />

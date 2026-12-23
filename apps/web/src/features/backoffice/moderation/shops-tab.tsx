@@ -19,7 +19,9 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
 import { useBoModerationRefresh, useBoModerationSummary } from './api';
 import { BO_MOD_PATH, SHOPS_SPEC } from './logic';
-import { dialogShop, Lead } from './parts';
+import { BoThumb } from '../kit';
+import { useBoRelationFilter } from '../relation-filter';
+import { dialogShop, Lead, useModGroups } from './parts';
 
 const STATUSES = ['active', 'suspended', 'deletion_scheduled'] as const;
 type Shop = BoModerationShopRowDto;
@@ -44,13 +46,15 @@ export function ShopsTab() {
     void refresh();
   };
 
+  const g = useModGroups();
+  const owner = useBoRelationFilter(list, { key: 'ownerId', label: t('bo.moderation.shops.filter.owner'), entity: 'owner' });
   const quick: AdminFilter[] = [
-    { kind: 'multi', key: 'trustLevel', label: t('admin.ws.filter.trust'), options: TrustLevelValues.map((v) => ({ value: v, label: t(`enum.Workspace.trustLevel.${v}`) })) },
-    { kind: 'multi', key: 'planSlug', label: t('admin.common.plan'), options: (plans.data ?? []).map((p) => ({ value: p.slug, label: p.name })) },
-    { kind: 'single', key: 'proposal', label: t('bo.moderation.shops.col.proposal'), options: [{ value: 'suspend', label: t('bo.moderation.shops.filter.proposed') }] },
-    { kind: 'single', key: 'wilayaId', label: t('admin.ws.filter.wilaya'), options: (wilayas.data ?? []).map((w) => ({ value: String(w.id), label: wilayaLabel(w, locale) })) },
+    { kind: 'multi', key: 'trustLevel', group: g.follow, label: t('admin.ws.filter.trust'), options: TrustLevelValues.map((v) => ({ value: v, label: t(`enum.Workspace.trustLevel.${v}`) })) },
+    { kind: 'multi', key: 'planSlug', group: g.shop, label: t('admin.common.plan'), options: (plans.data ?? []).map((p) => ({ value: p.slug, label: p.name })) },
+    { kind: 'single', key: 'proposal', group: g.follow, label: t('bo.moderation.shops.col.proposal'), options: [{ value: 'suspend', label: t('bo.moderation.shops.filter.proposed') }] },
+    { kind: 'single', key: 'wilayaId', group: g.shop, label: t('admin.ws.filter.wilaya'), options: (wilayas.data ?? []).map((w) => ({ value: String(w.id), label: wilayaLabel(w, locale) })) },
   ];
-  const panel: AdminFilter[] = [{ kind: 'multi', key: 'status', label: t('admin.common.status'), options: STATUSES.map((v) => ({ value: v, label: t(`enum.Workspace.status.${v}`) })) }];
+  const panel: AdminFilter[] = [{ ...owner, group: g.shop }, { kind: 'multi', key: 'status', group: g.shop, label: t('admin.common.status'), options: STATUSES.map((v) => ({ value: v, label: t(`enum.Workspace.status.${v}`) })) }];
 
   const menu = (shop: Shop): MenuAction[] => [
     { key: 'open', label: t('bo.moderation.action.openShop'), onSelect: () => router.push(`/backoffice/shops/${shop.id}`), primary: true },
@@ -72,15 +76,18 @@ export function ShopsTab() {
       hideable: false,
       className: 'max-w-[280px]',
       cell: (r) => (
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="truncate" dir="auto">
-              {r.name}
-            </span>
-            {r.status !== 'active' ? <AdminPill group="Workspace.status" value={r.status}>{t(`enum.Workspace.status.${r.status}`)}</AdminPill> : null}
-          </div>
-          <div className="truncate ts-label-micro text-text-muted" dir="auto">
-            {r.owner ? shortName(r.owner) : '—'}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <BoThumb src={r.logoUrl} name={r.name} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="truncate" dir="auto">
+                {r.name}
+              </span>
+              {r.status !== 'active' ? <AdminPill group="Workspace.status" value={r.status}>{t(`enum.Workspace.status.${r.status}`)}</AdminPill> : null}
+            </div>
+            <div className="truncate ts-label-micro text-text-muted" dir="auto">
+              {r.owner ? shortName(r.owner) : '—'}
+            </div>
           </div>
         </div>
       ),

@@ -66,6 +66,8 @@ const shopMatches = (q: string) => [{ workspace: { name: { contains: q, mode: 'i
 export const invoicesToRecord = (): Prisma.InvoiceWhereInput => ({ OR: [{ status: 'unpaid' }, { status: 'upcoming', subscription: { provider: 'manual' } }] });
 /** `sort=-amount` ⇒ `{ key: 'amount', dir: 'desc' }` (back office V3: the sortable headers of the billing lists). */
 const sortOf = (sort: string | undefined): { key: string; dir: 'asc' | 'desc' } => ({ key: (sort ?? '').replace(/^-/, ''), dir: sort?.startsWith('-') ? 'desc' : 'asc' });
+/** The owner of the shop a row belongs to (back office V3: the lists are filtered by their relations). */
+const ownedBy = (ownerId: string) => ({ workspace: { owner: { id: ownerId } } });
 /** Two Africa/Algiers days (`YYYY-MM-DD`, both included) as an instant range. */
 const betweenDays = (from?: string, to?: string) => ({ ...(from ? { gte: new Date(`${from}T00:00:00+01:00`) } : {}), ...(to ? { lt: new Date(new Date(`${to}T00:00:00+01:00`).getTime() + DAY) } : {}) });
 
@@ -352,7 +354,7 @@ export class AdminBillingCatalogService {
   // =========================================================================================================================
   // subscriptions & invoices
   // =========================================================================================================================
-  private async subRows(rows: Prisma.SubscriptionGetPayload<{ include: { plan: true; workspace: { select: { id: true; name: true; owner: { select: typeof userSelect } } } } }>[], actor: AdminActor): Promise<AdminSubscriptionRowDto[]> {
+  private async subRows(rows: Prisma.SubscriptionGetPayload<{ include: { plan: true; workspace: { select: { id: true; name: true; logoUrl: true; owner: { select: typeof userSelect } } }; promoRedemption: { select: { promoCode: { select: { id: true; code: true } } } } } }>[], actor: AdminActor): Promise<AdminSubscriptionRowDto[]> {
     if (!rows.length) return [];
     const ws = rows.map((r) => r.workspaceId);
     const [unpaid, payments] = await Promise.all([
@@ -371,7 +373,7 @@ export class AdminBillingCatalogService {
       const live = (CURRENT_STATUSES as readonly string[]).includes(s.status);
       out.push({
         id: s.id,
-        workspace: { id: s.workspace.id, name: s.workspace.name },
+        workspace: { id: s.workspace.id, name: s.workspace.name, logoUrl: s.workspace.logoUrl ?? null },
         owner: userRef(s.workspace.owner),
         plan: { id: s.plan.id, slug: s.plan.slug, name: pickLocal(s.plan.name) },
         status: s.status,
@@ -384,6 +386,7 @@ export class AdminBillingCatalogService {
         nextPlan: next ? { id: next.id, slug: next.slug, name: pickLocal(next.name) } : null,
         nextCycle: s.nextBillingCycle && s.nextBillingCycle !== 'none' && s.nextBillingCycle !== s.billingCycle ? s.nextBillingCycle : null,
         discountPct: s.discountPct,
+        promo: s.promoRedemption?.promoCode ?? null,
         currentPeriodStart: s.currentPeriodStart.toISOString(),
         currentPeriodEnd: s.currentPeriodEnd.toISOString(),
         trialEndsAt: iso(s.trialEndsAt),
@@ -408,13 +411,15 @@ export class AdminBillingCatalogService {
     }
     return out;
   }
-  private readonly subInclude = { plan: true, workspace: { select: { id: true, name: true, owner: { select: userSelect } } } } as const;
+  private readonly subInclude = { plan: true, workspace: { select: { id: true, name: true, logoUrl: true, owner: { select: userSelect } } }, promoRedemption: { select: { promoCode: { select: { id: true, code: true } } } } } as const;
 
   async subscriptions(q: AdminSubscriptionsQuery, actor: AdminActor) {
     const and: Prisma.SubscriptionWhereInput[] = [];
     // QA 13/12 (2.8, Q2): the Free shops are listed when « Plan › Gratuit » is asked for, by no other filter — « État › Actif » alone added 53
     // of them, « Plan › Gratuit » found none. Asked for, a row is what the shop is on now (Free, or the paid plan), never its ended plan.
-    const free = !!q.planSlug?.includes('free');
+    // the offer picked as a record (`planId`) reads like its slug: « Gratuit » picked ⇒ the Free shops are listed
+    const pickedPlans = q.planId?.length ? await prisma.plan.findMany({ where: { id: { in: q.planId } }, select: { slug: true } }) : [];
+    const free = !!q.planSlug?.includes('free') || pickedPlans.some((p) => p.slug === 'free');
     // one row per workspace: its current subscription, or its last one when none is current — S-1 (QA 07/12): every ended
     // subscription of such a workspace was listed (68 rows for 66 shops), each with the shop's unpaid invoice
     const lastEnded = await prisma.$queryRaw<{ id: string }[]>`
@@ -431,6 +436,10 @@ export class AdminBillingCatalogService {
     // back office V3 (BO-06): one shop, the term between two days, and the sortable headers (the term stays the default)
     if (q.workspaceId) and.push({ workspaceId: q.workspaceId });
     if (q.from || q.to) and.push({ currentPeriodEnd: betweenDays(q.from, q.to) });
+    // owner's test of 23/12 — filters by relation: the offer, the owner of the shop, the promo code of the discount
+    if (q.planId?.length) and.push({ planId: { in: q.planId } });
+    if (q.ownerId) and.push(ownedBy(q.ownerId));
+    if (q.promoId?.length) and.push({ promoRedemption: { promoCodeId: { in: q.promoId } } });
     const s = sortOf(q.sort);
     const order: Prisma.SubscriptionOrderByWithRelationInput =
       s.key === 'workspace' ? { workspace: { name: s.dir } } : s.key === 'plan' ? { plan: { sortOrder: s.dir } } : s.key === 'status' ? { status: s.dir } : s.key === 'amount' ? { appliedPrice: s.dir } : { currentPeriodEnd: q.sort === '-currentPeriodEnd' ? 'desc' : 'asc' };
@@ -615,7 +624,17 @@ export class AdminBillingCatalogService {
       ...(q.id ? { id: q.id } : {}),
       ...(q.method?.length ? { method: { in: q.method } } : {}),
       ...(q.planSlug?.length ? { subscription: { plan: { slug: { in: q.planSlug } } } } : {}),
-      ...(q.toRecord ? { AND: [invoicesToRecord()] } : {}),
+      // owner's test of 23/12 — filters by relation: the offer, the owner, the pack, who recorded a payment, how the shop
+      // pays, the term between two days
+      ...(q.ownerId ? ownedBy(q.ownerId) : {}),
+      ...(q.packId?.length ? { packPurchase: { creditPackId: { in: q.packId } } } : {}),
+      ...(q.recordedById ? { payments: { some: { recordedById: q.recordedById } } } : {}),
+      ...(q.dueFrom || q.dueTo ? { dueAt: betweenDays(q.dueFrom, q.dueTo) } : {}),
+      AND: [
+        ...(q.toRecord ? [invoicesToRecord()] : []),
+        ...(q.planId?.length ? [{ subscription: { planId: { in: q.planId } } }] : []),
+        ...(q.provider?.length ? [{ subscription: { provider: { in: q.provider } } }] : []),
+      ],
     };
     // newest first unless a header was clicked (`sort=date` = oldest first)
     const s = sortOf(q.sort);
@@ -623,7 +642,7 @@ export class AdminBillingCatalogService {
       s.key === 'number' ? { number: s.dir } : s.key === 'amount' ? { amount: s.dir } : s.key === 'dueAt' ? { dueAt: { sort: s.dir, nulls: 'last' } } : s.key === 'status' ? { status: s.dir } : s.key === 'workspace' ? { workspace: { name: s.dir } } : { createdAt: s.key === 'date' && s.dir === 'asc' ? 'asc' : 'desc' };
     const [total, rows] = await Promise.all([
       prisma.invoice.count({ where }),
-      prisma.invoice.findMany({ where, include: { workspace: { select: { id: true, name: true } }, subscription: { select: { id: true, status: true, provider: true, plan: { select: { slug: true, name: true } } } } }, orderBy: [order, { id: 'desc' }], ...toSkipTake(q) }),
+      prisma.invoice.findMany({ where, include: { workspace: { select: { id: true, name: true, logoUrl: true } }, subscription: { select: { id: true, status: true, provider: true, plan: { select: { slug: true, name: true } } } } }, orderBy: [order, { id: 'desc' }], ...toSkipTake(q) }),
     ]);
     const out: AdminInvoiceRowDto[] = [];
     const reader = adminLocale(); // read before `runAs` replaces the context
@@ -770,7 +789,7 @@ export class AdminBillingCatalogService {
     await this.log(actor, 'credit_pack.delete', 'CreditPack', id, { slug: p.slug, name: p.name, credits: p.credits, priceWebDzd: p.priceWebDzd }, null, null);
   }
 
-  async packPurchases(q: { page: number; pageSize: number; sort?: string; channel?: string[]; status?: string[]; from?: string; to?: string; packId?: string[]; workspaceId?: string; q?: string }): Promise<Page<AdminPackPurchaseRowDto>> {
+  async packPurchases(q: { page: number; pageSize: number; sort?: string; channel?: string[]; status?: string[]; from?: string; to?: string; packId?: string[]; workspaceId?: string; ownerId?: string; purchasedById?: string; method?: string[]; q?: string }): Promise<Page<AdminPackPurchaseRowDto>> {
     const where: Prisma.CreditPackPurchaseWhereInput = {
       ...(q.channel?.length ? { channel: { in: q.channel as never } } : {}),
       ...(q.status?.length ? { status: { in: q.status as never } } : {}),
@@ -778,6 +797,10 @@ export class AdminBillingCatalogService {
       // back office V3 (BO-06d): the pack, the shop; the search also reads the store transaction and the invoice number
       ...(q.packId?.length ? { creditPackId: { in: q.packId } } : {}),
       ...(q.workspaceId ? { workspaceId: q.workspaceId } : {}),
+      // owner's test of 23/12 — filters by relation: the owner of the shop, the account that bought, how the site purchase was paid
+      ...(q.ownerId ? ownedBy(q.ownerId) : {}),
+      ...(q.purchasedById ? { purchasedById: q.purchasedById } : {}),
+      ...(q.method?.length ? { invoice: { method: { in: q.method as never } } } : {}),
       ...(q.q ? { OR: [...shopMatches(q.q), { storeTransactionId: { contains: q.q, mode: 'insensitive' } }, { invoice: { number: { contains: q.q, mode: 'insensitive' } } }] } : {}),
     };
     // newest first unless a header was clicked
@@ -786,7 +809,7 @@ export class AdminBillingCatalogService {
       s.key === 'workspace' ? { workspace: { name: s.dir } } : s.key === 'pack' ? { pack: { credits: s.dir } } : s.key === 'amount' ? { amount: s.dir } : s.key === 'channel' ? { channel: s.dir } : s.key === 'status' ? { status: s.dir } : { createdAt: s.key === 'createdAt' && s.dir === 'asc' ? 'asc' : 'desc' };
     const [total, rows] = await Promise.all([
       prisma.creditPackPurchase.count({ where }),
-      prisma.creditPackPurchase.findMany({ where, include: { workspace: { select: { id: true, name: true } }, pack: true, invoice: { select: { id: true, number: true, method: true } } }, orderBy: [order, { id: 'desc' }], ...toSkipTake(q) }),
+      prisma.creditPackPurchase.findMany({ where, include: { workspace: { select: { id: true, name: true, logoUrl: true } }, pack: true, invoice: { select: { id: true, number: true, method: true } }, purchasedBy: { select: userSelect } }, orderBy: [order, { id: 'desc' }], ...toSkipTake(q) }),
     ]);
     return page(
       rows.map((r) => ({
@@ -802,6 +825,7 @@ export class AdminBillingCatalogService {
         refundedAt: iso(r.refundedAt),
         invoice: r.invoice ? { id: r.invoice.id, number: r.invoice.number } : null,
         method: r.invoice?.method ?? null,
+        purchasedBy: userRef(r.purchasedBy),
       })),
       total,
       q,
@@ -851,8 +875,19 @@ export class AdminBillingCatalogService {
   }
   private readonly promoInclude = { createdBy: { select: userSelect }, targetWorkspace: { select: { id: true, name: true, slug: true } }, _count: { select: { redemptions: true } } } as const;
 
-  async promos(q: { page: number; pageSize: number; sort?: string; state?: string[]; kind?: string[]; q?: string }): Promise<Page<PromoCodeDto>> {
-    const where: Prisma.PromoCodeWhereInput = { ...(q.kind?.length ? { kind: { in: q.kind as never } } : {}), ...(q.q ? { code: { contains: q.q.toUpperCase() } } : {}) };
+  async promos(q: { page: number; pageSize: number; sort?: string; state?: string[]; kind?: string[]; createdById?: string; targetWorkspaceId?: string; usedByWorkspaceId?: string; planId?: string[]; target?: string[]; q?: string }): Promise<Page<PromoCodeDto>> {
+    // owner's test of 23/12 — filters by relation: who created the code, the shop it is reserved for, a shop that used it,
+    // an offer it is limited to (a code keeps the slugs of its offers), who may use it
+    const planSlugs = q.planId?.length ? (await prisma.plan.findMany({ where: { id: { in: q.planId } }, select: { slug: true } })).map((p) => p.slug) : null;
+    const where: Prisma.PromoCodeWhereInput = {
+      ...(q.kind?.length ? { kind: { in: q.kind as never } } : {}),
+      ...(q.q ? { code: { contains: q.q.toUpperCase() } } : {}),
+      ...(q.createdById ? { createdById: q.createdById } : {}),
+      ...(q.targetWorkspaceId ? { targetWorkspaceId: q.targetWorkspaceId } : {}),
+      ...(q.usedByWorkspaceId ? { redemptions: { some: { workspaceId: q.usedByWorkspaceId } } } : {}),
+      ...(planSlugs ? { planSlugs: { hasSome: planSlugs } } : {}),
+      ...(q.target?.length ? { target: { in: q.target as never } } : {}),
+    };
     const rows = await prisma.promoCode.findMany({ where, include: this.promoInclude, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
     let dtos = await this.promoDtos(rows);
     if (q.state?.length) dtos = dtos.filter((d) => q.state!.includes(d.state));

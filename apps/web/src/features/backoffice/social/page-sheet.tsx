@@ -1,5 +1,5 @@
 'use client';
-// BO-10b — the record of one connected page (Figma `1164:47226`), in a side sheet (`?sheet=<id>`): the state of its
+// BO-10b — the record of one connected page (Figma `1164:47226`), in a side sheet (`?sheet=<id>`): its picture, the state of its
 // connection with Meta, what the shop allowed, the agent that answers, the figures of the period (counts only — never a
 // customer's name, phone or message), the messages Meta refused, its history. `GET /admin/bo/social/pages/:id`.
 import type { BoSocialPageDto, BoSocialPeriod } from '@djaber/shared';
@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { AdminQueryError } from '@/features/admin/admin-page';
 import { useAdminGet } from '@/features/admin/api';
 import { useFormats } from '@/features/admin/ui';
+import { BoIdentity } from '@/features/backoffice/kit';
 import { Link } from '@/i18n/navigation';
 import { useT } from '@/lib/i18n';
 import { PAGE_STATE_TONE, pageState, releaseBlocker, tokenState, type TokenState } from './logic';
@@ -52,6 +53,12 @@ export function SocialPageSheet({ id, period, onClose, onRelease, canRelease }: 
         <AdminQueryError error={detail.error} onRetry={() => void detail.refetch()} />
       ) : (
         <div className="flex flex-col gap-5" data-testid="bo-social-sheet">
+          <div className="flex flex-wrap items-center justify-between gap-3" data-testid="bo-social-sheet-identity">
+            <BoIdentity name={d.name} src={d.avatarUrl} size={48} sub={t(`bo.social.platform.${d.platform}`)} />
+            <Link href={`/backoffice/shops/${d.workspace.id}`} className="block min-w-0 max-w-[200px] rounded-[8px] hover:opacity-80">
+              <BoIdentity name={d.workspace.name} src={d.workspace.logoUrl} size={24} sub={d.workspace.plan.name} />
+            </Link>
+          </div>
           {state !== 'connected' ? (
             <p className="rounded-card border border-line-edge bg-ink-surface px-3 py-2 text-[13px] text-text-secondary" data-testid="bo-social-sheet-note">
               {t(`bo.social.sheet.note.${state}`)}

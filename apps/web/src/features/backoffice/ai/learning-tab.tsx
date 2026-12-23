@@ -3,10 +3,12 @@
 // what the agents learn — the points each agent raised to its shop (a question it did not understand, a topic it does not
 // know, a hand-off, an error), what the shop did with them (an instruction, a FAQ entry, a product, ignored), and the FAQ
 // entries the platform proposed from the team's replies, the AI or the page. ONE chart (points raised per day) and ONE
-// table per shop · agent (`GET /admin/bo/ai/learning`). Counts only: no customer name, phone or message.
+// table per shop · agent, each line with the logo of its shop. Filters: on the row the state and the plan (Figma order),
+// then the grouping and the period; in « Tous les filtres », by relation (pickers that list records): the shop, its
+// agent, the agent template, and the kind of point (`GET /admin/bo/ai/learning`). Counts only: no customer name, phone
+// or message.
 import { BoAiLearningGroupValues, BoAiLearningStateValues, InsightTypeValues, type BoAiLearningMeta, type BoAiLearningRowDto } from '@djaber/shared';
 import { ActionsMenu, FrameNote, MonoChip, OpsKpiStrip, OpsKpiTile, type Column } from '@djaber/ui';
-import { useMemo } from 'react';
 import { useAdminList } from '@/features/admin/api';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
 import { Num, useFormats } from '@/features/admin/ui';
@@ -14,7 +16,7 @@ import { useRouter } from '@/i18n/navigation';
 import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
 import { rangedQuery } from './logic';
-import { DayChart, drill, GroupCell, groupFilter, groupHeading, groupOf, periodFilter, RangeLine, rememberShop, shopFilter, shopHref, useCatalogFilters } from './parts';
+import { aiFilterGroups, DayChart, drill, GroupCell, groupFilter, groupHeading, groupOf, periodFilter, RangeLine, shopHref, useAiRelations } from './parts';
 import { BO_AI_LEARNING_LIST } from './specs';
 
 const GROUP = { fallback: 'shop', biggest: '-raised' } as const;
@@ -27,27 +29,19 @@ export function LearningTab() {
   const list = useListState(BO_AI_LEARNING_LIST);
   const groupBy = groupOf(list, BoAiLearningGroupValues, 'shop');
   const learning = useAdminList<Row, BoAiLearningMeta>('/admin/bo/ai/learning', rangedQuery(list.apiQuery()));
-  const catalog = useCatalogFilters({ model: false });
+  const rel = useAiRelations(list);
   const meta = learning.data?.meta;
   const totals = meta?.totals;
-  if (groupBy === 'shop') for (const r of learning.data?.rows ?? []) rememberShop(r.key, r.label);
   const typeLabel = (k: string) => (t.has(`bo.ai.learning.type.${k}`) ? t(`bo.ai.learning.type.${k}`) : k);
 
-  const period = periodFilter(t, list, f.short);
-  const group = groupFilter(t, list, { values: BoAiLearningGroupValues, ...GROUP });
-  const shop = shopFilter(t, list);
-  const quick: AdminFilter[] = useMemo(
-    () => [
-      period,
-      group,
-      shop,
-      catalog.plan,
-      { kind: 'multi', key: 'type', label: t('bo.ai.learning.filter.type'), options: InsightTypeValues.map((k) => ({ value: k, label: typeLabel(k) })) },
-      { kind: 'single', key: 'state', label: t('admin.common.status'), options: BoAiLearningStateValues.map((k) => ({ value: k, label: t(`bo.ai.learning.state.${k}`) })) },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, period.chip, period.active, group.chip, shop.active, shop.chip, catalog.plan],
-  );
+  const g = aiFilterGroups(t);
+  const period: AdminFilter = { ...periodFilter(t, list, f.short), group: g.period };
+  const group: AdminFilter = { ...groupFilter(t, list, { values: BoAiLearningGroupValues, ...GROUP }), group: g.view };
+  const state: AdminFilter = { kind: 'single', key: 'state', label: t('admin.common.status'), group: g.learning, options: BoAiLearningStateValues.map((k) => ({ value: k, label: t(`bo.ai.learning.state.${k}`) })) };
+  const type: AdminFilter = { kind: 'multi', key: 'type', label: t('bo.ai.learning.filter.type'), group: g.learning, options: InsightTypeValues.map((k) => ({ value: k, label: typeLabel(k) })) };
+  // the row of the frame (État · Plan), then what shapes the table; the shop, its agent and the template in the panel
+  const quick: AdminFilter[] = [state, rel.plan, group, period];
+  const panel: AdminFilter[] = [rel.shop, rel.agent, rel.preset, type];
 
   const columns: Column<Row>[] = [
     { key: 'group', header: t(`bo.ai.group.col.${groupBy}`), sortKey: 'label', hideable: false, cell: (r) => <GroupCell groupBy={groupBy} row={r} /> },
@@ -94,10 +88,10 @@ export function LearningTab() {
         <OpsKpiTile context={t('bo.ai.learning.faqWaitingHint')} value={totals ? f.num(totals.faqWaiting) : '—'} unit={t('bo.ai.learning.kpi.faqWaiting')} />
       </OpsKpiStrip>
       <DayChart testId="bo-ai-learning-chart" title={t('bo.ai.learning.chart')} points={meta?.series} tone="starred" format={(n) => f.num(n)} footer={byType ? <span className="ts-label-micro text-text-muted">{byType}</span> : undefined} />
-      <AdminFilterBar list={list} search={t('bo.ai.search.shop')} quick={quick} end={<RangeLine range={meta?.range} />} count={learning.data ? t('admin.common.count', { count: learning.data.total }) : undefined} />
+      <AdminFilterBar list={list} search={t('bo.ai.search.learning')} quick={quick} panel={panel} end={<RangeLine range={meta?.range} />} count={learning.data ? t('admin.common.count', { count: learning.data.total }) : undefined} />
       <AdminListBody
         testId="bo-ai-learning-list"
-        filters={quick}
+        filters={[...quick, ...panel]}
         query={learning}
         list={list}
         columns={columns}

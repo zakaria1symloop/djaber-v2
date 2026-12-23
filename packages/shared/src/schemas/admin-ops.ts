@@ -217,6 +217,41 @@ export type ModerationItemDetailDto = ModerationItemDto & {
   approvedSnapshot: Record<string, unknown> | null;
   /** `byAi` (D16): the decision of that review was made by the AI, no person */
   history: { id: string; status: string; decision: string | null; submittedAt: string; decidedAt: string | null; reviewer: InboxUserRef | null; byAi?: boolean }[];
+  /**
+   * The whole product as the shop wrote it — what a moderator reads before deciding (owner's test of 23/12/2026: « when I
+   * accept a product I have to see full details »). Null when the item is not a product or the product was deleted.
+   * Never the cost price: it is the shop's own business figure and plays no part in the decision.
+   */
+  productSheet?: ModerationProductSheet | null;
+  /** The last decisions on the other products of the same shop, newest first (« historique de la boutique »). */
+  shopHistory?: { id: string; name: string | null; status: string; decision: string | null; decidedAt: string; byAi: boolean }[];
+};
+export const MODERATION_SHOP_HISTORY = 8;
+export type ModerationProductSheet = {
+  sku: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** the member who created the product; null when it came from an import or the member left */
+  createdBy: string | null;
+  /** the crossed-out price the customers see beside the price */
+  oldPrice: number | null;
+  unit: string | null;
+  weightGrams: number | null;
+  /** search words the shop gave: the AI finds the product with them */
+  keywords: string[];
+  trackStock: boolean;
+  /** orders accepted when the stock is at zero */
+  sellOutOfStock: boolean;
+  /** units in stock (the sum of the variants when the product has variants); null when the stock is not tracked */
+  stock: number | null;
+  variants: { id: string; name: string; sku: string | null; price: number; stock: number; active: boolean }[];
+  /** every photo in the shop's order; `caption` = what the AI saw on it */
+  images: { url: string; flag: string | null; width: number; height: number; primary: boolean; caption: string | null }[];
+  /** order lines that carry the product, all time */
+  orders: number;
+  /** AI agents allowed to sell it */
+  agents: number;
 };
 export type ModerationAppealDto = {
   id: string;
@@ -362,6 +397,14 @@ export const AdminTicketsQuerySchema = z
     /** tickets opened in this period (days of `Africa/Algiers`, both included) */
     createdFrom: day.optional(),
     createdTo: day.optional(),
+    /**
+     * New back office (15 §5.4, owner's test of 23/12: a list is filtered by its relations, picked among the records):
+     * the offer the shop is on now (ids of `Plan`; the free offer also names the shops without a running subscription) ·
+     * the person who opened the ticket · the incident the ticket is linked to.
+     */
+    planId: csv(id).optional(),
+    userId: id.optional(),
+    incidentId: id.optional(),
   })
   .strict();
 export type AdminTicketsQuery = z.infer<typeof AdminTicketsQuerySchema>;
@@ -428,7 +471,8 @@ export type AdminTicketDto = {
   satisfactionNote: string | null;
   messages: TicketMessageView[];
   context: Record<string, string>;
-  workspace: { id: string; name: string; plan: string; status: string } | null;
+  /** `logoUrl`: the logo the shop uploaded (its picture in the lists of the new back office); null when it has none */
+  workspace: { id: string; name: string; plan: string; status: string; logoUrl?: string | null } | null;
   user: InboxUserRef & { email: string; role: string | null; platform: string };
   assignee: InboxUserRef | null;
   firstResponseAt: string | null;
@@ -684,7 +728,11 @@ export type StatusComponentKey = (typeof STATUS_COMPONENTS)[number];
 /** `POST /admin/queues/:name/replay-failed` puts back this many failed jobs at most per call; its answer gives `replayed` and `remaining` (21/12). */
 export const QUEUE_REPLAY_ALL_MAX = 1000;
 export type QueueReplayAllDto = { queue: string; replayed: number; remaining: number; max: number; jobIds: string[] };
-export type QueueHealthDto = { name: string; waiting: number; active: number; failed: number; delayed: number; completedLastHour: number; p95Ms: number; state: 'ok' | 'warning' | 'incident' | 'paused'; note: string | null; pausable: boolean };
+/**
+ * `lastCompletedAt` / `lastFailedAt` (back office V3, BO-08h « Dernière réussite », « Dernier échec »): when the newest job
+ * the queue still holds succeeded / failed — a success is kept one hour, a failure seven days; null when none is left.
+ */
+export type QueueHealthDto = { name: string; waiting: number; active: number; failed: number; delayed: number; completedLastHour: number; p95Ms: number; state: 'ok' | 'warning' | 'incident' | 'paused'; note: string | null; pausable: boolean; lastCompletedAt?: string | null; lastFailedAt?: string | null };
 /** api-contract §3.13 `HealthDto` + 03-events §3.2 fields + `schedulers` ("Lancer maintenant"). */
 export type HealthDto = {
   queues: QueueHealthDto[];

@@ -1,8 +1,10 @@
 'use client';
 // /backoffice/support?tab=canned — tab « Réponses types » (Figma BO-05c `1161:48604`). ONE list on
-// `GET /admin/bo/support/canned-replies` (the replies with their use over 30 days): search, filters by category and
-// language, sortable headers, pagination — all in the URL. A row opens the reply in a side sheet (`?sheet=`); create and
-// edit are the existing canned-reply dialog, delete the existing endpoint behind a confirmation.
+// `GET /admin/bo/support/canned-replies` (the replies with their use over 30 days): search, the filters of the frame on the
+// row (category, language), « Tous les filtres » in sections — the reply (language still missing, last change), its use
+// (never sent in 30 days), its author (a member of the team, picked among the people). Sortable headers, pagination — all
+// in the URL. A row opens the reply in a side sheet (`?sheet=`); create and edit are the existing canned-reply dialog,
+// delete the existing endpoint behind a confirmation.
 import { TicketCategoryValues, type BoSupportCannedRowDto, type CannedReplyDto } from '@djaber/shared';
 import { ActionsMenu, Button, ConfirmDialog, EmptyState, ListSkeleton, Ltr, SheetSection, SideSheet, toast, type Column, type MenuAction } from '@djaber/ui';
 import { useQueryClient } from '@tanstack/react-query';
@@ -13,6 +15,8 @@ import { CannedDialog } from '@/features/admin-ops/support-dialogs';
 import { useAdminList } from '@/features/admin/api';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
 import { Num, useFormats } from '@/features/admin/ui';
+import { BoIdentity } from '@/features/backoffice/kit';
+import { useBoRelationFilter } from '@/features/backoffice/relation-filter';
 import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
@@ -58,13 +62,22 @@ export function CannedTab({ create, onCreate, onCloseCreate }: { /** the header 
     }
   };
 
+  const g = useMemo(() => ({ reply: t('bo.support.group.canned'), use: t('bo.support.group.use'), author: t('bo.support.group.author') }), [t]);
+  const author = useBoRelationFilter(list, { key: 'createdById', label: t('bo.support.canned.filter.author'), entity: 'admin' });
   const quick: AdminFilter[] = useMemo(
     () => [
-      { kind: 'multi', key: 'category', label: t('adminSupport.filter.category'), options: TicketCategoryValues.map((v) => ({ value: v, label: t(`adminSupport.category.${v}`) })) },
-      { kind: 'single', key: 'locale', label: t('bo.support.canned.filter.locale'), options: LOCALES.map((v) => ({ value: v, label: t(`adminSupport.language.${v}`) })) },
+      { kind: 'multi', key: 'category', group: g.reply, label: t('adminSupport.filter.category'), options: TicketCategoryValues.map((v) => ({ value: v, label: t(`adminSupport.category.${v}`) })) },
+      { kind: 'single', key: 'locale', group: g.reply, label: t('bo.support.canned.filter.locale'), options: LOCALES.map((v) => ({ value: v, label: t(`adminSupport.language.${v}`) })) },
     ],
-    [t],
+    [t, g],
   );
+  const panel: AdminFilter[] = [
+    { kind: 'single', key: 'missingLocale', group: g.reply, label: t('bo.support.canned.filter.missing'), options: LOCALES.map((v) => ({ value: v, label: t(`adminSupport.language.${v}`) })) },
+    { kind: 'date', key: 'updated', group: g.reply, label: t('bo.support.canned.col.updated'), from: 'updatedFrom', to: 'updatedTo' },
+    { kind: 'toggle', key: 'unused', group: g.use, label: t('bo.support.canned.filter.unused'), hint: t('bo.support.canned.filter.unused.hint') },
+    { ...author, group: g.author },
+  ];
+  const filters = [...quick, ...panel];
   const localesText = (r: Pick<CannedReplyDto, 'body'>) => cannedLocales(r).join(' · ').toUpperCase();
   const columns: Column<BoSupportCannedRowDto>[] = [
     {
@@ -86,9 +99,11 @@ export function CannedTab({ create, onCreate, onCloseCreate }: { /** the header 
         </span>
       ),
     },
+    { key: 'category', header: t('adminSupport.filter.category'), sortKey: 'category', hideBelow: 'lg', cell: (r) => <span className="whitespace-nowrap">{r.category ? t(`adminSupport.category.${r.category}`) : <span className="text-text-muted">{t('adminSupport.canned.anyCategory')}</span>}</span> },
     { key: 'locales', header: t('adminSupport.canned.col.locales'), sortKey: 'locales', cell: (r) => <Ltr className="whitespace-nowrap">{localesText(r)}</Ltr> },
     { key: 'used', header: t('bo.support.canned.col.used'), sortKey: 'used', align: 'end', cell: (r) => <Num value={r.used30d} /> },
     { key: 'updated', header: t('bo.support.canned.col.updated'), sortKey: 'updatedAt', hideBelow: 'lg', cell: (r) => <span className="whitespace-nowrap">{f.short(r.updatedAt)}</span> },
+    { key: 'author', header: t('bo.support.canned.filter.author'), hideBelow: '2xl', className: 'max-w-[180px]', cell: (r) => <BoIdentity name={userName(r.createdBy)} src={r.createdBy.avatarUrl} size={24} /> },
   ];
   const items = (r: CannedReplyDto, o: { sheet?: boolean } = {}): MenuAction[] => [
     ...(o.sheet ? [] : [{ key: 'open', label: t('action.open'), onSelect: () => list.openSheet(r.id), primary: true }]),
@@ -104,10 +119,10 @@ export function CannedTab({ create, onCreate, onCloseCreate }: { /** the header 
 
   return (
     <div className="flex flex-col gap-3" data-testid="bo-support-tab-canned">
-      <AdminFilterBar list={list} search={t('bo.support.canned.search')} quick={quick} count={count} />
+      <AdminFilterBar list={list} search={t('bo.support.canned.search')} quick={quick} panel={panel} count={count} />
       <AdminListBody<BoSupportCannedRowDto>
         testId="bo-support-canned"
-        filters={quick}
+        filters={filters}
         query={query}
         list={list}
         columns={columns}
@@ -161,7 +176,9 @@ export function CannedTab({ create, onCreate, onCloseCreate }: { /** the header 
                 </Row>
                 {shown.used30d !== undefined ? <Row label={t('bo.support.canned.col.used')}>{t('bo.support.canned.usedTimes', { count: shown.used30d })}</Row> : null}
                 <Row label={t('bo.support.canned.col.updated')}>{f.date(shown.updatedAt)}</Row>
-                <Row label={t('bo.support.canned.sheet.createdBy')}>{userName(shown.createdBy)}</Row>
+                <Row label={t('bo.support.canned.sheet.createdBy')}>
+                  <BoIdentity name={userName(shown.createdBy)} src={shown.createdBy.avatarUrl} size={24} />
+                </Row>
               </dl>
             </SheetSection>
             {LOCALES.filter((l) => !!shown.body[l]?.trim()).map((l) => (

@@ -122,5 +122,18 @@
   "nav.bo.settings": "الإعدادات",
   "nav.bo.shops": "المتاجر",
   "nav.bo.social": "شبكات التواصل",
-  "nav.bo.support": "الدعم"
+  "nav.bo.support": "الدعم",
+  "bo.filter.relation.search": "بحث: {what}",
+  "bo.filter.relation.none": "لا توجد نتائج",
+  "bo.filter.relation.loading": "جارٍ البحث…",
+  "bo.filter.relation.more": "النتائج الأولى فقط: اكتب اسمًا لعرض غيرها.",
+  "bo.thumb.none": "بدون صورة",
+  "bo.thumb.photos": "{count, plural, zero {بدون صور} one {صورة واحدة} two {صورتان} few {# صور} many {# صورةً} other {# صورة}}",
+  "bo.filter.all": "كل الفلاتر",
+  "bo.filter.allCount": "كل الفلاتر · {count}",
+  "bo.filter.set": "{count, plural, zero {لا يوجد فلتر مفعّل} one {فلتر واحد مفعّل} two {فلتران مفعّلان} few {# فلاتر مفعّلة} many {# فلترًا مفعّلًا} other {# فلتر مفعّل}}",
+  "bo.filter.see": "عرض {what}",
+  "bo.filter.nothing": "لا يوجد أي فلتر مفعّل.",
+  "bo.filter.group.main": "القائمة",
+  "bo.filter.searchIn": "بحث: {what}"
 }

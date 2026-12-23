@@ -131,6 +131,26 @@ describe('routes and agent templates', () => {
     expect(presetList(all, state({ sort: 'order' }), 'fr').rows.map((p) => p.key)).toEqual(['resto', 'vendeur']);
   });
 
+  it('filters the routes by the records chosen in the pickers: a provider (id) or a model (id), main or backup', () => {
+    const cap = (c: string) => c;
+    const ids = { OpenAI: 'p-openai', Google: 'p-google', Groq: 'p-groq' };
+    const caps = (filters: Record<string, string[]>) => routeList(routes, state({ sort: 'capability', filters }), cap, ids).rows.map((r) => r.capability);
+    expect(caps({ providerId: ['p-google'] })).toEqual(['text']);
+    expect(caps({ providerId: ['p-groq', 'p-openai'] })).toEqual(['text', 'vision']);
+    expect(caps({ providerId: ['p-unknown'] })).toEqual([]);
+    expect(caps({ modelId: ['m2'] })).toEqual(['text']);
+    expect(caps({ modelId: ['m3'] })).toEqual(['vision']);
+    expect(caps({ modelId: ['m1'], providerId: ['p-groq'] })).toEqual([]);
+    // the names of the providers not read yet: no route is kept for a chosen provider, none is lost without one
+    expect(routeList(routes, state({ sort: 'capability', filters: { providerId: ['p-google'] } }), cap).total).toBe(0);
+    expect(routeList(routes, state({ sort: 'capability' }), cap).total).toBe(2);
+  });
+
+  it('sorts the templates by the number of shops that use them', () => {
+    const all = [preset({ shops: 1 }), preset({ id: '2', key: 'resto', shops: 3 }), preset({ id: '3', key: 'neuf', shops: undefined })];
+    expect(presetList(all, state({ sort: '-shops' }), 'fr').rows.map((p) => p.key)).toEqual(['resto', 'vendeur', 'neuf']);
+  });
+
   it('builds the key of a new template from its name', () => {
     expect(presetKey('Vendeur prêt-à-porter !')).toBe('vendeur_pret_a_porter');
     expect(presetKey('')).toBe('');

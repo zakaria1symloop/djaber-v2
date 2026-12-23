@@ -1,12 +1,15 @@
 'use client';
-// Shared pieces of « Configuration »: the address of the page (section of the rail + sub-tab), the rail itself, and the
-// bridge that lets a list the API returns whole use the same list kit as the paged ones (state in the URL).
+// Shared pieces of « Configuration »: the address of the page (section of the rail + sub-tab), the rail itself, the
+// bridge that lets a list the API returns whole use the same list kit as the paged ones (state in the URL), and a person
+// of Djaber's team in a cell (photo, then name).
 import type { UseQueryResult } from '@tanstack/react-query';
 import { cn } from '@djaber/ui';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useMemo } from 'react';
 import type { AdminList } from '@/features/admin/api';
 import { usePlatform } from '@/features/admin/platform';
+import { shortName } from '@/features/admin/ui';
+import { BoThumb } from '@/features/backoffice/kit';
 import { Link, usePathname, useRouter } from '@/i18n/navigation';
 import { useT } from '@/lib/i18n';
 import type { ListController } from '@/lib/use-list-state';
@@ -76,4 +79,16 @@ export function useLocalList<Row>(query: UseQueryResult<unknown>, rows: readonly
   const s = list.state;
   const data = useMemo(() => (rows ? { ...localList(rows, s, cfg), meta: {} } : undefined), [rows, s, cfg]);
   return { ...query, data } as unknown as UseQueryResult<AdminList<Row>>;
+}
+
+/** A person of Djaber's team in a cell: the photo (or the initials) before the short name; « — » when nobody is known. */
+export function PersonCell({ person }: { person: { firstName: string; lastName: string; avatarUrl?: string | null } | null | undefined }) {
+  const name = shortName(person);
+  if (!person || !name) return <span className="text-text-muted">—</span>;
+  return (
+    <span className="flex min-w-0 items-center gap-2" title={name}>
+      <BoThumb src={person.avatarUrl} name={name} size={24} />
+      <span className="truncate">{name}</span>
+    </span>
+  );
 }

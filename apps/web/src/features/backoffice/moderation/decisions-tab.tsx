@@ -21,7 +21,7 @@ import { useT } from '@/lib/i18n';
 import { useListState } from '@/lib/use-list-state';
 import { useBoModerationSummary } from './api';
 import { aiSharePct, BO_MOD_PATH, DECISIONS_SPEC } from './logic';
-import { Lead, RowSheet, useShopFilter } from './parts';
+import { Lead, RowSheet, useModGroups, useShopFilter } from './parts';
 
 type Row = BoModerationDecisionRowDto;
 const OUTCOME_TONE = { approved: 'success', refused: 'danger', changes_requested: 'warning' } as const;
@@ -40,17 +40,18 @@ export function DecisionsTab() {
   const rows = useMemo(() => query.data?.rows ?? [], [query.data]);
   const [removing, setRemoving] = useState<Row | null>(null);
   const shopFilter = useShopFilter(list, rows.map((r) => r.workspace));
+  const g = useModGroups();
   const decider = (r: Row) => (r.decidedBy === 'person' ? shortName(r.reviewer) || t('bo.moderation.by.person') : t(`bo.moderation.by.${r.decidedBy}`));
 
   const quick: AdminFilter[] = [
-    { kind: 'multi', key: 'outcome', label: t('bo.moderation.decisions.col.decision'), options: BO_MODERATION_OUTCOMES.map((v) => ({ value: v, label: t(`bo.moderation.outcome.${v}`) })) },
-    { kind: 'multi', key: 'decidedBy', label: t('bo.moderation.decisions.col.by'), options: BO_MODERATION_DECIDERS.map((v) => ({ value: v, label: t(`bo.moderation.by.${v}`) })) },
-    { kind: 'single', key: 'reviewerId', label: t('bo.moderation.decisions.filter.reviewer'), options: (team.data ?? []).map((m) => ({ value: m.id, label: m.name })) },
-    { kind: 'multi', key: 'decision', label: t('bo.moderation.col.reason'), options: ModerationDecisionValues.map((v) => ({ value: v, label: decisionLabel(t, v) })) },
-    shopFilter,
-    { kind: 'date', key: 'period', label: t('bo.moderation.filter.period'), from: 'from', to: 'to' },
+    { kind: 'multi', key: 'outcome', group: g.decision, label: t('bo.moderation.decisions.col.decision'), options: BO_MODERATION_OUTCOMES.map((v) => ({ value: v, label: t(`bo.moderation.outcome.${v}`) })) },
+    { kind: 'multi', key: 'decidedBy', group: g.decision, label: t('bo.moderation.decisions.col.by'), options: BO_MODERATION_DECIDERS.map((v) => ({ value: v, label: t(`bo.moderation.by.${v}`) })) },
+    { kind: 'single', key: 'reviewerId', group: g.decision, label: t('bo.moderation.decisions.filter.reviewer'), options: (team.data ?? []).map((m) => ({ value: m.id, label: m.name })) },
+    { kind: 'multi', key: 'decision', group: g.decision, label: t('bo.moderation.col.reason'), options: ModerationDecisionValues.map((v) => ({ value: v, label: decisionLabel(t, v) })) },
+    { ...shopFilter, group: g.shop },
+    { kind: 'date', key: 'period', group: g.decision, label: t('bo.moderation.filter.period'), from: 'from', to: 'to' },
   ];
-  const panel: AdminFilter[] = [{ kind: 'multi', key: 'type', label: t('adminMod.filter.type'), options: MOD_TYPES.map((v) => ({ value: v, label: t(`adminMod.filter.type.${v}`) })) }];
+  const panel: AdminFilter[] = [{ kind: 'multi', key: 'type', group: g.product, label: t('adminMod.filter.type'), options: MOD_TYPES.map((v) => ({ value: v, label: t(`adminMod.filter.type.${v}`) })) }];
 
   const menu = (r: Row): MenuAction[] => {
     // offered only where the API allows it: the current version of a product validated without a person

@@ -25,7 +25,9 @@ import { useListState } from '@/lib/use-list-state';
 import { AiSwitchCard } from './ai-switches';
 import { useBoModerationRefresh, useBoModerationSummary } from './api';
 import { BO_MOD_PATH, PRODUCTS_SPEC } from './logic';
-import { dialogShop, Lead, RowSheet, useShopFilter } from './parts';
+import { BoThumb } from '../kit';
+import { dialogShop, Lead, RowSheet, useModGroups, useShopFilter } from './parts';
+import { ProductSheet } from './product-sheet';
 
 const VERDICT_TONE = { ok: 'success', doubt: 'warning', forbidden: 'danger' } as const;
 
@@ -50,6 +52,7 @@ export function ProductsTab() {
   const [trust, setTrust] = useState<ModerationItemDto['workspace'] | null>(null);
   const [suspending, setSuspending] = useState<ModerationItemDto['workspace'] | null>(null);
   const shopFilter = useShopFilter(list, rows.map((r) => r.workspace));
+  const g = useModGroups();
   const units = waitUnits(t);
 
   const approve = async (item: ModerationItemDto) => {
@@ -64,21 +67,21 @@ export function ProductsTab() {
 
   // built at every render: the filters write the list state they are given (a kept copy would write an old one)
   const quick: AdminFilter[] = [
-    shopFilter,
-    { kind: 'single', key: 'categoryId', label: t('adminMod.filter.category'), options: (categories.data ?? []).map((c) => ({ value: c.id, label: `${c.name} · ${c.workspaceName}` })) },
-    { kind: 'multi', key: 'aiFlag', label: t('bo.moderation.filter.flag'), options: MODERATION_AI_FLAGS.filter((c) => t.has(`adminMod.flag.${c}`)).map((c) => ({ value: c, label: t(`adminMod.flag.${c}`) })) },
+    { ...shopFilter, group: g.shop },
+    { kind: 'single', key: 'categoryId', group: g.product, label: t('adminMod.filter.category'), options: (categories.data ?? []).map((c) => ({ value: c.id, label: `${c.name} · ${c.workspaceName}` })) },
+    { kind: 'multi', key: 'aiFlag', group: g.ai, label: t('bo.moderation.filter.flag'), options: MODERATION_AI_FLAGS.filter((c) => t.has(`adminMod.flag.${c}`)).map((c) => ({ value: c, label: t(`adminMod.flag.${c}`) })) },
     {
       kind: 'multi',
-      key: 'aiVerdict',
+      key: 'aiVerdict', group: g.ai,
       label: t('adminMod.ai.title'),
       options: [...MODERATION_AI_VERDICTS.map((v) => ({ value: v as string, label: aiVerdictLabel(t, v) })), { value: 'none', label: t('bo.moderation.products.aiNone') }],
     },
-    { kind: 'multi', key: 'planSlug', label: t('admin.common.plan'), options: (plans.data ?? []).map((p) => ({ value: p.slug, label: p.name })) },
-    { kind: 'date', key: 'received', label: t('bo.moderation.filter.received'), from: 'from', to: 'to' },
+    { kind: 'multi', key: 'planSlug', group: g.shop, label: t('admin.common.plan'), options: (plans.data ?? []).map((p) => ({ value: p.slug, label: p.name })) },
+    { kind: 'date', key: 'received', group: g.product, label: t('bo.moderation.filter.received'), from: 'from', to: 'to' },
   ];
   const panel: AdminFilter[] = [
-    { kind: 'multi', key: 'type', label: t('adminMod.filter.type'), options: MOD_TYPES.map((v) => ({ value: v, label: t(`adminMod.filter.type.${v}`) })) },
-    { kind: 'multi', key: 'trustLevel', label: t('admin.ws.filter.trust'), options: TrustLevelValues.map((v) => ({ value: v, label: t(`enum.Workspace.trustLevel.${v}`) })) },
+    { kind: 'multi', key: 'type', group: g.product, label: t('adminMod.filter.type'), options: MOD_TYPES.map((v) => ({ value: v, label: t(`adminMod.filter.type.${v}`) })) },
+    { kind: 'multi', key: 'trustLevel', group: g.shop, label: t('admin.ws.filter.trust'), options: TrustLevelValues.map((v) => ({ value: v, label: t(`enum.Workspace.trustLevel.${v}`) })) },
   ];
 
   const menu = (item: ModerationItemDto): MenuAction[] => {
@@ -87,7 +90,7 @@ export function ProductsTab() {
       return s.enabled ? undefined : reasonText(t, s.reasonCode);
     };
     return [
-      { key: 'open', label: t('bo.moderation.products.action.open'), onSelect: () => list.openSheet(item.id), primary: true },
+      { key: 'open', label: t('bo.moderation.products.action.open'), description: item.type === 'product' ? t('bo.moderation.products.action.open.hint') : undefined, onSelect: () => list.openSheet(item.id), primary: true },
       ...(canWrite
         ? [
             { key: 'approve', label: t('adminMod.action.approve'), onSelect: state('approve') ? undefined : () => void approve(item), disabledReason: state('approve') },
@@ -110,12 +113,16 @@ export function ProductsTab() {
       hideable: false,
       className: 'max-w-[280px]',
       cell: (r) => (
-        <div className="min-w-0">
-          <div className="truncate" dir="auto" title={itemTitle(t, r)}>
-            {itemTitle(t, r)}
-          </div>
-          <div className="truncate ts-label-micro text-text-muted">
-            {r.type === 'product' && r.product ? [r.product.category, t('bo.moderation.products.photos', { count: r.product.images.length })].filter(Boolean).join(' · ') : t(`adminMod.type.${r.type}`)}
+        <div className="flex min-w-0 items-center gap-2.5">
+          {/* the first photo of the product (Figma BO-04); a product without photo shows the « no picture » mark */}
+          {r.type === 'product' ? <BoThumb src={r.product?.images[0]?.url} name={itemTitle(t, r)} size={40} product /> : null}
+          <div className="min-w-0">
+            <div className="truncate" dir="auto" title={itemTitle(t, r)}>
+              {itemTitle(t, r)}
+            </div>
+            <div className="truncate ts-label-micro text-text-muted">
+              {r.type === 'product' && r.product ? [r.product.category, t('bo.moderation.products.photos', { count: r.product.images.length })].filter(Boolean).join(' · ') : t(`adminMod.type.${r.type}`)}
+            </div>
           </div>
         </div>
       ),
@@ -245,8 +252,9 @@ export function ProductsTab() {
           ) : undefined
         }
         testId="bo-moderation-products-sheet"
+        width={540}
       >
-        {list.state.sheet ? <ReviewPanel key={list.state.sheet} id={list.state.sheet} fallback={open} canWrite={canWrite} onDecided={() => list.openSheet(null)} /> : null}
+        {list.state.sheet ? <ReviewPanel key={list.state.sheet} id={list.state.sheet} fallback={open} canWrite={canWrite} onDecided={() => list.openSheet(null)} extra={(detail) => <ProductSheet detail={detail} />} /> : null}
       </RowSheet>
       <BulkRejectDialog single open={!!rejecting} onClose={() => setRejecting(null)} items={rejecting ? [{ id: rejecting.id, name: itemTitle(t, rejecting) }] : []} onDone={() => undefined} />
       <AssignDialog open={!!assigning} onClose={() => setAssigning(null)} items={assigning ? [{ id: assigning.id, name: itemTitle(t, assigning) }] : []} onDone={() => undefined} />

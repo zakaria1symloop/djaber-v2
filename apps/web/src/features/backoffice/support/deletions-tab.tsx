@@ -1,28 +1,30 @@
 'use client';
 // /backoffice/support?tab=deletions — tab « Suppressions de données » (Figma BO-05d `1161:49577`). The two kinds of
 // requests in ONE list on `GET /admin/bo/support/deletions`: a merchant who asks to delete the account (DEL-02) and an end
-// customer whose data a shop holds (MSG-08). The column « Type » and its filter tell them apart. Actions are the existing
+// customer whose data a shop holds (MSG-08). The column « Type » and its filter tell them apart. The filters of the frame
+// sit on the row (type, origin, state, shop, day asked); « Tous les filtres » adds the people: the merchant who asks and
+// the administrator behind the request — the shop and the people are picked among the records. Actions are the existing
 // ones: cancel / check again / process now for an account (with a reason), the tracking link and code for customer data.
 import type { BoSupportDeletionRowDto, BoSupportDeletionState, DeletionRequestAdminDto } from '@djaber/shared';
 import { BoSupportDeletionOriginValues, BoSupportDeletionStateValues } from '@djaber/shared';
 import { ActionsMenu, Ltr, MonoChip, Pill, toast, type Column, type MenuAction, type Tone } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useOffline } from '@/features/orders/offline';
 import { adminWrite, useAdminInvalidate, useAdminList } from '@/features/admin/api';
 import { AdminDialog, NO_ERRORS, ReasonField, reasonOk, toServerErrors, useOnOpen, type ServerErrors } from '@/features/admin/dialog-kit';
 import { AdminFilterBar, AdminListBody, type AdminFilter } from '@/features/admin/list-kit';
-import { WorkspacePicker } from '@/features/admin/pickers';
 import { usePlatform } from '@/features/admin/platform';
 import { adminReason } from '@/features/admin/reasons';
 import { copyText, NewDataDeletionDialog } from '@/features/admin/team/data-deletion';
 import { dataDeletionSummaryParts } from '@/features/admin/team/data-deletion-logic';
 import { blockedReasonsText } from '@/features/admin/team/deletion-logic';
 import { fullName, useFormats } from '@/features/admin/ui';
+import { BoIdentity } from '@/features/backoffice/kit';
+import { useBoRelationFilter } from '@/features/backoffice/relation-filter';
 import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
 import { useT } from '@/lib/i18n';
-import { filterText } from '@/lib/list-state';
 import { useListState } from '@/lib/use-list-state';
 import { BO_SUPPORT, useSupportRefresh } from './api';
 import { deletionShopId } from './logic';
@@ -44,61 +46,66 @@ export function DeletionsTab({ create, onCreate, onCloseCreate }: { /** the head
   const query = useAdminList<BoSupportDeletionRowDto, { counts?: { inProgress: number; blocked: number } }>(`${BO_SUPPORT}/deletions`, list.apiQuery());
   const [del, setDel] = useState<{ req: DeletionRequestAdminDto; action: DelAction } | null>(null);
 
-  const shopId = filterText(list.state, 'workspaceId');
-  const [shopName, setShopName] = useState<string | undefined>();
-  const shopLabel = shopName ?? query.data?.rows.map((r) => r.workspace ?? r.account?.workspaces.find((w) => w.id === shopId)).find((w) => w?.id === shopId)?.name;
-
+  // the sections of « Tous les filtres »: the request, its shop, the people behind it
+  const g = useMemo(() => ({ request: t('bo.support.group.request'), shop: t('bo.support.group.shop'), people: t('bo.support.group.people') }), [t]);
+  const shopFilter = useBoRelationFilter(list, { key: 'workspaceId', label: t('bo.support.col.shop'), entity: 'workspace' });
+  const merchant = useBoRelationFilter(list, { key: 'userId', label: t('bo.support.deletions.filter.merchant'), entity: 'user' });
+  const admin = useBoRelationFilter(list, { key: 'adminId', label: t('bo.support.deletions.filter.admin'), entity: 'admin' });
   const quick: AdminFilter[] = [
-    { kind: 'single', key: 'kind', label: t('bo.support.deletions.col.kind'), options: KINDS.map((v) => ({ value: v, label: t(`bo.support.deletions.kind.${v}`) })) },
-    { kind: 'multi', key: 'origin', label: t('admin.team.dd.filter.source'), options: BoSupportDeletionOriginValues.map((v) => ({ value: v, label: t(`bo.support.deletions.origin.${v}`) })) },
-    { kind: 'multi', key: 'state', label: t('bo.support.col.state'), options: BoSupportDeletionStateValues.map((v) => ({ value: v, label: t(`bo.support.deletions.state.${v}`) })) },
-    {
-      kind: 'custom',
-      key: 'workspaceId',
-      label: t('bo.support.col.shop'),
-      active: shopId ? 1 : 0,
-      chip: shopLabel ?? shopId.slice(0, 8),
-      clear: () => list.setFilter('workspaceId', null),
-      render: () => (
-        <WorkspacePicker
-          value={shopId || null}
-          initialLabel={shopLabel}
-          onChange={(id, w) => {
-            setShopName(w?.name);
-            list.setFilter('workspaceId', id);
-          }}
-        />
-      ),
-    },
-    { kind: 'date', key: 'requested', label: t('admin.team.dd.col.requested'), from: 'requestedFrom', to: 'requestedTo' },
+    { kind: 'single', key: 'kind', group: g.request, label: t('bo.support.deletions.col.kind'), options: KINDS.map((v) => ({ value: v, label: t(`bo.support.deletions.kind.${v}`) })) },
+    { kind: 'multi', key: 'origin', group: g.request, label: t('admin.team.dd.filter.source'), options: BoSupportDeletionOriginValues.map((v) => ({ value: v, label: t(`bo.support.deletions.origin.${v}`) })) },
+    { kind: 'multi', key: 'state', group: g.request, label: t('bo.support.col.state'), options: BoSupportDeletionStateValues.map((v) => ({ value: v, label: t(`bo.support.deletions.state.${v}`) })) },
+    { ...shopFilter, group: g.shop },
+    { kind: 'date', key: 'requested', group: g.request, label: t('admin.team.dd.col.requested'), from: 'requestedFrom', to: 'requestedTo' },
   ];
+  const panel: AdminFilter[] = [
+    { ...merchant, group: g.people },
+    { ...admin, group: g.people },
+  ];
+  const filters = [...quick, ...panel];
 
   const person = (r: BoSupportDeletionRowDto) => {
     if (r.account) {
       const name = fullName(r.account.user) || t('admin.team.del.anonymous');
+      // the merchant's photo, name and e-mail (the e-mail keeps its case and reads left to right)
       return (
-        <span className="block max-w-40" title={`${name} · ${r.account.user.email}`}>
-          <span className="block truncate">{name}</span>
-          <span dir="ltr" className="block truncate text-start ts-label-micro !normal-case text-text-muted">
-            {r.account.user.email}
-          </span>
+        <span className="block max-w-52">
+          <BoIdentity
+            name={name}
+            src={r.account.user.avatarUrl}
+            title={`${name} · ${r.account.user.email}`}
+            sub={
+              <span dir="ltr" className="!normal-case">
+                {r.account.user.email}
+              </span>
+            }
+          />
         </span>
       );
     }
     return r.data?.target ? <Ltr className="whitespace-nowrap tabular-nums">{r.data.target}</Ltr> : <span className="text-text-muted">{t('bo.support.deletions.erased')}</span>;
   };
   const shop = (r: BoSupportDeletionRowDto) => {
+    const logo = (id: string) => r.shops.find((s) => s.id === id)?.logoUrl ?? null;
     if (r.account) {
       const shops = r.account.workspaces;
       if (!shops.length) return <span className="text-text-muted">—</span>;
-      const text = shops.map((w) => `${w.name} (${t(`enum.Membership.role.${w.role}`).toLowerCase()})`).join(' · ');
+      const role = (w: (typeof shops)[number]) => t(`enum.Membership.role.${w.role}`);
+      // the shop the merchant owns first; the others are counted under it and named on hover
+      const first = shops.find((w) => w.role === 'owner') ?? shops[0]!;
+      const text = shops.map((w) => `${w.name} (${role(w).toLowerCase()})`).join(' · ');
       return (
-        <span className="block max-w-40 truncate" title={text}>
-          {text}
+        <span className="block max-w-48">
+          <BoIdentity name={first.name} src={logo(first.id)} title={text} sub={[role(first), shops.length > 1 ? t('bo.support.deletions.shopsMore', { count: shops.length - 1 }) : null].filter(Boolean).join(' · ')} />
         </span>
       );
     }
-    if (r.workspace) return <span className="block max-w-40 truncate">{r.workspace.name}</span>;
+    if (r.workspace)
+      return (
+        <span className="block max-w-48">
+          <BoIdentity name={r.workspace.name} src={logo(r.workspace.id)} />
+        </span>
+      );
     // a request limited to a shop that no longer exists keeps its line
     return <span className="text-text-muted">{r.data?.workspaceId ? t('bo.support.deletions.shopGone') : t('admin.team.dd.allWorkspaces')}</span>;
   };
@@ -177,10 +184,10 @@ export function DeletionsTab({ create, onCreate, onCloseCreate }: { /** the head
 
   return (
     <div className="flex flex-col gap-3" data-testid="bo-support-tab-deletions">
-      <AdminFilterBar list={list} search={t('bo.support.deletions.search')} quick={quick} count={count} />
+      <AdminFilterBar list={list} search={t('bo.support.deletions.search')} quick={quick} panel={panel} count={count} />
       <AdminListBody<BoSupportDeletionRowDto>
         testId="bo-support-deletions"
-        filters={quick}
+        filters={filters}
         query={query}
         list={list}
         columns={columns}

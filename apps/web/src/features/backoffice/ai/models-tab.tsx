@@ -3,12 +3,13 @@
 // six tiles of the last 30 days (answers, orders the AI created, delay, cost, reported answers, answers given by the
 // backup model — `GET /admin/bo/ai/quality` and `/costs`), the providers with the state of their key and « Tester la clé »
 // (`admin/ai-providers`), then ONE list: the model of each use with its backup (`admin/ai-routes`) — search, filters by
-// provider and state, sortable headers, « Modifier » and « Forcer le secours » in the row menu. The dialogs are the ones
+// provider and state on the row (Figma BO-09i), by model in « Tous les filtres »; provider and model are pickers that list
+// the records — sortable headers, « Modifier » and « Forcer le secours » in the row menu. The dialogs are the ones
 // of the previous admin (`features/admin/ai/dialogs`): same routes, same audit.
-import type { AiModelAdminDto, AiProviderAdminDto, AiProviderTestDto, AiRouteDto, BoAiCostMeta, BoAiCostRowDto, BoAiQualityMeta, BoAiQualityRowDto } from '@djaber/shared';
+import type { AiModelAdminDto, AiProviderAdminDto, AiProviderTestDto, AiRouteDto, BoAiCostMeta, BoAiCostRowDto, BoAiQualityMeta, BoAiQualityRowDto, BoLookupOptionDto } from '@djaber/shared';
 import { ActionsMenu, AdminCard, Button, MonoChip, OpsKpiStrip, OpsKpiTile, Skeleton, toast, type Column } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useConfirmAction } from '@/components/confirm-action';
 import { AdminQueryError } from '@/features/admin/admin-page';
 import { FailoverDialog, ModelDialog, ProviderKeyDialog, RouteDialog, testFailureOf } from '@/features/admin/ai/dialogs';
@@ -22,8 +23,9 @@ import { errorMessage } from '@/lib/forms';
 import { useT } from '@/lib/i18n';
 import { compactAmount } from '@/lib/money';
 import { useListState } from '@/lib/use-list-state';
-import { delayParts, routeList, routeProviders } from './logic';
-import { useLocalList } from './parts';
+import { useBoRelationFilter } from '../relation-filter';
+import { delayParts, routeList } from './logic';
+import { aiFilterGroups, useLocalList } from './parts';
 import { BO_AI_ROUTES_LIST } from './specs';
 
 // as many provider cards per row as fit (≥ 260 px each)
@@ -41,9 +43,14 @@ export function ModelsTab({ ask, onAsked }: { ask: ModelsAsk | null; onAsked: ()
   const list = useListState(BO_AI_ROUTES_LIST);
   const providers = useAdminGet<AiProviderAdminDto[]>('/admin/ai-providers');
   const models = useAdminGet<AiModelAdminDto[]>('/admin/ai-models');
-  const all = useAdminGet<AiRouteDto[]>('/admin/ai-routes');
   const capLabel = (c: string) => t(`admin.ai.capLong.${c}`);
-  const routes = useLocalList<AiRouteDto>('/admin/ai-routes', (rows) => routeList(rows, list.state, capLabel));
+  // a route names its providers; the « Fournisseur » picker keeps the ids of the records: the same list, read once
+  const providerRecords = useAdminGet<BoLookupOptionDto[]>('/admin/bo/lookup/aiProvider');
+  const providerIds = Object.fromEntries((providerRecords.data ?? []).map((p) => [p.label, p.id]));
+  const routes = useLocalList<AiRouteDto>('/admin/ai-routes', (rows) => routeList(rows, list.state, capLabel, providerIds));
+  const g = aiFilterGroups(t);
+  const providerFilter = useBoRelationFilter(list, { key: 'providerId', label: t('bo.ai.filter.provider'), entity: 'aiProvider', multi: true });
+  const modelFilter = useBoRelationFilter(list, { key: 'modelId', label: t('bo.ai.filter.model'), entity: 'aiModel', multi: true });
   // the tiles: the last 30 days of the whole platform (one line asked, only `meta.totals` is read)
   const quality = useAdminList<BoAiQualityRowDto, BoAiQualityMeta>('/admin/bo/ai/quality', { pageSize: 25 });
   const costs = useAdminList<BoAiCostRowDto, BoAiCostMeta>('/admin/bo/ai/costs', { pageSize: 25 });
@@ -164,13 +171,12 @@ export function ModelsTab({ ask, onAsked }: { ask: ModelsAsk | null; onAsked: ()
       />
     );
   };
-  const quick: AdminFilter[] = useMemo(
-    () => [
-      { kind: 'multi', key: 'provider', label: t('bo.ai.filter.provider'), options: routeProviders(all.data ?? []).map((p) => ({ value: p, label: p })) },
-      { kind: 'multi', key: 'state', label: t('admin.ai.col.state'), options: ROUTE_STATES.map((s) => ({ value: s, label: t(`bo.ai.models.state.${s}`) })) },
-    ],
-    [t, all.data],
-  );
+  // the row of the frame (Fournisseur · État); the model in the panel
+  const quick: AdminFilter[] = [
+    { ...providerFilter, group: g.model },
+    { kind: 'multi', key: 'state', label: t('admin.ai.col.state'), group: g.model, options: ROUTE_STATES.map((s) => ({ value: s, label: t(`bo.ai.models.state.${s}`) })) },
+  ];
+  const panel: AdminFilter[] = [{ ...modelFilter, group: g.model }];
 
   const q = quality.data?.meta?.totals;
   const c = costs.data?.meta?.totals;
@@ -251,10 +257,10 @@ export function ModelsTab({ ask, onAsked }: { ask: ModelsAsk | null; onAsked: ()
         </div>
       )}
 
-      <AdminFilterBar list={list} search={t('bo.ai.models.search')} quick={quick} count={routes.data ? t('bo.ai.models.count', { count: routes.data.total }) : undefined} />
+      <AdminFilterBar list={list} search={t('bo.ai.models.search')} quick={quick} panel={panel} count={routes.data ? t('bo.ai.models.count', { count: routes.data.total }) : undefined} />
       <AdminListBody
         testId="bo-ai-routes-list"
-        filters={quick}
+        filters={[...quick, ...panel]}
         query={routes}
         list={list}
         columns={columns}

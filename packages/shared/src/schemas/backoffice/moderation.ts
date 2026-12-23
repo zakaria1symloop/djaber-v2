@@ -115,6 +115,8 @@ export const BoModerationShopsQuerySchema = z
     /** `suspend`: only the shops whose suspension is proposed */
     proposal: z.enum(['suspend']).optional(),
     wilayaId: z.coerce.number().int().min(1).max(99).optional(),
+    /** the person who owns the shop (a list is filtered by its relations — owner's test of 23/12/2026) */
+    ownerId: z.string().uuid().optional(),
     sort: z.enum(sorts(BO_MODERATION_SHOP_SORTS)).default('-refused30d'),
   })
   .strict();
@@ -138,6 +140,8 @@ export type BoModerationShopRowDto = {
   reports30d: number;
   /** `suspend`: proposed for suspension (never suspended automatically) */
   proposal: 'suspend' | null;
+  /** the logo the shop uploaded; null when it has none */
+  logoUrl?: string | null;
 };
 
 // --- « Mots, marques et numéros interdits » (BO-04h) --------------------------------------------------------------------------

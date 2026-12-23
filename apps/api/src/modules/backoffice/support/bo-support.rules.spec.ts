@@ -1,6 +1,6 @@
 // Back office V3 — area « support » (spec 15 §5.4): one state and one origin for the two kinds of deletion requests, the
 // filters of the merged list, and the sort the lists share (empty values last, French order).
-import { boSupportCannedLocales, boSupportDeletionOrigin, boSupportDeletionState, boSupportDeletionValues, boSupportFilterDeletions, boSupportPage, boSupportSort, type BoSupportDeletionLite } from './bo-support.rules';
+import { boSupportCannedLocales, boSupportDeletionOrigin, boSupportDeletionState, boSupportDeletionValues, boSupportFilterCanned, boSupportFilterDeletions, boSupportPage, boSupportSort, type BoSupportDeletionLite } from './bo-support.rules';
 
 const row = (over: Partial<BoSupportDeletionLite> & { key: string }): BoSupportDeletionLite => ({
   id: over.key,
@@ -95,5 +95,42 @@ describe('boSupportPage', () => {
   it('cuts the page asked', () => {
     expect(boSupportPage([1, 2, 3, 4, 5], { page: 2, pageSize: 2 })).toEqual([3, 4]);
     expect(boSupportPage([1, 2, 3], { page: 3, pageSize: 2 })).toEqual([]);
+  });
+});
+
+describe('filters by relation (owner\'s test of 23/12)', () => {
+  it('deletions: by the merchant who asks and by the administrator behind the request', () => {
+    const rows = [
+      row({ key: 'a', kind: 'account', userId: 'u1', adminId: 'adm1' }),
+      row({ key: 'b', kind: 'account', userId: 'u2', adminId: null }),
+      row({ key: 'c', adminId: 'adm2' }),
+      row({ key: 'd' }),
+    ];
+    const keys = (q: Parameters<typeof boSupportFilterDeletions>[1]) => boSupportFilterDeletions(rows, q).map((r) => r.key);
+    expect(keys({ userId: 'u1' })).toEqual(['a']);
+    expect(keys({ userId: 'nobody' })).toEqual([]);
+    expect(keys({ adminId: 'adm2' })).toEqual(['c']);
+    expect(keys({ adminId: 'adm1', kind: 'customer_data' })).toEqual([]);
+  });
+
+  it('canned replies: category, language written or missing, never used, author, last change in Algiers days', () => {
+    const reply = (key: string, over: Partial<{ category: string | null; body: unknown; used30d: number; updatedAt: string; createdBy: { id: string } }> = {}) => ({ key, category: null, body: { fr: 'Bonjour' }, used30d: 0, updatedAt: '2026-12-10T09:00:00.000Z', createdBy: { id: 'adm1' }, ...over });
+    const rows = [
+      reply('a', { category: 'billing', body: { fr: 'Bonjour', ar: 'مرحبا' }, used30d: 3 }),
+      reply('b', { createdBy: { id: 'adm2' }, body: { fr: 'Bonjour', en: '  ' } }),
+      reply('c', { category: 'delivery', updatedAt: '2026-12-20T23:30:00.000Z' }),
+    ];
+    const keys = (q: Parameters<typeof boSupportFilterCanned>[1]) => boSupportFilterCanned(rows, q).map((r) => r.key);
+    expect(keys({})).toEqual(['a', 'b', 'c']);
+    expect(keys({ category: ['billing', 'delivery'] })).toEqual(['a', 'c']);
+    expect(keys({ locale: 'ar' })).toEqual(['a']);
+    expect(keys({ missingLocale: 'ar' })).toEqual(['b', 'c']);
+    // a blank text is a missing language
+    expect(keys({ missingLocale: 'en' })).toEqual(['a', 'b', 'c']);
+    expect(keys({ unused: true })).toEqual(['b', 'c']);
+    expect(keys({ createdById: 'adm2' })).toEqual(['b']);
+    // 20 Dec 23:30 UTC is already 21 Dec in Algiers
+    expect(keys({ updatedFrom: '2026-12-21', updatedTo: '2026-12-21' })).toEqual(['c']);
+    expect(keys({ updatedTo: '2026-12-10', unused: true })).toEqual(['b']);
   });
 });

@@ -22,6 +22,18 @@ export const journalOrigin = (r: { actor: Pick<AuditLogDto['actor'], 'type'>; co
   }
 };
 
+/**
+ * The query of `GET /admin/audit-logs` for the filters of the screen: the switch « Dans une boutique par l'équipe »
+ * (`inShop` in the address) is the API's `impersonation=only` — every line written during a session inside a shop.
+ */
+export const journalApiQuery = (q: Record<string, string | number | boolean | string[]>): Record<string, string | number | boolean | string[]> => {
+  const { inShop, ...rest } = q;
+  return inShop === true ? { ...rest, impersonation: 'only' } : rest;
+};
+
+/** The roles of the « Rôle » filter that belong to Djaber's team; the others are roles of a member in a shop. */
+export const TEAM_ROLES: readonly string[] = ['super_admin', 'support', 'moderator', 'finance', 'read'];
+
 /** i18n key of the sentence of an action (`workspace.suspend` ⇒ « Boutique suspendue »); the slug is shown when no text names it. */
 export const actionKey = (slug: string): string => `bo.journal.action.${slug}`;
 /** Colour family of an action slug (REF — Component sheet): destructive red, money green, changes amber, the rest blue. */
