@@ -51,11 +51,10 @@ export function LandingSkeleton() {
         </div>
       </div>
       {/* vitrine section 2: the road (vitrine/road-scene.tsx) */}
-      <div className="flex h-svh min-h-[540px] w-full flex-col items-center justify-center gap-6 border-b border-line-hairline px-4 pb-6 pt-[84px]">
+      <div className="flex h-svh min-h-[540px] w-full flex-col items-center justify-center gap-6 px-4 pb-6 pt-[84px]">
         <Skeleton className="h-12 w-[min(860px,92%)]" />
         <Skeleton className="h-6 w-[min(620px,80%)]" />
-        <Skeleton className="h-[50svh] w-full !rounded-[4px] md:w-[80vw]" />
-        <Skeleton className="h-8 w-[min(420px,80%)]" />
+        <Skeleton className="h-[60svh] w-full !rounded-[4px] md:w-[80vw]" />
       </div>
       {/* vitrine section 3: title, scene (vitrine/page-stage.tsx) */}
       <div className="w-full border-b border-line-hairline">

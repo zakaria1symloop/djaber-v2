@@ -169,7 +169,7 @@ test('AT-PUB-07 — vitrine section 3: the AI reads the page post by post and fi
   await calm.close();
 });
 
-test('AT-PUB-08 — vitrine section 2: the scroll drives the van from Algiers to the door in Tamanrasset, one sentence at a time, 80 % of the screen, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+test('AT-PUB-08 — vitrine section 2: the scroll drives the van from the shop to the door, the signs fill in, an object links each section to the next, reduced motion, 5 widths fr / ar', async ({ browser }) => {
   const plain = (text: string | null) => (text ?? '').replace(/[\s\u00a0\u202f]+/g, ' ').replace(/[\u2066-\u2069]/g, '').trim();
   const ctx = await visitor(browser);
   const page = await ctx.newPage();
@@ -178,37 +178,70 @@ test('AT-PUB-08 — vitrine section 2: the scroll drives the van from Algiers to
   await settled(page);
   // delivery stands between the hero and the page analysis, which both show the social networks
   expect(await page.locator('[data-testid^=vitrine-]').evaluateAll((all) => all.map((x) => x.getAttribute('data-testid')))).toEqual(['vitrine-delivery', 'vitrine-page']);
+  // the sections touch each other, without a line
+  expect(
+    await page.locator('[data-testid=landing-hero], [data-testid^=vitrine-]').evaluateAll((all) => all.map((e, i) => [getComputedStyle(e).borderBottomWidth, getComputedStyle(e).borderTopWidth, i ? Math.round(e.getBoundingClientRect().top - all[i - 1]!.getBoundingClientRect().bottom) : 0])),
+  ).toEqual([['0px', '0px', 0], ['0px', '0px', 0], ['0px', '0px', 0]]);
   const section = page.getByTestId('vitrine-delivery');
   const road = page.getByTestId('road');
-  const said = page.getByTestId('delivery-steps').locator('[data-on=true]');
-  const parcel = road.locator('[data-parcel]');
-  await expect(section.getByRole('heading', { level: 2, name: 'De la commande à la porte du client' })).toBeVisible();
+  const sign = (i: number) => road.locator('ol > li').nth(i).locator('[data-on]');
+  const flying = (id: string) => page.locator(`[data-handover=${id}]`);
+  const parcelAt = (place: string) => road.locator(`[data-parcel=${place}]`);
+  await expect(section.getByRole('heading', { level: 2, name: 'De la commande à la porte du client' })).toHaveCount(1);
   expect(await road.evaluate((e) => e.getBoundingClientRect().width / window.innerWidth)).toBeCloseTo(0.8, 2);
-  // part of the time the section stays on the screen
-  const go = (part: number) => section.evaluate((e, x) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY + x * (e.clientHeight - window.innerHeight)), part);
+  // 0: the section has just stopped on the screen; 1: it is about to leave
+  const go = (part: number) =>
+    section.evaluate((e, x) => {
+      const pinned = e.firstElementChild!;
+      window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - parseFloat(getComputedStyle(pinned).top) + x * (e.clientHeight - pinned.clientHeight));
+    }, part);
   const progress = async () => Number(await road.getAttribute('data-progress'));
-  await go(0.05);
-  await expect(said).toHaveText('Commande confirmée, bordereau prêt');
-  await expect(parcel).toBeHidden();
-  await go(0.45);
-  await expect(said).toHaveText('En route, votre client suit son colis');
-  await expect(parcel).toBeHidden();
+
+  // the order of the hero becomes the parcel in front of the shop
+  await expect(flying('parcel')).toHaveAttribute('data-state', 'waiting');
+  await go(-0.2);
+  await expect(flying('parcel')).toHaveAttribute('data-state', 'flying');
+  await expect(parcelAt('shop')).toHaveCSS('opacity', '0');
+  await go(0);
+  await expect(flying('parcel')).toHaveAttribute('data-state', 'landed');
+  await expect(parcelAt('shop')).toHaveCSS('opacity', '1');
+  await expect(parcelAt('shop')).toBeVisible();
+  await expect(road).toHaveAttribute('data-moment', '0');
+  // the van takes it; the signs fill in one after the other
+  await go(0.34);
+  await expect(road).toHaveAttribute('data-moment', '1');
+  await expect(parcelAt('shop')).toBeHidden();
+  await expect(sign(0)).toHaveAttribute('data-on', 'true');
+  await expect(sign(1)).toHaveAttribute('data-on', 'false');
+  await expect(sign(0)).toContainText(/Cliente appelée\s*Commande confirmée\s*Bordereau prêt/);
+  await go(0.5);
+  await expect(road).toHaveAttribute('data-moment', '2');
+  await expect.poll(async () => plain(await sign(1).textContent())).toBe('Livraison ajoutée600 DA600 DA69 wilayas, un prix pour chacune');
+  await go(0.65);
+  await expect(road).toHaveAttribute('data-moment', '3');
+  await expect(sign(2)).toContainText(/Votre client suit son colis\s*En livraison/);
+  await expect(parcelAt('house')).toBeHidden();
   await go(1);
   await expect.poll(progress).toBe(1);
-  await expect(said).toHaveCount(1);
-  expect(plain(await said.textContent())).toBe('Livrée, 7 600 DA encaissés à la porte');
-  await expect(parcel).toBeVisible();
-  // the van has left the picture, and it drives back when the visitor scrolls up
-  await go(0.05);
-  await expect(said).toHaveText('Commande confirmée, bordereau prêt');
-  await expect(parcel).toBeHidden();
-  // nothing moves by itself
-  await expect.poll(async () => { const p = await progress(); await page.waitForTimeout(250); return (await progress()) === p; }).toBe(true);
-  await expect(road.locator('[data-place]')).toHaveText([/الجزائر\s*Alger/, /غرداية\s*Ghardaïa/, /تمنراست\s*Tamanrasset/]);
+  await expect(parcelAt('house')).toBeVisible();
+  await expect.poll(async () => plain(await page.getByTestId('delivery-end').textContent())).toBe('Livré.Encaissé à la porte : 6 800 DA6 800 DA');
   await expectNoA11yViolations(page);
+  // the parcel gives the photo that Djaber reads on the page of the next section
+  await expect(flying('photo')).toHaveAttribute('data-state', /waiting|flying/);
+  await page.getByTestId('vitrine-page').evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.6));
+  await expect(flying('photo')).toHaveAttribute('data-state', 'flying');
+  await expect(flying('photo')).toBeInViewport();
+  await page.getByTestId('vitrine-page').evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.2));
+  await expect(flying('photo')).toHaveAttribute('data-state', 'landed');
+  await expect(flying('photo')).toHaveCSS('opacity', '0');
+  // the van drives back when the visitor scrolls up, and nothing moves by itself
+  await go(0.34);
+  await expect(road).toHaveAttribute('data-moment', '1');
+  await expect(parcelAt('house')).toBeHidden();
+  await expect.poll(async () => { const p = await progress(); await page.waitForTimeout(250); return (await progress()) === p; }).toBe(true);
   await ctx.close();
 
-  // reduced motion: the last picture, still, with the three sentences
+  // reduced motion: a long picture to push sideways, everything written, no flying object
   const calm = await browser.newContext({ locale: 'fr-DZ', reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
   const still = await calm.newPage();
   for (const locale of ['fr', 'ar'])
@@ -216,10 +249,16 @@ test('AT-PUB-08 — vitrine section 2: the scroll drives the van from Algiers to
       await still.setViewportSize({ width, height: 800 });
       await still.goto(`/${locale}`);
       await settled(still);
-      await still.getByTestId('road').scrollIntoViewIfNeeded();
-      expect(await still.getByTestId('delivery-steps').locator('li').evaluateAll((all) => all.map((e) => getComputedStyle(e).opacity))).toEqual(['1', '1', '1']);
-      await expect(still.getByTestId('road').locator('[data-parcel]')).toBeVisible();
-      expect(await still.getByTestId('road').evaluate((e) => Math.round((e.getBoundingClientRect().width / document.documentElement.clientWidth) * 100))).toBe(width < 768 ? 100 : 80);
+      const street = still.getByTestId('road');
+      await street.scrollIntoViewIfNeeded();
+      await expect(street).toHaveAttribute('role', 'region');
+      await expect(street.locator('ol [data-on=true]')).toHaveCount(3);
+      expect(await street.evaluate((e) => Math.round((e.getBoundingClientRect().width / document.documentElement.clientWidth) * 100))).toBe(width < 768 ? 100 : 80);
+      // no word of a sign is cut
+      expect(await street.locator('ol [data-on] > div').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent))).toEqual([]);
+      await street.evaluate((e) => e.scrollTo({ left: (getComputedStyle(e).direction === 'rtl' ? -1 : 1) * e.scrollWidth }));
+      await expect(still.getByTestId('delivery-end')).toBeInViewport();
+      expect(await still.getByTestId('handover').locator('img').evaluateAll((all) => all.map((e) => getComputedStyle(e).opacity))).toEqual(['0', '0']);
       await noHorizontalScroll(still);
     }
   await calm.close();

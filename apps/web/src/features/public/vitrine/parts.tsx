@@ -13,8 +13,8 @@ export const wait = (seconds: number) => ({ '--wait': `${seconds}s` }) as CSSPro
 
 export function VitrineSection({ id, title, text, children }: { id: string; title: string; text: string; children: ReactNode }) {
   return (
-    <section className="w-full border-b border-line-hairline" aria-labelledby={`vitrine-${id}`} data-testid={`vitrine-${id}`}>
-      <div className="mx-auto w-full max-w-[1344px] px-4 py-16 md:px-12 md:py-24">
+    <section className="w-full" aria-labelledby={`vitrine-${id}`} data-testid={`vitrine-${id}`}>
+      <div className="mx-auto w-full max-w-[1344px] px-4 pb-10 pt-8 md:px-12 md:pb-14 md:pt-10">
         <div className="grid gap-4 pb-8 md:pb-10 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-end lg:gap-12">
           <h2 id={`vitrine-${id}`} className="max-w-[17ch] font-display text-[clamp(1.9rem,7.6vw,2.75rem)] font-bold leading-[1.08] tracking-[-0.02em] xl:text-[52px] rtl:leading-[1.3] rtl:tracking-normal">
             {title}

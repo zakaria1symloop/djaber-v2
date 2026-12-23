@@ -319,8 +319,15 @@
   "public.vitrine.page.agent.questions": "Frequent questions",
   "public.vitrine.page.agent.questions.value": "Price, stock, delivery",
   "public.vitrine.delivery.title": "From the order to the customer’s door",
-  "public.vitrine.delivery.text": "In all 69 wilayas, Djaber adds the delivery price, prepares the label and tracks the parcel.",
-  "public.vitrine.delivery.step.ready": "Order confirmed, label ready",
-  "public.vitrine.delivery.step.road": "On its way, your customer tracks it",
-  "public.vitrine.delivery.step.door": "Delivered, {amount} collected at the door"
+  "public.vitrine.delivery.text": "Djaber adds the price of the wilaya, prepares the label and tracks the parcel.",
+  "public.vitrine.delivery.sign.called": "Customer called",
+  "public.vitrine.delivery.sign.confirmed": "Order confirmed",
+  "public.vitrine.delivery.sign.label": "Label ready",
+  "public.vitrine.delivery.sign.price": "Delivery added",
+  "public.vitrine.delivery.sign.wilayas": "69 wilayas, a price for each",
+  "public.vitrine.delivery.sign.tracking": "Your customer tracks it",
+  "public.vitrine.delivery.sign.out": "Out for delivery",
+  "public.vitrine.delivery.end": "Delivered.",
+  "public.vitrine.delivery.end.collected": "Collected at the door:",
+  "public.vitrine.delivery.region": "The street, from the shop to the customer’s door"
 }

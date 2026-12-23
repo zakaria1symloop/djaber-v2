@@ -12,6 +12,7 @@ import { useT } from '@/lib/i18n';
 import { markdownSections, type PublicPlan } from './logic';
 import { PricingCards } from './pricing-cards';
 import { CmsBody, FallbackBanner, PreviewBanner, PublicError } from './shared';
+import { Handover } from './vitrine/handover';
 import { Hero } from './vitrine/hero';
 import { PageSection } from './vitrine/page-section';
 import { RoadScene } from './vitrine/road-scene';
@@ -19,7 +20,7 @@ import { RoadScene } from './vitrine/road-scene';
 import type { Read } from '@/lib/public-fetch';
 
 const Section = ({ children, className = '', ...rest }: { children: ReactNode; className?: string } & HTMLAttributes<HTMLElement>) => (
-  <section className={`w-full border-b border-line-hairline last:border-b-0 ${className}`} {...rest}>
+  <section className={`w-full ${className}`} {...rest}>
     <div className="mx-auto flex w-full max-w-[1120px] flex-col items-center gap-8 px-4 py-14 md:py-20">{children}</div>
   </section>
 );
@@ -51,6 +52,7 @@ export function LandingView({ hero, features, plans }: { hero: CmsEntryDto | nul
       ) : null}
       <Hero hero={hero} />
       <RoadScene />
+      <Handover />
       <PageSection />
       <Section>
         <MarketingHeading level={2} title={features.ok && features.data ? features.data.title : t('public.landing.features.title')} />

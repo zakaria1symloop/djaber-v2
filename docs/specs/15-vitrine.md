@@ -10,12 +10,13 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 - **Only what works today**: no mobile app (on hold, direction 15/10), no WhatsApp / TikTok, no online payment by end customers (test mode), no reply time in seconds.
 - **Examples** are fictional shops, marked « démo » and « Exemple avec des boutiques fictives ».
 - **Texts**: title and text of the hero, features and plans stay in the CMS / API; everything else is in the fr / ar / en catalogue (`web-public.*.json`). No API, database or admin change.
+- **From one section to the next: an object, never a line nor a gap** (Houssem, 23/12/2026). While the visitor scrolls, something of the section leaves it and lands in the next one, where it is used: the order of the hero becomes the parcel in front of the shop; the parcel at the door gives the photo of the bag, the first post that Djaber reads in section 3. One object per passage, driven by the scroll, absent with reduced motion (`vitrine/handover.tsx`: a new section adds one entry to the list).
 - **Checked** at 360, 390, 768, 1024 and 1440 px, fr / ar (RTL) / en, keyboard, reduced motion, axe.
 
 | Section | State |
 |---|---|
 | 1. Header and hero | approved by Houssem 22/12/2026 (second version: black and white, order sheet in place of the dashboard copy, more information) |
-| 2. From the order to the customer's door (orders, delivery) — §4 | fourth version built 23/12/2026, waiting for approval |
+| 2. From the order to the customer's door (orders, delivery) — §4 | fifth version built 23/12/2026, waiting for approval |
 | 3. Your page becomes your shop (Facebook, Instagram) — §3 | approved by Houssem 23/12/2026 (third version) |
 | 4. A stock that is always right (stock, purchases, counter sales, cash) | planned |
 | 5. The AI answers, you stay in control (inbox, agent, customers) | planned |
@@ -75,25 +76,26 @@ Test: AT-PUB-07; posts, prices, timeline and curve in `features/public/vitrine/p
 
 ## 4. Section 2 — from the order to the customer's door
 
-Features shown: confirmation of the order (ORD-04), price by wilaya (DLV-01), label (DLV-06), tracking (DLV-04), cash on delivery (04 §1.4).
+Features shown: confirmation of the order (ORD-04), price by wilaya (DLV-01), label (DLV-06), tracking (DLV-04, PUB-08), cash on delivery (04 §1.4).
 
-Versions: (1) photo, map and tracking page side by side: refused, same style as section 3. (2) a van that drives past road signs, full screen: good idea but too much; given to the direction as one file that works alone, `vitrine-section-livraison.zip`, next to this repository; code in commit `76c86ae6`. (3) a departures board: refused; code in commit `e08f060b`. (4) the one below: the van again, simpler.
+Versions: (1) photo, map and tracking page side by side: refused, same style as section 3. (2) a van that drives past road signs, full screen: good idea but too much; given to the direction as one file that works alone, `vitrine-section-livraison.zip`, next to this repository; code in commit `76c86ae6`. (3) a departures board: refused; code in commit `e08f060b`. (4) the van from Algiers to Tamanrasset: the fade was kept, the ground looked like the moon and the list of towns was refused; code in commit `136ac0bd`. (5) the one below.
 
-**Houssem's requests for (4)**: the van on the road, driven by the scroll; 80 % of the screen; the road fades on both sides, where the van comes in and goes out; simpler; it must speak of the service, of Algeria and of delivery.
+**Houssem's requests for (5)**: a much simpler background that looks like the Earth; the flow of version 2, not a list of towns; more animation; the 80 % and the fade on both sides stay.
 
-**The scene**: title and one line of text in the middle, the road under them, then one sentence.
+**The scene**: a clean street (road, pavement, low white wall, palms, street lamps), a pale Algiers far behind. The visitor scrolls and the van takes the parcel from the shop to the door:
 
-| Place | Seen behind the road | Sentence |
-|---|---|---|
-| Algiers | the Casbah, Maqam Echahid | Commande confirmée, bordereau prêt |
-| Ghardaïa | the town on its hill, its minaret, date palms | En route, votre client suit son colis |
-| Tamanrasset | the peaks of the Hoggar, a house, the parcel at the door | Livrée, 7 600 DA encaissés à la porte |
+| Along the street | What happens |
+|---|---|
+| The shop « Dar Zina · démo » | the parcel that came from the hero waits in front of it; the van takes it |
+| Sign 1 | three checks, one after the other: cliente appelée, commande confirmée, bordereau prêt |
+| Sign 2 | « Livraison ajoutée », the price counts up to 600 DA; « 69 wilayas, un prix pour chacune » |
+| Sign 3 | « Votre client suit son colis », the line moves to « En livraison » |
+| The customer's house | the parcel jumps out and lands on the step, the door opens; « Livré. », encaissé à la porte : 6 800 DA |
 
-- The visitor scrolls: the van comes out of the dark on one side, passes the three places and goes back into the dark on the other side. Scrolling up drives it back. Nothing moves by itself, so there is no pause button. The section stays 1.7 screens (four in version 2).
-- Town signs are in Arabic and in Latin letters, as at the entrance of every Algerian town, in all three languages. The van says « توصيل · Livraison »; no courier is named.
-- 7 600 DA = the bag of the example (6 200 DA) + the default home delivery to Tamanrasset (1 400 DA).
-- The picture is 80 % of the screen, all of it below 768 px (80 % of a phone would be too small). In Arabic the van drives from right to left.
-- Reduced motion: the last picture, still, with the three sentences.
-- The pictures are original, computed for Djaber (200 KB together, loaded one screen before). They are hidden from screen readers; the title, the text and the three sentences are real text.
+- Also moving, with the van only: its wheels turn, it leans a little when it speeds up or brakes, its headlights light the street, each lamp lights up when it comes near. Scrolling up plays everything back. Nothing moves by itself, so there is no pause button. The section stays two screens (four in version 2).
+- 600 DA is the default home delivery to Oran of a new shop; 6 800 DA = the bag of the example (6 200 DA) + 600 DA. No town and no courier is named; the van says « توصيل · Livraison ».
+- The street is 80 % of the screen, all of it below 768 px (80 % of a phone would be too small). It comes out of the dark and goes back into it on both sides. In Arabic the van drives from right to left.
+- Reduced motion: the street is a long picture that the visitor pushes sideways (keyboard too); everything is written.
+- The pictures are original, computed for Djaber (200 KB together, loaded one screen before). The signs are real text, in reading order.
 
-Test: AT-PUB-08; the drive, the names and the amount in `features/public/vitrine/road.spec.ts`.
+Test: AT-PUB-08; the drive, the moments and the amounts in `features/public/vitrine/road.spec.ts`.

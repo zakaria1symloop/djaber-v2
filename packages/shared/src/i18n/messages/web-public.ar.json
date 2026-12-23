@@ -319,8 +319,15 @@
   "public.vitrine.page.agent.questions": "أسئلة متكررة",
   "public.vitrine.page.agent.questions.value": "السعر، المخزون، التوصيل",
   "public.vitrine.delivery.title": "من الطلب إلى باب الزبون",
-  "public.vitrine.delivery.text": "في 69 ولاية، يضيف Djaber سعر التوصيل، ويجهّز الملصق، ويتابع الطرد.",
-  "public.vitrine.delivery.step.ready": "الطلب مؤكد والملصق جاهز",
-  "public.vitrine.delivery.step.road": "في الطريق، وزبونك يتابع طرده",
-  "public.vitrine.delivery.step.door": "تم التسليم، وتحصيل {amount} عند الباب"
+  "public.vitrine.delivery.text": "يضيف Djaber سعر الولاية، ويجهّز الملصق، ويتابع الطرد.",
+  "public.vitrine.delivery.sign.called": "تم الاتصال بالزبونة",
+  "public.vitrine.delivery.sign.confirmed": "تم تأكيد الطلب",
+  "public.vitrine.delivery.sign.label": "الملصق جاهز",
+  "public.vitrine.delivery.sign.price": "أضيف سعر التوصيل",
+  "public.vitrine.delivery.sign.wilayas": "69 ولاية، ولكل واحدة سعرها",
+  "public.vitrine.delivery.sign.tracking": "زبونك يتابع طرده",
+  "public.vitrine.delivery.sign.out": "قيد التوصيل",
+  "public.vitrine.delivery.end": "وصل.",
+  "public.vitrine.delivery.end.collected": "تم التحصيل عند الباب:",
+  "public.vitrine.delivery.region": "الشارع، من المتجر إلى باب الزبون"
 }

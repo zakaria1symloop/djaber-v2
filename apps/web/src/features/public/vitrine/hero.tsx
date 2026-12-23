@@ -17,8 +17,8 @@ const FACTS = ['languages', 'always', 'media', 'couriers'] as const;
 export function Hero({ hero }: { hero: CmsEntryDto | null }) {
   const t = useT();
   return (
-    <section className="w-full border-b border-line-hairline" data-testid="landing-hero">
-      <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-8 px-4 pb-14 pt-9 md:px-12 md:pb-16 md:pt-10">
+    <section className="w-full" data-testid="landing-hero">
+      <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-8 px-4 pb-2 pt-9 md:px-12 md:pt-10">
         <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-end xl:gap-12">
           <div className="flex min-w-0 flex-col gap-4 md:gap-5">
             <p className="flex items-center gap-2.5 text-balance text-[15px] text-text-secondary md:gap-3 md:text-[18px]">
