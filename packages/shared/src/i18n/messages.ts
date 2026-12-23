@@ -7,6 +7,8 @@
 // web-integrations = M11 Settings › Intégrations screens (web-integrations); web-carryovers = M11 web carry-over closures
 // web-gaps = fixes of the 2026-10-15 audit (agents, channels, inbox, orders, home, notifications) — fix/gaps-agents-inbox-orders
 // web-public = M11 public site (landing, pricing, help centre, legal, account deletion, captcha) — web-public
+// backoffice + bo-<area> = the new back office (m12, `/backoffice/*`): shell and kit in `backoffice`, one file per area so the
+//   areas are written in parallel (`bo.<area>.*` keys)
 // error.* = generated from docs/specs/11-error-catalogue.md (tools/gen-errors.mjs)
 import errAr from '../errors/messages.ar.json';
 import errEn from '../errors/messages.en.json';
@@ -35,6 +37,36 @@ import wgapFr from './messages/web-gaps.fr.json';
 import wpubAr from './messages/web-public.ar.json';
 import wpubEn from './messages/web-public.en.json';
 import wpubFr from './messages/web-public.fr.json';
+import boCoreAr from './messages/backoffice.ar.json';
+import boCoreEn from './messages/backoffice.en.json';
+import boCoreFr from './messages/backoffice.fr.json';
+import boShopsAr from './messages/bo-shops.ar.json';
+import boShopsEn from './messages/bo-shops.en.json';
+import boShopsFr from './messages/bo-shops.fr.json';
+import boModerationAr from './messages/bo-moderation.ar.json';
+import boModerationEn from './messages/bo-moderation.en.json';
+import boModerationFr from './messages/bo-moderation.fr.json';
+import boSupportAr from './messages/bo-support.ar.json';
+import boSupportEn from './messages/bo-support.en.json';
+import boSupportFr from './messages/bo-support.fr.json';
+import boPaymentsAr from './messages/bo-payments.ar.json';
+import boPaymentsEn from './messages/bo-payments.en.json';
+import boPaymentsFr from './messages/bo-payments.fr.json';
+import boAiAr from './messages/bo-ai.ar.json';
+import boAiEn from './messages/bo-ai.en.json';
+import boAiFr from './messages/bo-ai.fr.json';
+import boSocialAr from './messages/bo-social.ar.json';
+import boSocialEn from './messages/bo-social.en.json';
+import boSocialFr from './messages/bo-social.fr.json';
+import boReportsAr from './messages/bo-reports.ar.json';
+import boReportsEn from './messages/bo-reports.en.json';
+import boReportsFr from './messages/bo-reports.fr.json';
+import boJournalAr from './messages/bo-journal.ar.json';
+import boJournalEn from './messages/bo-journal.en.json';
+import boJournalFr from './messages/bo-journal.fr.json';
+import boSettingsAr from './messages/bo-settings.ar.json';
+import boSettingsEn from './messages/bo-settings.en.json';
+import boSettingsFr from './messages/bo-settings.fr.json';
 import deckAr from './messages/deck.ar.json';
 import deckEn from './messages/deck.en.json';
 import deckFr from './messages/deck.fr.json';
@@ -48,9 +80,9 @@ const withErrors = (base: Flat, app: Flat, errors: Flat, admin: Flat = {}): Flat
 };
 
 export const MESSAGES: Record<AppLocale, Flat> = {
-  fr: withErrors(deckFr, appFr, errFr, { ...admFr, ...agtFr, ...intFr, ...wintFr, ...wcoFr, ...wpubFr, ...wgapFr }),
-  ar: withErrors(deckAr, appAr, errAr, { ...admAr, ...agtAr, ...intAr, ...wintAr, ...wcoAr, ...wpubAr, ...wgapAr }),
-  en: withErrors(deckEn, appEn, errEn, { ...admEn, ...agtEn, ...intEn, ...wintEn, ...wcoEn, ...wpubEn, ...wgapEn }),
+  fr: withErrors(deckFr, appFr, errFr, { ...admFr, ...agtFr, ...intFr, ...wintFr, ...wcoFr, ...wpubFr, ...wgapFr, ...boCoreFr, ...boShopsFr, ...boModerationFr, ...boSupportFr, ...boPaymentsFr, ...boAiFr, ...boSocialFr, ...boReportsFr, ...boJournalFr, ...boSettingsFr }),
+  ar: withErrors(deckAr, appAr, errAr, { ...admAr, ...agtAr, ...intAr, ...wintAr, ...wcoAr, ...wpubAr, ...wgapAr, ...boCoreAr, ...boShopsAr, ...boModerationAr, ...boSupportAr, ...boPaymentsAr, ...boAiAr, ...boSocialAr, ...boReportsAr, ...boJournalAr, ...boSettingsAr }),
+  en: withErrors(deckEn, appEn, errEn, { ...admEn, ...agtEn, ...intEn, ...wintEn, ...wcoEn, ...wpubEn, ...wgapEn, ...boCoreEn, ...boShopsEn, ...boModerationEn, ...boSupportEn, ...boPaymentsEn, ...boAiEn, ...boSocialEn, ...boReportsEn, ...boJournalEn, ...boSettingsEn }),
 };
 
 /** Flat `key -> ICU message` map of a locale. */
