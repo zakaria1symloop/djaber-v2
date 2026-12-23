@@ -4,6 +4,7 @@ import {
   planIntentHref,
   planIntentOf,
   supportMailto,
+  tied,
   bestYearlyDiscount,
   yearlyDiscountVaries,
   canStartExport,
@@ -188,5 +189,13 @@ describe('pricing CTA → sign-up → plan offered later (D60) · public contact
     expect(supportMailto(undefined, 'support@djaber.ai')).toBe('mailto:support@djaber.ai');
     expect(supportMailto('Suppression de compte', 'support@djaber.ai')).toBe('mailto:support@djaber.ai?subject=Suppression%20de%20compte');
     expect(supportMailto()).toMatch(/^mailto:[^@\s]+@[^@\s]+$/);
+  });
+});
+
+describe('tied (French punctuation at the end of a line)', () => {
+  it('ties the sign to its word, leaves the words and the figures apart', () => {
+    expect(tied('la réponse ? Oui')).toBe('la réponse\u00a0? Oui');
+    expect(tied('« Tester » : 5 000 DA')).toBe('«\u00a0Tester\u00a0»\u00a0: 5 000 DA');
+    expect(tied('Try it: 5 steps')).toBe('Try it: 5 steps');
   });
 });

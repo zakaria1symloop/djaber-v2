@@ -46,7 +46,7 @@ test('data-deletion status INTROUVABLE for an unknown code (real API: 404 or sta
   const card = page.getByTestId('data-deletion');
   await expect(card).toHaveAttribute('data-status', 'not_found');
   await expect(card).toContainText('INTROUVABLE');
-  await expect(page.getByTestId('data-deletion-text')).toHaveText('Code inconnu (404).');
+  await expect(page.getByTestId('data-deletion-text')).toHaveText('Code inconnu.');
 });
 
 test('data-deletion status: a server error shows the error state with "Réessayer"', async ({ page }) => {

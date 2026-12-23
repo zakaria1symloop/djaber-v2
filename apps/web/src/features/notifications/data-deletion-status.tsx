@@ -5,12 +5,13 @@
 import { useDocumentTitle } from '@/lib/document-title';
 import type { DataDeletionStatusView } from '@djaber/shared';
 import { formatDate, type AppLocale } from '@djaber/shared';
-import { Card, ErrorState, Ltr, Skeleton, StatusPill } from '@djaber/ui';
+import { ErrorState, Ltr, Skeleton, cn } from '@djaber/ui';
 import { useQuery } from '@tanstack/react-query';
 import { LocaleSwitch } from '@/components/auth/auth-card';
 import { Logo } from '@/components/shell/sidebar';
 import { ApiError } from '@/lib/api';
 import { SUPPORT_EMAIL } from '@/features/public/logic';
+import { TITLE, calm, sentence } from '@/features/public/page';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { notificationsApi } from './api';
 
@@ -37,16 +38,11 @@ export function DataDeletionStatus({ code }: { code: string }) {
   const status: Status | null = q.data?.status ?? null;
   const date = (iso: string | null | undefined) => (iso ? formatDate(iso, locale) : '—');
   return (
-    <div className="flex w-full max-w-[480px] flex-col gap-6">
-      <Card className="w-full p-8" data-testid="data-deletion" data-status={status ?? (q.isError ? 'error' : 'loading')}>
-        <div className="flex items-center gap-2.5">
-          <Logo compact />
-          <div className="ts-display-s text-[19px] leading-none">
-            Djaber<span className="text-text-secondary">.ai</span>
-          </div>
-        </div>
-        <h1 className="ts-display-s mt-6 break-words text-[19px]">
-          {t('dataDeletion.title')} <Ltr className="break-all">{code}</Ltr>
+    <div className={cn(calm, 'flex w-full max-w-[520px] flex-col gap-10')}>
+      <div data-testid="data-deletion" data-status={status ?? (q.isError ? 'error' : 'loading')}>
+        <Logo />
+        <h1 className={cn(TITLE, 'mt-10 text-[clamp(1.6rem,1.3rem+1.4vw,2.1rem)] leading-[1.15] rtl:leading-[1.35]')}>
+          {t('dataDeletion.title')} <Ltr className="break-all font-sans">{code}</Ltr>
         </h1>
         {q.isPending ? (
           <div role="status" aria-label={t('common.loading')} className="mt-5 flex flex-col gap-2.5">
@@ -63,12 +59,8 @@ export function DataDeletionStatus({ code }: { code: string }) {
           />
         ) : (
           <>
-            <div className="mt-5">
-              <StatusPill enumKey="DataDeletion.status" value={status}>
-                {t(`dataDeletion.status.${status}`)}
-              </StatusPill>
-            </div>
-            <p className="ts-body mt-4 text-text-secondary" data-testid="data-deletion-text">
+            <p className={cn(sentence, 'mt-6 w-fit rounded-full bg-text-primary px-3.5 py-1 text-[15px] font-medium text-ink-base')}>{t(`dataDeletion.status.${status}`)}</p>
+            <p className="mt-5 text-pretty text-[17px] leading-relaxed text-text-secondary [overflow-wrap:anywhere]" data-testid="data-deletion-text">
               {status === 'pending'
                 ? t('dataDeletion.pending', { date: date(q.data?.requestedAt) })
                 : status === 'done'
@@ -77,11 +69,11 @@ export function DataDeletionStatus({ code }: { code: string }) {
                     ? t('dataDeletion.noData', { date: date(q.data?.completedAt), email: SUPPORT_EMAIL })
                     : t('dataDeletion.notFound')}
             </p>
-            {status === 'not_found' || status === 'no_data' ? null : <p className="ts-label-meta mt-4 text-text-muted">{t('dataDeletion.legalNote')}</p>}
+            {status === 'not_found' || status === 'no_data' ? null : <p className="mt-4 text-[15px] leading-relaxed text-text-muted">{t('dataDeletion.legalNote')}</p>}
           </>
         )}
-      </Card>
-      <LocaleSwitch />
+      </div>
+      <LocaleSwitch plain className="!justify-start gap-6" />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { Dialog, EmailInput, Field, FormAlert, Textarea } from '@djaber/ui';
 import { useState } from 'react';
 import { CaptchaField, captchaNeeded, useCaptchaConfig } from '@/components/captcha';
 import { DialogFooter, RadioList, refusal, useOnOpen } from '@/features/orders/dialogs/common';
+import { formStyle } from '@/features/public/page';
 import { ApiError } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { deliveryApi } from '../api';
@@ -69,7 +70,7 @@ export function ReportMerchantDialog({ code, open, onClose, onSent }: { code: st
       size="md"
       footer={<DialogFooter onClose={onClose} busy={busy} onSubmit={() => void submit()} label={t('tracking.report.submit')} note={t('tracking.report.note')} />}
     >
-      <div className="flex flex-col gap-4" data-testid="report-dialog">
+      <div className={`${formStyle} flex flex-col gap-4`} data-testid="report-dialog">
         <Field label={t('tracking.report.reason')} error={touched && !reason ? t('validation.required') : undefined}>
           <RadioList<Reason> label={t('tracking.report.reason')} value={reason} onChange={setReason} options={REPORT_REASONS.map((r) => ({ value: r, label: t(`tracking.report.reason.${r}`) }))} />
         </Field>

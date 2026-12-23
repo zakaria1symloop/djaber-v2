@@ -8,6 +8,7 @@ import { routing } from '@/i18n/routing';
 import { Link } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { diffHasChanges, LEGAL_FOOTER_KEYS, paragraphDiff } from './logic';
+import { PageTitle } from './page';
 import { CmsBody, FallbackBanner, PreviewBanner, ReadingColumn } from './shared';
 
 /** `?lang=` of a document tab (the interface language keeps its path prefix). */
@@ -27,7 +28,7 @@ export function LegalView({ entry, previewToken }: { entry: CmsEntryDto; preview
   const doc = { lang: entry.locale, dir: isRtl(entry.locale) ? ('rtl' as const) : ('ltr' as const) };
   return (
     <ReadingColumn data-testid="legal-page" data-key={entry.key} data-version={entry.version} data-lang={entry.locale}>
-      <div role="group" aria-label={t('public.legal.language')} className="flex gap-1.5">
+      <div role="group" aria-label={t('public.legal.language')} className="flex gap-2">
         {routing.locales.map((l) => (
           <Link
             key={l}
@@ -36,8 +37,8 @@ export function LegalView({ entry, previewToken }: { entry: CmsEntryDto; preview
             aria-current={l === entry.requestedLocale ? 'true' : undefined}
             data-testid={`legal-lang-${l}`}
             className={cn(
-              'h-9 rounded-card border px-3.5 py-2 text-[14px] font-medium leading-[18px] transition-colors',
-              l === entry.requestedLocale ? 'border-white bg-white text-black' : 'border-line-edge bg-ink-raised text-text-primary hover:border-line-lit',
+              'flex h-11 min-w-12 items-center justify-center rounded-[10px] border px-3 text-[15px] font-medium',
+              l === entry.requestedLocale ? 'border-text-primary bg-text-primary text-ink-base' : 'border-line-edge text-text-secondary hover:text-text-primary',
             )}
           >
             {l.toUpperCase()}
@@ -46,46 +47,44 @@ export function LegalView({ entry, previewToken }: { entry: CmsEntryDto; preview
       </div>
       {entry.preview ? <PreviewBanner /> : null}
       {entry.fallback ? <FallbackBanner requested={entry.requestedLocale} /> : null}
-      <header className="flex flex-col gap-2">
-        <h1 className="ts-display-m [overflow-wrap:anywhere]" {...doc}>
-          {entry.title}
-        </h1>
-        <p className="ts-label-meta text-text-muted" data-testid="legal-version">
+      <header className="flex flex-col gap-3">
+        <PageTitle document title={entry.title} {...doc} />
+        <p className="text-[15px] text-text-muted" data-testid="legal-version">
           {t('public.legal.version', { version: entry.version, date: formatDate(entry.publishedAt, locale) })}
         </p>
       </header>
       <div {...doc}>
         <CmsBody body={entry.body} />
       </div>
-      <section className="flex flex-col gap-3 border-t border-line-hairline pt-6" aria-labelledby="legal-history" data-testid="legal-history">
-        <h2 id="legal-history" className="text-[15px] font-medium">
+      <section className="flex flex-col gap-4 border-t border-line-edge pt-8" aria-labelledby="legal-history" data-testid="legal-history">
+        <h2 id="legal-history" className="text-[20px] font-semibold leading-snug">
           {t('public.legal.history')}
         </h2>
-        <ul className="flex flex-wrap gap-2">
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[15px] leading-relaxed">
           {entry.versions.map((v) => (
-            <li key={v.version} className={cn('rounded-[4px] border px-2 py-1 ts-label-meta', v.version === entry.version ? 'border-line-lit text-text-primary' : 'border-line-edge text-text-muted')}>
+            <li key={v.version} className={v.version === entry.version ? 'text-text-primary' : 'text-text-muted'}>
               {t('public.legal.historyItem', { version: v.version, date: formatDate(v.publishedAt, locale) })}
               {/* full-test 15/11 PUBLIC-16: a real space before « · » (« 14 oct. 2026· en vigueur ») */}
-              {v.version === entry.version ? <span className="text-signal-live">{` · ${t('public.legal.current')}`}</span> : null}
+              {v.version === entry.version ? <span>{` · ${t('public.legal.current')}`}</span> : null}
             </li>
           ))}
         </ul>
         {diff ? (
-          <div className="flex flex-col gap-2">
-            <h3 className="text-[13px] text-text-secondary">{t('public.legal.diff', { from: previous, to: entry.version })}</h3>
+          <div className="flex flex-col gap-3">
+            <h3 className="text-[15px] text-text-secondary">{t('public.legal.diff', { from: previous, to: entry.version })}</h3>
             {diffHasChanges(diff) ? (
               <div {...doc}>
                 <VersionDiff lines={diff} addedLabel={t('public.legal.diff.added')} removedLabel={t('public.legal.diff.removed')} />
               </div>
             ) : (
-              <p className="ts-label-meta text-text-muted">{t('public.legal.diff.none')}</p>
+              <p className="text-[15px] text-text-muted">{t('public.legal.diff.none')}</p>
             )}
           </div>
         ) : null}
       </section>
-      <nav aria-label={t('public.legal.otherDocs')} className="flex flex-wrap gap-x-4 gap-y-2 border-t border-line-hairline pt-4 text-[13px] text-text-secondary">
+      <nav aria-label={t('public.legal.otherDocs')} className="flex flex-col gap-x-6 border-t border-line-edge pt-4 text-[15px] leading-[22px] text-text-secondary sm:flex-row sm:flex-wrap">
         {others.map((k) => (
-          <Link key={k} href={`/legal/${k}`} className="hover:text-text-primary">
+          <Link key={k} href={`/legal/${k}`} className="py-[11px] hover:text-text-primary">
             {t(`public.footer.${k}`)}
           </Link>
         ))}

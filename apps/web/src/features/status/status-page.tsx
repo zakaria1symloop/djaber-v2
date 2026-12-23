@@ -5,7 +5,7 @@
 // EN COURS / RÉSOLU with updates, subscription dialog (`POST /status/subscribe { email, locale }`) → subscribed.
 // States: skeleton · operational · incident open · resolved list · empty history · error (Réessayer) · subscribed.
 import { StatusSubscribeSchema, type AppLocale } from '@djaber/shared';
-import { Banner, Button, Card, Dialog, EmailInput, ErrorState, Field, FormAlert, IncidentEntry, Skeleton, StatusComponentRow, buttonClass } from '@djaber/ui';
+import { Button, Dialog, EmailInput, ErrorState, Field, FormAlert, IncidentEntry, Skeleton, StatusComponentRow, buttonClass, cn } from '@djaber/ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
@@ -13,6 +13,7 @@ import { useForm } from 'react-hook-form';
 import type { z } from 'zod';
 import { PublicHeader } from '@/components/public-header';
 import { Logo } from '@/components/shell/sidebar';
+import { Digits, LARGE_BUTTON, PublicPage, TITLE, WHITE_BOARD, calm, formStyle, sentence } from '@/features/public/page';
 import { Link } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
 import { useDocumentTitle } from '@/lib/document-title';
@@ -54,12 +55,12 @@ export function PublicStatusPage() {
           </>
         }
       />
-      <main id="main" className="flex flex-1 justify-center px-4 py-10">
-        <div className="flex w-full max-w-[880px] flex-col gap-4" data-testid="status-page" data-state={q.isPending ? 'loading' : q.isError ? 'error' : d?.overall}>
+      <main id="main" className="flex flex-1 flex-col">
+        <PublicPage data-testid="status-page" data-state={q.isPending ? 'loading' : q.isError ? 'error' : d?.overall}>
           <h1 className="sr-only">{t('status.title')}</h1>
           {q.isPending ? (
             <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-3">
-              <Skeleton className="h-16 w-full" />
+              <Skeleton className="mb-8 h-20 w-[min(720px,95%)]" />
               {Array.from({ length: 8 }).map((_, i) => (
                 <Skeleton key={i} className="h-11 w-full" />
               ))}
@@ -73,7 +74,7 @@ export function PublicStatusPage() {
           ) : (
             <>
               <StatusBanner status={d} open={open.length > 0} now={now} />
-              <Card className="divide-y divide-line-hairline overflow-hidden" data-testid="status-components">
+              <div className="divide-y divide-line-edge border-y border-line-edge" data-testid="status-components">
                 {d.components.map((c, i) => (
                   <StatusComponentRow
                     key={c.key}
@@ -85,14 +86,15 @@ export function PublicStatusPage() {
                     barsLabel={t('status.uptime.bars', { name: c.name, pct: formatUptime(c.uptime90d, locale) })}
                   />
                 ))}
-              </Card>
-              <h2 className="mt-4 ts-label-section text-text-muted">{t('status.history')}</h2>
+              </div>
+              <section aria-labelledby="status-history" className="flex flex-col gap-4">
+              <h2 id="status-history" className={cn(sentence, 'text-[20px] font-semibold leading-snug md:text-[22px]')}>{t('status.history')}</h2>
               {d.incidents.length === 0 ? (
-                <Card className="px-4 py-6 text-center ts-label-meta text-text-muted" data-testid="status-history-empty">
+                <p className="text-[16px] text-text-secondary" data-testid="status-history-empty">
                   {t('status.history.empty')}
-                </Card>
+                </p>
               ) : (
-                <Card className="divide-y divide-line-hairline overflow-hidden" data-testid="status-history">
+                <div className="divide-y divide-line-edge border-y border-line-edge" data-testid="status-history">
                   {sortIncidents(d.incidents).map((i) => {
                     const resolved = !!i.resolvedAt || i.status === 'resolved';
                     const meta = resolved
@@ -109,11 +111,12 @@ export function PublicStatusPage() {
                       />
                     );
                   })}
-                </Card>
+                </div>
               )}
+              </section>
             </>
           )}
-        </div>
+        </PublicPage>
       </main>
       <SubscribeDialog open={subscribing} onClose={() => setSubscribing(false)} />
     </div>
@@ -124,20 +127,23 @@ function StatusBanner({ status, open, now }: { status: StatusPage; open: boolean
   const t = useT();
   const ago = minutesSince(status.updatedAt, now);
   const updated = t('status.updatedAgo', { count: ago });
+  const big = cn(TITLE, 'text-balance text-[clamp(1.6rem,1.2rem+1.9vw,2.75rem)] leading-[1.12] rtl:leading-[1.35]');
   if (!open && status.overall === 'operational' && !status.banner) {
     return (
-      <Banner tone="success">
-        <span data-testid="status-banner" data-state="operational">
-          {t('status.allOperational')} <span className="text-text-muted">{updated}</span>
-        </span>
-      </Banner>
+      <div role="status" className="flex flex-col gap-3" data-testid="status-banner" data-state="operational">
+        <p className={big}>{t('status.allOperational')} </p>
+        <p className="text-[16px] text-text-secondary">{updated}</p>
+      </div>
     );
   }
   const current = openIncidents(status)[0];
   const text = status.banner ?? (current ? current.title : t('status.degraded'));
   return (
-    <div role="status" className="rounded-card border border-accent-starred bg-ink-surface px-4 py-3 text-[14px]" data-testid="status-banner" data-state="incident">
-      {t('status.incidentBanner', { text })} {updated}
+    <div role="status" className={cn(WHITE_BOARD, 'flex flex-col gap-3 px-5 py-7 sm:px-8 md:py-9')} data-testid="status-banner" data-state="incident">
+      <p className={cn(big, 'max-w-[26em]')}>
+        <Digits>{t('status.incidentBanner', { text })}</Digits>{' '}
+      </p>
+      <p className="text-[16px] text-ink-base/70">{updated}</p>
     </div>
   );
 }
@@ -197,7 +203,7 @@ function SubscribeDialog({ open, onClose }: { open: boolean; onClose: () => void
           {t('status.subscribe.done', { email: done })}
         </p>
       ) : (
-        <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+        <form onSubmit={onSubmit} noValidate className={cn(formStyle, 'flex flex-col gap-3')}>
           <Field label={t('status.subscribe.email')} htmlFor="status-email" error={fieldError(t, form.formState.errors.email?.message)}>
             <EmailInput id="status-email" {...form.register('email')} data-testid="status-subscribe-email" />
           </Field>
@@ -226,14 +232,14 @@ export function StatusTokenPage({ token, kind }: { token: string; kind: 'confirm
     };
   }, [token, kind]);
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6">
+    <main id="main" className={cn(calm, 'mx-auto flex min-h-dvh w-full max-w-[452px] flex-col justify-center gap-8 px-4 py-10')}>
       <Logo />
-      <Card className="w-full max-w-md p-6 text-center" data-testid={`status-${kind}`} data-state={state}>
-        {state === 'loading' ? <Skeleton className="mx-auto h-5 w-48" /> : <p className="text-[14px] text-text-secondary">{t(`status.${kind}.${state}`)}</p>}
-        <Link href="/status" className={buttonClass({ variant: 'ghost', size: 'sm', className: 'mt-4' })}>
+      <div className="flex flex-col items-start gap-7" data-testid={`status-${kind}`} data-state={state}>
+        {state === 'loading' ? <Skeleton className="h-7 w-64" /> : <p className="text-pretty text-[20px] font-medium leading-snug">{t(`status.${kind}.${state}`)}</p>}
+        <Link href="/status" className={buttonClass({ variant: 'primary', className: LARGE_BUTTON })}>
           {t('status.unsubscribe.back')}
         </Link>
-      </Card>
-    </div>
+      </div>
+    </main>
   );
 }

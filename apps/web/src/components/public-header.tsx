@@ -54,7 +54,7 @@ export function PublicHeader({ actions, wideActions, menuAction }: { actions?: R
           <Suspense>
             <LocaleSwitch plain className="max-sm:hidden" />
           </Suspense>
-          <span className={wideActions ? 'xl:hidden' : 'lg:hidden'}>
+          <span className={cn('max-[359px]:-mx-1.5', wideActions ? 'xl:hidden' : 'lg:hidden')}>
             <Menu
               trigger={
                 <button type="button" className={buttonClass({ variant: 'ghost', size: 'sm', className: '!size-11 !p-0' })} aria-label={t('public.nav.menu')} data-testid="public-nav-menu">
@@ -98,7 +98,7 @@ export function PublicHeader({ actions, wideActions, menuAction }: { actions?: R
               <Link href="/login" className="whitespace-nowrap py-[11px] text-[15px] leading-[22px] text-text-secondary hover:text-text-primary max-sm:hidden">
                 {t('public.header.login')}
               </Link>
-              <Link href="/signup" className={buttonClass({ variant: 'primary', className: 'shrink-0 !whitespace-nowrap max-[359px]:!px-2.5' })}>
+              <Link href="/signup" className={buttonClass({ variant: 'primary', className: 'shrink-0 !whitespace-nowrap max-[359px]:!px-2.5 max-[359px]:!text-[13px]' })}>
                 {t('public.header.trial')}
               </Link>
             </>

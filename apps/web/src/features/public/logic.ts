@@ -145,6 +145,9 @@ export const planIntentHref = (i: PlanIntent) => `/settings/billing?change=${enc
 export const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL || 'support@djaber.ai';
 export const supportMailto = (subject?: string, email: string = SUPPORT_EMAIL) => `mailto:${email}${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`;
 
+/** French punctuation stays on the line of its word: « ? », « ! », « : », « ; » and the guillemets never start or end a line alone. */
+export const tied = (s: string) => s.replace(/ (?=[?!:;»])/g, '\u00a0').replace(/« /g, '«\u00a0');
+
 /* ---------- help centre (PUB-04) ---------- */
 export type HelpQuery = { q: string; category: HelpCategory | null };
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? '';

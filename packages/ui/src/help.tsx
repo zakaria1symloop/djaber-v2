@@ -2,7 +2,7 @@
 // category card, ticket row, ticket message, satisfaction stars, service status row, status component row, incident entry.
 import { Paperclip, Star } from 'lucide-react';
 import * as React from 'react';
-import { UptimeBars, type UptimeDay } from './admin-ops';
+import type { UptimeDay } from './admin-ops';
 import { Card, cn, Pill, type Tone } from './primitives';
 import { onRadioKeyDown, radioTabIndex } from './radio-keys';
 
@@ -173,20 +173,24 @@ export function StatusComponentRow({
   barsLabel: string;
   className?: string;
 }) {
-  const tone: Tone = state === 'operational' ? 'success' : state === 'degraded' ? 'warning' : 'danger';
+  const fine = state === 'operational';
   return (
-    <div data-testid="status-component" data-state={state} className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3', className)}>
-      <span className={cn('size-2 shrink-0 rounded-full', state === 'operational' ? 'bg-accent-money' : state === 'degraded' ? 'bg-accent-starred' : 'bg-accent-alert')} aria-hidden />
-      <span className="min-w-[10rem] flex-1 text-[14px] text-text-primary">{name}</span>
-      {days ? <UptimeBars days={days} label={barsLabel} className="max-md:hidden" /> : null}
+    <div data-testid="status-component" data-state={state} className={cn('grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-0.5 py-4 md:grid-cols-[minmax(0,1fr)_auto_7.5rem_8rem]', className)}>
+      <span className="text-[16px] text-text-primary">{name}</span>
+      {/* one grey bar per day; a day with a problem is white */}
+      {days ? (
+        <span role="img" aria-label={barsLabel} className="flex h-5 items-stretch gap-px max-lg:hidden" dir="ltr">
+          {days.map((d, i) => (
+            <span key={i} data-day={d} className={cn('w-[3px]', d === 'ok' ? 'bg-text-muted/45' : d === 'none' ? 'bg-ink-raised-high' : 'bg-text-primary')} />
+          ))}
+        </span>
+      ) : null}
       {/* fixed widths for the end cluster: the 90-day bars of every row line up */}
-      <span dir="ltr" className="w-28 shrink-0 text-end ts-label-micro text-text-muted">
+      <span dir="ltr" className="text-[14px] text-text-muted max-md:col-start-1 max-md:row-start-2 md:col-start-3 md:text-end md:text-[15px] rtl:max-md:text-end">
         {uptime}
       </span>
-      <span className="flex w-32 shrink-0 justify-end">
-        <Pill tone={tone} className="shrink-0">
-          {pill}
-        </Pill>
+      <span className="flex justify-end max-md:col-start-2 max-md:row-span-2 max-md:row-start-1 md:col-start-4">
+        <span className={cn('inline-block text-[15px] lowercase first-letter:uppercase', fine ? 'text-text-secondary' : 'rounded-full bg-text-primary px-3 py-0.5 font-medium text-ink-base')}>{pill}</span>
       </span>
     </div>
   );
@@ -195,10 +199,10 @@ export function StatusComponentRow({
 /* ---------- Incident history entry: "06 OCT. 11:20 — EN COURS" / title / updates ---------- */
 export function IncidentEntry({ meta, title, details, open, className }: { meta: string; title: string; details?: React.ReactNode; open: boolean; className?: string }) {
   return (
-    <article data-testid="incident" data-open={open} className={cn('px-4 py-3', className)}>
-      <p className={cn('ts-label-micro', open ? 'text-accent-alert' : 'text-text-muted')}>{meta}</p>
-      <h3 className="mt-1 text-[15px] font-medium text-text-primary">{title}</h3>
-      {details ? <div className="mt-1 ts-label-micro text-text-muted">{details}</div> : null}
+    <article data-testid="incident" data-open={open} className={cn('flex flex-col gap-1 py-5', className)}>
+      <p className={cn('text-[14px] lowercase first-letter:uppercase', open ? 'font-medium text-text-primary' : 'text-text-muted')}>{meta}</p>
+      <h3 className="text-[17px] font-medium leading-snug text-text-primary [overflow-wrap:anywhere]">{title}</h3>
+      {details ? <div className="max-w-[75ch] text-[15px] leading-relaxed text-text-secondary [overflow-wrap:anywhere]">{details}</div> : null}
     </article>
   );
 }

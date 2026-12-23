@@ -213,23 +213,20 @@ export function LabelJobRow({ state, label, text, actions, className }: { state:
 
 /* ---------- Parcel steps of the public page: Créée → Ramassée → En transit → En livraison → Livrée ---------- */
 export type ParcelStep = { key: string; label: string; state: 'done' | 'current' | 'upcoming' | 'failed' };
+/** On the white board of the public page: a list on phones (the names stay readable), one line of segments from 640 px. */
 export function ParcelSteps({ steps, label, className }: { steps: ParcelStep[]; label: string; className?: string }) {
   return (
-    <ol aria-label={label} className={cn('grid gap-2', className)} style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} data-testid="parcel-steps">
+    <ol aria-label={label} className={cn('m-0 flex list-none flex-col gap-2.5 p-0 text-[15px] leading-snug sm:grid sm:auto-cols-fr sm:grid-flow-col sm:grid-cols-none sm:gap-2', className)} data-testid="parcel-steps">
       {steps.map((s) => (
-        <li key={s.key} aria-current={s.state === 'current' ? 'step' : undefined} data-state={s.state} className="flex min-w-0 flex-col gap-1.5">
+        <li key={s.key} aria-current={s.state === 'current' ? 'step' : undefined} data-state={s.state} className="flex min-w-0 items-center gap-3 sm:flex-col sm:items-stretch sm:gap-2.5">
           <span
             aria-hidden
             className={cn(
-              'h-1 rounded-full',
-              s.state === 'done' && 'bg-accent-money',
-              s.state === 'current' && 'bg-accent-inbound',
-              s.state === 'failed' && 'bg-accent-alert',
-              s.state === 'upcoming' && 'bg-ink-raised-high',
+              'size-3 shrink-0 rounded-full border-2 sm:h-1.5 sm:w-full sm:border-0',
+              s.state === 'upcoming' ? 'border-ink-base/25 sm:bg-ink-base/15' : s.state === 'failed' ? 'border-ink-base sm:border-2 sm:border-solid' : 'border-ink-base bg-ink-base',
             )}
           />
-          {/* wraps (never cut) on phones: "EN LIVRAISON" on two lines rather than "EN LIVRA…" */}
-          <span className={cn('ts-label-micro leading-tight [overflow-wrap:anywhere]', s.state === 'upcoming' ? 'text-text-muted' : s.state === 'failed' ? 'text-accent-alert' : 'text-text-primary')}>{s.label}</span>
+          <span className={cn('min-w-0 [overflow-wrap:anywhere]', s.state === 'upcoming' ? 'text-ink-base/65' : s.state === 'done' ? 'text-ink-base' : 'font-semibold text-ink-base')}>{s.label}</span>
         </li>
       ))}
     </ol>

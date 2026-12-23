@@ -114,6 +114,8 @@ test('AT-PUB-06 — vitrine hero: the order of the chat fills the order sheet of
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`/${locale}`);
       await settled(page);
+      // the streamed page is in the document twice for a few milliseconds: wait for the single one
+      await expect(page.getByTestId('hero-stage')).toHaveCount(1);
       await expect(page.getByTestId('hero-stage')).toBeVisible();
       await noHorizontalScroll(page);
     }
@@ -483,13 +485,13 @@ test.describe('CMS pages (platform admin entries)', () => {
     admin = await platformAdmin(request, 'super_admin', 'm11pub');
     // a legal page published in French only, then edited: v1 → v2
     const legal = await cms(request, 'post', '/admin/cms', { key: legalKey, type: 'legal', locales: { fr: { title: `CGU e2e ${suffix}`, body: '## 1. Objet\n\nAncien texte de l’objet.\n\n## 2. Compte\n\nTexte commun.' } } });
-    await cms(request, 'post', `/admin/cms/${legal.id}/publish`, { fallbackToFr: true });
+    await cms(request, 'post', `/admin/cms/${legal.id}/publish`, { fallbackToFr: true, reason: 'Publication du test e2e vitrine' });
     await cms(request, 'put', `/admin/cms/${legal.id}/locales/fr`, { title: `CGU e2e ${suffix}`, body: '## 1. Objet\n\nNouveau texte de l’objet.\n\n## 2. Compte\n\nTexte commun.\n\n## 3. Résiliation\n\nAjout v2.' });
-    await cms(request, 'post', `/admin/cms/${legal.id}/publish`, { fallbackToFr: true });
+    await cms(request, 'post', `/admin/cms/${legal.id}/publish`, { fallbackToFr: true, reason: 'Publication du test e2e vitrine' });
     // a draft (never published) and a help guide of the "stock" category
     draftId = (await cms(request, 'post', '/admin/cms', { key: draftKey, type: 'legal', locales: { fr: { title: `Brouillon ${suffix}`, body: 'Texte non publié.' } } })).id;
     const guide = await cms(request, 'post', '/admin/cms', { key: guideKey, type: 'help', category: 'stock', locales: { fr: { title: `Inventaire tournant ${suffix}`, body: '## Étapes\n\n- Ouvrir Stock\n- Compter' } } });
-    await cms(request, 'post', `/admin/cms/${guide.id}/publish`, { fallbackToFr: true });
+    await cms(request, 'post', `/admin/cms/${guide.id}/publish`, { fallbackToFr: true, reason: 'Publication du test e2e vitrine' });
   });
 
   test('AT-PUB-02 — legal page: version + date, ?lang=ar ⇒ French text + banner, history v1 → v2 diff, unpublished ⇒ 404, signed preview', async ({ browser, request }) => {
@@ -601,8 +603,10 @@ test.describe('AT-PUB-04 — public account deletion', () => {
       await expect(page.getByTestId('deletion-sent')).toContainText(`Si un compte existe pour ${email}, un e-mail a été envoyé avec un lien de confirmation valable 24 h.`);
       await page.getByRole('button', { name: 'Utiliser une autre adresse' }).click();
     }
-    // unknown link ⇒ LIEN INVALIDE (full-test 15/11 PUBLIC-11; « expiré » is for a 410 only) + "Refaire une demande"
+    // a complete link that the API does not know answers 410 ⇒ LIEN EXPIRÉ; a cut one ⇒ LIEN INVALIDE (full-test 15/11 PUBLIC-11) + "Refaire une demande"
     await page.goto(`/fr/account/deletion?token=${'x'.repeat(43)}`);
+    await expect(page.getByTestId('deletion-state')).toHaveAttribute('data-state', 'expired');
+    await page.goto(`/fr/account/deletion?token=${'x'.repeat(12)}`);
     await expect(page.getByTestId('deletion-state')).toHaveAttribute('data-state', 'invalid');
     await expect(page.getByTestId('deletion-state')).toContainText('Ce lien n’est pas valide.');
     await page.getByTestId('del-restart').click();
@@ -639,7 +643,7 @@ test.describe('AT-PUB-04 — public account deletion', () => {
     await page.reload();
     await expect(state).toHaveAttribute('data-state', 'grace');
     await expect(page.getByTestId('deletion-export')).toHaveAttribute('data-status', 'done', { timeout: 60_000 });
-    await expect(page.getByTestId('deletion-export-link')).toHaveText('Exporter mes données');
+    await expect(page.getByTestId('deletion-export-link')).toHaveText('Télécharger mes données');
     await page.getByTestId('del-cancel').click();
     await expect(state).toHaveAttribute('data-state', 'cancelled');
     await expect(state).toContainText('Suppression annulée');

@@ -3,7 +3,7 @@ import type { CmsEntryDto } from '@djaber/shared';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { setRequestLocale } from 'next-intl/server';
-import { FeaturesView } from '@/features/public/landing';
+import { FeaturesView } from '@/features/public/features-page';
 import { PublicErrorPage } from '@/features/public/shared';
 import { pageLocale, publicGet, serverT } from '@/lib/public-fetch';
 import { describe, pageMetadata } from '@/lib/seo';

@@ -5,28 +5,29 @@
 // center, which opens guides in its side sheet). States: published · search results · [FE] no match · none published ·
 // error (Réessayer) · guide 404 · locale fallback banner.
 import { formatDate, HELP_CATEGORIES, type AppLocale, type HelpArticleDto, type HelpCategory } from '@djaber/shared';
-import { EmptyState, FilteredEmptyState, MarketingHeading, SearchInput, buttonClass, cn } from '@djaber/ui';
-import { BookOpen, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useState } from 'react';
+import { SearchInput, buttonClass, cn } from '@djaber/ui';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { countByCategory } from '@/features/help/logic';
 import { Link, useRouter } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import type { Read } from '@/lib/public-fetch';
-import { helpHref, searchable, supportMailto, type HelpQuery } from './logic';
+import { helpHref, searchable, supportMailto, tied, type HelpQuery } from './logic';
+import { BOARD, LARGE_BUTTON, PageTitle, PublicPage, formStyle } from './page';
 import { CmsBody, FallbackBanner, PreviewBanner, PublicError, ReadingColumn } from './shared';
 
 function GuideList({ items, testid }: { items: HelpArticleDto[]; testid: string }) {
   const locale = useLocaleCode();
   return (
-    <ul className="divide-y divide-line-hairline overflow-hidden rounded-card border border-line-edge bg-ink-surface" data-testid={testid}>
+    <ul className="m-0 list-none divide-y divide-line-edge border-y border-line-edge p-0" data-testid={testid}>
       {items.map((a) => (
         <li key={a.key}>
-          <Link href={`/help/${encodeURIComponent(a.key)}`} className="flex items-center gap-3 px-4 py-3 hover:bg-ink-raised" data-testid="help-guide" lang={a.locale !== locale ? a.locale : undefined}>
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-[14px] text-text-primary [overflow-wrap:anywhere]">{a.title}</span>
-              {a.excerpt ? <span className="ts-label-micro text-text-muted [overflow-wrap:anywhere]">{a.excerpt}</span> : null}
+          <Link href={`/help/${encodeURIComponent(a.key)}`} className="group flex items-center gap-4 py-5" data-testid="help-guide" lang={a.locale !== locale ? a.locale : undefined}>
+            <span className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-[18px] font-medium leading-snug text-text-primary underline-offset-4 [overflow-wrap:anywhere] group-hover:underline">{tied(a.title)}</span>
+              {a.excerpt ? <span className="text-pretty text-[15px] leading-relaxed text-text-secondary [overflow-wrap:anywhere]">{tied(a.excerpt)}</span> : null}
             </span>
-            <ChevronRight className="size-4 shrink-0 text-text-muted rtl:rotate-180" aria-hidden />
+            <ChevronRight className="size-5 shrink-0 text-text-muted group-hover:text-text-primary rtl:rotate-180" aria-hidden />
           </Link>
         </li>
       ))}
@@ -41,7 +42,7 @@ function SearchForm({ initial, category }: { initial: string; category: HelpCate
   const [short, setShort] = useState(false);
   return (
     <form
-      className="mx-auto flex w-full max-w-[640px] flex-col gap-1.5"
+      className={cn(formStyle, 'flex w-full max-w-[720px] flex-col gap-2')}
       onSubmit={(e) => {
         e.preventDefault();
         // the field debounces its onChange: read what is typed right now
@@ -51,7 +52,7 @@ function SearchForm({ initial, category }: { initial: string; category: HelpCate
         router.push(helpHref({ q: v, category }));
       }}
     >
-      <div className="flex gap-2">
+      <div className="flex gap-2.5 max-[419px]:flex-col">
         <SearchInput
           value={q}
           onChange={(v) => {
@@ -64,87 +65,109 @@ function SearchForm({ initial, category }: { initial: string; category: HelpCate
           clearLabel={t('list.clearSearch')}
           className="min-w-0 flex-1"
         />
-        <button type="submit" className={buttonClass({ variant: 'primary' })} data-testid="help-search-submit">
+        <button type="submit" className={buttonClass({ variant: 'primary', className: LARGE_BUTTON })} data-testid="help-search-submit">
           {t('public.help.search.submit')}
         </button>
       </div>
-      {short ? <p className="ts-label-meta text-accent-alert">{t('public.help.search.short')}</p> : null}
+      {short ? <p role="alert" className="text-accent-alert">{t('public.help.search.short')}</p> : null}
     </form>
+  );
+}
+
+/** The 8 categories: a column beside the guides, a strip under the search on phones and tablets (the chosen one in sight). */
+function Categories({ query, counts }: { query: HelpQuery; counts: Record<HelpCategory, number> }) {
+  const t = useT();
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const box = strip.current;
+    const el = box?.querySelector('[aria-current]');
+    if (!box || !el || box.scrollWidth <= box.clientWidth) return;
+    const b = box.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (r.left < b.left || r.right > b.right) box.scrollLeft += r.left - b.left - (b.width - r.width) / 2;
+  }, [query.category]);
+  return (
+    <nav
+      ref={strip}
+      aria-label={t('public.help.categories')}
+      className="flex gap-2.5 max-lg:-mx-4 max-lg:overflow-x-auto max-lg:px-4 max-lg:[scrollbar-width:none] md:max-lg:-mx-12 md:max-lg:px-12 lg:sticky lg:top-24 lg:flex-col lg:gap-0 lg:self-start [@media(max-height:719px)]:lg:static"
+      data-testid="help-categories"
+    >
+      {HELP_CATEGORIES.map((c) => {
+        const active = query.category === c;
+        return (
+          <Link
+            key={c}
+            href={helpHref({ q: query.q, category: active ? null : c })}
+            aria-current={active ? 'true' : undefined}
+            data-testid={`help-category-${c}`}
+            className={cn(
+              'group flex flex-col gap-1 max-lg:w-[236px] max-lg:shrink-0 max-lg:rounded-[14px] max-lg:border max-lg:px-4 max-lg:py-3.5 lg:-mx-4 lg:rounded-[14px] lg:px-4 lg:py-3',
+              active ? 'border-text-primary bg-text-primary text-ink-base' : 'border-line-edge text-text-primary max-lg:bg-ink-raised lg:hover:bg-ink-raised',
+            )}
+          >
+            <span className="flex items-baseline justify-between gap-3">
+              <span className="text-[16px] font-medium leading-snug">{t(`help.category.${c}`)}</span>
+              <span className={cn('shrink-0 text-[14px]', active ? 'text-ink-base/70' : 'text-text-muted')}>{t('help.category.count', { count: counts[c] })}</span>
+            </span>
+            <span className={cn('text-[14px] leading-snug', active ? 'text-ink-base/70' : 'text-text-muted')}>{t(`help.category.${c}.description`)}</span>
+          </Link>
+        );
+      })}
+    </nav>
   );
 }
 
 export function PublicHelpCenter({ query, all, results }: { query: HelpQuery; all: Read<HelpArticleDto[]>; results: Read<HelpArticleDto[]> | null }) {
   const t = useT();
-  const locale = useLocaleCode();
-  const counts = all.ok ? countByCategory(all.data) : null;
   const filtering = results !== null;
+  const list = filtering ? (results.ok ? results.data : []) : all.ok ? all.data : [];
   return (
-    <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-4 py-10 md:py-12" data-testid="public-help">
-      <MarketingHeading title={t('public.help.title')} sub={t('public.help.sub')} />
-      <SearchForm initial={query.q} category={query.category} />
+    <PublicPage data-testid="public-help">
+      <div className="flex flex-col gap-7 md:gap-8">
+        <PageTitle title={t('public.help.title')} sub={t('public.help.sub')} />
+        <SearchForm initial={query.q} category={query.category} />
+      </div>
       {!all.ok ? (
         <PublicError refId={all.ref} />
       ) : (
-        <>
-          <nav aria-label={t('public.help.categories')} className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="help-categories">
-            {HELP_CATEGORIES.map((c) => {
-              const active = query.category === c;
-              return (
-                <Link
-                  key={c}
-                  href={helpHref({ q: query.q, category: active ? null : c })}
-                  aria-current={active ? 'true' : undefined}
-                  data-testid={`help-category-${c}`}
-                  className={cn(
-                    'flex min-h-[70px] w-full flex-col gap-1.5 rounded-card border bg-ink-surface px-4 py-3 text-start transition-colors hover:border-line-lit',
-                    active ? 'border-line-lit bg-ink-raised' : 'border-line-edge',
-                  )}
-                >
-                  <span className="flex w-full items-baseline justify-between gap-3">
-                    <span className="text-[14px] font-medium text-text-primary">{t(`help.category.${c}`)}</span>
-                    <span className="shrink-0 ts-label-micro text-text-muted">{t('help.category.count', { count: counts?.[c] ?? 0 })}</span>
-                  </span>
-                  <span className="ts-label-micro text-text-muted">{t(`help.category.${c}.description`)}</span>
-                </Link>
-              );
-            })}
-          </nav>
-          <section className="flex flex-col gap-3" aria-labelledby="help-list-title">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 id="help-list-title" className="text-[15px] font-medium">
+        <div className="grid gap-x-16 gap-y-9 lg:grid-cols-[340px_minmax(0,1fr)] xl:gap-x-24">
+          <Categories query={query} counts={countByCategory(all.data)} />
+          <section className="flex flex-col gap-4" aria-labelledby="help-list-title">
+            <div className="flex min-h-10 flex-wrap items-center justify-between gap-3">
+              <h2 id="help-list-title" className="text-[20px] font-semibold leading-snug [overflow-wrap:anywhere] md:text-[22px]">
                 {query.q && searchable(query.q) ? t('public.help.results', { q: query.q }) : query.category ? t(`help.category.${query.category}`) : t('public.help.all')}
               </h2>
               {filtering ? (
-                <Link href="/help-center" className={buttonClass({ variant: 'ghost', size: 'sm' })} data-testid="help-clear">
+                <Link href="/help-center" className="py-2.5 text-[15px] text-text-secondary underline decoration-line-lit underline-offset-4 hover:text-text-primary" data-testid="help-clear">
                   {t('action.clearFilters')}
                 </Link>
               ) : null}
             </div>
             {filtering && !results.ok ? (
               <PublicError refId={results.ref} />
-            ) : (filtering && results.ok ? results.data : all.data).length === 0 ? (
-              filtering ? (
-                <FilteredEmptyState title={t('public.help.empty.title')} description={t('public.help.empty.description')} action={{ label: t('action.clearFilters'), href: `/${locale}/help-center` }} />
-              ) : (
-                <EmptyState icon={<BookOpen className="size-5" />} title={t('public.help.none')} />
-              )
+            ) : list.length === 0 ? (
+              <div className="flex flex-col gap-1.5 border-y border-line-edge py-8">
+                <h3 className="text-[18px] font-medium leading-snug">{t(filtering ? 'public.help.empty.title' : 'public.help.none')}</h3>
+                {filtering ? <p className="text-[16px] text-text-secondary">{t('public.help.empty.description')}</p> : null}
+              </div>
             ) : (
-              <GuideList items={filtering && results.ok ? results.data : all.data} testid={filtering ? 'help-results' : 'help-all'} />
+              <GuideList items={list} testid={filtering ? 'help-results' : 'help-all'} />
             )}
           </section>
-        </>
+        </div>
       )}
       <ContactCard />
-    </div>
+    </PublicPage>
   );
 }
 
 function ContactCard() {
   const t = useT();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-edge bg-ink-surface px-4 py-3">
-      <p className="min-w-0 flex-1 basis-60 text-[13px] text-text-secondary">{t('public.help.contact.sub')}</p>
-      <a href={supportMailto(t('public.contact.subject'))} className={buttonClass({})} data-testid="help-contact">
+    <div className={cn(BOARD, 'flex flex-col gap-5 px-5 py-6 sm:px-8 md:flex-row md:items-center md:justify-between md:gap-10')}>
+      <p className="min-w-0 text-pretty text-[16px] leading-relaxed text-text-secondary">{tied(t('public.help.contact.sub'))}</p>
+      <a href={supportMailto(t('public.contact.subject'))} className={buttonClass({ variant: 'primary', className: cn('shrink-0', LARGE_BUTTON) })} data-testid="help-contact">
         {t('public.help.contact')}
       </a>
     </div>
@@ -157,15 +180,15 @@ export function PublicHelpArticle({ article, related }: { article: HelpArticleDt
   const cat = (HELP_CATEGORIES as readonly string[]).includes(article.category ?? '') ? (article.category as HelpCategory) : null;
   return (
     <ReadingColumn data-testid="public-help-article" data-key={article.key}>
-      <nav aria-label={t('public.help.article.back')} className="flex flex-wrap items-center gap-1 ts-label-meta text-text-muted">
-        <Link href="/help-center" className="inline-flex items-center gap-1 hover:text-text-primary">
-          <ChevronLeft className="size-3.5 rtl:rotate-180" aria-hidden />
+      <nav aria-label={t('public.help.article.back')} className="-my-2.5 flex flex-wrap items-center gap-x-2 text-[15px] text-text-secondary">
+        <Link href="/help-center" className="inline-flex items-center gap-1 py-2.5 hover:text-text-primary">
+          <ChevronLeft className="-ms-1 size-5 rtl:rotate-180" aria-hidden />
           {t('public.help.article.back')}
         </Link>
         {cat ? (
           <>
             <span aria-hidden>·</span>
-            <Link href={helpHref({ category: cat })} className="hover:text-text-primary">
+            <Link href={helpHref({ category: cat })} className="py-2.5 hover:text-text-primary">
               {t(`help.category.${cat}`)}
             </Link>
           </>
@@ -173,18 +196,16 @@ export function PublicHelpArticle({ article, related }: { article: HelpArticleDt
       </nav>
       {article.preview ? <PreviewBanner /> : null}
       {article.fallback ? <FallbackBanner requested={article.requestedLocale} /> : null}
-      <header className="flex flex-col gap-2">
-        <h1 className="ts-display-m [overflow-wrap:anywhere]" lang={article.locale !== locale ? article.locale : undefined}>
-          {article.title}
-        </h1>
-        {article.publishedAt ? <p className="ts-label-meta text-text-muted">{t('help.article.updated', { date: formatDate(article.publishedAt, locale) })}</p> : null}
+      <header className="flex flex-col gap-3">
+        <PageTitle document title={article.title} lang={article.locale !== locale ? article.locale : undefined} />
+        {article.publishedAt ? <p className="text-[15px] text-text-muted">{t('help.article.updated', { date: formatDate(article.publishedAt, locale) })}</p> : null}
       </header>
       <div lang={article.locale !== locale ? article.locale : undefined}>
         <CmsBody body={article.body ?? article.excerpt} />
       </div>
       {related.length ? (
-        <section className="flex flex-col gap-3 pt-4" aria-labelledby="help-related">
-          <h2 id="help-related" className="text-[15px] font-medium">
+        <section className="flex flex-col gap-4 pt-6" aria-labelledby="help-related">
+          <h2 id="help-related" className="text-[20px] font-semibold leading-snug">
             {t('public.help.article.related')}
           </h2>
           <GuideList items={related} testid="help-related" />

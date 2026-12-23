@@ -23,6 +23,7 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 | 6. Features: a day with Djaber (the six blocks of the CMS) — §7 | built 23/12/2026, waiting for approval |
 | Header (every public page) — §2 | second version built 23/12/2026 (design only), waiting for approval |
 | Footer (every public page) — §8 | built 23/12/2026, waiting for approval |
+| The other public pages — §9 | built 23/12/2026, waiting for approval |
 
 Order changed on 23/12/2026 (Houssem): the hero and « Votre page devient votre boutique » both show Facebook and Instagram, so delivery stands between them. **Two sections that follow each other never show the same subject.** And **no section repeats the composition of another one** (Houssem, 23/12/2026): the place of the title, the structure and the way it moves are new each time. Never again a title at the start, a text at the end and three blocks side by side. What stays the same: black, white and greys, the fonts, the quality of the photos.
 
@@ -150,3 +151,34 @@ Content (03 PUB-01), in this order: Conditions · Confidentialité · Cookies ·
 « Bientôt disponible » stays under the stores because the content does not change; it contradicts the mobile app block of §7, shown as available (§1). **The answer of the founder about the mobile app decides both.**
 
 Test: PUB-01 (landing) in `apps/web/e2e/m11-public.spec.ts`.
+
+## 9. The other public pages
+
+Request of Houssem (23/12/2026): all the pages at once, the design of the landing, **as few animations as possible**, responsive first, professional and never overwhelming. **Content unchanged: same texts, same blocks, no section added.** Pages: /features, /pricing, /help-center and its guides, /status and its links, /legal/:key, /account/deletion, /meta/data-deletion/:code, /s/:code, /login, /signup and the other account pages, the public 404.
+
+**Rules of all of them** (`features/public/page.tsx`, `calm.module.css`)
+
+- One frame: the margins of the header and the footer, the title at the start, then the content. A reading page (guide, legal text) stays on one narrow column.
+- Black, white and greys. One white board per page at most: the thing that counts. Colour only for a form error and for the final deletion button.
+- **Nothing moves**: no entrance, no movement on hover, no scene.
+- No text under 13 px, reading text 16–17 px, no typewriter font, no label in capitals. Fields and main buttons are 48 px high on phones and on computers.
+- The figures of a title are written in the font of the text; an amount is read from left to right in Arabic too.
+- The loading state has the shape of the page.
+
+**Each page**
+
+| Page | Layout |
+|---|---|
+| /features | the title, then one board per block of `CmsEntry(features)`, each with its still phone screen (those of §7); the first is white and takes the full width, the next ones go by two from 1024 px. « Exemple avec une boutique fictive » under them (§1) |
+| /pricing | one board per plan, one under the other: name and price, what is included, the button; the popular plan is white. Questions under them |
+| /help-center | search, categories at the side from 1024 px and in a strip that slides on phones, guides separated by thin lines, contact board |
+| /status | the state in one large sentence, one line per service; an incident is a white board; history under it |
+| /legal/:key | the text on one column, versions and their differences in black and white |
+| /account/deletion | the steps and the form side by side from 1024 px, one under the other on phones |
+| /meta/data-deletion/:code | the state in one sentence, code and dates |
+| /s/:code | a white board: shop, order, the state in one large sentence, the five steps (a list on phones, a bar from 640 px); under it the courier, the history, « Signaler ce vendeur » |
+| /login, /signup, password, e-mail, invitation, new shop | one column on black, no box |
+
+Checked: 20 pages × 8 sizes (320 to 1920 px, and a phone held sideways) × fr / ar / en: no sideways scroll, no text cut, no missing translation.
+
+Tests: AT-PUB-01 to 05, AT-AUTH-01 to 06 and 08, `m10-status`, `m3-data-deletion`.

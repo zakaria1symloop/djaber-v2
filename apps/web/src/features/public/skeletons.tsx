@@ -1,7 +1,7 @@
 'use client';
 // Skeletons of the public pages while the server renders them (12 §27 [S]); same column widths and section rhythm as
 // the content they stand for, so nothing moves when it arrives.
-import { PlanCardsSkeleton, Skeleton } from '@djaber/ui';
+import { Skeleton } from '@djaber/ui';
 import type { ReactNode } from 'react';
 import { useT } from '@/lib/i18n';
 
@@ -14,18 +14,7 @@ const Busy = ({ children, testid = 'public-skeleton' }: { children: ReactNode; t
     </div>
   );
 };
-const Band = ({ children }: { children: ReactNode }) => (
-  <div className="w-full border-b border-line-hairline">
-    <div className="mx-auto flex w-full max-w-[1120px] flex-col items-center gap-8 px-4 py-14 md:py-20">{children}</div>
-  </div>
-);
-const Blocks = () => (
-  <div className="grid w-full grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-    {Array.from({ length: 6 }).map((_, i) => (
-      <Skeleton key={i} className="h-[150px] w-full" />
-    ))}
-  </div>
-);
+const Page = ({ children }: { children: ReactNode }) => <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-9 px-4 pb-16 pt-8 md:gap-12 md:px-12 md:pb-24 md:pt-14">{children}</div>;
 
 export function LandingSkeleton() {
   return (
@@ -79,32 +68,37 @@ export function LandingSkeleton() {
 export function FeaturesSkeleton() {
   return (
     <Busy>
-      <Band>
-        <Skeleton className="h-9 w-56" />
-        <Blocks />
-        <Skeleton className="h-10 w-36" />
-      </Band>
+      <Page>
+        <Skeleton className="h-10 w-72 md:h-14 md:w-[420px]" />
+        <div className="grid gap-3 lg:grid-cols-2">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className={`h-[520px] w-full !rounded-[18px] sm:h-[366px] ${i === 0 || i === 5 ? 'lg:col-span-2 lg:h-[456px]' : ''}`} />
+          ))}
+        </div>
+        <Skeleton className="h-12 w-44" />
+      </Page>
     </Busy>
   );
 }
 
 export function PricingSkeleton() {
-  const t = useT();
   return (
     <Busy>
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col items-center gap-5 px-4 py-12">
-        <Skeleton className="h-9 w-[min(620px,90%)]" />
-        <Skeleton className="h-3 w-[min(520px,80%)]" />
-        <div className="flex gap-1.5">
-          <Skeleton className="h-8 w-24" />
-          <Skeleton className="h-8 w-28" />
+      <Page>
+        <div className="flex flex-col gap-7 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-[104px] w-[min(760px,92vw)] md:h-[120px]" />
+            <Skeleton className="h-6 w-[min(560px,80vw)]" />
+          </div>
+          <Skeleton className="h-12 w-60" />
         </div>
-        <div className="w-full">
-          <PlanCardsSkeleton label={t('common.loading')} />
+        <div className="flex flex-col gap-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-[470px] w-full !rounded-[18px] md:h-[250px]" />
+          ))}
         </div>
-        <Skeleton className="h-3 w-[min(520px,80%)]" />
-        <Skeleton className="h-[230px] w-full max-w-[760px]" />
-      </div>
+        <Skeleton className="mx-auto h-[330px] w-full max-w-[820px]" />
+      </Page>
     </Busy>
   );
 }
@@ -112,19 +106,22 @@ export function PricingSkeleton() {
 export function HelpSkeleton() {
   return (
     <Busy>
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-4 py-10 md:py-12">
-        <Skeleton className="mx-auto h-9 w-56" />
-        <Skeleton className="mx-auto h-3 w-[min(480px,80%)]" />
-        <Skeleton className="mx-auto h-10 w-full max-w-[640px]" />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <Skeleton key={i} className="h-[70px]" />
-          ))}
+      <Page>
+        <div className="flex flex-col gap-7">
+          <Skeleton className="h-10 w-64 md:h-14 md:w-[380px]" />
+          <Skeleton className="h-6 w-[min(620px,90%)]" />
+          <Skeleton className="h-12 w-full max-w-[720px]" />
         </div>
-        {Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full" />
-        ))}
-      </div>
+        <div className="grid gap-x-16 gap-y-9 lg:grid-cols-[340px_minmax(0,1fr)] xl:gap-x-24">
+          <Skeleton className="h-[100px] w-full lg:h-[560px]" />
+          <div className="flex flex-col gap-3">
+            <Skeleton className="h-8 w-44" />
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="h-[84px] w-full" />
+            ))}
+          </div>
+        </div>
+      </Page>
     </Busy>
   );
 }

@@ -9,14 +9,14 @@ import { cn } from './primitives';
 /* ---------- FAQ accordion ("C’est quoi un crédit ? ⌄") — native <details>: works before hydration ---------- */
 export function FaqAccordion({ items, className, ...rest }: { items: { id: string; question: string; answer: React.ReactNode }[]; className?: string } & Omit<React.HTMLAttributes<HTMLDivElement>, 'children'>) {
   return (
-    <div className={cn('w-full overflow-hidden rounded-card border border-line-edge bg-ink-surface', className)} {...rest}>
+    <div className={cn('w-full border-y border-line-edge', className)} {...rest}>
       {items.map((it) => (
-        <details key={it.id} className="group border-b border-line-hairline last:border-b-0" data-testid="faq-item">
-          <summary className="flex cursor-pointer list-none items-start gap-2 px-4 py-3 text-[13px] text-text-primary hover:bg-ink-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-inbound [&::-webkit-details-marker]:hidden">
+        <details key={it.id} className="group border-b border-line-edge last:border-b-0" data-testid="faq-item">
+          <summary className="flex cursor-pointer list-none items-start gap-4 py-5 text-[17px] font-medium leading-snug text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-inbound [&::-webkit-details-marker]:hidden">
             <span className="min-w-0 flex-1">{it.question}</span>
-            <ChevronDown className="mt-0.5 size-4 shrink-0 text-text-muted transition-transform group-open:rotate-180" aria-hidden />
+            <ChevronDown className="mt-0.5 size-5 shrink-0 text-text-muted group-open:rotate-180" aria-hidden />
           </summary>
-          <div className="px-4 pb-4 text-[13px] leading-relaxed text-text-secondary">{it.answer}</div>
+          <div className="pb-6 pe-9 text-[16px] leading-relaxed text-text-secondary">{it.answer}</div>
         </details>
       ))}
     </div>
@@ -27,18 +27,18 @@ export function FaqAccordion({ items, className, ...rest }: { items: { id: strin
 export type NumberedStep = { id: string; marker: string; title: string; sub?: React.ReactNode; tone?: 'neutral' | 'warning' };
 export function NumberedSteps({ steps, className, ...rest }: { steps: NumberedStep[]; className?: string } & Omit<React.HTMLAttributes<HTMLOListElement>, 'children'>) {
   return (
-    <ol className={cn('w-full overflow-hidden rounded-card border border-line-edge bg-ink-surface', className)} {...rest}>
+    <ol className={cn('flex w-full flex-col gap-6', className)} {...rest}>
       {steps.map((s) => (
-        <li key={s.id} className="flex items-start gap-3 border-b border-line-hairline px-4 py-2.5 last:border-b-0">
+        <li key={s.id} className="flex items-start gap-4">
           <span
             aria-hidden
-            className={cn('mt-0.5 flex size-[26px] shrink-0 items-center justify-center rounded-full ts-label-meta', s.tone === 'warning' ? 'bg-accent-starred text-black' : 'bg-ink-raised text-text-primary')}
+            className={cn('flex size-9 shrink-0 items-center justify-center rounded-full text-[15px] font-medium', s.tone === 'warning' ? 'bg-text-primary text-ink-base' : 'border border-line-lit text-text-primary')}
           >
             {s.marker}
           </span>
-          <span className="flex min-w-0 flex-1 flex-col gap-px">
-            <span className="text-[13px] text-text-primary">{s.title}</span>
-            {s.sub ? <span className="ts-label-meta text-text-muted [overflow-wrap:anywhere]">{s.sub}</span> : null}
+          <span className="flex min-w-0 flex-1 flex-col gap-1 pt-1.5">
+            <span className="text-[17px] font-medium leading-snug text-text-primary">{s.title}</span>
+            {s.sub ? <span className="text-[15px] leading-relaxed text-text-secondary [overflow-wrap:anywhere]">{s.sub}</span> : null}
           </span>
         </li>
       ))}
@@ -50,7 +50,7 @@ export function NumberedSteps({ steps, className, ...rest }: { steps: NumberedSt
 export type VersionDiffLine = { kind: 'same' | 'add' | 'del'; text: string };
 export function VersionDiff({ lines, addedLabel, removedLabel, className }: { lines: VersionDiffLine[]; addedLabel: string; removedLabel: string; className?: string }) {
   return (
-    <div className={cn('flex flex-col gap-1 rounded-card border border-line-edge bg-ink-surface p-3 text-[13px]', className)} data-testid="version-diff">
+    <div className={cn('flex flex-col gap-1 rounded-[18px] border border-line-edge p-4 text-[15px] leading-relaxed', className)} data-testid="version-diff">
       {lines.map((l, i) =>
         l.kind === 'same' ? (
           <p key={i} className="whitespace-pre-wrap px-2 py-1 text-text-muted [overflow-wrap:anywhere]">
@@ -62,7 +62,7 @@ export function VersionDiff({ lines, addedLabel, removedLabel, className }: { li
             data-diff={l.kind}
             className={cn(
               'whitespace-pre-wrap rounded-[4px] border-s-2 px-2 py-1 [overflow-wrap:anywhere]',
-              l.kind === 'add' ? 'border-s-signal-live bg-signal-live/10 text-text-primary' : 'border-s-accent-alert bg-accent-alert/10 text-text-secondary line-through decoration-accent-alert/60',
+              l.kind === 'add' ? 'border-s-text-primary bg-ink-raised-high text-text-primary' : 'border-s-line-lit text-text-muted line-through',
             )}
           >
             <span className="sr-only">{l.kind === 'add' ? addedLabel : removedLabel} </span>
