@@ -29,5 +29,5 @@ export function useScene<T extends HTMLElement>(durations: readonly number[]) {
   }, [playing, onScreen, step, last, durations]);
 
   const toggle = useCallback(() => setPlaying((p) => !p), []);
-  return { root, step, playing, onScreen, toggle };
+  return { root, step, playing, toggle };
 }

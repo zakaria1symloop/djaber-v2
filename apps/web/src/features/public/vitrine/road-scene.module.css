@@ -1,0 +1,37 @@
+/* Vitrine, delivery section (15-vitrine §4): a road that comes out of the dark and goes back into it, 80 % of the screen wide.
+   The section stays on the screen while --stay is scrolled. --m is one metre of the road, --base the ground under it. */
+.section { --stay: 170svh; --side: 80vw; --base: 1.75; --tall: 9.5; --head: 376px; --wide: 19; --m: min(calc(var(--side) / var(--wide)), max(18px, calc((100svh - var(--head)) / var(--tall)))); --dir: 1; position: relative; height: calc(100svh + var(--stay)); }
+[dir='rtl'] .section { --dir: -1; }
+/* a tablet held upright: closer to the van */
+@media (max-aspect-ratio: 1/1) { .section { --wide: 12.5; } }
+/* phones: 80 % would be too small for the van, the road takes the whole width */
+@media (max-width: 767px) { .section { --side: 100vw; --head: 384px; --wide: 7.6; } }
+@media (max-height: 540px) { .section { --head: 186px; } }
+.frame { position: sticky; top: 0; height: 100svh; }
+.scene { position: relative; width: var(--side); height: calc(var(--tall) * var(--m)); margin-inline: auto; overflow: hidden; }
+/* the van and the road come in and go out through the dark, on both sides; the ground ends in the dark too */
+.scene::after { content: ''; position: absolute; inset: 0 -1px -1px; background: linear-gradient(to right, var(--ink-base), transparent 17%, transparent 83%, var(--ink-base)), linear-gradient(to top, var(--ink-base), transparent 13%); }
+.land { position: absolute; inset-inline-start: 0; bottom: calc((var(--base) - 2.3) * var(--m)); display: flex; width: max-content; height: calc(5 * var(--m)); will-change: transform; }
+/* the pictures overlap by 1 px, so that no line shows between them */
+.land img { display: block; max-width: none; height: 100%; width: calc(16 * var(--m) + 1px); margin-inline-end: -1px; }
+[dir='rtl'] .land img, [dir='rtl'] .thing > img { scale: -1 1; }
+/* what stands along the road; its start side is metre 0, in the middle of the picture at the beginning */
+.world { position: absolute; inset: 0; transform: translateX(calc(var(--dir) * 50%)); will-change: transform; }
+.thing { position: absolute; inset-inline-start: calc((var(--at) + var(--x)) * var(--m)); bottom: calc((var(--base) + var(--y)) * var(--m)); width: calc(var(--w) * var(--m)); height: calc(var(--t) * var(--m)); }
+.thing > img { display: block; width: 100%; height: 100%; max-width: none; }
+.van { position: absolute; inset-inline-start: 50%; bottom: 0; transform: translateX(calc(var(--dir) * -60vw)); will-change: transform; }
+/* on a phone the first sign is closer to the van, so that the name is read at once */
+@media (max-width: 767px) { .thing[data-place='alger'] { --at: -1.6 !important; } }
+/* one sentence at a time, in the same place */
+.steps { display: grid; }
+.steps > li { grid-area: 1 / 1; opacity: 0; translate: 0 10px; transition: opacity 0.25s, translate 0.45s; }
+.steps > li[data-on='true'] { opacity: 1; translate: 0 0; transition-delay: 0.18s; }
+/* reduced motion: the last picture, still, and the three sentences together */
+@media (prefers-reduced-motion: reduce) {
+  .section { height: auto; }
+  .frame { position: relative; height: auto; }
+  .world { transform: translateX(calc(var(--dir) * (50% - var(--end) * var(--m)))); }
+  .van { transform: translateX(calc(var(--dir) * 5.6 * var(--m))); }
+  .steps { display: flex; flex-direction: column; gap: 6px; }
+  .steps > li { opacity: 1; translate: 0 0; transition: none; }
+}

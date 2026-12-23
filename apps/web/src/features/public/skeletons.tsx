@@ -50,14 +50,12 @@ export function LandingSkeleton() {
           <Skeleton className="h-[1290px] w-full !rounded-[20px] md:h-[880px] lg:h-[540px] xl:h-[clamp(476px,calc(100dvh-430px),560px)]" />
         </div>
       </div>
-      {/* vitrine section 2: the departures board (vitrine/board-scene.tsx) */}
-      <div className="w-full border-b border-line-hairline">
-        <div className="mx-auto flex h-[1010px] w-[calc(100%-32px)] max-w-[1520px] flex-col gap-4 pt-10 md:h-[780px] md:w-[calc(100%-96px)] md:pt-12 xl:h-[924px]">
-          <Skeleton className="h-[116px] w-full !rounded-[4px] md:h-[clamp(80px,13vw,190px)]" />
-          <Skeleton className="h-[72px] w-[min(860px,92%)] md:h-6" />
-          <Skeleton className="h-[330px] w-full !rounded-[4px] md:h-[clamp(170px,18vw,270px)]" />
-          <Skeleton className="h-12 w-[260px]" />
-        </div>
+      {/* vitrine section 2: the road (vitrine/road-scene.tsx) */}
+      <div className="flex h-svh min-h-[540px] w-full flex-col items-center justify-center gap-6 border-b border-line-hairline px-4 pb-6 pt-[84px]">
+        <Skeleton className="h-12 w-[min(860px,92%)]" />
+        <Skeleton className="h-6 w-[min(620px,80%)]" />
+        <Skeleton className="h-[50svh] w-full !rounded-[4px] md:w-[80vw]" />
+        <Skeleton className="h-8 w-[min(420px,80%)]" />
       </div>
       {/* vitrine section 3: title, scene (vitrine/page-stage.tsx) */}
       <div className="w-full border-b border-line-hairline">

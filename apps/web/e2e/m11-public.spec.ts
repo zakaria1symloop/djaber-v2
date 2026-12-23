@@ -169,45 +169,46 @@ test('AT-PUB-07 — vitrine section 3: the AI reads the page post by post and fi
   await calm.close();
 });
 
-test('AT-PUB-08 — vitrine section 2: the departures board, states up to « Livrée », money collected, wilaya of the visitor, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
-  const plain = (text: string | null) => (text ?? '').replace(/[\s\u00a0\u202f]+/g, ' ').trim();
+test('AT-PUB-08 — vitrine section 2: the scroll drives the van from Algiers to the door in Tamanrasset, one sentence at a time, 80 % of the screen, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+  const plain = (text: string | null) => (text ?? '').replace(/[\s\u00a0\u202f]+/g, ' ').replace(/[\u2066-\u2069]/g, '').trim();
   const ctx = await visitor(browser);
   const page = await ctx.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/fr');
   await settled(page);
   // delivery stands between the hero and the page analysis, which both show the social networks
   expect(await page.locator('[data-testid^=vitrine-]').evaluateAll((all) => all.map((x) => x.getAttribute('data-testid')))).toEqual(['vitrine-delivery', 'vitrine-page']);
   const section = page.getByTestId('vitrine-delivery');
-  const stage = page.getByTestId('delivery-stage');
-  const line = (i: number) => stage.locator(`[data-line="${i}"]`);
-  await expect(section.getByRole('heading', { level: 2, name: 'De la commande à la porte du client' })).toHaveCount(1);
-  await page.waitForTimeout(1500);
-  await expect(stage).toHaveAttribute('data-step', '0');
-  await expect(page.getByTestId('delivery-collected')).toHaveAttribute('data-value', '0');
-  await stage.evaluate((e) => e.scrollIntoView({ block: 'center' }));
-  // Tamanrasset: 6 200 DA + 1 400 DA, collected at the door
-  await expect(line(0)).toHaveAttribute('data-state', 'delivered', { timeout: 10_000 });
-  await expect(line(0)).toContainText('Livrée');
-  await expect.poll(async () => plain(await line(0).textContent())).toContain('TAMANRASSET');
-  await expect(page.getByTestId('delivery-collected')).toHaveAttribute('data-value', '7600');
-  await expect.poll(async () => plain(await page.getByTestId('delivery-collected').textContent())).toContain('7 600');
-  await expect(stage.locator('[data-state=stuck]')).toContainText('Sans mouvement', { timeout: 15_000 });
-  await page.getByTestId('delivery-play').click();
-  await expect(stage).toHaveAttribute('data-playing', 'false');
-  const held = await stage.getAttribute('data-step');
-  await page.waitForTimeout(3000);
-  await expect(stage).toHaveAttribute('data-step', held!);
-  // the visitor puts their wilaya on the board, also while it is paused
-  await expect(page.getByTestId('delivery-wilaya').locator('option')).toHaveCount(70);
-  await page.getByLabel('Affichez votre wilaya').selectOption({ label: '08 Béchar' });
-  await expect(section.getByText('Béchar : livraison 1 100 DA, à encaisser 7 300 DA')).toHaveCount(1);
-  await expect.poll(async () => plain(await line(0).textContent())).toMatch(/^BÉCHAR.*1 100.*7 300.*Confirmée$/);
+  const road = page.getByTestId('road');
+  const said = page.getByTestId('delivery-steps').locator('[data-on=true]');
+  const parcel = road.locator('[data-parcel]');
+  await expect(section.getByRole('heading', { level: 2, name: 'De la commande à la porte du client' })).toBeVisible();
+  expect(await road.evaluate((e) => e.getBoundingClientRect().width / window.innerWidth)).toBeCloseTo(0.8, 2);
+  // part of the time the section stays on the screen
+  const go = (part: number) => section.evaluate((e, x) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY + x * (e.clientHeight - window.innerHeight)), part);
+  const progress = async () => Number(await road.getAttribute('data-progress'));
+  await go(0.05);
+  await expect(said).toHaveText('Commande confirmée, bordereau prêt');
+  await expect(parcel).toBeHidden();
+  await go(0.45);
+  await expect(said).toHaveText('En route, votre client suit son colis');
+  await expect(parcel).toBeHidden();
+  await go(1);
+  await expect.poll(progress).toBe(1);
+  await expect(said).toHaveCount(1);
+  expect(plain(await said.textContent())).toBe('Livrée, 7 600 DA encaissés à la porte');
+  await expect(parcel).toBeVisible();
+  // the van has left the picture, and it drives back when the visitor scrolls up
+  await go(0.05);
+  await expect(said).toHaveText('Commande confirmée, bordereau prêt');
+  await expect(parcel).toBeHidden();
+  // nothing moves by itself
+  await expect.poll(async () => { const p = await progress(); await page.waitForTimeout(250); return (await progress()) === p; }).toBe(true);
+  await expect(road.locator('[data-place]')).toHaveText([/الجزائر\s*Alger/, /غرداية\s*Ghardaïa/, /تمنراست\s*Tamanrasset/]);
   await expectNoA11yViolations(page);
-  await page.getByTestId('delivery-play').click();
-  await expect(line(0)).toHaveAttribute('data-state', 'delivered', { timeout: 25_000 });
   await ctx.close();
 
-  // reduced motion: a still board, no button, the chosen wilaya is written at once
+  // reduced motion: the last picture, still, with the three sentences
   const calm = await browser.newContext({ locale: 'fr-DZ', reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
   const still = await calm.newPage();
   for (const locale of ['fr', 'ar'])
@@ -215,14 +216,10 @@ test('AT-PUB-08 — vitrine section 2: the departures board, states up to « Liv
       await still.setViewportSize({ width, height: 800 });
       await still.goto(`/${locale}`);
       await settled(still);
-      const board = still.getByTestId('delivery-stage');
-      await board.scrollIntoViewIfNeeded();
-      await expect(board.locator('[data-line]')).toHaveCount(5);
-      await expect(still.getByTestId('delivery-play')).toBeHidden();
-      await still.getByTestId('delivery-wilaya').selectOption('69');
-      await expect.poll(async () => plain(await board.locator('[data-line="0"]').textContent())).toContain(locale === 'fr' ? 'EL ABIODH S.C.' : 'الأبيض سيدي الشيخ');
-      // no word is cut, no line is wider than the board
-      expect(await board.locator('[data-line] > *').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'none').map((e) => e.textContent))).toEqual([]);
+      await still.getByTestId('road').scrollIntoViewIfNeeded();
+      expect(await still.getByTestId('delivery-steps').locator('li').evaluateAll((all) => all.map((e) => getComputedStyle(e).opacity))).toEqual(['1', '1', '1']);
+      await expect(still.getByTestId('road').locator('[data-parcel]')).toBeVisible();
+      expect(await still.getByTestId('road').evaluate((e) => Math.round((e.getBoundingClientRect().width / document.documentElement.clientWidth) * 100))).toBe(width < 768 ? 100 : 80);
       await noHorizontalScroll(still);
     }
   await calm.close();

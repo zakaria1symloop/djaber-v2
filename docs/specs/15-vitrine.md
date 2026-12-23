@@ -15,7 +15,7 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 | Section | State |
 |---|---|
 | 1. Header and hero | approved by Houssem 22/12/2026 (second version: black and white, order sheet in place of the dashboard copy, more information) |
-| 2. From the order to the customer's door (orders, delivery) — §4 | third version built 23/12/2026, waiting for approval; the second one is with the direction |
+| 2. From the order to the customer's door (orders, delivery) — §4 | fourth version built 23/12/2026, waiting for approval |
 | 3. Your page becomes your shop (Facebook, Instagram) — §3 | approved by Houssem 23/12/2026 (third version) |
 | 4. A stock that is always right (stock, purchases, counter sales, cash) | planned |
 | 5. The AI answers, you stay in control (inbox, agent, customers) | planned |
@@ -75,25 +75,25 @@ Test: AT-PUB-07; posts, prices, timeline and curve in `features/public/vitrine/p
 
 ## 4. Section 2 — from the order to the customer's door
 
-Features shown: confirmation of the order (ORD-04), price by wilaya (DLV-01), label (DLV-06), tracking and parcels without movement (DLV-04), cash on delivery (04 §1.4).
+Features shown: confirmation of the order (ORD-04), price by wilaya (DLV-01), label (DLV-06), tracking (DLV-04), cash on delivery (04 §1.4).
 
-Versions: (1) photo, map and tracking page side by side: refused by Houssem, same style as section 3. (2) a van that drives past road signs while the visitor scrolls: liked, taken out of the site and given to the direction as one file that works alone, `vitrine-section-livraison.zip`, next to this repository; its code is in commit `76c86ae6`. (3) the one below. **Houssem says which one stays.**
+Versions: (1) photo, map and tracking page side by side: refused, same style as section 3. (2) a van that drives past road signs, full screen: good idea but too much; given to the direction as one file that works alone, `vitrine-section-livraison.zip`, next to this repository; code in commit `76c86ae6`. (3) a departures board: refused; code in commit `e08f060b`. (4) the one below: the van again, simpler.
 
-**The scene** is a departures board, as in a station, as wide as the page. Its first lines are the title of the section, in large flaps. Each line under it is an order of the shop:
+**Houssem's requests for (4)**: the van on the road, driven by the scroll; 80 % of the screen; the road fades on both sides, where the van comes in and goes out; simpler; it must speak of the service, of Algeria and of delivery.
 
-| Wilaya | Livraison | À encaisser | État |
-|---|---|---|---|
-| one sign per flap | home delivery, default grid of a new shop | article + delivery | Confirmée · Bordereau prêt · Ramassée · En transit · En livraison · **Livrée** (white) |
+**The scene**: title and one line of text in the middle, the road under them, then one sentence.
 
-- One line changes every 1.3 s, one state at a time. A delivered order leaves its line to the next one. The parcel of Béchar stays « Sans mouvement » (framed) for one state.
-- « Encaissé à la porte » goes up only when an order is delivered.
-- **« Affichez votre wilaya »**: the visitor chooses one of the 69 wilayas; it takes the first line with its real default price and goes up to « Livrée ».
-- Under the board, a belt carries the parcels of the same orders. Belt and three parcels are original pictures computed for Djaber (50 KB together); number, name and bar code of a label are drawn by the page.
-- The board plays only on screen; button pause / play; the title rattles once, when it is first seen. With « reduced motion » nothing turns.
-- In Arabic the letters are joined, so a flap carries a whole word; the board reads from right to left, amounts stay from left to right.
-- Below 1100 px of board the column « À encaisser » is left out; below 640 px the state goes under its line and the title takes three lines.
-- Names longer than 14 signs are shortened on the board only (Bordj Bou Arr., B. B. Mokhtar, Ksar Boukhari, El Abiodh S.C.).
-- Screen readers get the title, the text, one sentence and the answer to the chosen wilaya; the board itself is hidden from them.
-- Not shown, because not proven with a real account: sending to the courier by itself, asking the courier for a new attempt. No courier is named.
+| Place | Seen behind the road | Sentence |
+|---|---|---|
+| Algiers | the Casbah, Maqam Echahid | Commande confirmée, bordereau prêt |
+| Ghardaïa | the town on its hill, its minaret, date palms | En route, votre client suit son colis |
+| Tamanrasset | the peaks of the Hoggar, a house, the parcel at the door | Livrée, 7 600 DA encaissés à la porte |
 
-Test: AT-PUB-08; names, prices, order of the changes and money in `features/public/vitrine/board.spec.ts`.
+- The visitor scrolls: the van comes out of the dark on one side, passes the three places and goes back into the dark on the other side. Scrolling up drives it back. Nothing moves by itself, so there is no pause button. The section stays 1.7 screens (four in version 2).
+- Town signs are in Arabic and in Latin letters, as at the entrance of every Algerian town, in all three languages. The van says « توصيل · Livraison »; no courier is named.
+- 7 600 DA = the bag of the example (6 200 DA) + the default home delivery to Tamanrasset (1 400 DA).
+- The picture is 80 % of the screen, all of it below 768 px (80 % of a phone would be too small). In Arabic the van drives from right to left.
+- Reduced motion: the last picture, still, with the three sentences.
+- The pictures are original, computed for Djaber (200 KB together, loaded one screen before). They are hidden from screen readers; the title, the text and the three sentences are real text.
+
+Test: AT-PUB-08; the drive, the names and the amount in `features/public/vitrine/road.spec.ts`.
