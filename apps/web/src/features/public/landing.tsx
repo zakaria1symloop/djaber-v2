@@ -12,6 +12,7 @@ import { useT } from '@/lib/i18n';
 import { markdownSections, type PublicPlan } from './logic';
 import { PricingCards } from './pricing-cards';
 import { CmsBody, FallbackBanner, PreviewBanner, PublicError } from './shared';
+import { DeliverySection } from './vitrine/delivery-section';
 import { Hero } from './vitrine/hero';
 import { PageSection } from './vitrine/page-section';
 
@@ -49,6 +50,7 @@ export function LandingView({ hero, features, plans }: { hero: CmsEntryDto | nul
         </div>
       ) : null}
       <Hero hero={hero} />
+      <DeliverySection />
       <PageSection />
       <Section>
         <MarketingHeading level={2} title={features.ok && features.data ? features.data.title : t('public.landing.features.title')} />

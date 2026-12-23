@@ -1,9 +1,15 @@
 'use client';
-// Pieces shared by the sections of the vitrine (15-vitrine §1): the title row, the facts under a scene, the scene button.
-import { cn } from '@djaber/ui';
+// Pieces shared by the sections of the vitrine (15-vitrine §1): the title row, amounts, the rows and
+// panels of a scene, the facts under it, its button.
+import { formatNumber } from '@djaber/shared';
+import { Ltr, cn } from '@djaber/ui';
 import { Pause, Play } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { useT } from '@/lib/i18n';
+
+export const Dzd = ({ value }: { value: number }) => <Ltr className="whitespace-nowrap tabular-nums">{`${formatNumber(value)} DA`}</Ltr>;
+/** Delay of an entrance (`.write`, `.pop` of page-section.module.css). */
+export const wait = (seconds: number) => ({ '--wait': `${seconds}s` }) as CSSProperties;
 
 export function VitrineSection({ id, title, text, children }: { id: string; title: string; text: string; children: ReactNode }) {
   return (
@@ -51,5 +57,28 @@ export function SceneButton({ playing, onClick, testid, className }: { playing: 
     >
       <Icon className={cn('size-4', !playing && 'rtl:-scale-x-100')} aria-hidden />
     </button>
+  );
+}
+
+/** One line of a sheet: what it is, its value (inside a `<dl>`). */
+export function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex h-11 items-center justify-between gap-4 border-t border-line-edge text-[15px]">
+      <dt className="shrink-0 text-text-secondary">{label}</dt>
+      <dd className="m-0 truncate text-end font-medium">{children}</dd>
+    </div>
+  );
+}
+
+/** Panel under a scene. */
+export function Panel({ title, text, children, className }: { title: string; text: string; children: ReactNode; className?: string }) {
+  return (
+    <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-[24px] border border-line-edge bg-ink-surface', className)}>
+      <div className="flex flex-col gap-2 p-5 pb-0 md:p-8 md:pb-0">
+        <h3 className="text-[22px] font-semibold leading-tight tracking-[-0.015em] md:text-[24px] rtl:tracking-normal">{title}</h3>
+        <p className="max-w-[46ch] text-pretty text-[15px] leading-relaxed text-text-secondary">{text}</p>
+      </div>
+      {children}
+    </section>
   );
 }

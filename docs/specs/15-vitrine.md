@@ -15,12 +15,14 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 | Section | State |
 |---|---|
 | 1. Header and hero | approved by Houssem 22/12/2026 (second version: black and white, order sheet in place of the dashboard copy, more information) |
-| 2. Your page becomes your shop (Facebook, Instagram) | built 22/12/2026, waiting for approval |
-| 3. The AI answers, you stay in control (inbox, agent, customers) | planned |
-| 4. From the order to the customer's door (orders, delivery) | planned |
-| 5. A stock that is always right (stock, purchases, counter sales, cash) | planned |
+| 2. From the order to the customer's door (orders, delivery) — §4 | built 23/12/2026, waiting for approval |
+| 3. Your page becomes your shop (Facebook, Instagram) — §3 | approved by Houssem 23/12/2026 (third version) |
+| 4. A stock that is always right (stock, purchases, counter sales, cash) | planned |
+| 5. The AI answers, you stay in control (inbox, agent, customers) | planned |
 | 6. Your figures, clear (statistics, reports, Google Sheets) | planned |
 | 7. Start today (3 steps, plans, last call, footer) | planned |
+
+Order changed on 23/12/2026 (Houssem): the hero and « Votre page devient votre boutique » both show Facebook and Instagram, so delivery stands between them. **Two sections that follow each other never show the same subject; the design stays the same, the idea of the scene changes.**
 
 Plan approved by Houssem on 22/12/2026. Sections 2 to 6 take the place of the 6 CMS feature cards on `/`; the cards stay on `/features`. Until section 6 is built, the cards stay on `/` under the sections already made. Left out: automatic sending to the courier (not proven), product suggestions (services are never suggested, row 55), unfinished orders (row 88), sentiment analysis, loyalty offers. **EcoTrack is not named** until it is tested with a real account (project log §8, 6.4.1).
 
@@ -50,11 +52,11 @@ Plan approved by Houssem on 22/12/2026. Sections 2 to 6 take the place of the 6 
 
 Test: AT-PUB-06; logic in `features/public/vitrine/scenes.spec.ts`.
 
-## 3. Section 2 — your page becomes your shop
+## 3. Section 3 — your page becomes your shop
 
 Features shown: connecting Facebook pages and Instagram accounts (CHN-01, CHN-02), page analysis (CHN-08), agent prepared from past conversations (AGT-03), page figures from Meta (CHN-07).
 
-Third version, 22/12/2026. Refused by Houssem: a grid of 8 drawn posts (not professional), then a strip of photos crossing a black / white line (a carousel: no social network, no AI at work). **Each scene must show the three at a glance: social network, AI, commerce.**
+Third version, 22/12/2026. Refused by Houssem: a grid of 8 drawn posts (not professional), then a strip of photos crossing a black / white line (a carousel: no social network, no AI at work). **This scene must show the three at a glance: social network, AI, commerce.**
 
 **The scene**, from left to right (from right to left in Arabic):
 1. a phone with the Instagram page of a fictional shop: name, posts, followers, grid of 9 photos;
@@ -70,3 +72,30 @@ About 19 s, faster and faster, then 7 s on the result, in a loop. It plays only 
 **Two panels under the scene**: the figures of the page (impressions over 30 days with their curve, followers, engagements) · the agent prepared from past conversations (real questions, then the suggested instructions: languages, tone, frequent questions).
 
 Test: AT-PUB-07; posts, prices, timeline and curve in `features/public/vitrine/posts.spec.ts`.
+
+## 4. Section 2 — from the order to the customer's door
+
+Features shown: confirmation call (ORD-04), price by wilaya and free delivery (DLV-01, DLV-02), label (DLV-06), tracking (DLV-04), public tracking page (PUB-08), parcels to act on (DLV-08).
+
+**The scene** follows one parcel, from Algiers to Tamanrasset, in three parts (from right to left in Arabic; the map is never mirrored):
+1. the photo of the parcel at each stage: open with the bag inside, closed, labelled, in the van, at the door; under it the lines of the order, written once they are decided;
+2. the map of the 69 wilayas: they light up from Algiers outwards with a few prices, then the parcel follows national road 1 through Ghardaïa and In Salah;
+3. in white, what the customer sees on the tracking page `/s/:code`: the same five steps and the same sentences as the real page.
+
+| Step | Photo | Order | Tracking page |
+|---|---|---|---|
+| call, then confirmed | open carton | Confirmation: by phone | – |
+| prices, then the price of Tamanrasset | closed carton | delivery 1 400 DA, to collect 7 600 DA | – |
+| label | label on the carton | | Créée |
+| leaves Algiers · passes through In Salah · reaches Tamanrasset | in the van | | Ramassée · En transit · En livraison |
+| delivered | at the door | « À encaisser » becomes « Encaissé » (cash on delivery, 04 §1.4) | Livrée |
+
+- The prices are the default grid of a new shop (`DEFAULT_FEES`); a unit test compares them.
+- About 24 s, then in a loop. It plays only on screen; button pause / play; with « reduced motion » the delivered parcel is shown at once. Screen readers get one sentence.
+- Under 768 px the photo and the map share one frame: the map is shown for the prices and the road.
+- The map is a drawing made for this page (rounded coordinates, no map service). The 5 photos are original images computed for Djaber, 640 × 800, 29 to 52 KB.
+- Not shown, because not proven with a real account: sending to the courier by itself, asking the courier for a new attempt (only EcoTrack offers it). No courier is named in the scene.
+
+**Two panels under the scene**: the price grid (home, stop desk, free home delivery from an amount) · the parcels that need the merchant (customer unreachable, no movement for more than 5 days, refused), each with what to do.
+
+Test: AT-PUB-08; map, prices and timeline in `features/public/vitrine/parcel.spec.ts`.

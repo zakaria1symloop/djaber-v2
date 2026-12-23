@@ -50,13 +50,15 @@ export function LandingSkeleton() {
           <Skeleton className="h-[1290px] w-full !rounded-[20px] md:h-[880px] lg:h-[540px] xl:h-[clamp(476px,calc(100dvh-430px),560px)]" />
         </div>
       </div>
-      {/* vitrine section 2: title, scene (vitrine/page-stage.tsx) */}
-      <div className="w-full border-b border-line-hairline">
-        <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-8 px-4 py-16 md:px-12 md:py-24">
-          <Skeleton className="h-[104px] w-[min(520px,90%)]" />
-          <Skeleton className="h-[926px] w-full !rounded-[24px] md:h-[961px] lg:h-[1036px] xl:h-[640px]" />
+      {/* vitrine sections 2 and 3: title, scene (vitrine/delivery-stage.tsx, vitrine/page-stage.tsx) */}
+      {['h-[994px] md:h-[797px] lg:h-[837px]', 'h-[926px] md:h-[961px] lg:h-[1036px]'].map((height) => (
+        <div key={height} className="w-full border-b border-line-hairline">
+          <div className="mx-auto flex w-full max-w-[1344px] flex-col gap-8 px-4 py-16 md:px-12 md:py-24">
+            <Skeleton className="h-[104px] w-[min(520px,90%)]" />
+            <Skeleton className={`w-full !rounded-[24px] xl:h-[640px] ${height}`} />
+          </div>
         </div>
-      </div>
+      ))}
       <Band>
         <Skeleton className="h-8 w-48" />
         <Blocks />

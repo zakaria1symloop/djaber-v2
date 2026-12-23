@@ -1,5 +1,5 @@
 'use client';
-// The scene of section 2 (15-vitrine §3): the Instagram page of a shop in a phone, the AI that reads one post after the
+// The scene of section 3 (15-vitrine §3): the Instagram page of a shop in a phone, the AI that reads one post after the
 // other, the catalogue that fills up. The photo of the post being read is one element that travels: `boxes` holds the
 // places it goes to, measured in the page. The drawing is hidden from screen readers, which get one sentence.
 import { formatNumber } from '@djaber/shared';
@@ -9,7 +9,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useT } from '@/lib/i18n';
 import { DjaberNodes, FacebookGlyph, PlatformGlyph } from './glyphs';
 import s from './page-section.module.css';
-import { SceneButton } from './parts';
+import { Dzd, Row, SceneButton, wait } from './parts';
 import bag from './photos/bag.webp';
 import bracelet from './photos/bracelet.webp';
 import cream from './photos/cream.webp';
@@ -27,8 +27,6 @@ const PHOTOS: Record<ProductId, { src: string }> = { bag, bracelet, cream, glass
 const FLYER = { w: 304, h: 380 };
 type Box = { x: number; y: number; w: number; h: number };
 type Boxes = { tiles: Box[]; slots: Box[]; reader: Box; rtl: boolean };
-const wait = (seconds: number) => ({ '--wait': `${seconds}s` }) as CSSProperties;
-const Dzd = ({ value }: { value: number }) => <Ltr className="whitespace-nowrap tabular-nums">{`${formatNumber(value)} DA`}</Ltr>;
 
 /** The photo of a post; the « sale » post is a poster with words only, as shops also publish. */
 function Picture({ post, big }: { post: Post; big?: boolean }) {
@@ -138,15 +136,6 @@ function Caption({ post, className }: { post: Post | undefined; className?: stri
           ))
         : null}
     </p>
-  );
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex h-11 items-center justify-between gap-4 border-t border-line-edge text-[15px]">
-      <dt className="shrink-0 text-text-secondary">{label}</dt>
-      <dd className="m-0 truncate text-end font-medium">{children}</dd>
-    </div>
   );
 }
 

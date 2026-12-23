@@ -1,4 +1,4 @@
-// Vitrine, section 2 (docs/specs/15-vitrine.md §3): the example posts and the timeline of the scene. No React here.
+// Vitrine, section 3 (docs/specs/15-vitrine.md §3): the example posts and the timeline of the scene. No React here.
 // Same rules as the real page analysis (CHN-08): a post without product is skipped, a product without a price is kept
 // « prix à compléter » and is not imported with the others.
 export type PostId = 'bag' | 'watch' | 'cream' | 'sale' | 'glasses' | 'bracelet' | 'perfume' | 'wallet' | 'lipstick';

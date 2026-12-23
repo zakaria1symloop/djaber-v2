@@ -1,27 +1,15 @@
 'use client';
-// Section 2, under the scene: the figures of the page (CHN-07) and the agent prepared from past conversations (AGT-03).
+// Section 3, under the scene: the figures of the page (CHN-07) and the agent prepared from past conversations (AGT-03).
 import { formatNumber } from '@djaber/shared';
 import { Ltr, cn } from '@djaber/ui';
-import type { ReactNode } from 'react';
 import { useT } from '@/lib/i18n';
+import { Panel } from './parts';
 import { IMPRESSIONS, PAGE_FIGURES } from './posts';
 
 const K = 'public.vitrine.page';
 const top = Math.max(...IMPRESSIONS) * 1.06;
 const points = IMPRESSIONS.map((v, i) => [(i / (IMPRESSIONS.length - 1)) * 100, 100 - (v / top) * 100] as const);
 const path = points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join('');
-
-function Panel({ title, text, children, className }: { title: string; text: string; children: ReactNode; className?: string }) {
-  return (
-    <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-[24px] border border-line-edge bg-ink-surface', className)}>
-      <div className="flex flex-col gap-2 p-5 pb-0 md:p-8 md:pb-0">
-        <h3 className="text-[22px] font-semibold leading-tight tracking-[-0.015em] md:text-[24px] rtl:tracking-normal">{title}</h3>
-        <p className="max-w-[46ch] text-pretty text-[15px] leading-relaxed text-text-secondary">{text}</p>
-      </div>
-      {children}
-    </section>
-  );
-}
 
 export function FiguresPanel() {
   const t = useT();

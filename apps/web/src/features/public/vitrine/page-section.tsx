@@ -1,5 +1,5 @@
 'use client';
-// Vitrine, section 2 — « Votre page devient votre boutique » (15-vitrine §3; features CHN-01, CHN-07, CHN-08, AGT-03).
+// Vitrine, section 3 — « Votre page devient votre boutique » (15-vitrine §3; features CHN-01, CHN-07, CHN-08, AGT-03).
 import { VitrineSection } from './parts';
 import { AgentPanel, FiguresPanel } from './page-panels';
 import { PageStage } from './page-stage';

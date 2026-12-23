@@ -118,7 +118,7 @@ test('AT-PUB-06 — vitrine hero: the order of the chat fills the order sheet of
   await calm.close();
 });
 
-test('AT-PUB-07 — vitrine section 2: the AI reads the page post by post and fills the catalogue, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+test('AT-PUB-07 — vitrine section 3: the AI reads the page post by post and fills the catalogue, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
   const ctx = await visitor(browser);
   const page = await ctx.newPage();
   await page.goto('/fr');
@@ -164,6 +164,52 @@ test('AT-PUB-07 — vitrine section 2: the AI reads the page post by post and fi
           { message: `${locale} ${width}` },
         )
         .toBe(true);
+      await noHorizontalScroll(still);
+    }
+  await calm.close();
+});
+
+test('AT-PUB-08 — vitrine section 2: one parcel from the confirmation call to the door, map, tracking page, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+  const ctx = await visitor(browser);
+  const page = await ctx.newPage();
+  await page.goto('/fr');
+  await settled(page);
+  // delivery stands between the hero and the page analysis, which both show the social networks
+  expect(await page.locator('[data-testid^=vitrine-]').evaluateAll((all) => all.map((x) => x.getAttribute('data-testid')))).toEqual(['vitrine-delivery', 'vitrine-page']);
+  const stage = page.getByTestId('delivery-stage');
+  await page.waitForTimeout(1200);
+  await expect(stage).toHaveAttribute('data-step', '0');
+  await stage.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await expect(stage).toContainText('Commande confirmée', { timeout: 10_000 });
+  await expect(stage).toContainText('Chaque wilaya a son prix', { timeout: 10_000 });
+  await expect(stage).toContainText('Constantine');
+  await page.getByTestId('delivery-play').click();
+  await expect(stage).toHaveAttribute('data-playing', 'false');
+  const held = await stage.getAttribute('data-step');
+  await page.waitForTimeout(3000);
+  await expect(stage).toHaveAttribute('data-step', held!);
+  await expect(stage.locator('[data-done=true]')).toHaveCount(0);
+  await page.getByTestId('delivery-play').click();
+  await expect(stage).toHaveAttribute('data-step', '8', { timeout: 30_000 });
+  for (const text of ['Colis livré', 'Encaissé', 'Votre colis a été livré. Merci !', 'Jeudi, Tamanrasset']) await expect(stage).toContainText(text);
+  await expect(stage.locator('[data-done=true]')).toHaveCount(5);
+  await expect(page.getByTestId('delivery-panels').getByRole('heading', { level: 3 })).toHaveCount(2);
+  await expectNoA11yViolations(page);
+  await ctx.close();
+
+  // reduced motion: the parcel is at the door at once, the whole tracking page is written, no button
+  const calm = await browser.newContext({ locale: 'fr-DZ', reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
+  const still = await calm.newPage();
+  for (const locale of ['fr', 'ar'])
+    for (const width of [360, 390, 768, 1024, 1440]) {
+      await still.setViewportSize({ width, height: 800 });
+      await still.goto(`/${locale}`);
+      await settled(still);
+      const scene = still.getByTestId('delivery-stage');
+      await expect(scene).toHaveAttribute('data-step', '8');
+      await expect(scene.locator('[data-photo=door]')).toBeVisible();
+      await expect(scene.locator('[data-done=true]')).toHaveCount(5);
+      await expect(still.getByTestId('delivery-play')).toBeHidden();
       await noHorizontalScroll(still);
     }
   await calm.close();
