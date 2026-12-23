@@ -48,6 +48,17 @@ under `admin/bo/<area>/…` (modules `apps/api/src/modules/backoffice/<area>`), 
 | Configuration (bottom of the menu) | `/backoffice/settings` (`?section=`) | `admin.settings.read` (+ the key of each section) |
 | Profil (user menu) | `/backoffice/account` | signed-in |
 
+**Getting in (owner's test of 23/12/2026).** A member of the platform team never passes through the merchant app to
+reach the back office:
+- an account with a platform role that belongs to no shop, arriving on a page that needs a shop (`/home` after the
+  login, any `(app)` or onboarding page), is sent to `/backoffice` — never to « Créer mon espace » (`noShopPath` in
+  `apps/web/src/lib/guards.ts`; « Compte désactivé » during the deletion grace still comes first);
+- D41 stays: every platform role needs 2FA, and until it is on the screens answer `403 TWO_FA_REQUIRED_FOR_ROLE`. The
+  state « 2FA obligatoire pour les rôles plateforme » has the button « Activer la 2FA », which opens the person's own
+  security screen inside the administration — `/backoffice/account?tab=security` (`/admin/account?tab=security` from an
+  old page) — not `/settings/security`, which needs a shop;
+- the entry « Plateforme » of the user menu (merchant app) opens `/backoffice`; it is not shown inside the back office.
+
 ## 3. Rules of every screen
 
 - Frame: `BoPage` (`features/backoffice/kit.tsx`): eyebrow, title, one sentence, header actions; tabs with `BoTabs` /
@@ -242,9 +253,9 @@ a page from here, « tester la réception » (development never calls Meta), the
 three switches of « Limites et refus », « validée par Meta ».
 
 ### 5.8 Rapports — `BO-11` `1136:46635`, `BO-11b` `1164:49571`, `BO-11c` `1164:50592`, `BO-11d` `1164:51613`, `BO-11e` `1164:52652`, `BO-11f` `1164:53669`, `BO-11g` `1164:54696`, `BO-11h` `1164:55709`, `BO-11i` `1164:56720`
-`/backoffice/reports`, nine tabs (`?tab=`), each with tiles, ONE chart and ONE table; the period (`7d | 30d | 90d` or
-`from` + `to`, days of Africa/Algiers, 366 at most), « Comparer à la période d'avant » (`?compare=1`) and the filters
-(shop, plan) stay when the tab changes. Routes `GET admin/bo/reports/<tab>`:
+`/backoffice/reports`, nine tabs (`?tab=`), each with tiles, ONE chart and ONE table; the period (`7d | 30d | 90d | 365d` or
+`from` + `to`, days of Africa/Algiers, 366 at most) and « Comparer à la période d'avant » (`?compare=1`) stay when the
+tab changes; the other filters (shop, plan…) belong to the tab that is left and are dropped with it (§3). Routes `GET admin/bo/reports/<tab>`:
 - **Vue d'ensemble** (`overview`) — 12 tiles, orders per day, one line per shop (orders, sales, parcels, pages).
 - **Boutiques** (`shops`) — new, departures, active over 7 days, without an order; new shops per week.
 - **Ventes & commandes** (`sales`) — orders per day; table grouped by wilaya · shop · plan · origin, a line opens its detail.

@@ -79,6 +79,11 @@ describe('(app) guard', () => {
   });
   it('sends a user without workspace to /workspaces/new', () => {
     expect(decideApp({ ...base, membershipCount: 0, workspace: null, role: null })).toEqual({ kind: 'redirect', to: '/workspaces/new' });
+    // owner's test of 23/12: a member of the platform team who owns no shop is not asked to create one
+    expect(decideApp({ ...base, membershipCount: 0, workspace: null, role: null, platformRole: 'super_admin' })).toEqual({ kind: 'redirect', to: '/backoffice' });
+    expect(decideApp({ ...base, membershipCount: 0, workspace: null, role: null, platformRole: 'none' })).toEqual({ kind: 'redirect', to: '/workspaces/new' });
+    // « Compte désactivé » still comes first, also for the platform team
+    expect(decideApp({ ...base, membershipCount: 0, workspace: null, role: null, platformRole: 'support', deletionScheduled: true })).toEqual({ kind: 'redirect', to: '/workspaces/new' });
   });
   it('resumes the tunnel at the saved step (AT-ONB-01)', () => {
     expect(decideApp({ ...base, workspace: { onboardingStep: 3, status: 'active' } })).toEqual({ kind: 'redirect', to: '/onboarding/first-product' });

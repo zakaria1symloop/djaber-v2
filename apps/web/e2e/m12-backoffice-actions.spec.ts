@@ -4,8 +4,8 @@
 // opens its Actions menu; an export of a report is asked and shows in « Exports ». Each case leaves the platform as it
 // found it (instructions emptied again, switch closed again).
 import { expect, test, type Page } from '@playwright/test';
-import { API, authHeaders, createAccount, type Account } from './support/m1';
-import { loginAdmin, modAdmin, type ModAdmin } from './support/m10-mod';
+import { API, authHeaders, createAccount, expectUrl, login, type Account } from './support/m1';
+import { loginAdmin, modAdmin, sql, type ModAdmin } from './support/m10-mod';
 
 test.describe.configure({ mode: 'default' });
 
@@ -121,4 +121,36 @@ test('Rapports: an export is asked and shows in « Exports »', async () => {
   await expect(dialog()).toHaveCount(0, { timeout: 30_000 });
   // the newest line is the one just asked: being prepared, or already ready
   await expect(list.locator('table tbody tr').first()).toContainText(/En préparation|Prêt|Réservé/, { timeout: 60_000 });
+});
+
+// Owner's test of 23/12/2026 on the local build: the super admin of the seed (no shop, 2FA not set up yet) was told
+// « 2FA obligatoire », and « Activer la 2FA » led to the shop settings, then to « Créer mon espace ».
+test('specs 15 §2 — a platform account with no shop and no 2FA lands on the back office and sets up 2FA inside it', async ({ browser, request }) => {
+  test.setTimeout(120_000);
+  const donor = await createAccount(request, { prefix: 'm12act-noshop' });
+  const email = `m12act-noshop-${stamp}-${Date.now().toString(36)}@example.test`;
+  // a member of the platform team who belongs to no shop (same password as the donor account: the hash is copied)
+  await sql(
+    `INSERT INTO "User" ("email", "passwordHash", "firstName", "lastName", "emailVerifiedAt", "platformRole", "updatedAt")
+     SELECT $1, "passwordHash", 'Nadia', 'Sans Boutique', now(), 'support'::"PlatformRole", now() FROM "User" WHERE "email" = $2`,
+    email,
+    donor.email,
+  );
+  const ctx = await browser.newContext({ locale: 'fr-DZ', timezoneId: 'Africa/Algiers' });
+  const p = await ctx.newPage();
+  try {
+    await login(p, { email, password: donor.password });
+    // after the login: the back office, never « Créer mon espace »
+    await expectUrl(p, /\/fr\/backoffice(\?|$)/);
+    await expect(p.getByText('2FA obligatoire pour les rôles plateforme')).toBeVisible({ timeout: 30_000 });
+    await p.getByRole('link', { name: 'Activer la 2FA' }).click();
+    await expectUrl(p, /\/fr\/backoffice\/account\?tab=security/);
+    await expect(p.getByTestId('admin-account')).toBeVisible();
+    await expect(p.getByText('Créer mon espace')).toHaveCount(0);
+    // a page of the merchant app sends back to the back office too
+    await p.goto('/fr/orders');
+    await expectUrl(p, /\/fr\/backoffice(\?|$)/);
+  } finally {
+    await ctx.close();
+  }
 });

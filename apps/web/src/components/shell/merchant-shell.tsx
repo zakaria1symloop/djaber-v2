@@ -72,6 +72,7 @@ export function MerchantShell({ children }: { children: ReactNode }) {
     workspace: s.workspace,
     workspaceLoading: s.workspaceLoading,
     deletionScheduled: !s.impersonating && !!s.me?.deletionScheduledAt,
+    platformRole: s.me?.platformRole,
   });
   const to = decision.kind === 'redirect' ? decision.to : null;
   useEffect(() => {
@@ -452,9 +453,10 @@ export function UserMenu({ profileHref = '/settings/profile' }: { profileHref?: 
             <Link href="/workspaces/new">{t('userMenu.createWorkspace')}</Link>
           </MenuItem>
         ) : null}
-        {s.me.platformRole !== 'none' ? (
+        {/* « Plateforme » opens the back office (specs 15); not offered from inside it, where it would only reload the page */}
+        {s.me.platformRole !== 'none' && !profileHref.startsWith('/backoffice') ? (
           <MenuItem asChild>
-            <Link href="/admin">{t('userMenu.platform')}</Link>
+            <Link href="/backoffice">{t('userMenu.platform')}</Link>
           </MenuItem>
         ) : null}
         <MenuSeparator />

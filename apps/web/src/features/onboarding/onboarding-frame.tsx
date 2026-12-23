@@ -53,6 +53,7 @@ export function OnboardingFrame({ children }: { children: ReactNode }) {
     workspace: s.workspace,
     workspaceLoading: s.workspaceLoading,
     deletionScheduled: !!s.me?.deletionScheduledAt,
+    platformRole: s.me?.platformRole,
     slug: step,
   });
   const to = decision.kind === 'redirect' ? decision.to : null;
