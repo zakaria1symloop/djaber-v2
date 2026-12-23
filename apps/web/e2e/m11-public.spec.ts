@@ -169,7 +169,8 @@ test('AT-PUB-07 — vitrine section 3: the AI reads the page post by post and fi
   await calm.close();
 });
 
-test('AT-PUB-08 — vitrine section 2: the visitor scrolls, the van takes the parcel from the shop to the door, signs, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+test('AT-PUB-08 — vitrine section 2: the departures board, states up to « Livrée », money collected, wilaya of the visitor, pause, reduced motion, 5 widths fr / ar', async ({ browser }) => {
+  const plain = (text: string | null) => (text ?? '').replace(/[\s\u00a0\u202f]+/g, ' ').trim();
   const ctx = await visitor(browser);
   const page = await ctx.newPage();
   await page.goto('/fr');
@@ -177,62 +178,53 @@ test('AT-PUB-08 — vitrine section 2: the visitor scrolls, the van takes the pa
   // delivery stands between the hero and the page analysis, which both show the social networks
   expect(await page.locator('[data-testid^=vitrine-]').evaluateAll((all) => all.map((x) => x.getAttribute('data-testid')))).toEqual(['vitrine-delivery', 'vitrine-page']);
   const section = page.getByTestId('vitrine-delivery');
-  const road = page.getByTestId('road');
-  /** Scrolls to a part of the drive (0 = shop, 1 = house) and waits until the van is there. */
-  const drive = async (part: number) => {
-    await section.evaluate((e, p) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY + p * (e.clientHeight - window.innerHeight)), part);
-    await expect.poll(async () => Math.abs(Number(await road.getAttribute('data-progress')) - part)).toBeLessThan(0.01);
-  };
-  const seen = (text: string) => expect(section.getByText(text, { exact: true })).toBeInViewport();
-  await drive(0);
-  await expect(section.getByRole('heading', { level: 2 })).toBeInViewport();
-  await expect(section.locator('[data-parcel=shop]')).toBeVisible();
-  await expect(section.locator('[data-parcel=house]')).toBeHidden();
-  // nothing moves by itself
+  const stage = page.getByTestId('delivery-stage');
+  const line = (i: number) => stage.locator(`[data-line="${i}"]`);
+  await expect(section.getByRole('heading', { level: 2, name: 'De la commande à la porte du client' })).toHaveCount(1);
   await page.waitForTimeout(1500);
-  await expect(road).toHaveAttribute('data-progress', '0.000');
-  await expect(section.getByRole('listitem')).toHaveCount(4 + 4 + 5);
-  for (const [part, text] of [[0.36, 'Commande confirmée'], [0.48, 'Constantine'], [0.59, 'Un colis ne bouge plus ? Djaber vous le montre'], [0.7, 'En transit']] as const) {
-    await drive(part);
-    await seen(text);
-    await expect(section.locator('[data-parcel]').filter({ visible: true })).toHaveCount(0);
-  }
-  await drive(1);
-  await seen('Livré.');
-  await expect(section.getByText('Encaissé à la porte')).toContainText('7 600');
-  await expect(section.locator('[data-parcel=house]')).toBeVisible();
-  // and back
-  await drive(0.48);
-  await seen('Constantine');
+  await expect(stage).toHaveAttribute('data-step', '0');
+  await expect(page.getByTestId('delivery-collected')).toHaveAttribute('data-value', '0');
+  await stage.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  // Tamanrasset: 6 200 DA + 1 400 DA, collected at the door
+  await expect(line(0)).toHaveAttribute('data-state', 'delivered', { timeout: 10_000 });
+  await expect(line(0)).toContainText('Livrée');
+  await expect.poll(async () => plain(await line(0).textContent())).toContain('TAMANRASSET');
+  await expect(page.getByTestId('delivery-collected')).toHaveAttribute('data-value', '7600');
+  await expect.poll(async () => plain(await page.getByTestId('delivery-collected').textContent())).toContain('7 600');
+  await expect(stage.locator('[data-state=stuck]')).toContainText('Sans mouvement', { timeout: 15_000 });
+  await page.getByTestId('delivery-play').click();
+  await expect(stage).toHaveAttribute('data-playing', 'false');
+  const held = await stage.getAttribute('data-step');
+  await page.waitForTimeout(3000);
+  await expect(stage).toHaveAttribute('data-step', held!);
+  // the visitor puts their wilaya on the board, also while it is paused
+  await expect(page.getByTestId('delivery-wilaya').locator('option')).toHaveCount(70);
+  await page.getByLabel('Affichez votre wilaya').selectOption({ label: '08 Béchar' });
+  await expect(section.getByText('Béchar : livraison 1 100 DA, à encaisser 7 300 DA')).toHaveCount(1);
+  await expect.poll(async () => plain(await line(0).textContent())).toMatch(/^BÉCHAR.*1 100.*7 300.*Confirmée$/);
   await expectNoA11yViolations(page);
-  for (const locale of ['fr', 'ar'])
-    for (const width of [360, 390, 768, 1024, 1440]) {
-      await page.setViewportSize({ width, height: 800 });
-      await page.goto(`/${locale}`);
-      await settled(page);
-      await drive(1);
-      await seen(locale === 'fr' ? 'Livré.' : 'وصل.');
-      await noHorizontalScroll(page);
-    }
+  await page.getByTestId('delivery-play').click();
+  await expect(line(0)).toHaveAttribute('data-state', 'delivered', { timeout: 25_000 });
   await ctx.close();
 
-  // reduced motion: the scroll moves nothing, the road is one long picture to push sideways, also with the keyboard
+  // reduced motion: a still board, no button, the chosen wilaya is written at once
   const calm = await browser.newContext({ locale: 'fr-DZ', reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': ip() } });
   const still = await calm.newPage();
-  for (const [locale, width] of [['fr', 360], ['fr', 1440], ['ar', 360], ['ar', 1440]] as const) {
-    await still.setViewportSize({ width, height: 800 });
-    await still.goto(`/${locale}`);
-    await settled(still);
-    const picture = still.getByTestId('road');
-    await expect(picture).toHaveAttribute('data-still', 'true');
-    expect(await still.getByTestId('vitrine-delivery').evaluate((e) => e.clientHeight)).toBeLessThanOrEqual(801);
-    await picture.focus();
-    await still.keyboard.press(locale === 'fr' ? 'ArrowRight' : 'ArrowLeft');
-    await expect.poll(() => picture.evaluate((e) => Math.abs(e.scrollLeft))).toBeGreaterThan(10);
-    await picture.evaluate((e, dir) => e.scrollTo(dir * e.scrollWidth, 0), locale === 'fr' ? 1 : -1);
-    await expect(still.locator('[data-parcel=house]')).toBeInViewport();
-    await noHorizontalScroll(still);
-  }
+  for (const locale of ['fr', 'ar'])
+    for (const width of [360, 390, 768, 1024, 1440]) {
+      await still.setViewportSize({ width, height: 800 });
+      await still.goto(`/${locale}`);
+      await settled(still);
+      const board = still.getByTestId('delivery-stage');
+      await board.scrollIntoViewIfNeeded();
+      await expect(board.locator('[data-line]')).toHaveCount(5);
+      await expect(still.getByTestId('delivery-play')).toBeHidden();
+      await still.getByTestId('delivery-wilaya').selectOption('69');
+      await expect.poll(async () => plain(await board.locator('[data-line="0"]').textContent())).toContain(locale === 'fr' ? 'EL ABIODH S.C.' : 'الأبيض سيدي الشيخ');
+      // no word is cut, no line is wider than the board
+      expect(await board.locator('[data-line] > *').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'none').map((e) => e.textContent))).toEqual([]);
+      await noHorizontalScroll(still);
+    }
   await calm.close();
 });
 

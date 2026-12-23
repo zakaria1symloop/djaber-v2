@@ -15,7 +15,7 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 | Section | State |
 |---|---|
 | 1. Header and hero | approved by Houssem 22/12/2026 (second version: black and white, order sheet in place of the dashboard copy, more information) |
-| 2. From the order to the customer's door (orders, delivery) — §4 | second version built 23/12/2026, waiting for approval |
+| 2. From the order to the customer's door (orders, delivery) — §4 | third version built 23/12/2026, waiting for approval; the second one is with the direction |
 | 3. Your page becomes your shop (Facebook, Instagram) — §3 | approved by Houssem 23/12/2026 (third version) |
 | 4. A stock that is always right (stock, purchases, counter sales, cash) | planned |
 | 5. The AI answers, you stay in control (inbox, agent, customers) | planned |
@@ -75,27 +75,25 @@ Test: AT-PUB-07; posts, prices, timeline and curve in `features/public/vitrine/p
 
 ## 4. Section 2 — from the order to the customer's door
 
-Features shown: confirmation call (ORD-04), price by wilaya (DLV-01), label (DLV-06), tracking and parcels without movement (DLV-04), public tracking page (PUB-08), cash on delivery (04 §1.4).
+Features shown: confirmation of the order (ORD-04), price by wilaya (DLV-01), label (DLV-06), tracking and parcels without movement (DLV-04), cash on delivery (04 §1.4).
 
-Second version, 23/12/2026. The first one (photo of the parcel, map, tracking page, side by side in a frame, two panels under it) was refused by Houssem: same style, same place of the title and same three blocks as section 3.
+Versions: (1) photo, map and tracking page side by side: refused by Houssem, same style as section 3. (2) a van that drives past road signs while the visitor scrolls: liked, taken out of the site and given to the direction as one file that works alone, `vitrine-section-livraison.zip`, next to this repository; its code is in commit `76c86ae6`. (3) the one below. **Houssem says which one stays.**
 
-**The scene** is one picture as wide as the screen, with no frame, no card and no column. The visitor scrolls; a van drives through the desert from a shop in Algiers to a house in Tamanrasset, and **what Djaber does is written on the road signs**. Right to left in Arabic.
+**The scene** is a departures board, as in a station, as wide as the page. Its first lines are the title of the section, in large flaps. Each line under it is an order of the shop:
 
-| On the way | What is seen |
-|---|---|
-| the shop | the title in the sky, in the middle; the parcel in front of the shop; the front of the van is already in the picture, it comes and takes it |
-| sign 1 | Cliente appelée · Commande confirmée · Bordereau prêt |
-| sign 2, like a sign with towns and distances | 69 wilayas, un prix pour chacune: Alger 400 · Oran 600 · Constantine 700 · Tamanrasset 1 400 DA |
-| sign 3, a warning triangle | Un colis ne bouge plus ? Djaber vous le montre (tab « Sans mouvement », more than 5 days) |
-| sign 4 | Votre client suit son colis, with the five steps of the page `/s/:code` |
-| the house | the van leaves the parcel at the door; « Livré. » in the sky, « Encaissé à la porte : 7 600 DA » |
+| Wilaya | Livraison | À encaisser | État |
+|---|---|---|---|
+| one sign per flap | home delivery, default grid of a new shop | article + delivery | Confirmée · Bordereau prêt · Ramassée · En transit · En livraison · **Livrée** (white) |
 
-- The scroll is the only motor: no timer, no loop, no button; scrolling back drives back. The section is about four screens high and the picture stays in place meanwhile (`position: sticky`). Only `transform` changes, with a little inertia.
-- The parcel changes place only while the van hides it.
-- One metre of the road is `--m` = the smaller of 1/10.5 of the height and 1/5 of the width: a whole sign always fits on a phone. Small phones get more sky (title on two lines), phones held sideways less ground.
-- The words of the signs are real text (a list of four), never part of a picture. With « reduced motion » nothing is moved by the scroll: the road is one long picture, one screen high, that is pushed sideways with the finger or the arrow keys.
-- The prices are the default grid of a new shop (`DEFAULT_FEES`); a unit test compares them. 6 200 DA + 1 400 DA = 7 600 DA.
-- The 9 pictures (van, shop, house, parcel, three signs, ground, mountains) are original images computed for Djaber, black and white, transparent WebP, 220 KB together, loaded when the section comes near.
+- One line changes every 1.3 s, one state at a time. A delivered order leaves its line to the next one. The parcel of Béchar stays « Sans mouvement » (framed) for one state.
+- « Encaissé à la porte » goes up only when an order is delivered.
+- **« Affichez votre wilaya »**: the visitor chooses one of the 69 wilayas; it takes the first line with its real default price and goes up to « Livrée ».
+- Under the board, a belt carries the parcels of the same orders. Belt and three parcels are original pictures computed for Djaber (50 KB together); number, name and bar code of a label are drawn by the page.
+- The board plays only on screen; button pause / play; the title rattles once, when it is first seen. With « reduced motion » nothing turns.
+- In Arabic the letters are joined, so a flap carries a whole word; the board reads from right to left, amounts stay from left to right.
+- Below 1100 px of board the column « À encaisser » is left out; below 640 px the state goes under its line and the title takes three lines.
+- Names longer than 14 signs are shortened on the board only (Bordj Bou Arr., B. B. Mokhtar, Ksar Boukhari, El Abiodh S.C.).
+- Screen readers get the title, the text, one sentence and the answer to the chosen wilaya; the board itself is hidden from them.
 - Not shown, because not proven with a real account: sending to the courier by itself, asking the courier for a new attempt. No courier is named.
 
-Test: AT-PUB-08; the drive and the prices in `features/public/vitrine/road.spec.ts`.
+Test: AT-PUB-08; names, prices, order of the changes and money in `features/public/vitrine/board.spec.ts`.
