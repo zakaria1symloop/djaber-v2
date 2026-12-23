@@ -21,6 +21,7 @@ Request of the direction (22/12/2026): the public site is too basic; it must sho
 | 4. Your page becomes your shop (Facebook, Instagram) — §3 | approved by Houssem 23/12/2026 (third version) |
 | 5. A stock that is always right (stock, purchases, counter sales, cash) — §6 | built 23/12/2026, waiting for approval |
 | 6. Features: a day with Djaber (the six blocks of the CMS) — §7 | built 23/12/2026, waiting for approval |
+| Footer (every public page) — §8 | built 23/12/2026, waiting for approval |
 
 Order changed on 23/12/2026 (Houssem): the hero and « Votre page devient votre boutique » both show Facebook and Instagram, so delivery stands between them. **Two sections that follow each other never show the same subject.** And **no section repeats the composition of another one** (Houssem, 23/12/2026): the place of the title, the structure and the way it moves are new each time. Never again a title at the start, a text at the end and three blocks side by side. What stays the same: black, white and greys, the fonts, the quality of the photos.
 
@@ -136,3 +137,15 @@ Content unchanged: title and blocks of `CmsEntry(features)`, word for word and i
 - All the blocks stay in the page for screen readers and search engines; the clock and the phone are hidden from them. Reduced motion: a list, each block with its hour and its screen. CMS error: the message of the section, as before.
 
 Test: AT-PUB-11; the clock in `features/public/vitrine/day.spec.ts`.
+
+## 8. Footer (every public page)
+
+Request of Houssem (23/12/2026): very simple, no animation, same content as before.
+
+Content (03 PUB-01), in this order: Conditions · Confidentialité · Cookies · Règles de contenu · Suppression des données · Supprimer mon compte · Statut · Contact; © Djaber.ai and the year; Google Play and App Store, « bientôt disponible »; FR · AR · EN below 640 px, where the header hides it.
+
+**Plain text on black**: the links in one line, under them the copyright on one side and the two stores on the other. No box, no icon, no line above, nothing that moves. Below 768 px the links are in two columns, each one 44 px high.
+
+« Bientôt disponible » stays under the stores because the content does not change; it contradicts the mobile app block of §7, shown as available (§1). **The answer of the founder about the mobile app decides both.**
+
+Test: PUB-01 (landing) in `apps/web/e2e/m11-public.spec.ts`.

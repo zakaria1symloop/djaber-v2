@@ -42,7 +42,22 @@ test('PUB-01 — landing: header links, hero, 6 feature blocks, plans, footer, h
   await expect(page.getByTestId('feature-block')).toHaveCount(sections(features.body));
   await expect(page.getByTestId('pricing-plan')).toHaveCount(plans.length);
   const footer = page.getByTestId('public-footer');
-  for (const name of ['Conditions', 'Confidentialité', 'Supprimer mon compte', 'Statut', 'Contact']) await expect(footer.getByRole('link', { name, exact: true })).toBeVisible();
+  const links = footer.getByRole('link');
+  await expect(links).toHaveText(['Conditions', 'Confidentialité', 'Cookies', 'Règles de contenu', 'Suppression des données', 'Supprimer mon compte', 'Statut', 'Contact']);
+  await expect(footer.getByRole('group', { name: 'Application mobile' }).locator('> span')).toHaveText(['Google Play · bientôt disponible', 'App Store · bientôt disponible']);
+  await expect(footer).toContainText(`© Djaber.ai ${new Date().getFullYear()}`);
+  // one line of links on a computer; on a phone two columns that a finger can hit
+  const boxes = () => links.evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => ({ x: Math.round(r.x), y: Math.round(r.y), h: Math.round(r.height) })));
+  const size = page.viewportSize()!;
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(new Set((await boxes()).map((r) => r.y)).size).toBe(1);
+  }
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(new Set((await boxes()).map((r) => r.x)).size).toBe(2);
+  expect(Math.min(...(await boxes()).map((r) => r.h))).toBeGreaterThanOrEqual(44);
+  await noHorizontalScroll(page);
+  await page.setViewportSize(size);
   // SEO: title, description, canonical + hreflang alternates
   await expect(page).toHaveTitle(/Djaber\.ai/);
   await expect(page.locator('link[rel="alternate"][hreflang="ar"]')).toHaveAttribute('href', /\/ar$/);
