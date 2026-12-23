@@ -357,7 +357,9 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
   // PV-DJABER-02 D8 (22/12): EcoTrack groups many delivery companies — the company of the address typed (or saved), and the
   // entry of the list that address stands for; the address field below stays editable
   const ecoUrl = f.creds.baseUrl ?? '';
-  const ecoCompany = provider === 'ecotrack' ? ecotrackCompanyOf(ecoUrl.trim() ? ecoUrl : current?.baseUrl) : null;
+  // NOEST sits under EcoTrack (22/12) but has no instance address: no company list, and its own default name
+  const isNoest = provider === 'ecotrack' && platform === 'noest';
+  const ecoCompany = provider === 'ecotrack' && !isNoest ? ecotrackCompanyOf(ecoUrl.trim() ? ecoUrl : current?.baseUrl) : null;
   const ecoPick = ecotrackPickOf(ecoUrl, eco.other);
   // Yalidine ⇄ Guepex on an existing account: the saved keys move to the other host (sent with the next save / test)
   const hostChanged = !!current && current.provider === 'yalidine' && !!current.platform && platform !== current.platform;
@@ -495,7 +497,9 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
                   onChange={(p) => {
                     setPlatform(p);
                     if (!current) {
-                      set({ creds: {} });
+                      // the name a picked EcoTrack company proposed does not follow to the other platform (a typed name stays)
+                      set({ creds: {}, ...(eco.proposed && f.displayName === eco.proposed ? { displayName: '' } : {}) });
+                      setEco({ other: false, proposed: '' });
                       setTouched(false);
                     }
                     setTest(null);
@@ -509,7 +513,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
             {plat ? <FormAlert tone="info">{t(`couriers.platform.${plat.key}.hint`)}</FormAlert> : null}
             {taken ? <FormAlert tone="warning">{t('couriers.taken', { name: plat ? t(`couriers.platform.${platform}`) : t(`couriers.provider.${provider}`) })}</FormAlert> : null}
             <p className="ts-label-micro !normal-case text-text-muted">{t('couriers.fieldsHint')}</p>
-            {provider !== 'ecotrack' ? null : current ? (
+            {provider !== 'ecotrack' || isNoest ? null : current ? (
               ecoCompany ? (
                 <p className="ts-label-micro !normal-case text-text-muted" data-testid="ecotrack-company-current">
                   {t('couriers.ecotrack.company.current', { name: ecoCompany.name })}
@@ -560,7 +564,7 @@ export function CourierDialog({ open, account, provider: initial, providers, exi
               ))}
               {/* PV-DJABER-03 D7: this is the name the customers read (AI answers, « en route » message, tracking page) */}
               <Field label={t('couriers.field.displayName')} htmlFor="cr-name" error={err('displayName')} hint={t('couriers.field.displayName.hint')}>
-                <Input id="cr-name" maxLength={60} value={f.displayName} placeholder={ecoCompany?.name ?? info?.name} onChange={(e) => set({ displayName: e.target.value })} />
+                <Input id="cr-name" maxLength={60} value={f.displayName} placeholder={isNoest ? 'NOEST' : (ecoCompany?.name ?? info?.name)} onChange={(e) => set({ displayName: e.target.value })} />
               </Field>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

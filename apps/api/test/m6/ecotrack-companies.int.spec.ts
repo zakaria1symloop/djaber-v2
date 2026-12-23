@@ -31,7 +31,7 @@ describe('EcoTrack companies (D8) — POST /delivery/couriers', () => {
   it('happy path: no name typed ⇒ the account is named after the company of its address; a typed name stays; an address outside the list ⇒ « EcoTrack »', async () => {
     const owner = await asOwner(app);
     const anderson = (await owner.post('/delivery/couriers', eco('https://anderson.ecotrack.dz')).expect(201)).body.data;
-    expect(anderson).toMatchObject({ provider: 'ecotrack', displayName: 'Anderson', baseUrl: 'https://anderson.ecotrack.dz', platform: null, isActive: true, isDefault: true, credentialHints: { baseUrl: 'https://anderson.ecotrack.dz' } });
+    expect(anderson).toMatchObject({ provider: 'ecotrack', displayName: 'Anderson', baseUrl: 'https://anderson.ecotrack.dz', platform: 'ecotrack', isActive: true, isDefault: true, credentialHints: { baseUrl: 'https://anderson.ecotrack.dz' } });
     expect(JSON.stringify(anderson)).not.toContain(TOKEN);
     // the address is read as typed: capitals, a pasted /api/v1, a final slash
     expect((await owner.post('/delivery/couriers', eco('https://Rex.EcoTrack.dz/api/v1/', { displayName: null })).expect(201)).body.data).toMatchObject({ displayName: 'Rex', baseUrl: 'https://rex.ecotrack.dz' });

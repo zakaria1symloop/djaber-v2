@@ -147,24 +147,25 @@ export function ManualEntryDialog({ mode, onClose, defaultDay }: { mode: ManualM
             </Select>
           </Field>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t('cash.col.type')} htmlFor="cm-category" error={s.fieldError('category')}>
-            <Select id="cm-category" value={category} onChange={(e) => setCategory(e.target.value as CashCategory)} disabled={category === 'correction'}>
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {t(`enum.Cash.category.${c}`)}
-                </option>
-              ))}
-            </Select>
+        <Field label={t('cash.col.type')} htmlFor="cm-category" error={s.fieldError('category')}>
+          <Select id="cm-category" value={category} onChange={(e) => setCategory(e.target.value as CashCategory)} disabled={category === 'correction'}>
+            {categories.map((c) => (
+              <option key={c} value={c}>
+                {t(`enum.Cash.category.${c}`)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {/* owner's test 23/12 (live /cash): the date and the hour sat side by side inside HALF of the dialog, with a hour field of a
+            fixed width — wider than the half, so the two fields ran out of the dialog. They now share one full row, two equal
+            columns that may shrink (`minmax(0,1fr)`), at every width. */}
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3" data-testid="cash-manual-when">
+          <Field label={t('common.date')} htmlFor="cm-date" error={s.fieldError('date')}>
+            <Input id="cm-date" type="date" value={day} max={algiersDay()} onChange={(e) => setDay(e.target.value || defaultDay)} className="min-w-0 [color-scheme:dark]" />
           </Field>
-          <div className="grid grid-cols-[1fr_auto] gap-2">
-            <Field label={t('common.date')} htmlFor="cm-date" error={s.fieldError('date')}>
-              <Input id="cm-date" type="date" value={day} max={algiersDay()} onChange={(e) => setDay(e.target.value || defaultDay)} className="[color-scheme:dark]" />
-            </Field>
-            <Field label={t('cash.col.time')} htmlFor="cm-time">
-              <Input id="cm-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className="w-28 [color-scheme:dark]" />
-            </Field>
-          </div>
+          <Field label={t('cash.col.time')} htmlFor="cm-time">
+            <Input id="cm-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className="min-w-0 [color-scheme:dark]" />
+          </Field>
         </div>
         <Field label={t('cash.manual.label')} htmlFor="cm-label" required error={touched ? errs.label : s.fieldError('description')}>
           <Input id="cm-label" value={label} maxLength={500} onChange={(e) => setLabel(e.target.value)} placeholder={t('cash.manual.labelPlaceholder')} />
