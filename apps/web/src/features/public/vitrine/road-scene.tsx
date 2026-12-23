@@ -220,7 +220,7 @@ export function RoadScene() {
             <Thing photo={house} at={STOPS.house - 0.2} size={SIZE.house} />
             <Thing photo={parcel} at={PARCEL.house} size={SIZE.parcel} up={0.679} data-parcel="house" />
             <div className={s.sky} style={vars({ at: STOPS.house, y: 4.55 })}>
-              <p className="font-display text-[calc(var(--m)*1.5)] font-bold leading-none tracking-[-0.04em] rtl:pb-[0.12em] rtl:tracking-normal">{t(`${K}.end`)}</p>
+              <p className="font-display text-[calc(var(--m)*1.5)] [html[lang=en]_&]:text-[min(calc(var(--m)*1.5),15vw)] font-bold leading-none tracking-[-0.04em] rtl:pb-[0.12em] rtl:tracking-normal">{t(`${K}.end`)}</p>
               <p className="pt-[calc(var(--m)*0.2)] text-[clamp(1.05rem,calc(var(--m)*0.3),1.7rem)] font-medium">
                 {t(`${K}.end.collected`)} <Dzd value={COLLECTED} />
               </p>
