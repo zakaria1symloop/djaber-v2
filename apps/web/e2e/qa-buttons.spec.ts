@@ -1,4 +1,4 @@
-// QA sweep (on demand: QA_BUTTONS=<area>, area = merchant | admin | public) — every visible button, row-menu item, bulk
+// QA sweep (on demand: QA_BUTTONS=<area>, area = merchant | admin | backoffice | public) — every visible button, row-menu item, bulk
 // action and switch of every page is clicked once, then every button INSIDE each dialog it opens, and what each one does is
 // recorded: the dialog it opens (its title), the page it leads to (its heading), the request it sends, an answer in error,
 // a red toast, a download, a new tab. Links are collected with their target and every page reached by a link is opened.
@@ -13,7 +13,7 @@ import { login } from './support/m1';
 import { loginAdmin, modAdmin } from './support/m10-mod';
 import { QA_DIR, fullShop } from './support/qa-full-shop';
 
-const AREA = (process.env.QA_BUTTONS ?? '') as 'merchant' | 'admin' | 'public' | '';
+const AREA = (process.env.QA_BUTTONS ?? '') as 'merchant' | 'admin' | 'backoffice' | 'public' | '';
 const [SHARD, SHARDS] = (process.env.QA_SHARD ?? '0/1').split('/').map(Number) as [number, number];
 // routes may be given without the leading slash (Git Bash rewrites `/x` arguments into Windows paths)
 const ONLY = process.env.QA_ROUTES?.split(',').map((s) => s.trim()).filter(Boolean).map((r) => (r.startsWith('/') ? r : `/${r}`));
@@ -446,7 +446,7 @@ async function sweepRoute(page: Page, context: BrowserContext, route: string, sc
 }
 
 test('QA sweep: every button, menu item, bulk action and dialog button of the area is clicked once and what it does is recorded', async ({ page, request, context }) => {
-  test.skip(!AREA, 'on demand: QA_BUTTONS=merchant|admin|public');
+  test.skip(!AREA, 'on demand: QA_BUTTONS=merchant|admin|backoffice|public');
   test.setTimeout(170 * 60_000);
   page.on('dialog', (d) => void d.accept().catch(() => {}));
   page.on('pageerror', (e) => errors.push({ ...current, message: String(e).slice(0, 220) }));
@@ -491,6 +491,32 @@ test('QA sweep: every button, menu item, bulk action and dialog button of the ar
     scope = ':is(main, header)';
     start = ['/admin', '/admin/workspaces', '/admin/users', '/admin/moderation', '/admin/reports', '/admin/support', '/admin/support/canned-replies', '/admin/plans', '/admin/subscriptions', '/admin/credits', '/admin/ai', '/admin/presets', '/admin/cms', '/admin/audit', '/admin/health', '/admin/settings', '/admin/team', '/admin/viewers/products'];
     inArea = (p) => p.startsWith('/admin');
+  } else if (AREA === 'backoffice') {
+    // the new back office (docs/specs/15-back-office-v3.md): every area and every tab; a shop's record and a ticket's
+    // page are reached by their links
+    const admin = await modAdmin(request, 'super_admin', 'qabo');
+    await loginAdmin(page, admin, '/fr/backoffice');
+    scope = ':is(main, header)';
+    const tabs = (base: string, keys: string[], param = 'tab') => keys.map((k, i) => (i === 0 ? base : `${base}${base.includes('?') ? '&' : '?'}${param}=${k}`));
+    start = [
+      '/backoffice',
+      ...tabs('/backoffice/shops', ['shops', 'accounts']),
+      ...tabs('/backoffice/moderation', ['products', 'shops', 'reported', 'customers', 'ai', 'appeals', 'decisions', 'rules']),
+      ...tabs('/backoffice/support', ['tickets', 'canned', 'deletions', 'incidents']),
+      ...tabs('/backoffice/payments', ['subscriptions', 'invoices', 'to-record', 'credits', 'promos']),
+      ...tabs('/backoffice/ai', ['instructions', 'models', 'usage', 'costs', 'calculator', 'quality', 'presets', 'learning']),
+      ...tabs('/backoffice/social', ['all', 'facebook', 'instagram', 'reconnect']),
+      '/backoffice/social/meta',
+      '/backoffice/journal',
+      ...tabs('/backoffice/reports', ['overview', 'shops', 'sales', 'ai', 'delivery', 'social', 'revenue', 'customers', 'exports']),
+      ...tabs('/backoffice/settings', ['offers', 'packs', 'pricing']),
+      ...tabs('/backoffice/settings?section=contents', ['help', 'announcement', 'legal', 'email', 'plan_text', 'system_message_default', 'page']),
+      '/backoffice/settings?section=app',
+      '/backoffice/settings?section=rules',
+      '/backoffice/settings?section=team',
+      ...tabs('/backoffice/settings?section=jobs', ['failed', 'queues']),
+    ];
+    inArea = (p) => p.startsWith('/backoffice');
   } else {
     scope = 'body';
     start = ['/', '/pricing', '/features', '/help-center', '/status', '/login', '/signup', '/forgot-password', '/account/deletion'];
