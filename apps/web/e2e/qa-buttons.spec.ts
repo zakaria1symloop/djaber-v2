@@ -130,11 +130,13 @@ async function observe(page: Page, context: BrowserContext, act: () => Promise<v
   let heading: string | undefined;
   if (popup) {
     const p = popup as Page;
-    await p.waitForLoadState('domcontentloaded').catch(() => {});
+    // a new tab that turns into a file download never finishes loading: every wait on it has a limit (without one the
+    // sweep stayed on « Télécharger » of the exports list for as long as the test allowed)
+    await p.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {});
     await p.waitForTimeout(2000).catch(() => {});
     // a connect popup closes itself once its work is done
     target = p.isClosed() ? '(popup closed itself)' : p.url().replace(/[?#].*$/, '');
-    heading = p.isClosed() ? '' : await headingOf(p);
+    heading = p.isClosed() ? '' : await Promise.race([headingOf(p).catch(() => ''), new Promise<string>((r) => setTimeout(() => r(''), 5000))]);
     effect.push('new-tab');
     await p.close().catch(() => {});
   }
@@ -348,6 +350,7 @@ async function sweepRoute(page: Page, context: BrowserContext, route: string, sc
       return;
     }
     current.at = label;
+    if (process.env.QA_TRACE) console.log(`AT ${new Date().toISOString().slice(11, 19)} ${via} · ${label}`); // QA_TRACE=1: where a sweep that hangs stopped
     let r = await observe(page, context, () => probe(page).click({ timeout: 5000 }));
     if (!r.effect.length && !x.on) {
       // nothing happened: the earlier clicks may have left the page in a state where this one has nothing left to show
@@ -412,6 +415,7 @@ async function sweepRoute(page: Page, context: BrowserContext, route: string, sc
           continue;
         }
         current.at = name;
+        if (process.env.QA_TRACE) console.log(`AT ${new Date().toISOString().slice(11, 19)} menu · ${name}`);
         const m = await observe(page, context, () => target.click({ timeout: 5000 }));
         // the menu closing is not an effect by itself: only what follows counts
         rows.push({ route, ctx: 'page', label: name, via: 'menu', ...m, effect: m.effect.filter((e) => e !== 'page-changed' || m.effect.length > 1) });
