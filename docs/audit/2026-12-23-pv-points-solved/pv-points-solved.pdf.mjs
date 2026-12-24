@@ -13,7 +13,7 @@ await page.goto(pathToFileURL(resolve(here, 'PV-POINTS-SOLVED.html')).href);
 await page.pdf({
   path: resolve(here, 'PV-POINTS-SOLVED.pdf'), format: 'A4', landscape: true, printBackground: true, displayHeaderFooter: true,
   headerTemplate: '<span></span>',
-  footerTemplate: '<div style="font-size:7pt;color:#777;width:100%;padding:0 12mm;display:flex;justify-content:space-between;font-family:Segoe UI,Arial"><span>SYMLOOP — Sétif, Algeria</span><span>Djaber — points of PV-DJABER-01 and PV-DJABER-03, solved · 23/12/2026 · page <span class="pageNumber"></span> / <span class="totalPages"></span></span></div>',
+  footerTemplate: '<div style="font-size:7pt;color:#777;width:100%;padding:0 12mm;display:flex;justify-content:space-between;font-family:Segoe UI,Arial"><span>SYMLOOP — Sétif, Algeria</span><span>Djaber — points of PV-DJABER-01 and PV-DJABER-03, solved · updated 24/12/2026 · page <span class="pageNumber"></span> / <span class="totalPages"></span></span></div>',
   margin: { top: '12mm', bottom: '14mm', left: '12mm', right: '12mm' },
 });
 // Page pictures for a visual check (not committed: see .gitignore of the folder).
