@@ -15,5 +15,5 @@ export type LedgerPage = { rows: LedgerRow[]; total: number };
 
 export const LEDGER_ACTIONS: readonly LedgerAction[] = CreditActionValues;
 /** Actions offered by the filter: the reserve / release pair of a run is bookkeeping, shown in the table only. */
-export const FILTER_ACTIONS: LedgerAction[] = ['text_reply', 'image_recognition', 'voice_transcription', 'renewal', 'pack_purchase', 'grant', 'store_refund', 'adjustment'];
+export const FILTER_ACTIONS: LedgerAction[] = ['text_reply', 'image_recognition', 'voice_transcription', 'cart_reminder', 'renewal', 'pack_purchase', 'grant', 'store_refund', 'adjustment'];
 export const BUCKETS: Bucket[] = ['plan', 'pack'];

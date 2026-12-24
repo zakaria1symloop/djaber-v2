@@ -750,6 +750,7 @@
  "notification.job.finished.orderImport.title": "انتهى الاستيراد · الطلبات المستوردة: {imported} · الأسطر المتجاهَلة: {skipped}",
  "notification.job.finished.orderImport.body": "{skipped, plural, =0 {} other {نزّل تقرير الأخطاء لتصحيح الأسطر (#).}}",
  "customer.cartReminder": "مرحبًا 👋 طلبك عند {shop} لم يُؤكَّد بعد. هل تريد إتمامه؟ يكفي أن تردّ هنا.",
+ "customer.cartReminderSecond": "مرحبًا 👋 طلبك عند {shop} ما زال في انتظارك. هل تريد تأكيده؟ يكفي أن تردّ هنا.",
  "customer.cartReminderLast": "مرحبًا 👋 تذكير أخير: طلبك عند {shop} في انتظار تأكيدك. أجب بـ «نعم» لتأكيده، أو أخبرنا بما تريد تغييره.",
  "notification.subscription.trial_extended.plan.title": "خطتك الآن هي {plan}",
  "notification.subscription.trial_extended.plan.body": "غيّر Djaber خطتك. الفترة الحالية حتى {date}: لا توجد فاتورة للدفع قبل هذا التاريخ.",

@@ -551,6 +551,29 @@ export const moderationAiInstructionsOf = (value: unknown): string => {
   return typeof t === 'string' ? t.trim().slice(0, MODERATION_AI_INSTRUCTIONS_MAX) : '';
 };
 /**
+ * PV-DJABER-01 D4 (owner decision 24/12/2026: « configurable for the client and paid », « the admin decides in the back
+ * office ») — how the shops pay for the reminders sent to a silent customer (shop option `cartReminders`):
+ * `creditsPerReminder` credits are taken for each reminder sent (0 = free); `planOnly` reserves the reminders to the plans
+ * that carry the feature `cart_reminders`. Both may be on. No row ⇒ 1 credit per reminder, every plan.
+ */
+export const CART_REMINDERS_FEATURE = 'cart_reminders';
+export const CART_REMINDER_CREDITS_MAX = 50;
+export const CartRemindersPolicySchema = z
+  .object({
+    creditsPerReminder: z.number({ invalid_type_error: 'validation.invalid', required_error: 'validation.required' }).int('validation.invalid').min(0, 'validation.range').max(CART_REMINDER_CREDITS_MAX, 'validation.range'),
+    planOnly: z.boolean({ invalid_type_error: 'validation.invalid', required_error: 'validation.required' }),
+  })
+  .strict();
+export type CartRemindersPolicy = z.infer<typeof CartRemindersPolicySchema>;
+export const DEFAULT_CART_REMINDERS_POLICY: CartRemindersPolicy = { creditsPerReminder: 1, planOnly: false };
+/** The stored policy; no row or another shape ⇒ the default. */
+export const cartRemindersPolicyOf = (value: unknown): CartRemindersPolicy => {
+  const r = CartRemindersPolicySchema.safeParse(value);
+  return r.success ? r.data : DEFAULT_CART_REMINDERS_POLICY;
+};
+/** What a shop sees of the policy with its own plan: the price of a reminder and whether its plan may use them. */
+export type CartRemindersInfo = { creditsPerReminder: number; planOnly: boolean; included: boolean };
+/**
  * PV-DJABER-02 D12 (22/12) — where a customer who rated an order 4 or 5 is invited to review Djaber: its Facebook page, its
  * Android app, its iOS app. Each link is an `https://` address or empty (an empty link is left out of the message; the three
  * empty ⇒ no invitation). 200 characters at most: the three links travel in one Messenger / Instagram text.
@@ -585,7 +608,7 @@ export const reviewLinksSet = (value: unknown): { key: ReviewLinkKey; url: strin
   });
 };
 /** `impersonation` (spec 15 §4): the four switches of what an administrator may do inside a shop — all off until saved. */
-export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'moderation_ai_instructions', 'review_links', 'impersonation'] as const;
+export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'moderation_ai_instructions', 'review_links', 'impersonation', 'cart_reminders'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
   limits: PlatformLimitsSchema,
@@ -595,6 +618,7 @@ export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
   moderation_ai_instructions: ModerationAiInstructionsSchema,
   review_links: ReviewLinksSchema,
   impersonation: ImpersonationPolicySchema,
+  cart_reminders: CartRemindersPolicySchema,
 };
 /**
  * Optimistic check of the ADM-13 writes (api-contract §1.8; fix 22/12, PFS-018 — two tabs: the second save undid the first

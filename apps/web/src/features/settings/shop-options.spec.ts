@@ -4,7 +4,7 @@ import { DEFAULT_SHOP_OPTIONS, getMessages, isAnnouncementLink, SHOP_OPTION_CHOI
 import { describe, expect, it } from 'vitest';
 import { makeT } from '@/lib/format-message';
 import { SETTINGS_NAV } from './nav';
-import { changedOptions, hasUnsavedOptions, isDefaultChoice, OPTION_TEXT_PARAMS, optionKeys, optionsPatchBody, shownOptions } from './shop-options';
+import { cartRemindersNote, changedOptions, hasUnsavedOptions, isDefaultChoice, OPTION_TEXT_PARAMS, optionKeys, optionsPatchBody, shownOptions } from './shop-options';
 
 const saved: ShopOptions = { ...DEFAULT_SHOP_OPTIONS };
 
@@ -124,5 +124,32 @@ describe('shop options — entry of the settings menu', () => {
     const i = SETTINGS_NAV.findIndex((n) => n.href === '/settings/stock-mode');
     expect(SETTINGS_NAV[i + 1]).toEqual({ key: 'nav.settings.options', href: '/settings/options', permission: SETTINGS_NAV[i]!.permission });
     expect(isAnnouncementLink('/settings/options')).toBe(true);
+  });
+});
+
+describe('shop options — « Relances d\'un client silencieux » (PV-01 D4, owner decision 24/12/2026)', () => {
+  it('is off by default and offers none, 1, 2 or 3', () => {
+    expect(SHOP_OPTION_CHOICES.cartReminders).toEqual(['off', 'one', 'two', 'three']);
+    expect(DEFAULT_SHOP_OPTIONS.cartReminders).toBe('off');
+    expect(isDefaultChoice('cartReminders', 'off')).toBe(true);
+  });
+  it('says what a reminder costs, and closes the choices the plan does not include', () => {
+    expect(cartRemindersNote(undefined)).toBeNull();
+    expect(cartRemindersNote({ creditsPerReminder: 2, planOnly: false, included: true })).toEqual({ key: 'settings.options.cartReminders.price.paid', params: { credits: 2 }, tone: 'muted', locked: [] });
+    expect(cartRemindersNote({ creditsPerReminder: 0, planOnly: true, included: true })).toEqual({ key: 'settings.options.cartReminders.price.free', tone: 'muted', locked: [] });
+    expect(cartRemindersNote({ creditsPerReminder: 2, planOnly: true, included: false })).toEqual({ key: 'settings.options.cartReminders.price.notIncluded', tone: 'warning', locked: ['one', 'two', 'three'] });
+  });
+  it('the texts give the hours and the price in the three languages', () => {
+    for (const locale of ['fr', 'ar', 'en'] as const) {
+      const t = makeT(locale, getMessages(locale));
+      for (const choice of SHOP_OPTION_CHOICES.cartReminders) {
+        const text = t(optionKeys.choiceDescription('cartReminders', choice), OPTION_TEXT_PARAMS.cartReminders);
+        expect(text).not.toMatch(/[{}]|^settings\./);
+      }
+      expect(t('settings.options.cartReminders.price.paid', { credits: 2 })).not.toMatch(/[{}#]/);
+    }
+    const fr = makeT('fr', getMessages('fr'));
+    expect(fr(optionKeys.choiceDescription('cartReminders', 'three'), OPTION_TEXT_PARAMS.cartReminders)).toBe('Après 1 h, après 6 h, puis une dernière vers 23 h, juste avant la fin des 24 h.');
+    expect(fr('settings.options.cartReminders.price.paid', { credits: 1 })).toBe("Payant : 1 crédit par relance envoyée, pris sur vos crédits. Sans crédits, la relance n'est pas envoyée.");
   });
 });

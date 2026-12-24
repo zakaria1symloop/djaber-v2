@@ -40,6 +40,7 @@ import { errorMessage, fieldError, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { relativeTime } from '@/lib/time';
 import { withImpersonationSwitch } from './logic';
+import { CartRemindersPanel } from './reminders-panel';
 import { useSectionEyebrow } from './parts';
 
 export function RulesSection() {
@@ -275,6 +276,7 @@ export function RulesSection() {
               />
             ) : null}
             <ReviewLinksPanel value={formReviewLinks} onChange={editReviewLinks} error={errors.reviewLinks} fieldErrors={errors} />
+            <CartRemindersPanel settings={settings.data} write={write.allowed} />
           </div>
           <div className="flex min-w-0 flex-col gap-5">
             <EnterShopPanel data={settings.data} />

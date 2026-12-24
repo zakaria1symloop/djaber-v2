@@ -1,7 +1,7 @@
 // Pure rules of « Configuration » (docs/specs/15-back-office-v3.md §5.10). No business rule lives here: the API gives the
 // states and the figures; these helpers read the address (section, sub-tab), filter / sort / page the short lists the
 // API returns whole (offers, packs, price lists, team, queues) and map records to the words of the columns.
-import { IMPERSONATION_SWITCHES, PLATFORM_PERMISSIONS, type CreditPackAdminDto, type ImpersonationPolicy, type PlanAdminDto, type PlatformInvitationDto, type PlatformMemberDto, type PlatformPermission, type PlatformTeamDto, type QueueHealthDto } from '@djaber/shared';
+import { CART_REMINDER_CREDITS_MAX, IMPERSONATION_SWITCHES, PLATFORM_PERMISSIONS, type CartRemindersPolicy, type CreditPackAdminDto, type ImpersonationPolicy, type PlanAdminDto, type PlatformInvitationDto, type PlatformMemberDto, type PlatformPermission, type PlatformTeamDto, type QueueHealthDto } from '@djaber/shared';
 import { parseSort, type FilterValue, type ListState } from '@/lib/list-state';
 import { BO_SETTINGS_READ, BO_SETTINGS_SECTIONS, BO_SETTINGS_TABS, type BoSettingsSection } from './specs';
 
@@ -199,6 +199,20 @@ export const roleCapabilities = (role: string): string[] => ROLE_CAPABILITIES.fi
 /* ---------- Règles & limites: « Interdit à l'administrateur dans une boutique » ---------- */
 /** The policy with one switch moved; the other three keep their value (the whole value is saved as one version). */
 export const withImpersonationSwitch = (policy: ImpersonationPolicy, key: (typeof IMPERSONATION_SWITCHES)[number], on: boolean): ImpersonationPolicy => ({ ...policy, [key]: on });
+
+/* ---------- Règles & limites: « Relances des clients » (PV-01 D4, 24/12/2026) ---------- */
+export type RemindersForm = { credits: string; planOnly: boolean };
+/**
+ * What the dialog may save: the credits are a whole number from 0 to the limit (« 1,5 », « -1 », « abc », nothing ⇒ invalid);
+ * the same values as the ones in force are no change.
+ */
+export const remindersForm = (form: RemindersForm, current: CartRemindersPolicy): { value: CartRemindersPolicy | null; blocked: 'invalid' | 'unchanged' | null } => {
+  const raw = form.credits.trim();
+  const n = /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > CART_REMINDER_CREDITS_MAX) return { value: null, blocked: 'invalid' };
+  const value = { creditsPerReminder: n, planOnly: form.planOnly };
+  return { value, blocked: value.creditsPerReminder === current.creditsPerReminder && value.planOnly === current.planOnly ? 'unchanged' : null };
+};
 
 /* ---------- Tâches en échec ---------- */
 /** `?sheet=` of a failed job: `<queue>:<job id>` — a queue name holds no colon, a job id may. */

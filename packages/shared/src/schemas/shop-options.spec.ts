@@ -13,6 +13,7 @@ describe('shop options (owner decision 21/12/2026)', () => {
       shippedWhen: 'parcel_created',
       autoSendScope: 'confirm_action',
       courierQuestion: 'office', // PV-03 D6 / D9
+      cartReminders: 'off', // PV-01 D4 (owner decision 24/12): paid, so nothing is sent until the shop chooses
     });
   });
 

@@ -9,7 +9,7 @@ import { actionLabelKey, creditsTone, grantSource, signedCredits } from '@/featu
 import { Link } from '@/i18n/navigation';
 import { useLocaleCode, useT } from '@/lib/i18n';
 
-const QUERY = { page: 1, pageSize: 4, action: ['text_reply', 'image_recognition', 'voice_transcription', 'renewal', 'pack_purchase', 'grant', 'store_refund', 'adjustment'] };
+const QUERY = { page: 1, pageSize: 4, action: ['text_reply', 'image_recognition', 'voice_transcription', 'cart_reminder', 'renewal', 'pack_purchase', 'grant', 'store_refund', 'adjustment'] };
 
 export function RecentLedger() {
   const t = useT();

@@ -74,7 +74,7 @@ export const signedCredits = (n: number, format: (abs: number) => string): strin
 export const creditsTone = (n: number): 'success' | 'neutral' => (n > 0 ? 'success' : 'neutral');
 /** Rows that only book a reservation (and its release): drawn muted, they do not change what was consumed. */
 export const isBookkeeping = (r: Pick<LedgerRow, 'kind' | 'action'>): boolean => r.kind === 'reserved' || r.kind === 'release' || r.action === 'reserve' || r.action === 'release';
-const KNOWN: ReadonlySet<string> = new Set<LedgerAction>(['text_reply', 'image_recognition', 'voice_transcription', 'reserve', 'release', 'renewal', 'pack_purchase', 'grant', 'store_refund', 'adjustment']);
+const KNOWN: ReadonlySet<string> = new Set<LedgerAction>(['text_reply', 'image_recognition', 'voice_transcription', 'cart_reminder', 'reserve', 'release', 'renewal', 'pack_purchase', 'grant', 'store_refund', 'adjustment']);
 /** i18n key of the action pill; a value this build does not know is shown as sent. */
 export const actionLabelKey = (action: string): string | null => (KNOWN.has(action) ? `enum.CreditLedger.action.${action}` : null);
 /**

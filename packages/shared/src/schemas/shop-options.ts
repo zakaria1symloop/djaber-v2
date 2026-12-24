@@ -27,6 +27,12 @@ export const SHOP_OPTION_CHOICES = {
    * order delivered to an office only (the default — a home delivery then takes the cheapest company), never, or for every order.
    */
   courierQuestion: ['office', 'off', 'always'],
+  /**
+   * PV-DJABER-01 D4 (owner decision 24/12/2026): the reminders sent to a customer who received the recap of an order and went
+   * silent — none (the default: each reminder is paid by the shop, so nothing is sent until the shop chooses), or 1, 2 or 3 per
+   * silence, all inside the 24 h during which Meta lets the page write (`CART_REMINDER_HOURS`).
+   */
+  cartReminders: ['off', 'one', 'two', 'three'],
 } as const;
 
 export type ShopOptionKey = keyof typeof SHOP_OPTION_CHOICES;
@@ -40,7 +46,7 @@ export const DEFAULT_SHOP_OPTIONS = Object.fromEntries(SHOP_OPTION_KEYS.map((k) 
 export const SHOP_OPTION_SECTIONS: { section: 'stock' | 'orders' | 'ai'; keys: ShopOptionKey[] }[] = [
   { section: 'stock', keys: ['reservedStockRemoval'] },
   { section: 'orders', keys: ['unfinishedOrderRows', 'shippedWhen', 'autoSendScope'] },
-  { section: 'ai', keys: ['delayNotice', 'suggestionCount', 'packOffer', 'outOfStockInList', 'courierQuestion'] },
+  { section: 'ai', keys: ['delayNotice', 'suggestionCount', 'packOffer', 'outOfStockInList', 'courierQuestion', 'cartReminders'] },
 ];
 
 const choice = <K extends ShopOptionKey>(k: K) => z.enum(SHOP_OPTION_CHOICES[k] as unknown as [string, ...string[]], { errorMap: () => ({ message: 'validation.invalid' }) });
@@ -62,6 +68,14 @@ export const completeShopOptions = (stored: unknown): ShopOptions => {
   return out as ShopOptions;
 };
 
+/** `cartReminders`: how many reminders a silence of the customer gets. */
+export const CART_REMINDER_COUNT: Record<ShopOptions['cartReminders'], number> = { off: 0, one: 1, two: 2, three: 3 };
+/**
+ * When each reminder leaves, in hours after the customer's last message: the first after 1 h, the last between 22 h 30 and
+ * 23 h 30 (Meta closes the conversation at 24 h and the page's own messages do not reopen it), the one in between after 6 h.
+ * One reminder = the first; two = the first and the last; three = the three.
+ */
+export const CART_REMINDER_HOURS = { first: 1, middle: 6, last: 23 } as const;
 /** `unfinishedOrderRows: 'per_request'`: after this silence of the customer, their next request opens a new row. */
 export const UNFINISHED_ORDER_NEW_REQUEST_HOURS = 6;
 /** `suggestionCount: 'per_day'`: the rolling window, in hours. */

@@ -57,7 +57,7 @@ export const presetBlockingLocales = (missing: readonly string[]): ('fr' | 'ar')
 export const unknownPresetVariables = (prompt: string): string[] =>
   [...new Set([...prompt.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)].map((m) => m[1]!))].filter((v) => !(PRESET_PROMPT_VARIABLES as readonly string[]).includes(v));
 /** Plan feature flags drawn on ADM-04 (`Plan.features`). */
-export const PLAN_FEATURES = ['voice_notes', 'image_recognition', 'google_sheets', 'couriers', 'api_keys', 'webhooks', 'advanced_stock', 'scheduled_reports', 'instagram', 'priority_support'] as const;
+export const PLAN_FEATURES = ['voice_notes', 'image_recognition', 'google_sheets', 'couriers', 'api_keys', 'webhooks', 'advanced_stock', 'scheduled_reports', 'instagram', 'priority_support', 'cart_reminders'] as const;
 
 // --- helpers -----------------------------------------------------------------------------------------------------------------
 const id = z.string({ required_error: 'validation.required', invalid_type_error: 'validation.id' }).uuid('validation.id');

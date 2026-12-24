@@ -276,6 +276,33 @@ export class CreditService implements OnModuleInit {
     return outer ? work(outer) : prisma.$transaction((db) => work(db as Tx));
   }
 
+  /**
+   * A fixed-price action that is not an AI run (owner decision 24/12/2026, PV-01 D4: a reminder sent to a silent customer),
+   * inside the caller's transaction so the debit and what it pays for are written together or not at all. `already`: this
+   * key was charged before (nothing written); `insufficient`: the balance (plan + packs) cannot cover it (nothing written).
+   */
+  async chargeIn(tx: Tx, workspaceId: string, action: Extract<CreditAction, 'cart_reminder'>, cost: number, o: { key: string; conversationId?: string | null; channelId?: string | null }): Promise<'charged' | 'already' | 'insufficient'> {
+    await this.lock(tx, workspaceId);
+    if (await tx.creditLedger.findUnique({ where: { idempotencyKey: o.key }, select: { id: true } })) return 'already';
+    const before = await this.balanceIn(tx, workspaceId);
+    if (!before.unlimited && before.total < cost) return 'insufficient';
+    // D40: plan credits first, packs once the plan part cannot cover it
+    const bucket: CreditBucket = before.unlimited || before.plan >= cost ? 'plan' : 'pack';
+    await tx.creditLedger.create({
+      data: { workspaceId, periodStart: bucket === 'plan' ? before.periodStart : null, bucket, action, kind: 'debit', credits: -cost, balanceAfter: before.unlimited ? 0 : before.total - cost, conversationId: o.conversationId ?? null, channelId: o.channelId ?? null, idempotencyKey: o.key },
+    });
+    this.metrics?.creditsDebited.inc(cost);
+    const after = await this.balanceIn(tx, workspaceId);
+    await this.emit(tx, workspaceId, after, o.key);
+    if (!after.unlimited && after.planLimit > 0) {
+      const was = before.planUsed / after.planLimit;
+      const is = after.planUsed / after.planLimit;
+      if (was < 0.8 && is >= 0.8) await this.notifications.emit(tx, { type: 'credits_80', workspaceId, key: `credits_80:${workspaceId}:${after.periodStart.toISOString()}`, data: { used: after.planUsed, limit: after.planLimit } });
+    }
+    if (after.exhausted) await this.notifyExhausted(tx, workspaceId, after);
+    return 'charged';
+  }
+
   /** Gives the reservation of a run back (provider error, malformed output, aborted or reaped run). Safe to call twice. */
   async release(run: Pick<RunRef, 'id' | 'workspaceId'>, outer?: Tx): Promise<number> {
     const work = async (tx: Tx) => {

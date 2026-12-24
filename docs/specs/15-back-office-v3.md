@@ -369,8 +369,16 @@ sub-tabs in `?tab=`, one table per section or sub-tab:
   `?sheet=<queue>:<id>`; « Relancer » (existing, `admin.health.replay`), « Écarter »
   (`POST admin/bo/settings/failed-jobs/:jobId/discard { queue }`, `admin.health.write`, audit `queue.discard`; a job
   that is not failed ⇒ `409 CONFLICT`).
-Left out (not in the platform): certitude slider, « sous surveillance après N refus », customer reminders and their
-delays, « demander une note après la livraison », « 2FA obligatoire », password attempts, limits the platform does not
+- **« Relances des clients silencieux »** (Règles & limites; PV-DJABER-01 D4, owner decision 24/12/2026 — no Figma frame:
+  built with the panel and dialog of the same tab): two lines — « Crédits par relance envoyée » (chip « N CRÉDIT(S) » or
+  « GRATUIT ») and « Réservées à certaines offres » (chip « OFFRES CHOISIES » / « TOUTES LES OFFRES ») — and « Modifier »
+  (`admin.settings.write`): a dialog with the number of credits (0–50), the switch, a warning when the switch is turned on
+  (« Vérifiez d'abord qu'au moins une offre porte « Relances clients » … »), and the reason. Saved with
+  `PUT /admin/settings/cart_reminders { value: { creditsPerReminder, planOnly }, reason, version }` (03 PFS-09); `409` ⇒ the
+  panel reads the setting again, the typed values stay. The feature « Relances clients » (`cart_reminders`) is one more
+  chip of the plan form (Offres). Each shop chooses its number of reminders itself (03 §20 SET `cartReminders`).
+Left out (not in the platform): certitude slider, « sous surveillance après N refus », the delays of the customer
+reminders (fixed: 1 h, 6 h, about 23 h — their price is the panel « Relances des clients silencieux » above), « demander une note après la livraison », « 2FA obligatoire », password attempts, limits the platform does not
 have, maintenance scopes « boutiques » / « IA seulement », importance of the banner, expiry / margin of a pack, tiles
 « réussies 24 h » / « délai moyen » of the jobs, « prévenir la boutique ».
 

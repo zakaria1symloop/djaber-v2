@@ -534,6 +534,7 @@
  "admin.plans.feature.image_recognition": "Photo",
  "admin.plans.feature.instagram": "Instagram",
  "admin.plans.feature.priority_support": "Support prioritaire",
+ "admin.plans.feature.cart_reminders": "Relances clients",
  "admin.plans.feature.scheduled_reports": "Rapports programmés",
  "admin.plans.feature.voice_notes": "Vocal",
  "admin.plans.feature.webhooks": "Webhooks",

@@ -77,6 +77,7 @@
   "public.pricing.feature.api_keys": "API",
   "public.pricing.feature.webhooks": "Webhooks",
   "public.pricing.feature.priority_support": "Support prioritaire",
+  "public.pricing.feature.cart_reminders": "Relances des clients silencieux",
   "public.help.title": "Centre d’aide",
   "public.help.sub": "Guides pour configurer votre page, votre agent IA, vos commandes et votre stock.",
   "public.help.search.label": "Rechercher un guide",

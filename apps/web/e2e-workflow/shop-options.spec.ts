@@ -8,7 +8,7 @@ import { adjust, api, said } from './support/stock';
 
 const DEFAULTS: Record<string, string> = {
   reservedStockRemoval: 'warn', unfinishedOrderRows: 'per_request', shippedWhen: 'parcel_created', autoSendScope: 'confirm_action',
-  delayNotice: 'off', suggestionCount: 'per_order', packOffer: 'per_draft', outOfStockInList: 'hidden', courierQuestion: 'office',
+  delayNotice: 'off', suggestionCount: 'per_order', packOffer: 'per_draft', outOfStockInList: 'hidden', courierQuestion: 'office', cartReminders: 'off',
 };
 
 test.describe('Shop options', () => {
@@ -21,10 +21,10 @@ test.describe('Shop options', () => {
 
   wfCase(
     {
-      id: 'OPT-001', area: 'screens', kind: 'workflow', title: 'Settings › Options: 9 options with their defaults; a change is saved, kept after a reload, and stays in this shop',
+      id: 'OPT-001', area: 'screens', kind: 'workflow', title: 'Settings › Options: 10 options with their defaults; a change is saved, kept after a reload, and stays in this shop',
       factors: { role: 'owner', screen: '/settings/options', change: 'delayNotice off → on, shippedWhen → picked_up', otherShop: 'untouched' },
-      steps: ['Open Paramètres › Options', 'Read the 9 options and the choice ticked in each', 'Choose « Prévenir le client » and « Au ramassage par le transporteur »', 'Save, reload', 'Read the options of another shop'],
-      expected: '9 options, each on its default (first choice, tagged « Par défaut »); the save button is off until a choice changes; after saving and reloading the two new choices are ticked; the other shop still has the defaults.',
+      steps: ['Open Paramètres › Options', 'Read the 10 options and the choice ticked in each', 'Choose « Prévenir le client » and « Au ramassage par le transporteur »', 'Save, reload', 'Read the options of another shop'],
+      expected: '10 options, each on its default (first choice, tagged « Par défaut »); the save button is off until a choice changes; after saving and reloading the two new choices are ticked; the other shop still has the defaults.',
       spec: 'docs/specs/03-functional-modules.md §20 « Options de la boutique »',
     },
     async ({ browser, request, rec }) => {
@@ -52,7 +52,7 @@ test.describe('Shop options', () => {
       expect(first).toEqual(DEFAULTS);
       expect(offBefore).toBe(true);
       expect(text).not.toMatch(/settings\.options\.|undefined|\{\w+\}/);
-      expect((text.match(/par défaut/gi) ?? []).length).toBe(9); // the tag is shown in capitals
+      expect((text.match(/par défaut/gi) ?? []).length).toBe(10); // the tag is shown in capitals — 10 since 24/12/2026 (« Relances d'un client silencieux », PV-01 D4)
       expect(after).toEqual({ ...DEFAULTS, delayNotice: 'on', shippedWhen: 'picked_up' });
       expect([mine.delayNotice, mine.shippedWhen, theirs.delayNotice, theirs.shippedWhen]).toEqual(['on', 'picked_up', 'off', 'parcel_created']);
     },

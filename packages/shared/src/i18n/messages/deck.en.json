@@ -750,6 +750,7 @@
  "notification.job.finished.orderImport.title": "Import finished · orders imported: {imported} · rows skipped: {skipped}",
  "notification.job.finished.orderImport.body": "{skipped, plural, =0 {} other {Download the error report to fix the skipped rows (#).}}",
  "customer.cartReminder": "Hello 👋 Your order at {shop} is not confirmed yet. Would you like to complete it? Just reply here.",
+ "customer.cartReminderSecond": "Hello 👋 Your order at {shop} is still waiting for you. Would you like to confirm it? Just reply here.",
  "customer.cartReminderLast": "Hello 👋 Last reminder: your order at {shop} is waiting for your confirmation. Reply “yes” to confirm it, or tell us what you would like to change.",
  "notification.subscription.trial_extended.plan.title": "Your plan is now {plan}",
  "notification.subscription.trial_extended.plan.body": "Djaber changed your plan. Current period until {date}: no invoice to pay before that date.",

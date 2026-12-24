@@ -184,7 +184,7 @@ export class AdminOverviewService implements OnModuleInit {
     const trialsDue = { status: 'trial' as const, trialEndsAt: { gte: now, lt: new Date(now.getTime() + 7 * DAY) } };
     const [byPlan, top, trials, incidents, trialByPlan, trialsTotal, usersTotal, suspensionProposed] = await Promise.all([
       prisma.subscription.groupBy({ by: ['planId'], where: { status: { in: [...CURRENT_STATUSES] } }, _count: { _all: true } }),
-      prisma.$queryRaw<{ workspaceId: string; credits: bigint }[]>`SELECT "workspaceId", -sum("credits") AS credits FROM "CreditLedger" WHERE "kind" = 'debit' AND "action" IN ('text_reply', 'image_recognition', 'voice_transcription') AND "createdAt" >= ${gte} GROUP BY "workspaceId" ORDER BY credits DESC LIMIT 5`,
+      prisma.$queryRaw<{ workspaceId: string; credits: bigint }[]>`SELECT "workspaceId", -sum("credits") AS credits FROM "CreditLedger" WHERE "kind" = 'debit' AND "action" IN ('text_reply', 'image_recognition', 'voice_transcription', 'cart_reminder') AND "createdAt" >= ${gte} GROUP BY "workspaceId" ORDER BY credits DESC LIMIT 5`,
       prisma.subscription.findMany({ where: trialsDue, include: { workspace: { select: { id: true, name: true } } }, orderBy: { trialEndsAt: 'asc' }, take: TRIALS_LISTED }),
       prisma.incident.findMany({ where: { OR: [{ resolvedAt: null }, { resolvedAt: { gte } }], startedAt: { lt: now } }, select: { startedAt: true, resolvedAt: true, severity: true, components: true } }),
       // tester 02/12 point 24: the plan counts beside the MRR held the trials, which pay nothing — said apart

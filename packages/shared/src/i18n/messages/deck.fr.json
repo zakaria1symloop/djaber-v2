@@ -750,6 +750,7 @@
  "notification.job.finished.orderImport.title": "Import terminé · commandes importées : {imported} · lignes ignorées : {skipped}",
  "notification.job.finished.orderImport.body": "{skipped, plural, =0 {} other {Téléchargez le rapport d'erreurs pour corriger les lignes ignorées (#).}}",
  "customer.cartReminder": "Bonjour 👋 Votre commande chez {shop} n’est pas encore confirmée. Voulez-vous la finaliser ? Répondez simplement ici.",
+ "customer.cartReminderSecond": "Bonjour 👋 Votre commande chez {shop} vous attend toujours. Souhaitez-vous la confirmer ? Répondez simplement ici.",
  "customer.cartReminderLast": "Bonjour 👋 Dernier rappel : votre commande chez {shop} attend votre confirmation. Répondez « oui » pour la confirmer, ou dites-nous ce que vous voulez changer.",
  "notification.subscription.trial_extended.plan.title": "Votre plan est maintenant {plan}",
  "notification.subscription.trial_extended.plan.body": "Djaber a changé votre plan. Période en cours jusqu'au {date} : aucune facture à régler avant cette date.",

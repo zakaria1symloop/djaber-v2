@@ -3,6 +3,7 @@
 import { IMPERSONATION_POLICY_DEFAULTS, PLATFORM_PERMISSIONS, type CreditPackAdminDto, type PlanAdminDto, type PlatformPermission, type PlatformTeamDto, type QueueHealthDto } from '@djaber/shared';
 import { describe, expect, it } from 'vitest';
 import { listQueryString, parseListState, type ListState } from '@/lib/list-state';
+import { remindersForm } from './logic';
 import {
   OFFERS_LOCAL,
   PACKS_LOCAL,
@@ -269,5 +270,21 @@ describe('failed jobs and queues', () => {
     expect(names({ sort: 'lastSuccess' })).toEqual(['payments', 'courier', 'media']);
     expect(BO_QUEUES_LIST.sorts).toContain('lastSuccess');
     expect(BO_QUEUES_LIST.filters).toMatchObject({ from: 'date', to: 'date' });
+  });
+});
+
+describe('Règles & limites — « Relances des clients silencieux » (PV-01 D4, 24/12/2026)', () => {
+  const current = { creditsPerReminder: 1, planOnly: false };
+  it('reads a whole number of credits from 0 to 50', () => {
+    expect(remindersForm({ credits: '3', planOnly: false }, current)).toEqual({ value: { creditsPerReminder: 3, planOnly: false }, blocked: null });
+    expect(remindersForm({ credits: ' 0 ', planOnly: true }, current)).toEqual({ value: { creditsPerReminder: 0, planOnly: true }, blocked: null });
+    expect(remindersForm({ credits: '50', planOnly: false }, current).blocked).toBeNull();
+  });
+  it('refuses nothing, a decimal, a negative, letters, or more than the limit', () => {
+    for (const credits of ['', '1,5', '1.5', '-1', 'abc', '51', '1000']) expect(remindersForm({ credits, planOnly: false }, current)).toEqual({ value: null, blocked: 'invalid' });
+  });
+  it('the values in force are no change', () => {
+    expect(remindersForm({ credits: '1', planOnly: false }, current).blocked).toBe('unchanged');
+    expect(remindersForm({ credits: '1', planOnly: true }, current).blocked).toBeNull();
   });
 });

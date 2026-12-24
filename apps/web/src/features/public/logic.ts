@@ -104,6 +104,8 @@ const FEATURE_GROUPS: readonly (readonly string[])[] = [
   ['google_sheets', 'couriers'],
   ['advanced_stock', 'scheduled_reports'],
   ['api_keys', 'webhooks', 'priority_support'],
+  // PV-01 D4 (24/12/2026): shown only by the plans that carry the reminders
+  ['cart_reminders'],
 ];
 
 /**

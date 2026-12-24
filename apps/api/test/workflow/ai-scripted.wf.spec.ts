@@ -6,6 +6,7 @@
 //
 // One wfCase = one row of the report matrix. EXPECTED comes from docs/specs or from the client points (00-known-points.md) and was
 // written before the first run. TEST ONLY: a failing case of kind `bug` / `workflow` is a result, not something to fix here.
+import { TenantResolver } from '../../src/core/tenancy/tenant.resolver';
 import { CartReminderService } from '../../src/modules/messaging/cart-reminder.service';
 import type { FakeScript } from '../../src/modules/ai/provider/fake-ai.gateway';
 import { createTestApp, type TestApp } from '../support/app';
@@ -1136,8 +1137,26 @@ describe('F. « où est ma commande »', () => {
 });
 
 // --- G. timed messages: the reminders of a recap not confirmed, the review after delivery --------------------------------------------
-const SPEC_REMINDER = 'docs/specs/03-functional-modules.md rows 29/11 (PV-DJABER-01 R5 + D4: reminder after 1 h, up to 3 h; last reminder 22 h 30 – 23 h 30) and 02/12 (client row 101)';
-const reminders = (sent: { payload: unknown; text: string | null }[]) => sent.filter((m) => ['cartReminder', 'cartReminderLast'].includes(templateOf(m) ?? ''));
+const SPEC_REMINDER = 'docs/specs/03-functional-modules.md rows 29/11 (PV-DJABER-01 R5 + D4: reminder after 1 h, up to 3 h; last reminder 22 h 30 – 23 h 30), 02/12 (client row 101) and 24/12 (the shop chooses 0 to 3 reminders; paid)';
+const SPEC_REMINDER_PAID = 'docs/specs/03-functional-modules.md row 24/12 (PV-DJABER-01 D4: reminders chosen by the shop, off by default, paid in credits and / or reserved to plans — platform setting `cart_reminders`); 04-business-rules.md « Reminders to a silent customer »';
+const reminders = (sent: { payload: unknown; text: string | null }[]) => sent.filter((m) => ['cartReminder', 'cartReminderSecond', 'cartReminderLast'].includes(templateOf(m) ?? ''));
+/** Owner decision 24/12: reminders are off until the shop chooses a number — the shop of these cases chose it in Paramètres › Options. */
+const reminderShop = async (count: 'one' | 'two' | 'three' = 'two') => {
+  const s = await robeShop();
+  await s.owner.patch('/workspace', { options: { cartReminders: count } }).expect(200);
+  return s;
+};
+/** The platform rule of the back office (Configuration › Règles): written as the setting row, removed after the case. */
+const withReminderPolicy = async (s: Shop, value: { creditsPerReminder: number; planOnly: boolean }, run: () => Promise<void>) => {
+  await db.platformSetting.upsert({ where: { key: 'cart_reminders' }, create: { key: 'cart_reminders', value, updatedById: s.owner.userId }, update: { value } });
+  try {
+    await run();
+  } finally {
+    await db.platformSetting.deleteMany({ where: { key: 'cart_reminders' } });
+  }
+};
+const reminderDebits = (s: Shop) => db.creditLedger.findMany({ where: { workspaceId: s.owner.workspaceId, action: 'cart_reminder' }, orderBy: { createdAt: 'asc' } });
+const creditsLeft = async (s: Shop) => (await s.owner.get('/credits').expect(200)).body.data.total as number;
 
 describe('G. timed messages', () => {
   wfCase(
@@ -1150,7 +1169,7 @@ describe('G. timed messages', () => {
       spec: SPEC_REMINDER,
     },
     async (rec) => {
-      const s = await robeShop();
+      const s = await reminderShop();
       const chat = new Chat(app, s);
       mustBeRecap(await chat.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
       await chat.age(30 * MIN);
@@ -1182,7 +1201,7 @@ describe('G. timed messages', () => {
       spec: SPEC_REMINDER,
     },
     async (rec) => {
-      const s = await robeShop();
+      const s = await reminderShop();
       const chat = new Chat(app, s);
       mustBeRecap(await chat.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
       await chat.age(65 * MIN);
@@ -1213,7 +1232,7 @@ describe('G. timed messages', () => {
       spec: SPEC_REMINDER,
     },
     async (rec) => {
-      const s = await robeShop();
+      const s = await reminderShop();
       const chat = new Chat(app, s);
       const { order } = await placeOrder(s, chat, [{ productId: s.robe.id, quantity: 1 }]);
       await chat.age(65 * MIN);
@@ -1238,7 +1257,7 @@ describe('G. timed messages', () => {
       spec: SPEC_REMINDER,
     },
     async (rec) => {
-      const s = await robeShop();
+      const s = await reminderShop();
       const chat = new Chat(app, s);
       mustBeRecap(await chat.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
       const moved = await chat.say('merci, je vais réfléchir', [{ reply: 'Avec plaisir, prenez votre temps.', intent: 'OTHER' }]);
@@ -1265,7 +1284,7 @@ describe('G. timed messages', () => {
       spec: `${SPEC_REMINDER}; 04-business-rules.md §5 « 24 h window » (MSG-06)`,
     },
     async (rec) => {
-      const s = await robeShop();
+      const s = await reminderShop();
       const a = new Chat(app, s);
       mustBeRecap(await a.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
       await a.age(4 * HOUR);
@@ -1289,6 +1308,232 @@ describe('G. timed messages', () => {
       expect(a4).toHaveLength(0);
       expect(b1.map(templateOf)).toEqual(['cartReminder']);
       expect([...b25, ...b49]).toHaveLength(0);
+    },
+  );
+
+  wfCase(
+    {
+      id: 'AIS-060', area: 'timed', kind: 'workflow',
+      title: 'Reminders are off until the shop chooses a number: a new shop sends none, at 1 hour or at 23 hours',
+      factors: { moment: '1 h 05, then 23 h after the recap', customer: 'silent since the recap', option: '« Relances d\'un client silencieux » never touched (Aucune relance)', order: 'none placed' },
+      steps: ['A new shop (option never touched). The customer orders 1 robe (create_order scripted): recap; the customer does not answer', '1 h 05 pass; the scheduler runs', 'Time passes to 23 h; the scheduler runs'],
+      expected: 'No reminder at all, and no credit taken: the option « Relances d\'un client silencieux » is « Aucune relance » by default.',
+      spec: SPEC_REMINDER_PAID,
+    },
+    async (rec) => {
+      const s = await robeShop();
+      const option = (await s.owner.get('/workspace').expect(200)).body.data.options.cartReminders;
+      const chat = new Chat(app, s);
+      mustBeRecap(await chat.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
+      await chat.age(65 * MIN);
+      await runReminders(s);
+      const at1 = reminders(await chat.sync('the reminder scheduler runs'));
+      await chat.age(23 * HOUR - 65 * MIN);
+      await runReminders(s);
+      const at23 = reminders(await chat.sync('the reminder scheduler runs'));
+      const debits = await reminderDebits(s);
+      save(rec, chat);
+      rec.seen(`option of the new shop: ${q(option)}; 1 h 05: ${at1.length} reminder(s); 23 h: ${at23.length}; credit lines « cart_reminder »: ${debits.length}`);
+      expect(option).toBe('off');
+      expect([...at1, ...at23]).toHaveLength(0);
+      expect(debits).toHaveLength(0);
+    },
+  );
+
+  wfCase(
+    {
+      id: 'AIS-061', area: 'timed', kind: 'workflow',
+      title: 'Shop that chose 1 reminder: one after 1 hour, nothing more at 6 h 30 or at 23 hours',
+      factors: { moment: '1 h 05, 6 h 30, then 23 h after the recap', customer: 'silent since the recap', option: '1 relance', order: 'none placed' },
+      steps: ['The shop chose « 1 relance ». The customer orders 1 robe: recap; the customer does not answer', '1 h 05 pass; the scheduler runs', 'Time passes to 6 h 30; the scheduler runs', 'Time passes to 23 h; the scheduler runs'],
+      expected: 'One reminder at 1 h 05. Nothing at 6 h 30 and nothing at 23 h.',
+      spec: SPEC_REMINDER_PAID,
+    },
+    async (rec) => {
+      const s = await reminderShop('one');
+      const chat = new Chat(app, s);
+      mustBeRecap(await chat.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
+      await chat.age(65 * MIN);
+      await runReminders(s);
+      const at1 = reminders(await chat.sync('the reminder scheduler runs'));
+      await chat.age(6.5 * HOUR - 65 * MIN);
+      await runReminders(s);
+      const at6 = reminders(await chat.sync('the reminder scheduler runs'));
+      await chat.age(16.5 * HOUR);
+      await runReminders(s);
+      const at23 = reminders(await chat.sync('the reminder scheduler runs'));
+      save(rec, chat);
+      rec.seen(`1 h 05: ${at1.map(templateOf).join(', ') || 'nothing'}; 6 h 30: ${at6.length} reminder(s); 23 h: ${at23.length}`);
+      expect(at1.map(templateOf)).toEqual(['cartReminder']);
+      expect([...at6, ...at23]).toHaveLength(0);
+    },
+  );
+
+  wfCase(
+    {
+      id: 'AIS-062', area: 'timed', kind: 'workflow',
+      title: 'Shop that chose 3 reminders: after 1 hour, after 6 hours, and the last one around 23 hours — each one once',
+      factors: { moment: '1 h 05, 3 h 30, 6 h 30, 12 h, then 23 h after the recap', customer: 'silent since the recap', option: '3 relances', order: 'none placed' },
+      steps: ['The shop chose « 3 relances ». The customer orders 1 robe: recap; the customer does not answer', '1 h 05 pass; the scheduler runs', 'Time passes to 3 h 30; the scheduler runs', 'Time passes to 6 h 30; the scheduler runs twice', 'Time passes to 12 h; the scheduler runs', 'Time passes to 23 h; the scheduler runs'],
+      expected: 'First reminder at 1 h 05; nothing at 3 h 30; at 6 h 30 the second reminder « Bonjour 👋 Votre commande chez <shop> vous attend toujours. Souhaitez-vous la confirmer ? Répondez simplement ici. », once; nothing at 12 h; the last reminder at 23 h. Three reminders in all, every one inside the 24 hours.',
+      spec: SPEC_REMINDER_PAID,
+    },
+    async (rec) => {
+      const s = await reminderShop('three');
+      const chat = new Chat(app, s);
+      mustBeRecap(await chat.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
+      const step = async (ms: number, runs = 1) => {
+        await chat.age(ms);
+        for (let i = 0; i < runs; i++) await runReminders(s);
+        return reminders(await chat.sync('the reminder scheduler runs'));
+      };
+      const at1 = await step(65 * MIN);
+      const at3 = await step(3.5 * HOUR - 65 * MIN);
+      const at6 = await step(3 * HOUR, 2);
+      const at12 = await step(5.5 * HOUR);
+      const at23 = await step(11 * HOUR);
+      save(rec, chat);
+      rec.seen(`1 h 05: ${at1.map(templateOf).join(', ') || 'nothing'}; 3 h 30: ${at3.length}; 6 h 30: ${at6.map((m) => q(m.text)).join(' ') || 'nothing'}; 12 h: ${at12.length}; 23 h: ${at23.map(templateOf).join(', ') || 'nothing'}`);
+      expect(at1.map(templateOf)).toEqual(['cartReminder']);
+      expect(at3).toHaveLength(0);
+      expect(at6.map(templateOf)).toEqual(['cartReminderSecond']);
+      expect(plain(at6[0]!.text ?? '')).toMatch(/^Bonjour 👋 Votre commande chez .+ vous attend toujours\. Souhaitez-vous la confirmer \? Répondez simplement ici\.$/);
+      expect(at12).toHaveLength(0);
+      expect(at23.map(templateOf)).toEqual(['cartReminderLast']);
+    },
+  );
+
+  wfCase(
+    {
+      id: 'AIS-063', area: 'timed', kind: 'workflow',
+      title: 'Paid reminders: each reminder sent takes the credits set by the administrator, once, and the shop sees the line',
+      factors: { price: '2 credits per reminder (back office › Configuration › Règles)', option: '2 relances', moment: '1 h 05 (scheduler run twice), then 23 h', customer: 'silent since the recap' },
+      steps: ['The administrator set 2 credits per reminder, every plan. The shop chose « 2 relances »', 'The customer orders 1 robe: recap; the customer does not answer', '1 h 05 pass; the scheduler runs twice', 'Time passes to 23 h; the scheduler runs'],
+      expected: 'At 1 h 05: one reminder and one credit line « cart_reminder » of −2 (the second run takes nothing). At 23 h: the last reminder and a second line of −2. The balance of the shop is 4 credits lower than before the reminders.',
+      spec: SPEC_REMINDER_PAID,
+    },
+    async (rec) => {
+      const s = await reminderShop('two');
+      await withReminderPolicy(s, { creditsPerReminder: 2, planOnly: false }, async () => {
+        const chat = new Chat(app, s);
+        mustBeRecap(await chat.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
+        const before = await creditsLeft(s);
+        const shown = (await s.owner.get('/workspace').expect(200)).body.data.cartReminders;
+        await chat.age(65 * MIN);
+        await runReminders(s);
+        await runReminders(s);
+        const at1 = reminders(await chat.sync('the reminder scheduler runs twice'));
+        const debits1 = await reminderDebits(s);
+        await chat.age(23 * HOUR - 65 * MIN);
+        await runReminders(s);
+        const at23 = reminders(await chat.sync('the reminder scheduler runs'));
+        const debits23 = await reminderDebits(s);
+        const after = await creditsLeft(s);
+        const ledger = (await s.owner.get('/credits/ledger?action=cart_reminder').expect(200)).body.data as any[];
+        save(rec, chat);
+        rec.seen(`price shown to the shop: ${JSON.stringify(shown)}; 1 h 05: ${at1.length} reminder(s), credit lines ${JSON.stringify(debits1.map((d) => d.credits))}; 23 h: ${at23.length} reminder(s), credit lines ${JSON.stringify(debits23.map((d) => d.credits))}; balance ${before} → ${after}; ledger of the shop filtered on reminders: ${ledger.length} line(s)`);
+        expect(shown).toEqual({ creditsPerReminder: 2, planOnly: false, included: true });
+        expect(at1.map(templateOf)).toEqual(['cartReminder']);
+        expect(debits1.map((d) => [d.kind, d.credits])).toEqual([['debit', -2]]);
+        expect(at23.map(templateOf)).toEqual(['cartReminderLast']);
+        expect(debits23.map((d) => d.credits)).toEqual([-2, -2]);
+        expect(before - after).toBe(4);
+        expect(ledger).toHaveLength(2);
+      });
+    },
+  );
+
+  wfCase(
+    {
+      id: 'AIS-064', area: 'timed', kind: 'workflow',
+      title: 'Paid reminders: a shop whose credits cannot pay the reminder sends nothing and is charged nothing',
+      factors: { price: '5 credits per reminder', balance: '3 credits left', option: '2 relances', moment: '1 h 05 after the recap' },
+      steps: ['The administrator set 5 credits per reminder. The shop chose « 2 relances »', 'The customer orders 1 robe: recap; the customer does not answer', 'The shop is left with 3 credits (an administrator removal)', '1 h 05 pass; the scheduler runs'],
+      expected: 'No reminder is sent and no credit line « cart_reminder » is written; the balance stays 3.',
+      spec: SPEC_REMINDER_PAID,
+    },
+    async (rec) => {
+      const s = await reminderShop('two');
+      await withReminderPolicy(s, { creditsPerReminder: 5, planOnly: false }, async () => {
+        const chat = new Chat(app, s);
+        mustBeRecap(await chat.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
+        const summary = (await s.owner.get('/credits').expect(200)).body.data;
+        // the balance is brought down to 3 by a removal line of the current period (what an administrator removal writes)
+        await db.creditLedger.create({ data: { workspaceId: s.owner.workspaceId, periodStart: new Date(summary.plan.periodStart), bucket: 'plan', action: 'adjustment', kind: 'debit', credits: -(summary.total - 3), balanceAfter: 3, idempotencyKey: `wf-drain-${s.owner.workspaceId}` } });
+        const before = await creditsLeft(s);
+        await chat.age(65 * MIN);
+        const detail = await app.app.get(CartReminderService).runDetailed();
+        await work(app, [s.owner.workspaceId]);
+        const at1 = reminders(await chat.sync('the reminder scheduler runs'));
+        const debits = await reminderDebits(s);
+        const after = await creditsLeft(s);
+        save(rec, chat);
+        rec.seen(`balance before the scheduler: ${before}; scheduler: ${JSON.stringify(detail)}; reminders received: ${at1.length}; credit lines « cart_reminder »: ${debits.length}; balance after: ${after}`);
+        expect(before).toBe(3);
+        expect(at1).toHaveLength(0);
+        expect(debits).toHaveLength(0);
+        expect(after).toBe(3);
+        expect(detail.noCredits).toBeGreaterThanOrEqual(1);
+      });
+    },
+  );
+
+  wfCase(
+    {
+      id: 'AIS-065', area: 'timed', kind: 'workflow',
+      title: 'Reminders reserved to some plans: a shop whose plan lacks them cannot turn them on and sends none; with the feature on its plan it can',
+      factors: { rule: '« Réservées à certaines offres » on, 1 credit per reminder', plan: 'without, then with the feature « Relances clients »', option: 'turned on before the rule (2 relances)', moment: '1 h 05 after the recap' },
+      steps: ['A shop chose « 2 relances » while every plan could. The administrator then reserves the reminders to the plans that carry « Relances clients »; the plan of the shop does not carry it', 'The customer orders 1 robe: recap; silence; 1 h 05 pass; the scheduler runs', 'A second shop on the same plan tries to choose « 1 relance »', 'The feature is ticked on the plan; the scheduler runs again; the second shop tries again'],
+      expected: 'Without the feature: no reminder, no credit taken, and the second shop is refused (403 PLAN_FEATURE_REQUIRED, feature cart_reminders) — its option stays « Aucune relance »; the shop is told its plan does not include them. With the feature: the reminder leaves (1 credit) and the second shop may choose « 1 relance ».',
+      spec: SPEC_REMINDER_PAID,
+    },
+    async (rec) => {
+      const s = await reminderShop('two');
+      const other = await robeShop();
+      const sub = await db.subscription.findFirstOrThrow({ where: { workspaceId: s.owner.workspaceId }, orderBy: { createdAt: 'desc' }, include: { plan: true } });
+      const featuresBefore = sub.plan.features;
+      const setPlanFeatures = async (features: string[]) => {
+        await db.plan.update({ where: { id: sub.planId }, data: { features } });
+        await app.app.get(TenantResolver).invalidate(s.owner.workspaceId);
+        await app.app.get(TenantResolver).invalidate(other.owner.workspaceId);
+      };
+      await setPlanFeatures(featuresBefore.filter((f) => f !== 'cart_reminders'));
+      try {
+        await withReminderPolicy(s, { creditsPerReminder: 1, planOnly: true }, async () => {
+          const chat = new Chat(app, s);
+          mustBeRecap(await chat.say(LANG.fr.open('la robe satin bordeaux'), orderCall('fr', [{ productId: s.robe.id, quantity: 1 }])));
+          await chat.age(65 * MIN);
+          const detail = await app.app.get(CartReminderService).runDetailed();
+          await work(app, [s.owner.workspaceId]);
+          const without = reminders(await chat.sync('the reminder scheduler runs'));
+          const debitsWithout = await reminderDebits(s);
+          const shown = (await s.owner.get('/workspace').expect(200)).body.data.cartReminders;
+          const refused = await other.owner.patch('/workspace', { options: { cartReminders: 'one' } });
+          const optionAfterRefusal = (await other.owner.get('/workspace').expect(200)).body.data.options.cartReminders;
+          await setPlanFeatures([...featuresBefore.filter((f) => f !== 'cart_reminders'), 'cart_reminders']);
+          await runReminders(s);
+          const withFeature = reminders(await chat.sync('the feature is ticked on the plan; the reminder scheduler runs'));
+          const debitsWith = await reminderDebits(s);
+          const accepted = await other.owner.patch('/workspace', { options: { cartReminders: 'one' } });
+          save(rec, chat);
+          rec.seen(`without the feature: ${without.length} reminder(s), ${debitsWithout.length} credit line(s), scheduler ${JSON.stringify(detail)}, shown to the shop ${JSON.stringify(shown)}; second shop: HTTP ${refused.status} ${refused.body?.error?.code ?? ''} ${JSON.stringify(refused.body?.error?.params ?? {})}, option stays ${q(optionAfterRefusal)}`);
+          rec.seen(`with the feature: ${withFeature.map(templateOf).join(', ') || 'nothing'}, credit lines ${JSON.stringify(debitsWith.map((d) => d.credits))}; second shop: HTTP ${accepted.status}, option ${q(accepted.body?.data?.options?.cartReminders)}`);
+          expect(without).toHaveLength(0);
+          expect(debitsWithout).toHaveLength(0);
+          expect(detail.notInPlan).toBeGreaterThanOrEqual(1);
+          expect(shown).toEqual({ creditsPerReminder: 1, planOnly: true, included: false });
+          expect(refused.status).toBe(403);
+          expect(refused.body.error.code).toBe('PLAN_FEATURE_REQUIRED');
+          expect(refused.body.error.params).toMatchObject({ feature: 'cart_reminders' });
+          expect(optionAfterRefusal).toBe('off');
+          expect(withFeature.map(templateOf)).toEqual(['cartReminder']);
+          expect(debitsWith.map((d) => d.credits)).toEqual([-1]);
+          expect(accepted.status).toBe(200);
+          expect(accepted.body.data.options.cartReminders).toBe('one');
+        });
+      } finally {
+        await setPlanFeatures(featuresBefore);
+      }
     },
   );
 

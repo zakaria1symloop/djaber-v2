@@ -9,7 +9,7 @@ import { useMemo, useState } from 'react';
 import { ConflictDialog } from '@/components/global-states';
 import { Section, SettingsPage } from '@/features/settings/common';
 import { ShopOptionField } from '@/features/settings/shop-option-field';
-import { hasUnsavedOptions, optionKeys, optionsPatchBody, shownOptions, type ShopOptionsDraft } from '@/features/settings/shop-options';
+import { cartRemindersNote, hasUnsavedOptions, optionKeys, optionsPatchBody, shownOptions, type ShopOptionsDraft } from '@/features/settings/shop-options';
 import { conflictOf, usePatchWorkspace, useWorkspaceCache } from '@/features/workspace/api';
 import type { WorkspaceDto } from '@/lib/contracts';
 import { errorMessage, useLeaveGuard } from '@/lib/forms';
@@ -77,6 +77,8 @@ function ShopOptionsForm() {
   }
   const busy = patch.isPending;
   const locked = busy || !editable;
+  // PV-01 D4 (24/12/2026): what a reminder costs this shop, and the choices its plan closes
+  const reminders = cartRemindersNote(workspace.cartReminders);
   return (
     <>
       <form
@@ -94,7 +96,14 @@ function ShopOptionsForm() {
             <div className="flex flex-col divide-y divide-line-hairline" data-section={section}>
               {keys.map((key) => (
                 <div key={key} className="py-5 first:pt-0 last:pb-0">
-                  <ShopOptionField name={key} value={shown[key]} disabled={locked} onChange={(choice) => setDraft((d) => ({ ...d, [key]: choice }))} />
+                  <ShopOptionField
+                    name={key}
+                    value={shown[key]}
+                    disabled={locked}
+                    onChange={(choice) => setDraft((d) => ({ ...d, [key]: choice }))}
+                    note={key === 'cartReminders' && reminders ? { text: t(reminders.key, reminders.params), tone: reminders.tone } : undefined}
+                    lockedChoices={key === 'cartReminders' ? reminders?.locked : undefined}
+                  />
                 </div>
               ))}
             </div>

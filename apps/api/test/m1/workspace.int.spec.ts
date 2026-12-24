@@ -93,7 +93,7 @@ describe('GET / PATCH /workspace', () => {
     const owner = await register(app);
     const other = await register(app);
     const operator = await asOperator(app, owner.workspaceId);
-    const DEFAULTS = { reservedStockRemoval: 'warn', unfinishedOrderRows: 'per_request', delayNotice: 'off', suggestionCount: 'per_order', packOffer: 'per_draft', outOfStockInList: 'hidden', shippedWhen: 'parcel_created', autoSendScope: 'confirm_action', courierQuestion: 'office' /* PV-03 D6 / D9 */ };
+    const DEFAULTS = { reservedStockRemoval: 'warn', unfinishedOrderRows: 'per_request', delayNotice: 'off', suggestionCount: 'per_order', packOffer: 'per_draft', outOfStockInList: 'hidden', shippedWhen: 'parcel_created', autoSendScope: 'confirm_action', courierQuestion: 'office' /* PV-03 D6 / D9 */, cartReminders: 'off' /* PV-01 D4, 24/12 */ };
 
     // a shop that never saved anything reads the defaults, complete
     const first = (await owner.get('/workspace').expect(200)).body.data;

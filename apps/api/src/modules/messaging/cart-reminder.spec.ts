@@ -1,4 +1,6 @@
 // PV-DJABER-01 D4 / CDC §6.3.1: the 1 h reminder rule.
+import { cartRemindersPolicyOf } from '@djaber/shared';
+import { cartRemindersInfoOf } from './cart-reminder.policy';
 import { cartReminderDue, cartReminderKey } from './cart-reminder.service';
 
 const now = new Date('2026-11-29T14:00:00Z');
@@ -46,5 +48,66 @@ describe('cart reminder (CDC §6.3.1 « rappel si > 1h »)', () => {
     expect(cartReminderKey(day(23.8, { first: 22 }), now)).toBeNull(); // too close to the end of Meta's window
     expect(cartReminderKey(day(10, { first: 9 }), now)).toBeNull();
     expect(cartReminderKey(row(), now)).toBe('cartReminder');
+  });
+  describe('owner decision 24/12/2026: the shop chooses how many reminders a silence gets', () => {
+    const silent = (customerH: number, sent: { first?: number; second?: number; last?: number } = {}) => ({
+      ...row({ customerMin: customerH * 60, lastMin: 60 }),
+      context: {
+        cart: { items: 1, recapShownAt: ago(customerH * 60 - 1).toISOString(), orderId: null },
+        lastSystemTextAt: {
+          ...(sent.first ? { cartReminder: ago(sent.first * 60).toISOString() } : {}),
+          ...(sent.second ? { cartReminderSecond: ago(sent.second * 60).toISOString() } : {}),
+          ...(sent.last ? { cartReminderLast: ago(sent.last * 60).toISOString() } : {}),
+        },
+      },
+    });
+    it('none (0): never due, at 1 h, 6 h or 23 h', () => {
+      expect(cartReminderKey(row(), now, 0)).toBeNull();
+      expect(cartReminderKey(silent(6.5, { first: 5 }), now, 0)).toBeNull();
+      expect(cartReminderKey(silent(23, { first: 21.9 }), now, 0)).toBeNull();
+      expect(cartReminderDue(row(), now, 0)).toBe(false);
+    });
+    it('one: the first only — nothing at 6 h or 23 h', () => {
+      expect(cartReminderKey(row(), now, 1)).toBe('cartReminder');
+      expect(cartReminderKey(silent(6.5, { first: 5 }), now, 1)).toBeNull();
+      expect(cartReminderKey(silent(23, { first: 21.9 }), now, 1)).toBeNull();
+    });
+    it('two: the first and the last — nothing at 6 h', () => {
+      expect(cartReminderKey(row(), now, 2)).toBe('cartReminder');
+      expect(cartReminderKey(silent(6.5, { first: 5 }), now, 2)).toBeNull();
+      expect(cartReminderKey(silent(23, { first: 21.9 }), now, 2)).toBe('cartReminderLast');
+    });
+    it('three: the one in between, 6 h to 8 h after the last message, once, only after the first', () => {
+      expect(cartReminderKey(silent(6.5, { first: 5 }), now, 3)).toBe('cartReminderSecond');
+      expect(cartReminderKey(silent(7.9, { first: 6 }), now, 3)).toBe('cartReminderSecond');
+      expect(cartReminderKey(silent(6.5), now, 3)).toBeNull(); // no first reminder of this silence
+      expect(cartReminderKey(silent(6.5, { first: 5, second: 0.2 }), now, 3)).toBeNull(); // already sent
+      expect(cartReminderKey(silent(5.5, { first: 4 }), now, 3)).toBeNull(); // too early
+      expect(cartReminderKey(silent(9, { first: 8 }), now, 3)).toBeNull(); // too late
+      expect(cartReminderKey(silent(23, { first: 21.9, second: 16 }), now, 3)).toBe('cartReminderLast');
+      // the last one still leaves when the one in between could not (the shop had no credits at 6 h)
+      expect(cartReminderKey(silent(23, { first: 21.9 }), now, 3)).toBe('cartReminderLast');
+    });
+    it('no reminder is ever due at or after 24 h, whatever the number', () => {
+      for (const count of [1, 2, 3]) {
+        expect(cartReminderKey(silent(23.6, { first: 22 }), now, count)).toBeNull();
+        expect(cartReminderKey(silent(24, { first: 22.5 }), now, count)).toBeNull();
+        expect(cartReminderKey(silent(30, { first: 28 }), now, count)).toBeNull();
+      }
+    });
+  });
+
+  describe('owner decision 24/12/2026: how the shops pay (platform setting `cart_reminders`)', () => {
+    it('no row or a broken value ⇒ 1 credit per reminder, every plan', () => {
+      expect(cartRemindersPolicyOf(undefined)).toEqual({ creditsPerReminder: 1, planOnly: false });
+      expect(cartRemindersPolicyOf({ creditsPerReminder: -1, planOnly: false })).toEqual({ creditsPerReminder: 1, planOnly: false });
+      expect(cartRemindersPolicyOf({ creditsPerReminder: 1.5, planOnly: false })).toEqual({ creditsPerReminder: 1, planOnly: false });
+      expect(cartRemindersPolicyOf({ creditsPerReminder: 0, planOnly: true })).toEqual({ creditsPerReminder: 0, planOnly: true });
+    });
+    it('what a shop is held to: included on every plan unless reserved, then only with the feature', () => {
+      expect(cartRemindersInfoOf({ creditsPerReminder: 2, planOnly: false }, [])).toEqual({ creditsPerReminder: 2, planOnly: false, included: true });
+      expect(cartRemindersInfoOf({ creditsPerReminder: 2, planOnly: true }, ['couriers'])).toEqual({ creditsPerReminder: 2, planOnly: true, included: false });
+      expect(cartRemindersInfoOf({ creditsPerReminder: 0, planOnly: true }, ['couriers', 'cart_reminders'])).toEqual({ creditsPerReminder: 0, planOnly: true, included: true });
+    });
   });
 });
