@@ -25,6 +25,18 @@ const config: NextConfig = {
       );
     return cfg;
   },
+  // Local demo on a phone or another PC (build with `NEXT_PUBLIC_API_URL=` and `LOCAL_API_PROXY=http://localhost:4010`): the browser
+  // finds the API on the address of the site itself, whatever the network. Never set in staging or production: no rewrite there.
+  // `/api/v1/auth/*` keeps its own route handler.
+  async rewrites() {
+    const api = process.env.LOCAL_API_PROXY;
+    return api
+      ? [
+          { source: '/api/v1/:path((?!auth/).*)', destination: `${api}/api/v1/:path` },
+          { source: '/socket.io/:path*', destination: `${api}/socket.io/:path*` },
+        ]
+      : [];
+  },
   // full-test 15/11 PUBLIC-03 (07-non-functional §security): no other site may frame the app (clickjacking on login /
   // sign-up / account deletion); the app's own print frames (labels) stay allowed (same origin)
   async headers() {

@@ -181,4 +181,6 @@ Request of Houssem (23/12/2026): all the pages at once, the design of the landin
 
 Checked: 20 pages × 8 sizes (320 to 1920 px, and a phone held sideways) × fr / ar / en: no sideways scroll, no text cut, no missing translation.
 
+**Showing the site on a phone (local only)**: /status, the account pages, the help search and the forms load their data in the browser; on the Wi-Fi address, `localhost` is the phone itself. The local build is made with `NEXT_PUBLIC_API_URL=` and `LOCAL_API_PROXY=http://localhost:4010` (`next.config.ts`): the site passes the calls on to the API. Without this variable nothing changes.
+
 Tests: AT-PUB-01 to 05, AT-AUTH-01 to 06 and 08, `m10-status`, `m3-data-deletion`.
