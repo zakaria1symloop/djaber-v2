@@ -228,12 +228,13 @@ ul { margin: 3pt 0 3pt 14pt; padding: 0; }
 li { margin: 1.5pt 0; }
 </style></head><body>
 <h1>Djaber — the points of the two PVs: how each one is solved, and where to see it</h1>
-<p class="meta">PV-DJABER-01 (29/11/2026) and PV-DJABER-03 (16/12/2026) · same points and same numbers as the document of 22/12/2026 « the points of the two PVs, explained in short » · first prepared 23/12/2026, <b>updated 24/12/2026 after the uploads of 23/12/2026</b> (SYMLOOP)</p>
+<p class="meta">PV-DJABER-01 (29/11/2026) and PV-DJABER-03 (16/12/2026) · same points and same numbers as the document of 22/12/2026 « the points of the two PVs, explained in short » · first prepared 23/12/2026, <b>updated 24/12/2026 after the uploads of 23/12 and 24/12/2026</b> (SYMLOOP)</p>
 <p>For each point: what was done, and the address of the screen where it is seen. The addresses are those of the platform online, ${L('', 'djaber.vercel.app')}; open them after signing in (the addresses that contain <b>/backoffice/</b> are those of the new back office, online since 23/12/2026, and need a super admin account; the former <b>/admin/</b> screens still open). Texts between « » are the words written on the screen, in French. Row numbers are those of Ms Lella Seba's Excel test file.</p>
 <table class="legend"><tbody>
 ${Object.entries(STATES).filter(([k]) => count(k) > 0).map(([k, [, d]]) => `<tr><td style="width:11%">${pill(k)}</td><td>${d} <b>${count(k)}</b> point${count(k) > 1 ? 's' : ''}.</td></tr>`).join('\n')}
 </tbody></table>
 <div class="box ok"><b>Read this first.</b> The ten points that were marked « AFTER UPLOAD » in the version of 23/12/2026 (PV-01 D1, D2; PV-03 D6, D7, D8, D9, D10, D11, D12, D16) are <b>online since 23/12/2026</b>, together with the new back office. ${count('online')} points of ${all.length} can be checked today at their address. What is left is in « What is still open », at the end.</div>
+<div class="box ok"><b>New on 24/12/2026 — PV-01 D4, reminders.</b> Each shop now chooses how many reminders a silent customer gets (none, 1, 2 or 3, always inside the 24 hours), and reminders are paid in credits. <b>The choice by default is « Aucune relance »: since 24/12/2026 no shop sends reminders until it chooses a number</b> in ${L('/fr/settings/options')}. The price per reminder, and whether reminders are reserved to some plans, is set by the administrator in ${L('/fr/backoffice/settings')} › ${ui('Règles & limites')}.</div>
 
 <h2>PV-DJABER-01 — 29/11/2026 — presentation of the platform (session 1)</h2>
 <h3>Requests and questions of the client (D1 – D11)</h3>
