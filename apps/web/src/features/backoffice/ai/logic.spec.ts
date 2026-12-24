@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentPresetAdminDto, AiRouteDto } from '@djaber/shared';
 import type { ListState } from '@/lib/list-state';
-import { canRestore, centimesToDa, dayTick, delayParts, firstLine, groupSort, instructionsDraft, localList, normalizeInstructions, presetKey, presetList, presetSectors, presetState, rangedQuery, rate, routeList, routeProviders } from './logic';
+import { appendRule, canRestore, centimesToDa, dayTick, delayParts, firstLine, groupSort, hasRule, instructionsDraft, localList, modelBlocked, normalizeInstructions, presetKey, presetList, presetSectors, presetState, rangedQuery, rate, routeList, routeProviders } from './logic';
 
 const state = (over: Partial<ListState> = {}): ListState => ({ q: '', filters: {}, sort: 'name', page: 1, pageSize: 25, density: null, tab: null, sheet: null, layout: null, hide: [], ...over });
 
@@ -23,7 +23,18 @@ describe('general instructions — the editor', () => {
   });
 
   it('emptying a text in force is a change, and it is said', () => {
-    expect(instructionsDraft('   ', 'Reste poli.', 8000)).toMatchObject({ dirty: true, clears: true, blocked: null });
+    // an emptied editor saves nothing: erasing every rule is an action of the danger zone
+    expect(instructionsDraft('   ', 'Reste poli.', 8000)).toMatchObject({ dirty: true, clears: true, blocked: 'empty' });
+  });
+
+  it('a ready rule: added as the last line, once; a model needs a text that fits', () => {
+    expect(appendRule('HOW TO TALK:\n- Be brief.\n\n', '- Never talk about politics. ')).toBe('HOW TO TALK:\n- Be brief.\n- Never talk about politics.');
+    expect(appendRule('  ', '- Never talk about politics.')).toBe('- Never talk about politics.');
+    expect(hasRule('- Be brief.\n-  never talk about   Politics.', '- Never talk about politics.')).toBe(true);
+    expect(hasRule('- Be brief.', '- Never talk about politics.')).toBe(false);
+    expect(modelBlocked('  \n', 100)).toBe('empty');
+    expect(modelBlocked('x'.repeat(101), 100)).toBe('tooLong');
+    expect(modelBlocked(' x ', 100)).toBeNull();
   });
 
   it('a version is restored only when it would change the text in force', () => {

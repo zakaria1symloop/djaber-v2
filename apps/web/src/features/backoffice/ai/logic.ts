@@ -20,18 +20,36 @@ export type InstructionsDraft = {
   near: boolean;
   /** what would be saved differs from the text in force */
   dirty: boolean;
-  /** saving would remove the block from every prompt */
+  /** the editor was emptied: nothing is saved from here (erasing every rule is an action of the danger zone) */
   clears: boolean;
   /** why « Enregistrer » is greyed, as a key suffix (`bo.ai.instructions.blocked.<x>`), or null */
-  blocked: 'unchanged' | 'tooLong' | null;
+  blocked: 'unchanged' | 'tooLong' | 'empty' | null;
 };
 export function instructionsDraft(draft: string, saved: string, max: number): InstructionsDraft {
   const next = normalizeInstructions(draft);
   const chars = next.length;
   const over = chars > max;
   const dirty = next !== normalizeInstructions(saved);
-  return { chars, left: max - chars, over, near: !over && chars >= max * 0.9, dirty, clears: dirty && chars === 0, blocked: over ? 'tooLong' : dirty ? null : 'unchanged' };
+  return { chars, left: max - chars, over, near: !over && chars >= max * 0.9, dirty, clears: dirty && chars === 0, blocked: over ? 'tooLong' : !dirty ? 'unchanged' : chars === 0 ? 'empty' : null };
 }
+
+/** A ready rule is already in the text (blanks and case ignored): « Ajouter » is greyed. */
+export const hasRule = (text: string, rule: string): boolean => {
+  const flat = (v: string) => v.replace(/\s+/g, ' ').trim().toLowerCase();
+  return flat(text).includes(flat(rule));
+};
+
+/** The text with a ready rule added as its last line (one line break before it; the text itself is not touched). */
+export const appendRule = (text: string, rule: string): string => {
+  const base = text.replace(/\s+$/, '');
+  return base ? `${base}\n${rule.trim()}` : rule.trim();
+};
+
+/** Why a model cannot be saved from the editor, as a key suffix (`bo.ai.instructions.models.blocked.<x>`), or null. */
+export const modelBlocked = (draft: string, max: number): 'empty' | 'tooLong' | null => {
+  const chars = normalizeInstructions(draft).length;
+  return chars === 0 ? 'empty' : chars > max ? 'tooLong' : null;
+};
 
 /** A version may be restored when it is not the one in force and its text differs from it. */
 export const canRestore = (v: Pick<BoAiInstructionsVersionDto, 'current' | 'text'>, currentText: string): 'current' | 'same' | null => (v.current ? 'current' : normalizeInstructions(v.text) === normalizeInstructions(currentText) ? 'same' : null);

@@ -4,7 +4,7 @@
 // the submitting transaction; the `moderation-prescreen` job re-runs it when that inline pass failed (AT-MOD-10).
 import { Injectable, Optional } from '@nestjs/common';
 import { prisma, TenantContext, type Prisma, type Tx } from '@djaber/db';
-import { MODERATION_AUTO_APPROVE_SCORE, moderationPolicyOf, type ModerationAiFlagView } from '@djaber/shared';
+import { MODERATION_AUTO_APPROVE_SCORE, moderationAiInstructionsOf, moderationPolicyOf, type ModerationAiFlagView } from '@djaber/shared';
 import { ConfigService } from '../../core/config/config.service';
 
 export type PrescreenInput = {
@@ -236,6 +236,8 @@ type Rules = {
   /** D16 (22/12): `moderation_policy.aiReview` (default on) / `aiAutoDecide` (default off) */
   aiReview?: boolean;
   aiAutoDecide?: boolean;
+  /** owner request 24/12: `moderation_ai_instructions.text` — what the administrators wrote for the AI reading ('' when nothing) */
+  aiInstructions?: string;
 };
 export type ModerationRules = Rules;
 
@@ -245,12 +247,13 @@ export class ModerationPrescreenService {
 
   /** Platform lists (`ModerationRule` + `BlockedWord` platform rows + `PlatformSetting.sensitive_categories` / `moderation_policy`). */
   async rules(db: Tx | typeof prisma = prisma): Promise<Rules> {
-    const [rules, words, setting, policy] = await TenantContext.runSystem(() =>
+    const [rules, words, setting, policy, instructions] = await TenantContext.runSystem(() =>
       Promise.all([
         db.moderationRule.findMany({ where: { isActive: true } }),
         db.blockedWord.findMany({ where: { workspaceId: null }, select: { word: true } }),
         db.platformSetting.findUnique({ where: { key: 'sensitive_categories' } }),
         db.platformSetting.findUnique({ where: { key: 'moderation_policy' } }),
+        db.platformSetting.findUnique({ where: { key: 'moderation_ai_instructions' } }),
       ]),
     );
     const of = (k: string) => rules.filter((r) => r.kind === k).map((r) => r.value);
@@ -264,6 +267,7 @@ export class ModerationPrescreenService {
       // PV 09/11 « les produits sont directement validés sans aucune modération »: every product waits for a super admin
       // unless the platform switched auto-approval on (Paramètres plateforme › Modération)
       ...moderationPolicyOf(policy?.value),
+      aiInstructions: moderationAiInstructionsOf(instructions?.value),
     };
   }
 

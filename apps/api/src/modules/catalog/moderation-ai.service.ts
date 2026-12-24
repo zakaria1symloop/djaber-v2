@@ -22,12 +22,12 @@ import {
   AI_REJECT_RULE,
   AI_REVIEW_JOB,
   AI_REVIEW_QUEUE,
-  AI_REVIEW_SYSTEM,
   aiDecision,
   aiOpinionFlag,
   aiOpinionOf,
   aiRejectedFields,
   aiReviewInput,
+  aiReviewSystem,
   localFlagsOf,
   parseAiReview,
   scoreWithVerdict,
@@ -104,7 +104,7 @@ export class ModerationAiService implements OnModuleInit {
     let model: string;
     try {
       const r = await this.routing.call('text', (m, timeoutMs) =>
-        this.ai.generate({ model: m.ref, purpose: 'product_moderation', system: AI_REVIEW_SYSTEM, messages: [{ role: 'user', content: withInput('The product to check and the platform lists:', input) }], temperature: 0, maxTokens: 600, timeoutMs }),
+        this.ai.generate({ model: m.ref, purpose: 'product_moderation', system: aiReviewSystem(rules.aiInstructions), messages: [{ role: 'user', content: withInput('The product to check and the platform lists:', input) }], temperature: 0, maxTokens: 600, timeoutMs }),
       );
       model = r.model.label;
       answer = parseAiReview(r.value.text);

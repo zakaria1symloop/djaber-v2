@@ -8,10 +8,10 @@ import type { PromptContext } from '../../ai/prompt/prompt.types';
 import { cardTemplateSection, closingSection, crossSellSection, handoffSection, imageRuleSection } from '../../ai/prompt/sections/behaviour';
 import { catalogueSection } from '../../ai/prompt/sections/catalogue';
 import { languageSection, outputContractSection } from '../../ai/prompt/sections/contract';
-import { identitySection } from '../../ai/prompt/sections/identity';
+import { DEFAULT_GENERAL_RULES, identitySection } from '../../ai/prompt/sections/identity';
 import { customInstructionsSection, faqSection, policiesSection } from '../../ai/prompt/sections/knowledge';
 import { deliverySection, orderRulesSection } from '../../ai/prompt/sections/orders';
-import { instructionsTextOf, normalizeInstructions, PLATFORM_RULES_CLOSE, PLATFORM_RULES_OPEN, platformRulesSection } from './platform-instructions';
+import { editorTextOf, instructionsTextOf, isFullInstructions, normalizeInstructions, PLATFORM_RULES_CLOSE, PLATFORM_RULES_OPEN, platformInstructionsOf, platformRulesSection } from './platform-instructions';
 
 const P1 = '11111111-1111-7111-8111-111111111111';
 const ctx = (over: Partial<PromptContext> = {}): Omit<PromptContext, 'descriptionMax'> => ({
@@ -119,6 +119,75 @@ describe('general instructions of the AI — prompt block', () => {
     const b = PromptBuilder.build({ ...ctx(), agent: { ...ctx().agent, customInstructions: '', policies: {} }, platformInstructions: 'Reste poli.' }, [], 'salam', MODEL);
     expect(b.system).toContain(`${PLATFORM_RULES_OPEN}\nReste poli.\n${PLATFORM_RULES_CLOSE}`);
     expect(b.system).not.toContain('OWNER INSTRUCTIONS');
+  });
+});
+
+describe('general instructions of the AI — the original text and the text that replaces it (24/12/2026)', () => {
+  const SUGGEST = '- When it fits, suggest one product that goes with what they chose (from the CATALOGUE or the recommendations), in one sentence, never more than once';
+
+  it('the original text is the conversation rules of the code, minus the one rule that reads a shop option; it is saved as it is', () => {
+    expect(DEFAULT_GENERAL_RULES.startsWith('HOW TO TALK')).toBe(true);
+    expect(DEFAULT_GENERAL_RULES).toContain('- Never invent anything');
+    expect(DEFAULT_GENERAL_RULES).not.toContain('{SUGGEST_ONCE}');
+    expect(DEFAULT_GENERAL_RULES).not.toContain('When it fits, suggest one product');
+    // what the editor shows can be saved untouched: normalising changes nothing and the length is under the limit
+    expect(normalizeInstructions(DEFAULT_GENERAL_RULES)).toBe(DEFAULT_GENERAL_RULES);
+    expect(DEFAULT_GENERAL_RULES.length).toBeLessThan(BO_AI_INSTRUCTIONS_MAX - 2000);
+    // every line of the original text is in the prompt of a shop today
+    const system = build().system;
+    for (const line of DEFAULT_GENERAL_RULES.split('\n')) expect(system).toContain(line);
+  });
+
+  it('no text of their own (absent, null): the prompt is the one of before, byte for byte', () => {
+    const before = promptOfBefore();
+    for (const none of [undefined, null]) expect(build({ generalRules: none }).system).toBe(before);
+  });
+
+  it('a text of their own takes the place of the conversation rules; the suggestion rule of the shop option follows it; nothing else moves', () => {
+    const own = 'HOW TO TALK:\n- Always answer in one sentence.\n- Never talk about politics.';
+    const b = build({ generalRules: own });
+    expect(b.system).toContain(`${own}\n${SUGGEST}`);
+    expect(b.system).not.toContain('- Read the whole conversation before answering');
+    expect(b.system).not.toContain(PLATFORM_RULES_OPEN);
+    // identity (who + personality) before, the shop's own sections after, all untouched
+    const plain = build();
+    expect(b.sections.map((x) => x.key)).toEqual(plain.sections.map((x) => x.key));
+    expect(b.sections.slice(1)).toEqual(plain.sections.slice(1));
+    expect(b.system.indexOf('You are "Lina"')).toBe(0);
+    expect(b.system.indexOf(own)).toBeLessThan(b.system.indexOf('SHOP POLICIES'));
+    expect(b.messages).toEqual(plain.messages);
+  });
+
+  it('the suggestion rule keeps the option of each shop', () => {
+    const own = 'Be brief.';
+    const perDay = PromptBuilder.build({ ...ctx(), workspace: { ...ctx().workspace, options: { suggestionCount: 'per_day' } as never }, generalRules: own }, HISTORY, 'salam', MODEL).system;
+    expect(perDay).toContain(`${own}\n${SUGGEST} a day.`);
+  });
+
+  it('an erased text (danger zone): no conversation rule at all, the rest of the prompt stays', () => {
+    const b = build({ generalRules: '  \n ' });
+    expect(b.system).not.toContain('HOW TO TALK');
+    expect(b.system).not.toContain('When it fits, suggest one product');
+    expect(b.system.indexOf('You are "Lina"')).toBe(0);
+    expect(b.sections.slice(1)).toEqual(build().sections.slice(1));
+  });
+
+  it('stored value ⇒ what the prompt gets and what the editor shows', () => {
+    // nothing saved: the rules of the code, the editor on the original text
+    expect(platformInstructionsOf(undefined, false)).toEqual({ rules: null, extra: '' });
+    expect(editorTextOf(undefined, false)).toBe(DEFAULT_GENERAL_RULES);
+    // a value saved before 24/12 (no mode): an extra block after the rules of the code; the editor shows both, in one piece
+    expect(isFullInstructions({ text: 'Reste poli.' })).toBe(false);
+    expect(platformInstructionsOf({ text: ' Reste poli. ' })).toEqual({ rules: null, extra: 'Reste poli.' });
+    expect(editorTextOf({ text: 'Reste poli.' })).toBe(`${DEFAULT_GENERAL_RULES}\n\nReste poli.`);
+    expect(platformInstructionsOf({ text: '' })).toEqual({ rules: null, extra: '' });
+    expect(editorTextOf({ text: '' })).toBe(DEFAULT_GENERAL_RULES);
+    // a value saved since: the text replaces the rules — the original text saved as it is leaves the prompt alone
+    expect(platformInstructionsOf({ text: DEFAULT_GENERAL_RULES, mode: 'full' })).toEqual({ rules: null, extra: '' });
+    expect(platformInstructionsOf({ text: 'Be brief. ', mode: 'full' })).toEqual({ rules: 'Be brief.', extra: '' });
+    expect(platformInstructionsOf({ text: '', mode: 'full' })).toEqual({ rules: '', extra: '' });
+    expect(editorTextOf({ text: 'Be brief.', mode: 'full' })).toBe('Be brief.');
+    expect(editorTextOf({ text: '', mode: 'full' })).toBe('');
   });
 });
 

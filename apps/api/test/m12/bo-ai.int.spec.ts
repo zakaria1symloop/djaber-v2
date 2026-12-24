@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { rawPrisma as db, TenantContext } from '@djaber/db';
 import { PLATFORM_RULES_CLOSE, PLATFORM_RULES_OPEN, resetPlatformInstructionsCache } from '../../src/modules/backoffice/ai/platform-instructions';
 import { PromptBuilder } from '../../src/modules/ai/prompt/prompt-builder';
+import { DEFAULT_GENERAL_RULES } from '../../src/modules/ai/prompt/sections/identity';
 import { TurnContextService } from '../../src/modules/ai/turn-context.service';
 import { asOwner, asPlatform, type Actor } from '../support/actors';
 import { createTestApp, type TestApp } from '../support/app';
@@ -16,10 +17,11 @@ import { agents } from '../support/m9';
 let app: TestApp;
 let net: ReturnType<typeof forbidNetwork>;
 const KEY = 'ai_instructions';
+const MODELS_KEY = 'ai_instructions_templates';
 const REASON = 'Mise à jour des consignes générales';
 /** The platform row is shared by every suite: it is removed before and after this file (no block in the other suites' prompts). */
 const wipe = async () => {
-  await db.platformSetting.deleteMany({ where: { key: KEY } });
+  await db.platformSetting.deleteMany({ where: { key: { in: [KEY, MODELS_KEY] } } });
   resetPlatformInstructionsCache();
 };
 beforeAll(async () => {
@@ -51,28 +53,75 @@ const shopWithRuns = async () => {
 };
 
 describe('admin/bo/ai/instructions — the general instructions of every agent', () => {
-  it('reads empty, saves a version with its reason, lists who / when / why, audits; 422 without a reason or over 8 000 characters', async () => {
+  it('opens on the original text, saves a version with its reason, lists who / when / why, audits; 422 without a reason, over 12 000 characters, or empty outside the danger zone', async () => {
     const sa = await asPlatform(app, 'super_admin');
-    const empty = await data(sa, '/admin/bo/ai/instructions');
-    expect(empty).toMatchObject({ text: '', version: 0, updatedBy: null, updatedAt: null, maxChars: 8000, versions: [], versionsTotal: 0 });
+    const first = await data(sa, '/admin/bo/ai/instructions');
+    // nothing saved yet: the editor is filled with what the agents already follow — the conversation rules of the code
+    expect(first).toMatchObject({ text: DEFAULT_GENERAL_RULES, defaultText: DEFAULT_GENERAL_RULES, isDefault: true, version: 0, updatedBy: null, updatedAt: null, maxChars: 12000, versions: [], versionsTotal: 0, templates: [] });
+    expect(first.text).toContain('HOW TO TALK');
 
     expect((await sa.put('/admin/bo/ai/instructions', { text: 'Reste poli.', version: 0 }).expect(422)).body.error.fields).toMatchObject({ reason: 'validation.required' });
     expect((await sa.put('/admin/bo/ai/instructions', { text: 'Reste poli.', reason: 'court', version: 0 }).expect(422)).body.error).toMatchObject({ code: 'ADMIN_REASON_REQUIRED', fields: { reason: 'validation.length' } });
-    expect((await sa.put('/admin/bo/ai/instructions', { text: 'x'.repeat(8001), reason: REASON, version: 0 }).expect(422)).body.error.fields).toMatchObject({ text: 'validation.length' });
+    expect((await sa.put('/admin/bo/ai/instructions', { text: 'x'.repeat(12001), reason: REASON, version: 0 }).expect(422)).body.error.fields).toMatchObject({ text: 'validation.length' });
     expect((await sa.put('/admin/bo/ai/instructions', { text: 'Reste poli.', reason: REASON }).expect(422)).body.error.fields).toMatchObject({ version: 'validation.required' });
+    // an empty text removes every conversation rule: refused unless the danger zone says so
+    for (const text of ['', '  \n ']) expect((await sa.put('/admin/bo/ai/instructions', { text, reason: REASON, version: 0 }).expect(422)).body.error.fields).toMatchObject({ text: 'validation.required' });
     expect(await db.platformSetting.findUnique({ where: { key: KEY } })).toBeNull();
 
     const v1 = (await sa.put('/admin/bo/ai/instructions', { text: '  Reste poli. \r\nNe promets aucun délai.  ', reason: REASON, version: 0 }).expect(200)).body.data;
-    expect(v1).toMatchObject({ text: 'Reste poli.\nNe promets aucun délai.', version: 1, updatedBy: { id: sa.userId }, versionsTotal: 1 });
+    expect(v1).toMatchObject({ text: 'Reste poli.\nNe promets aucun délai.', isDefault: false, version: 1, updatedBy: { id: sa.userId }, versionsTotal: 1 });
     expect(v1.versions).toEqual([expect.objectContaining({ version: 1, text: 'Reste poli.\nNe promets aucun délai.', chars: 35, reason: REASON, current: true, changedBy: expect.objectContaining({ id: sa.userId }) })]);
-    expect(await db.platformSetting.findUnique({ where: { key: KEY } })).toMatchObject({ version: 1, value: { text: 'Reste poli.\nNe promets aucun délai.' }, updatedById: sa.userId });
+    expect(await db.platformSetting.findUnique({ where: { key: KEY } })).toMatchObject({ version: 1, value: { text: 'Reste poli.\nNe promets aucun délai.', mode: 'full' }, updatedById: sa.userId });
     const log = await db.auditLog.findFirst({ where: { action: 'setting.update', entity: 'PlatformSetting', entityId: KEY }, orderBy: { at: 'desc' } });
     expect(log).toMatchObject({ actorId: sa.userId, actorType: 'admin', reason: REASON });
+    expect(log?.before).toBeNull();
 
-    // an empty text is a version too: no platform block any more
-    const v2 = (await sa.put('/admin/bo/ai/instructions', { text: '', reason: 'Retrait des consignes le temps du test', version: 1 }).expect(200)).body.data;
-    expect(v2).toMatchObject({ text: '', version: 2, versionsTotal: 2 });
+    // danger zone « tout effacer »: an empty text is a version too
+    const v2 = (await sa.put('/admin/bo/ai/instructions', { text: '', allowEmpty: true, reason: 'Retrait des consignes le temps du test', version: 1 }).expect(200)).body.data;
+    expect(v2).toMatchObject({ text: '', isDefault: false, version: 2, versionsTotal: 2 });
     expect(v2.versions.map((v: { version: number; current: boolean }) => [v.version, v.current])).toEqual([[2, true], [1, false]]);
+
+    // danger zone « revenir au texte d'origine »: the original text, saved as it is
+    const v3 = (await sa.put('/admin/bo/ai/instructions', { text: v2.defaultText, reason: REASON, version: 2 }).expect(200)).body.data;
+    expect(v3).toMatchObject({ text: DEFAULT_GENERAL_RULES, isDefault: true, version: 3 });
+  });
+
+  it('models: a text kept under a name, replaced under the same name, removed; 422 on a bad name or an empty text, 404 on an unknown model, 20 at most', async () => {
+    const sa = await asPlatform(app, 'super_admin');
+    await db.platformSetting.deleteMany({ where: { key: MODELS_KEY } });
+    const version = (await data(sa, '/admin/bo/ai/instructions')).version;
+    expect((await sa.post('/admin/bo/ai/instructions/templates', { name: 'x', text: 'Texte.' }).expect(422)).body.error.fields).toMatchObject({ name: 'validation.length' });
+    expect((await sa.post('/admin/bo/ai/instructions/templates', { name: 'Ramadan', text: '   ' }).expect(422)).body.error.fields).toMatchObject({ text: 'validation.required' });
+    expect((await sa.post('/admin/bo/ai/instructions/templates', { name: 'Ramadan', text: 'x'.repeat(12001) }).expect(422)).body.error.fields).toMatchObject({ text: 'validation.length' });
+
+    const one = (await sa.post('/admin/bo/ai/instructions/templates', { name: '  Ramadan   2027 ', text: ' Sois bref. \r\n' }).expect(200)).body.data;
+    expect(one.templates).toEqual([expect.objectContaining({ name: 'Ramadan 2027', text: 'Sois bref.', chars: 10, savedBy: expect.objectContaining({ id: sa.userId }) })]);
+    // a model changes nothing for the agents: the text in force and its version are the same
+    expect(one.version).toBe(version);
+    const two = (await sa.post('/admin/bo/ai/instructions/templates', { name: 'Soldes', text: 'Texte des soldes.' }).expect(200)).body.data;
+    expect(two.templates.map((t: { name: string }) => t.name)).toEqual(['Soldes', 'Ramadan 2027']);
+    // same name, case ignored: replaced (same id), first of the list again
+    const again = (await sa.post('/admin/bo/ai/instructions/templates', { name: 'ramadan 2027', text: 'Nouveau texte.' }).expect(200)).body.data;
+    expect(again.templates).toHaveLength(2);
+    expect(again.templates[0]).toMatchObject({ id: one.templates[0].id, name: 'ramadan 2027', text: 'Nouveau texte.' });
+    const log = await db.auditLog.findFirst({ where: { action: 'setting.update', entity: 'PlatformSetting', entityId: MODELS_KEY }, orderBy: { at: 'desc' } });
+    expect(log).toMatchObject({ actorId: sa.userId, actorType: 'admin', after: { models: ['ramadan 2027', 'Soldes'] } });
+
+    expect((await sa.delete(`/admin/bo/ai/instructions/templates/${randomUUID()}`).expect(404)).body.error.code).toBe('NOT_FOUND');
+    const left = (await sa.delete(`/admin/bo/ai/instructions/templates/${again.templates[0].id}`).expect(200)).body.data;
+    expect(left.templates.map((t: { name: string }) => t.name)).toEqual(['Soldes']);
+
+    // 20 at most: a 21st name is refused, an existing name still passes
+    for (let i = 2; i <= 20; i++) await sa.post('/admin/bo/ai/instructions/templates', { name: `Modèle ${i}`, text: 'Texte.' }).expect(200);
+    expect((await sa.post('/admin/bo/ai/instructions/templates', { name: 'Un de trop', text: 'Texte.' }).expect(422)).body.error.fields).toMatchObject({ name: 'validation.range' });
+    await sa.post('/admin/bo/ai/instructions/templates', { name: 'SOLDES', text: 'Texte.' }).expect(200);
+    expect((await data(sa, '/admin/bo/ai/instructions')).templates).toHaveLength(20);
+
+    for (const role of ['support', 'moderator', 'finance', 'read']) {
+      const a = await asPlatform(app, role);
+      await a.post('/admin/bo/ai/instructions/templates', { name: 'Refusé', text: 'Texte.' }).expect(403);
+      await a.delete(`/admin/bo/ai/instructions/templates/${left.templates[0].id}`).expect(403);
+    }
   });
 
   it('a save made on an older version ⇒ 409 CONFLICT with who saved meanwhile and the stored text; nothing is written', async () => {
@@ -112,7 +161,7 @@ describe('admin/bo/ai/instructions — the general instructions of every agent',
     for (const url of ['/admin/bo/ai/instructions', '/admin/bo/ai/usage', '/admin/bo/ai/costs', '/admin/bo/ai/quality', '/admin/bo/ai/learning', '/admin/bo/ai/pricing-versions']) await owner.get(url).expect(403);
   });
 
-  it('the saved text reaches the prompt of a shop’s agent as its own block before the shop’s instructions; an empty text leaves the prompt as it was', async () => {
+  it('the prompt of a shop’s agent: the rules of the code while nothing is saved, the saved text in their place, nothing when erased; an older row stays an extra block', async () => {
     const sa = await asPlatform(app, 'super_admin');
     const owner = await asOwner(app, 'pro');
     const [agent] = await agents(owner.workspaceId, 1);
@@ -124,19 +173,49 @@ describe('admin/bo/ai/instructions — the general instructions of every agent',
     };
     const version = async () => (await data(sa, '/admin/bo/ai/instructions')).version;
 
-    await sa.put('/admin/bo/ai/instructions', { text: '', reason: REASON, version: await version() }).expect(200);
+    // nothing saved: the prompt of before
+    await wipe();
     const before = await system();
+    expect(before).toContain('- Read the whole conversation before answering');
     expect(before).not.toContain(PLATFORM_RULES_OPEN);
 
-    await sa.put('/admin/bo/ai/instructions', { text: 'Ne promets jamais un délai.', reason: REASON, version: await version() }).expect(200);
-    const withRules = await system();
-    const block = `${PLATFORM_RULES_OPEN}\nNe promets jamais un délai.\n${PLATFORM_RULES_CLOSE}`;
-    expect(withRules).toContain(block);
-    expect(withRules.indexOf(PLATFORM_RULES_OPEN)).toBeLessThan(withRules.indexOf('OWNER INSTRUCTIONS'));
-    expect(withRules.replace(`${block}\n\n`, '')).toBe(before);
+    // a text of Djaber: in the place of the conversation rules, before what the shop wrote
+    const own = 'HOW TO TALK:\n- Ne promets jamais un délai.';
+    await sa.put('/admin/bo/ai/instructions', { text: own, reason: REASON, version: await version() }).expect(200);
+    const withOwn = await system();
+    expect(withOwn).toContain(`${own}\n- When it fits, suggest one product`);
+    expect(withOwn).not.toContain('- Read the whole conversation before answering');
+    expect(withOwn).not.toContain(PLATFORM_RULES_OPEN);
+    expect(withOwn.indexOf(own)).toBeLessThan(withOwn.indexOf('OWNER INSTRUCTIONS'));
 
-    await sa.put('/admin/bo/ai/instructions', { text: '', reason: REASON, version: await version() }).expect(200);
+    // the original text put back: the prompt of before, byte for byte
+    await sa.put('/admin/bo/ai/instructions', { text: DEFAULT_GENERAL_RULES, reason: REASON, version: await version() }).expect(200);
     expect(await system()).toBe(before);
+
+    // everything erased: no conversation rule, the shop's own instructions stay
+    await sa.put('/admin/bo/ai/instructions', { text: '', allowEmpty: true, reason: REASON, version: await version() }).expect(200);
+    const erased = await system();
+    expect(erased).not.toContain('HOW TO TALK');
+    expect(erased).toContain('OWNER INSTRUCTIONS');
+
+    // a row saved before 24/12 (no mode): still its own block after the rules of the code; the editor shows both in one piece
+    await wipe();
+    const old = await db.platformSetting.create({ data: { key: KEY, value: { text: 'Ne promets jamais un délai.' }, version: 1, updatedById: sa.userId } });
+    await db.platformSettingVersion.create({ data: { settingId: old.id, version: 1, value: { text: 'Ne promets jamais un délai.' }, changedById: sa.userId, reason: REASON } });
+    resetPlatformInstructionsCache();
+    const block = `${PLATFORM_RULES_OPEN}\nNe promets jamais un délai.\n${PLATFORM_RULES_CLOSE}`;
+    const withBlock = await system();
+    expect(withBlock).toContain(block);
+    expect(withBlock.replace(`${block}\n\n`, '')).toBe(before);
+    const shown = await data(sa, '/admin/bo/ai/instructions');
+    expect(shown).toMatchObject({ text: `${DEFAULT_GENERAL_RULES}\n\nNe promets jamais un délai.`, isDefault: false, version: 1 });
+    expect(shown.versions[0].text).toBe(shown.text);
+    // saved again as it is shown: one text, no separate block any more
+    await sa.put('/admin/bo/ai/instructions', { text: shown.text, reason: REASON, version: 1 }).expect(200);
+    const merged = await system();
+    expect(merged).not.toContain(PLATFORM_RULES_OPEN);
+    expect(merged).toContain('- Ne promets jamais un délai.'.slice(2));
+    expect(merged).toContain('- Read the whole conversation before answering');
   });
 });
 

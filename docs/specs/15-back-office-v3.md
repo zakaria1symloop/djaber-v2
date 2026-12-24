@@ -178,7 +178,11 @@ Left out: the CLIENT column of BO-02i; the buttons Mettre en pause · Lire · Re
 ### 5.3 Modération — `BO-04` `1136:45318`, `BO-04b` `1160:45318`, `BO-04c` `1160:46364`, `BO-04d` `1160:47399`, `BO-04e` `1160:48316`, `BO-04f` `1160:49268`, `BO-04g` `1160:50143`, `BO-04h` `1160:51063`
 `/backoffice/moderation`, tabs (`?tab=`), ONE table each: Produits à valider (every pending content: products, agent
 names, categories; the review panel in `?sheet=`; above the list the switches « Faire lire les produits par l'IA » /
-« Laisser l'IA décider seule », PV-DJABER-03 D16) · Boutiques à surveiller (trust level, refusals 30 d, reports 30 d,
+« Laisser l'IA décider seule », PV-DJABER-03 D16, and since 24/12/2026 the line « Consignes pour l'IA »: a free text
+(≤ 4 000 characters, French / Arabic / English) the administrators write to tell the AI that reads the products what else
+to forbid, what to leave to a person and what to allow — dialog with the text, three ready line starts « Interdit : » /
+« À faire vérifier par une personne : » / « Autorisé : », a reason; setting `moderation_ai_instructions`, 04 §12) ·
+Boutiques à surveiller (trust level, refusals 30 d, reports 30 d,
 suspension proposal) · **Boutiques et produits signalés** (`?tab=reported`: reports of type `merchant` and `product`,
 sent by buyers from the public form) · Clients signalés (types `customer`, `conversation`; the masked number, never the
 name) · Réponses de l'IA signalées (`ai_message`) · Contestations · Décisions (who decided: a person, the AI, a rule) ·
@@ -230,16 +234,40 @@ Left out: the payment proof sent by a shop (reference, sending day) and the prom
 
 ### 5.6 IA — `BO-09` `1135:45318`, `BO-09b` `1135:46012`, `BO-09i` `1163:50763`, `BO-09c` `1140:25857`, `BO-09d` `1163:45318`, `BO-09e` `1163:46495`, `BO-09f` `1163:47620`, `BO-09g` `1163:48686`, `BO-09h` `1163:49734`
 `/backoffice/ai`, eight tabs (`?tab=`), one table each:
-- **Consignes générales** — the text Djaber's administrators write for every agent of every shop (≤ 8 000 characters),
-  saved with a reason (`PUT admin/bo/ai/instructions { text, reason, version }`, `admin.ai.write`; a save made meanwhile
-  ⇒ `409 CONFLICT`, the draft is kept), list of the versions (who, when, why), « Voir » and « Restaurer »
-  (`POST admin/bo/ai/instructions/restore`). Stored in `PlatformSetting` key `ai_instructions`, value `{ text }`,
-  audited `setting.update`. **Effect:** the prompt of every agent gains one section `platform_rules`, right after the
-  identity and safety rules of the code and before the shop's policies and the owner's instructions, between the lines
-  `=== PLATFORM RULES (set by Djaber for every shop; …) ===` and `=== END OF PLATFORM RULES ===`. No text ⇒ no section:
-  the prompt is the one of before, byte for byte. Read once per process at most every 5 s (the worker follows a save
-  within 5 s); a failed read never blocks an answer to a customer. Used by the reply job and by the merchant's test
-  screen. One text for the three languages.
+- **Consignes générales** — the instructions every agent of every shop follows on how to talk to customers, edited by
+  Djaber's administrators (≤ 12 000 characters). Owner request of 24/12/2026: the editor is **filled with the original
+  text** — the conversation rules that were written in the code (`DEFAULT_GENERAL_RULES`, « HOW TO TALK … », about
+  5 000 characters) — because that is what the agents already follow. While nothing was saved, or while the original text
+  is saved as it is, the prompt is the one of before, byte for byte.
+  - **Save** with a reason (`PUT admin/bo/ai/instructions { text, reason, version }`, `admin.ai.write`; a save made
+    meanwhile ⇒ `409 CONFLICT`, the draft is kept); list of the versions (who, when, why), « Voir » and « Restaurer »
+    (`POST admin/bo/ai/instructions/restore`). Stored in `PlatformSetting` key `ai_instructions`, value
+    `{ text, mode: 'full' }`, audited `setting.update`. **Effect:** the saved text takes the place of the conversation
+    rules inside the identity section of the prompt (after who the agent is and its personality, before the shop's policies
+    and the owner's instructions). One rule stays written by the code right after the text, because it reads an option of
+    each shop: how often a product is suggested (`suggestionCount`). Everything else the code writes is not part of this
+    text and cannot be changed here: taking the order, delivery, handoff to the team, language, form of the answers.
+  - **Modèles** (« save the format and load it ») — « Enregistrer comme modèle » keeps the text of the editor under a
+    name (2–60 characters; the same name, case ignored, replaces the model; 20 at most); « Modèles » lists the original
+    text and the saved models, « Charger » puts one in the editor — nothing changes for the shops before « Enregistrer » —
+    and « Supprimer » removes one after a second click (`POST admin/bo/ai/instructions/templates { name, text }`,
+    `DELETE admin/bo/ai/instructions/templates/:id`, `admin.ai.write`, audited `setting.update`; stored in
+    `PlatformSetting` key `ai_instructions_templates`, value `{ items }`). A read-only role may open the list and load.
+  - **Idées à ajouter** — ten ready rules the original text does not hold (topics outside the shop, rude customer,
+    competitors, sensitive data, payment in advance, links and numbers, delivery delays, complaint after delivery,
+    wholesale, promised results). « Ajouter » appends the rule to the text of the editor (greyed when it is already there
+    or when there is no room); it is applied only by « Enregistrer ». The rules are written in English like the original
+    text; their title and description are in the administrator's language (`features/backoffice/ai/ideas.ts`).
+  - **Zone de danger** (super administrators; greyed while the editor holds unsaved changes) — « Revenir au texte
+    d'origine » saves the original text as a new version; « Tout effacer » saves an empty text: the agents then have no
+    conversation rule at all (order, delivery and shop rules stay). Both ask for a reason; the second also asks to type
+    « EFFACER ». An empty text is refused everywhere else (`422 fields.text`; the API accepts it only with
+    `allowEmpty: true`, which only the danger zone sends). The previous text stays in the versions and can be restored.
+  - A text saved before 24/12/2026 (value without `mode`) keeps its former effect — its own section `platform_rules`
+    between `=== PLATFORM RULES (set by Djaber for every shop; …) ===` and `=== END OF PLATFORM RULES ===`, after the rules
+    of the code — until the next save; the editor shows it as one piece (original text, blank line, that text).
+  - Read once per process at most every 5 s (the worker follows a save within 5 s); a failed read never blocks an answer
+    to a customer. Used by the reply job and by the merchant's test screen. One text for the three languages.
 - **Modèles & fournisseurs** — providers and their keys (« Tester la clé »), the model and its backup per use, forced
   backup: the existing `admin/ai-providers`, `admin/ai-models`, `admin/ai-routes` routes.
 - **Consommation** (`GET admin/bo/ai/usage`) and **Coûts** (`GET admin/bo/ai/costs`) — calls, tokens, credits, provider

@@ -55,5 +55,10 @@ export type PromptContext = {
    * (`PlatformSetting ai_instructions`). Absent or empty ⇒ no PLATFORM RULES block: the prompt is unchanged.
    */
   platformInstructions?: string | null;
+  /**
+   * Back office V3 (spec 15 §5.6, 24/12/2026): the general instructions as Djaber's administrators edited them — they take
+   * the place of the conversation rules of the code (`DEFAULT_GENERAL_RULES`). Absent ⇒ the rules of the code; '' ⇒ none.
+   */
+  generalRules?: string | null;
 };
 export type PromptSection = { key: string; text: string };

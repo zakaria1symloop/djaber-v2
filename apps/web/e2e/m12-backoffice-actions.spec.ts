@@ -38,22 +38,27 @@ async function confirm(reason: string, submit: string | { testId: string }) {
   await expect(dialog()).toHaveCount(0, { timeout: 30_000 });
 }
 
-test('IA › Consignes générales: a text is saved with its reason, listed as a version, then removed again', async () => {
+test('IA › Consignes générales: opens filled, a text is saved with its reason, listed as a version, then put back', async () => {
   test.setTimeout(240_000);
   await page.goto('/fr/backoffice/ai');
   const editor = page.locator('#bo-ai-instructions');
   await expect(editor).toBeVisible({ timeout: 90_000 });
   const before = await editor.inputValue();
-  const text = `Règle e2e ${stamp} : ne promets jamais un délai que la boutique n'a pas donné.`;
+  // the original text is in force ⇒ the editor shows it (what the agents already follow), never an empty box
+  if (/TEXTE D'ORIGINE/.test((await page.getByTestId('bo-ai-instructions-state').textContent()) ?? '')) expect(before).toContain('HOW TO TALK');
+  const text = `HOW TO TALK:\n- Règle e2e ${stamp} : ne promets jamais un délai que la boutique n'a pas donné.`;
   const reason = `Essai e2e ${stamp} des consignes générales`;
 
+  // an emptied editor saves nothing: erasing is an action of the danger zone
+  await editor.fill('');
+  await expect(page.getByTestId('bo-ai-instructions-save')).toBeDisabled();
   await editor.fill(text);
   await page.getByTestId('bo-ai-instructions-save').click();
   await expect(dialog()).toBeVisible();
   // no reason, no save
   await expect(dialog().getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
   await confirm(reason, 'Enregistrer');
-  await expect(page.getByTestId('bo-ai-instructions-editor')).toContainText(/Version \d+ en vigueur|v\d+/i);
+  await expect(page.getByTestId('bo-ai-instructions-state')).toContainText(/EN LIGNE · v\d+/);
   await expect(page.getByTestId('bo-ai-instructions-versions')).toContainText(reason);
 
   // the text survives a reload: it is the one in force
@@ -64,14 +69,122 @@ test('IA › Consignes générales: a text is saved with its reason, listed as a
   await page.goto(`/fr/backoffice/journal?q=${encodeURIComponent(reason)}`);
   await expect(page.locator('main table tbody tr').first()).toContainText(reason, { timeout: 60_000 });
 
-  // back to what it was
+  // back to what it was (an empty text can only come back through the danger zone)
   await page.goto('/fr/backoffice/ai');
   await expect(page.locator('#bo-ai-instructions')).toHaveValue(text, { timeout: 90_000 });
-  await page.locator('#bo-ai-instructions').fill(before);
-  await page.getByTestId('bo-ai-instructions-save').click();
-  await confirm(`Fin de l'essai e2e ${stamp} des consignes`, 'Enregistrer');
+  if (before.trim()) {
+    await page.locator('#bo-ai-instructions').fill(before);
+    await page.getByTestId('bo-ai-instructions-save').click();
+    await confirm(`Fin de l'essai e2e ${stamp} des consignes`, 'Enregistrer');
+  } else {
+    await page.getByTestId('bo-ai-instructions-danger-erase').click();
+    await dialog().getByTestId('bo-ai-instructions-erase-word').fill('EFFACER');
+    await confirm(`Fin de l'essai e2e ${stamp} des consignes`, { testId: 'dlg-bo-ai-instructions-erase-submit' });
+  }
   await page.reload();
   await expect(page.locator('#bo-ai-instructions')).toHaveValue(before, { timeout: 90_000 });
+});
+
+test('IA › Consignes générales: an idea is added, the text is kept as a model, loaded back and removed; the danger zone puts the original text back', async () => {
+  test.setTimeout(300_000);
+  await page.goto('/fr/backoffice/ai');
+  const editor = page.locator('#bo-ai-instructions');
+  await expect(editor).toBeVisible({ timeout: 90_000 });
+  const before = await editor.inputValue();
+  const wasOriginal = /TEXTE D'ORIGINE/.test((await page.getByTestId('bo-ai-instructions-state').textContent()) ?? '');
+  const name = `Modèle e2e ${stamp}`;
+
+  // « Idées à ajouter »: the rule goes to the end of the text, once
+  await editor.fill('HOW TO TALK:\n- Be brief.');
+  await page.getByTestId('bo-ai-idea-add-topics').click();
+  await expect(editor).toHaveValue(/- Be brief\.\n- Stay on the shop: /);
+  await expect(page.getByTestId('bo-ai-idea-add-topics')).toBeDisabled();
+  const withIdea = await editor.inputValue();
+
+  // « Enregistrer comme modèle »: kept under a name, nothing saved for the shops
+  await page.getByTestId('bo-ai-instructions-model-save').click();
+  await dialog().locator('#f-model-name').fill(name);
+  await dialog().getByTestId('dlg-bo-ai-instructions-model-submit').click();
+  await expect(dialog()).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId('bo-ai-instructions-models')).toContainText(/Modèles \(\d+\)/);
+
+  // « Modèles »: the original text loads into the editor, then the model
+  await page.getByTestId('bo-ai-instructions-models').click();
+  await dialog().getByTestId('bo-ai-model-load-original').click();
+  await expect(dialog()).toHaveCount(0);
+  await expect(editor).toHaveValue(/^HOW TO TALK \(you are a member of the shop team/);
+  await page.getByTestId('bo-ai-instructions-models').click();
+  await dialog().getByTestId('bo-ai-model').filter({ hasText: name }).getByTestId('bo-ai-model-load').click();
+  await expect(editor).toHaveValue(withIdea);
+
+  // the model is removed after a second click
+  await page.getByTestId('bo-ai-instructions-models').click();
+  const row = dialog().getByTestId('bo-ai-model').filter({ hasText: name });
+  await row.getByTestId('bo-ai-model-delete').click();
+  await row.getByTestId('bo-ai-model-delete-confirm').click();
+  await expect(dialog().getByTestId('bo-ai-model').filter({ hasText: name })).toHaveCount(0, { timeout: 30_000 });
+  await dialog().getByRole('button', { name: 'Fermer' }).last().click();
+
+  // the danger zone waits for the editor: unsaved changes first
+  await expect(page.getByTestId('bo-ai-instructions-danger-reset')).toBeVisible();
+  await expect(page.getByTestId('bo-ai-instructions-danger-erase')).toBeDisabled();
+  await page.getByTestId('bo-ai-instructions-save').click();
+  await confirm(`Essai e2e ${stamp} : texte court avant la zone de danger`, 'Enregistrer');
+  await expect(page.getByTestId('bo-ai-instructions-state')).toContainText(/EN LIGNE/);
+
+  // « Tout effacer » needs the reason and the typed word
+  await page.getByTestId('bo-ai-instructions-danger-erase').click();
+  await dialog().locator('#f-reason').fill(`Essai e2e ${stamp} de la zone de danger`);
+  await expect(dialog().getByTestId('dlg-bo-ai-instructions-erase-submit')).toBeDisabled();
+  await dialog().getByRole('button', { name: 'Annuler' }).click();
+  await expect(dialog()).toHaveCount(0);
+
+  // « Revenir au texte d'origine »
+  await page.getByTestId('bo-ai-instructions-danger-reset').click();
+  await confirm(`Essai e2e ${stamp} : retour au texte d'origine`, { testId: 'dlg-bo-ai-instructions-reset-submit' });
+  await expect(page.getByTestId('bo-ai-instructions-state')).toContainText("TEXTE D'ORIGINE");
+  await expect(editor).toHaveValue(/^HOW TO TALK \(you are a member of the shop team/);
+  await expect(page.getByTestId('bo-ai-instructions-danger-reset')).toBeDisabled();
+
+  // back to what it was before the test
+  if (!wasOriginal && before.trim()) {
+    await editor.fill(before);
+    await page.getByTestId('bo-ai-instructions-save').click();
+    await confirm(`Fin de l'essai e2e ${stamp} de la zone de danger`, 'Enregistrer');
+  }
+});
+
+test('Modération › Validation par l\'IA: « Consignes pour l\'IA » are written with a reason, shown on the card, then removed', async () => {
+  test.setTimeout(240_000);
+  await page.goto('/fr/backoffice/moderation');
+  const line = page.getByTestId('bo-moderation-ai-instructions');
+  await expect(line).toBeVisible({ timeout: 90_000 });
+  const had = (await line.getAttribute('data-on')) === '1';
+  const own = `Interdit : les cigarettes électroniques (essai e2e ${stamp}).`;
+
+  await page.getByTestId('bo-moderation-ai-instructions-edit').click();
+  const box = dialog().locator('#f-mod-ai-instructions');
+  const before = await box.inputValue();
+  // a ready line start, then the rule
+  await box.fill('');
+  await dialog().getByTestId('bo-moderation-ai-instructions-idea-forbid').click();
+  await expect(box).toHaveValue('Interdit : ');
+  await box.fill(own);
+  // no reason, no save
+  await expect(dialog().getByTestId('bo-moderation-ai-instructions-dialog-submit')).toBeDisabled();
+  await confirm(`Essai e2e ${stamp} des consignes de lecture des produits`, { testId: 'bo-moderation-ai-instructions-dialog-submit' });
+  await expect(line).toHaveAttribute('data-on', '1');
+  await expect(line).toContainText(own);
+
+  // it survives a reload and is in the Journal
+  await page.reload();
+  await expect(page.getByTestId('bo-moderation-ai-instructions')).toContainText(own, { timeout: 90_000 });
+
+  // back to what it was
+  await page.getByTestId('bo-moderation-ai-instructions-edit').click();
+  await dialog().locator('#f-mod-ai-instructions').fill(before);
+  await confirm(`Fin de l'essai e2e ${stamp} des consignes de lecture`, { testId: 'bo-moderation-ai-instructions-dialog-submit' });
+  await expect(page.getByTestId('bo-moderation-ai-instructions')).toHaveAttribute('data-on', had ? '1' : '0');
 });
 
 test('Configuration › Règles: a switch of « inside a shop » opens with a reason and closes again', async () => {

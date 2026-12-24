@@ -538,6 +538,19 @@ export const moderationPolicyOf = (value: unknown): { manualReviewAll: boolean; 
   return { manualReviewAll: v.manualReviewAll !== false, aiReview, aiAutoDecide: aiReview && v.aiAutoDecide === true };
 };
 /**
+ * Owner request 24/12/2026 — « Consignes pour l'IA » of the product check (D16): a free text Djaber's administrators write to
+ * tell the AI that reads the waiting products what else is forbidden, what needs a person and what is allowed. It is added to
+ * the request of the reading (`aiReviewSystem`); empty ⇒ the request of before. One text for the three languages.
+ */
+export const MODERATION_AI_INSTRUCTIONS_MAX = 4000;
+export const ModerationAiInstructionsSchema = z.object({ text: z.string({ invalid_type_error: 'validation.invalid' }).trim().max(MODERATION_AI_INSTRUCTIONS_MAX, 'validation.length') }).strict();
+export type ModerationAiInstructions = z.infer<typeof ModerationAiInstructionsSchema>;
+/** The stored text (no row, another shape or a text over the limit cut to it ⇒ never more than the limit; nothing ⇒ ''). */
+export const moderationAiInstructionsOf = (value: unknown): string => {
+  const t = value && typeof value === 'object' ? (value as { text?: unknown }).text : null;
+  return typeof t === 'string' ? t.trim().slice(0, MODERATION_AI_INSTRUCTIONS_MAX) : '';
+};
+/**
  * PV-DJABER-02 D12 (22/12) — where a customer who rated an order 4 or 5 is invited to review Djaber: its Facebook page, its
  * Android app, its iOS app. Each link is an `https://` address or empty (an empty link is left out of the message; the three
  * empty ⇒ no invitation). 200 characters at most: the three links travel in one Messenger / Instagram text.
@@ -572,13 +585,14 @@ export const reviewLinksSet = (value: unknown): { key: ReviewLinkKey; url: strin
   });
 };
 /** `impersonation` (spec 15 §4): the four switches of what an administrator may do inside a shop — all off until saved. */
-export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'review_links', 'impersonation'] as const;
+export const SETTING_KEYS = ['limits', 'legal_contacts', 'sensitive_categories', 'moderation_policy', 'moderation_ai_instructions', 'review_links', 'impersonation'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SETTING_SCHEMAS: Record<SettingKey, z.ZodTypeAny> = {
   limits: PlatformLimitsSchema,
   legal_contacts: LegalContactsSchema,
   sensitive_categories: SensitiveCategoriesSchema,
   moderation_policy: ModerationPolicySchema,
+  moderation_ai_instructions: ModerationAiInstructionsSchema,
   review_links: ReviewLinksSchema,
   impersonation: ImpersonationPolicySchema,
 };

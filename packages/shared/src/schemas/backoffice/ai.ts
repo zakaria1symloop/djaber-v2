@@ -22,25 +22,47 @@ const paging = {
 const sortOf = (keys: readonly string[]) => z.string().refine((s) => keys.includes(s.replace(/^-/, '')), 'validation.invalid').optional();
 
 // --- general instructions (PlatformSetting `ai_instructions`) ---------------------------------------------------------------
-/** Key of the `PlatformSetting` row that holds the general instructions: value `{ text }`. */
+/**
+ * Key of the `PlatformSetting` row that holds the general instructions: value `{ text, mode: 'full' }` — the text takes the
+ * place of the conversation rules of the code. A row saved before 24/12/2026 has no `mode`: its text is an extra block
+ * added after the rules of the code, until the next save.
+ */
 export const BO_AI_INSTRUCTIONS_KEY = 'ai_instructions';
-/** Longest text the administrators may save (characters). */
-export const BO_AI_INSTRUCTIONS_MAX = 8000;
+/** Longest text the administrators may save (characters). The original text of the code is about 5 000. */
+export const BO_AI_INSTRUCTIONS_MAX = 12000;
 /** Versions returned beside the current text. */
 export const BO_AI_INSTRUCTIONS_VERSIONS = 20;
+/** Key of the `PlatformSetting` row that holds the saved models of the general instructions: value `{ items }`. */
+export const BO_AI_INSTRUCTIONS_TEMPLATES_KEY = 'ai_instructions_templates';
+/** Most models kept; a model saved under the name of another replaces it. */
+export const BO_AI_INSTRUCTIONS_TEMPLATES_MAX = 20;
 
 /**
- * `PUT admin/bo/ai/instructions` — `text` may be empty (no platform block in the prompts); `version` = the version the
- * editor read (0 when nothing was ever saved): another administrator saved since ⇒ `409 CONFLICT`, nothing is written.
+ * `PUT admin/bo/ai/instructions` — `version` = the version the editor read (0 when nothing was ever saved): another
+ * administrator saved since ⇒ `409 CONFLICT`, nothing is written. An empty `text` removes every conversation rule from the
+ * agents: it is refused (`422 fields.text`) unless `allowEmpty` is true — the screen only sends it from its danger zone.
  */
 export const BoAiInstructionsSaveSchema = z
   .object({
     text: z.string({ required_error: 'validation.required', invalid_type_error: 'validation.invalid' }).max(BO_AI_INSTRUCTIONS_MAX, 'validation.length'),
     reason: z.string({ required_error: 'validation.required' }).trim().max(500, 'validation.length'),
     version: z.number({ required_error: 'validation.required', invalid_type_error: 'validation.number' }).int().min(0),
+    allowEmpty: z.boolean({ invalid_type_error: 'validation.invalid' }).optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (!v.text.trim() && !v.allowEmpty) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['text'], message: 'validation.required' });
+  });
+export type BoAiInstructionsSaveInput = z.infer<typeof BoAiInstructionsSaveSchema>;
+
+/** `POST admin/bo/ai/instructions/templates` — keeps `text` as a model named `name` (same name, case ignored ⇒ replaced). */
+export const BoAiInstructionsTemplateSaveSchema = z
+  .object({
+    name: z.string({ required_error: 'validation.required', invalid_type_error: 'validation.invalid' }).trim().min(2, 'validation.length').max(60, 'validation.length'),
+    text: z.string({ required_error: 'validation.required', invalid_type_error: 'validation.invalid' }).trim().min(1, 'validation.required').max(BO_AI_INSTRUCTIONS_MAX, 'validation.length'),
   })
   .strict();
-export type BoAiInstructionsSaveInput = z.infer<typeof BoAiInstructionsSaveSchema>;
+export type BoAiInstructionsTemplateSaveInput = z.infer<typeof BoAiInstructionsTemplateSaveSchema>;
 
 /**
  * `POST admin/bo/ai/instructions/restore` — the text of `version` becomes a new version. `readVersion` (optional) = the
@@ -56,16 +78,27 @@ export const BoAiInstructionsRestoreSchema = z
 export type BoAiInstructionsRestoreInput = z.infer<typeof BoAiInstructionsRestoreSchema>;
 
 export type BoAiInstructionsVersionDto = { version: number; text: string; chars: number; changedBy: InboxUserRef | null; reason: string | null; at: string; current: boolean };
-/** `GET admin/bo/ai/instructions` — `version` 0 and `text` '' while nothing was ever saved. */
+/** A saved model of the general instructions: a text kept under a name, loaded into the editor on demand. */
+export type BoAiInstructionsTemplateDto = { id: string; name: string; text: string; chars: number; savedBy: InboxUserRef | null; at: string };
+/**
+ * `GET admin/bo/ai/instructions` — while nothing was ever saved: `version` 0 and `text` = `defaultText` (the original text,
+ * the conversation rules written in the code), which is what the agents follow.
+ */
 export type BoAiInstructionsDto = {
   text: string;
   version: number;
   updatedBy: InboxUserRef | null;
   updatedAt: string | null;
   maxChars: number;
+  /** the original text of the code — what « Revenir au texte d'origine » puts back */
+  defaultText: string;
+  /** the text in force is the original text */
+  isDefault: boolean;
   /** the last `BO_AI_INSTRUCTIONS_VERSIONS` versions, the newest first */
   versions: BoAiInstructionsVersionDto[];
   versionsTotal: number;
+  /** the saved models, the newest first (at most `BO_AI_INSTRUCTIONS_TEMPLATES_MAX`) */
+  templates: BoAiInstructionsTemplateDto[];
 };
 
 // --- pricing versions --------------------------------------------------------------------------------------------------------

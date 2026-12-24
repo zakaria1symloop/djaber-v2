@@ -893,6 +893,56 @@ describe('D16 — AI reading of the products that wait (moderation_policy.aiRevi
     expect(await auditRows('moderation.reject', hi.id)).toHaveLength(0);
   });
 
+  it('owner request 24/12 — « Consignes pour l\'IA »: saved through PUT /admin/settings/moderation_ai_instructions (super admin, reason, ≤ 4 000, audited, versioned); the next reading carries the text; emptied ⇒ the request of before', async () => {
+    const put = (value: unknown, as = sa) => as.put('/admin/settings/moderation_ai_instructions', { value, reason: 'Consignes de lecture des produits (test)' });
+    const own = 'Interdit : les cigarettes électroniques et leurs liquides.\nÀ faire vérifier par une personne : tout produit pour bébé.';
+    try {
+      await put({ text: own }, mod).expect(403);
+      await put({ text: own }, await platformUser(app, 'support')).expect(403);
+      expect((await put({ text: 'x'.repeat(4001) }).expect(422)).body.error.fields).toEqual({ 'value.text': 'validation.length' });
+      expect((await put({ text: 7 }).expect(422)).body.error.fields).toEqual({ 'value.text': 'validation.invalid' });
+      await put({ text: own, extra: true }).expect(422);
+      expect((await sa.put('/admin/settings/moderation_ai_instructions', { value: { text: own }, reason: 'court' }).expect(422)).body.error.code).toBe('ADMIN_REASON_REQUIRED');
+      expect(await db.platformSetting.findUnique({ where: { key: 'moderation_ai_instructions' } })).toBeNull();
+
+      // nothing written yet: the reading is asked as before
+      const owner = await merchant('new');
+      const before = await createProduct(owner, { name: 'Coussin brodé', description: 'Fait main à Tlemcen.' });
+      expect(await runQueued((await itemOf(before.id)).id)).toEqual(['opinion']);
+      const plain = readings()[0]!.system!;
+      expect(plain).not.toContain('ADDITIONAL RULES');
+
+      const saved = await put({ text: `  ${own}  ` }).expect(200);
+      expect(saved.body.data).toMatchObject({ key: 'moderation_ai_instructions', value: { text: own }, version: 1, updatedBy: { id: sa.userId } });
+      const audit = await db.auditLog.findMany({ where: { action: 'setting.update', entityId: 'moderation_ai_instructions' }, orderBy: { at: 'desc' } });
+      expect(audit[0]).toMatchObject({ actorType: 'admin', actorId: sa.userId, after: { text: own }, reason: 'Consignes de lecture des produits (test)' });
+      expect((await sa.get('/admin/settings').expect(200)).body.data.settings.find((s: any) => s.key === 'moderation_ai_instructions')).toMatchObject({ value: { text: own }, version: 1 });
+      // a save made on an older reading is refused, nothing is lost
+      await sa.put('/admin/settings/moderation_ai_instructions', { value: { text: 'autre' }, reason: 'Consignes : essai sur une ancienne lecture', version: 0 }).expect(409);
+      expect((await app.app.get(ModerationPrescreenService).rules()).aiInstructions).toBe(own);
+
+      // the next product is read with the text, between its two lines, the rules of the code around it
+      await resetAi();
+      const after = await createProduct(owner, { name: 'Plaid en laine', description: 'Tissé à Ghardaïa.' });
+      expect(await runQueued((await itemOf(after.id)).id)).toEqual(['opinion']);
+      const system = readings()[0]!.system!;
+      expect(system).toContain(`=== ADDITIONAL RULES written by the administrators of Djaber ===\n${own}\n=== END OF THE ADDITIONAL RULES ===`);
+      expect(system).toContain('"ok" | "doubt" | "forbidden"');
+      expect(system.endsWith(plain.split('\n').at(-1)!)).toBe(true);
+      // the verdict is still read the same way, nobody decided, the shop pays nothing
+      expect(opinionOf(await itemOf(after.id))).toMatchObject({ verdict: 'ok', decided: null });
+
+      // emptied: the request of before, byte for byte
+      await put({ text: '' }).expect(200);
+      await resetAi();
+      const last = await createProduct(owner, { name: 'Nappe brodée', description: 'Coton.' });
+      expect(await runQueued((await itemOf(last.id)).id)).toEqual(['opinion']);
+      expect(readings()[0]!.system).toBe(plain);
+    } finally {
+      await db.platformSetting.deleteMany({ where: { key: 'moderation_ai_instructions' } });
+    }
+  });
+
   it('« L\'IA décide seule » on: ok ⇒ approved with no person; forbidden ⇒ refused with the AI\'s reason, the shop is told and can contest; doubt ⇒ manual queue; each decision is recorded as the AI\'s', async () => {
     await policy({ manualReviewAll: true, aiReview: true, aiAutoDecide: true }).expect(200);
     const owner = await merchant('standard');
