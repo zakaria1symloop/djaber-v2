@@ -1,0 +1,448 @@
+core/audit/audit.interceptor.ts | Reads the @Audit mark of a route and writes the action in the audit log.
+core/audit/audit.service.ts | Writes a line of the audit log, with secrets removed.
+core/audit/retention.service.ts | Nightly clean-up at 01:00: how long the audit log, AI runs, jobs and other records are kept.
+core/auth/api-key-auth.service.ts | Checks a merchant's API key: the key itself is never stored, one key belongs to one shop, 600 requests per minute.
+core/auth/auth.guard.ts | First check of every request: session token, API key, or public route.
+core/auth/decorators.ts | The marks placed on routes: @Public, @RequirePermission, @RequirePlatformRole, @RateLimit, @Audit…
+core/auth/session-denylist.service.ts | Stops an access token at once when its session is closed.
+core/auth/token.service.ts | Creates and reads the 15-minute access tokens.
+core/config/config.schema.ts | List of every environment variable, with its type and default value. The server refuses to start when one is wrong.
+core/config/config.service.ts | Loads the .env file and gives the configuration to the rest of the server.
+core/config/repo-root.ts | Finds the root folder of the project.
+core/counter/counter.service.ts | Numbers of a shop: orders CMD-, sales VNT-, purchases ACH-, inventories INV-. A number is never used twice.
+core/crypto/crypto.service.ts | Encrypts stored keys and credentials, hashes passwords and tokens.
+core/errors/app.exception.ts | The error class used everywhere, with its shortcuts: not found, forbidden, conflict, invalid.
+core/errors/app-exception.filter.ts | Turns every error into the single format returned by the API.
+core/errors/plan-limit.ts | The refusal shown when a plan limit is reached.
+core/health/health.controller.ts | Addresses used to check that the server is alive and ready.
+core/http/bulk.ts | Grouped actions: each record is handled on its own and the result is given per record.
+core/http/pagination.ts | Pages and sorting of the lists.
+core/http/request-meta.ts | IP address, browser and session of the request being handled.
+core/i18n/i18n.service.ts | Texts written by the server: error messages, notifications, default messages.
+core/idempotency/idempotency.interceptor.ts | A request sent twice with the same Idempotency-Key is executed once.
+core/lock.ts | Locks a row before checking its state, so two actions at the same instant do not conflict.
+core/logging/pino.logger.ts | Server logs, with secrets and personal data hidden.
+core/mail/mail.outbox.ts | Queues an e-mail in the outbox. The worker sends it afterwards.
+core/mail/mail.service.ts | Sends the e-mails: to a file on a developer's PC, or by SMTP or Resend.
+core/mail/templates/index.ts | Every e-mail of the application: subject and body in French, Arabic and English.
+core/metrics/metrics.service.ts | Technical figures of the server, read by the monitoring.
+core/outbox/outbox.service.ts | Records what must happen after a save (messages, notifications, jobs). The worker sends it.
+core/platform/maintenance.ts | Reads the maintenance state set in the back office.
+core/platform/platform.guards.ts | Refuses requests during maintenance, from an application version that is too old, or for a switched-off function.
+core/privacy/mask.ts | Hides names and phone numbers in the admin screens and the logs.
+core/privacy/personal.ts | Hides the customer's name and street inside messages read by an administrator.
+core/queue/processor.registry.ts | Where each module declares its background jobs and its scheduled tasks.
+core/queue/queue.outbox.ts | Asks for a background job inside the current transaction.
+core/queue/queue.service.ts | Names of the queues, and the only place that adds a job.
+core/queue/throttle.ts | Sending speed: 10 messages per second and per page, 2 AI replies at a time per shop.
+core/rbac/member-can.ts | What the signed-in member may do, for the buttons returned by the server.
+core/rbac/permission-matrix.ts | The table of rights: which role holds which permission.
+core/rbac/permission.guard.ts | Checks the permission of each route.
+core/storage/files.controller.ts | Serves the stored files (images, PDF, exports).
+core/storage/storage.service.ts | Stores the files: on the server's disk or on S3-compatible storage.
+core/tenancy/tenant.guard.ts | Finds the shop of the request and refuses a shop the person does not belong to.
+core/tenancy/tenant.resolver.ts | Loads the shop, its plan and the member's role for a request or a job.
+core/throttle/rate-limit.guard.ts | Limits the number of requests per person, IP address or shop.
+core/time/algiers.ts | Dates of the application in Algiers time.
+core/time/period.ts | Periods of the lists: today, 7 days, 30 days, month, custom dates.
+api/src/bootstrap.ts | Prepares the HTTP server: security, prefixes, guards, format of the answers.
+A/main.ts | Starting point of the API server.
+admin-core/admin-core.controllers.ts | All the routes of the platform administration: shops, users, plans, subscriptions, AI, contents, audit.
+admin-core/admin-jobs.service.ts | Background jobs of the platform: export of the audit log and of the invoices, translation of contents by the AI.
+admin-core/ai-admin.service.ts | AI providers and their keys, models, main and fallback model per use, price calculator of the credits.
+admin-core/ai-route-health.ts | Says whether an AI route can answer: its model and its provider must both be on.
+admin-core/audit-query.service.ts | Search and export of the audit log.
+admin-core/audit-search.ts | Rules of the search box and dates of the audit log.
+admin-core/billing-admin.service.ts | Plans, subscriptions, invoices, manual payments, credit packs and promo codes of the platform.
+admin-core/cms.service.ts | Contents in three languages: announcements, help pages, legal texts, with versions and scheduled publication.
+admin-core/cms-translation.ts | Translation of a content by the AI: request and reading of the answer.
+admin-core/overview.service.ts | Figures of the platform's home page.
+admin-core/users.service.ts | Accounts of the users, platform team and account deletion requests.
+admin-core/viewers.service.ts | Read-only view of a shop's conversations and products, and sessions of an administrator inside a shop.
+admin-core/workspaces.service.ts | Shops: search, record, suspension, plan change, trial extension, creation, deletion.
+health/health.controllers.ts | Public status page data and monitoring figures.
+health/incident.service.ts | Incidents shown on the public status page and sent by e-mail to the subscribers.
+health/jobs-health.service.ts | State of the queues, failed jobs and scheduled tasks, with the buttons to run them again.
+health/status-page.service.ts | Public status page: state of each service, 90 days of history, subscriptions by e-mail.
+moderation/moderation.controller.ts | Routes of the product review and of the trust level of a shop.
+moderation/moderation.service.ts | Queue of products to review, decisions, contested refusals and platform rules.
+moderation/trust-level.service.ts | Trust level of a shop: new, standard, trusted or watched, and when it changes by itself.
+safety/admin-safety.controller.ts | Routes of the reports, the platform blacklist and the forbidden words.
+safety/admin-safety.service.ts | Abuse reports, platform blacklist, forbidden words, automatic rules and monthly export.
+settings/platform-settings.service.ts | Platform settings with their versions: limits, maintenance, banner, application versions, legal texts.
+admin-ops/settings/settings.controller.ts | Routes of the platform settings, application versions, trial functions and maintenance.
+sms/sms.gateway.ts | Sending of SMS. No real provider is connected.
+sms/sms.service.ts | SMS sent for an unpaid invoice, when a provider is active.
+support/help.service.ts | Help articles shown to the shops.
+support/support-ticket.service.ts | Support tickets: opened by a shop, answered by the platform team.
+support/support.controllers.ts | Routes of the help articles and of the tickets.
+agents/agent.presenter.ts | What the server returns about an agent, and the building of its instructions from the wizard's answers.
+agents/agent.service.ts | Agents of a shop: creation in 5 steps, activation, pause, versions and restoration.
+agents/agents.controllers.ts | Routes of the agents, their FAQ, versions, test links and generation from a page.
+agents/knowledge.service.ts | FAQ of an agent, and the questions it could not answer.
+agents/learning.service.ts | Job that learns from the answers written by the team after a hand-over.
+agents/learning.ts | Rules of this learning: which messages are read and what is proposed to the shop.
+agents/page.service.ts | Link between an agent and a page, first message, generation of an agent and of its FAQ from the page.
+agents/test-link.service.ts | Public link to try an agent, valid for 24 hours.
+ai/ai-run.service.ts | The AI turn: calls the model, runs its tools, checks the answer and records the run. A repeated job does not answer twice.
+ai/ai.constants.ts | Every limit of the AI: steps, remembered messages, waiting times, sizes of photos and voice notes.
+ai/ai.controller.ts | Routes that show the details of an AI answer.
+ai/catalogue.service.ts | The products an agent may talk about: active, approved and in its scope.
+ai/client-rules.ts | Last corrections of the reply asked by the client: unwanted sentences, courier names, quantities.
+ai/handoff-judge.ts | Decides whether a hand-over to the team asked by the AI is justified.
+ai/image-hash.ts | Recognises one of the shop's own product photos sent by a customer.
+ai/insight.service.ts | Records what the AI could not handle: unclear question, unknown topic, hand-over, error.
+ai/language.ts | Recognises the language of a message: French, English, Arabic, Darija in Arabic or Latin letters.
+ai/msa.ts | Answers in Modern Standard Arabic when the customer writes it.
+ai/order-limit.ts | An order above the agent's maximum quantity is handed to the team.
+ai/place-pairs.ts | Removes a commune that does not belong to the wilaya written in the reply.
+ai/playground.service.ts | Test of an agent: a real answer on the real catalogue, without order, message or charge.
+ai/product-named.ts | Finds whether the customer names a product of the catalogue.
+prompt/personalities.ts | The four personalities of an agent, as text given to the AI.
+prompt/prompt-builder.ts | Assembles the instructions: 14 sections in a fixed order, then the conversation.
+prompt/prompt.types.ts | The data needed by the sections of the instructions.
+prompt/scenarios.ts | The 8 test conversations offered in the playground.
+sections/behaviour.ts | Instructions on photos, suggested products, product card, closing message and hand-over.
+sections/catalogue.ts | The products given to the AI: names, prices and stock.
+sections/contract.ts | Instructions on the language and on the format of the answer.
+sections/identity.ts | Who the agent is and how it holds a conversation.
+sections/knowledge.ts | Rules of the shop, its own instructions and its FAQ.
+sections/orders.ts | Instructions on delivery and on taking an order.
+provider/ai-gateway.factory.ts | Chooses the real AI or the simulated AI, according to the configuration.
+provider/ai.gateway.ts | Common interface of the AI providers: text, photo, voice.
+provider/fake-ai.gateway.ts | Simulated AI for development and tests: no network, same question, same answer.
+provider/live-ai.gateway.ts | Real calls to OpenAI, Anthropic, Google and Groq.
+ai/reply-fixes.ts | Automatic corrections of the reply text before it is sent, for example on photos, amounts and repeated phrases.
+ai/reply-guard.ts | Checks the reply before it is sent: price, stock, product, phone number and promises must be true.
+ai/reply.processor.ts | The reply job, step by step: is a reply allowed, credit reservation, AI turn, sending, charge.
+ai/routing.service.ts | Chooses the model and its key for each use, and the fallback model when the first one fails.
+ai/structured-output.ts | Expected format of the AI's answer, and its verification.
+tools/colour-words.ts | Colours in Arabic, Darija, French and English, to choose the right variant.
+tools/courier-question.ts | Question to the customer about the preferred delivery company, and reading of the answer.
+tools/order-confirmation-text.ts | Text of the recap and of the order confirmation, written by the server from the real order.
+tools/order-confirmation.ts | Rules of the confirmation: an order is created only after a recap accepted by the customer.
+tools/order-tools.ts | Link between the AI and the Orders module: create, cancel, find an order.
+tools/place-index.ts | Wilayas and communes, to know whether a message names a place.
+tools/suggestion-memory.ts | Remembers the products and packs already suggested in the conversation.
+tools/tool-registry.ts | The tools of the AI: search a product, check stock, delivery price, create or cancel an order, hand over. Definition and execution.
+tools/wilaya-aliases.ts | Usual spellings of the wilayas, to recognise them.
+ai/transcription.service.ts | Turns a voice note into text.
+ai/turn-context.service.ts | Gathers what a turn needs: knowledge of the agent, products, texts of the shop, model.
+ai/turn-gate.ts | Stops a reply being prepared when the customer writes again.
+ai/vision.service.ts | Describes the customer's photo and finds the matching products.
+analytics/analytics.service.ts | Figures of the statistics tabs.
+analytics/daily-stats.service.ts | Nightly calculation of the figures of each day, at 03:30.
+analytics/day-metrics.ts | How each daily figure is calculated: revenue, orders, conversations, delivery.
+analytics/range.ts | Dates covered by a statistic or a report.
+auth/account-deletion-public.controller.ts | Routes of the public page for deleting an account.
+auth/account-deletion.service.ts | Deletion of an account: request, 30 days to change one's mind, erasure of the data.
+auth/auth.controller.ts | Routes of sign-up, sign-in, password and two-step verification.
+auth/auth.scheduler.ts | Scheduled tasks of the accounts: reminder to confirm the e-mail, clean-up.
+auth/auth.service.ts | Sign-up, sign-in, sign-out, forgotten password, e-mail confirmation.
+auth/data-export.service.ts | File with all the data of an account.
+auth/email-token.service.ts | Single-use links sent by e-mail and their duration.
+auth/me.controller.ts | Routes of the personal profile.
+auth/me.service.ts | Profile, preferences, password, e-mail and open sessions of a person.
+auth/reauth.service.ts | Asks again for the password or the code before a sensitive action.
+auth/session.service.ts | Sessions: 15-minute access, renewal for 7 days, closing.
+auth/two-factor.service.ts | Two-step verification with an authenticator application, and recovery codes.
+account/devices.controller.ts | Registers the phone that receives the notifications.
+account/workspaces-list.controller.ts | List of the shops of a person.
+ai/bo-ai-instructions.service.ts | General instructions given to every agent: reading, saving, versions.
+ai/bo-ai-stats.service.ts | Figures of the AI area: consumption, costs, quality, learning.
+ai/bo-ai.controller.ts | Routes of the AI area.
+ai/bo-ai.logic.ts | Calculations of the AI area: periods, costs, rates.
+ai/platform-instructions.ts | Reads the general instructions and adds them to the instructions of every agent.
+home/bo-home.controller.ts | Routes of the home page and of the general search.
+home/bo-home.service.ts | What waits for a decision, main figures, and search in the whole platform.
+journal/bo-journal.controller.ts | Routes of the journal.
+journal/bo-journal.service.ts | People and actions offered in the filters of the journal.
+lookup/bo-lookup.controller.ts | Route used by the filters to search a shop, a person, a plan, a product…
+lookup/bo-lookup.service.ts | Searches the records offered by the filters.
+payments/bo-payments.controller.ts | Route of the figures of the payments area.
+payments/bo-payments.service.ts | Figures shown above the payments tabs.
+reports/bo-reports-activity.service.ts | Reports on the AI, delivery, social networks and Djaber's revenue.
+reports/bo-reports-exports.service.ts | Export files of the reports.
+reports/bo-reports-orders.service.ts | Reports on the shops, sales, orders and end customers.
+reports/bo-reports.logic.ts | Dates and comparisons of the reports.
+settings/bo-settings.service.ts | Contents, activity of the team and failed jobs shown in the configuration.
+social/bo-social.service.ts | Connected pages of every shop, with their figures and the state of the link with Meta.
+billing/billing.controller.ts | Routes of the plans, subscription, invoices, credit packs and payments.
+billing/dunning.service.ts | Renewals: reminders before and after the due date, then return to the free plan.
+gateway/chargily.gateway.ts | Online payment with Chargily Pay.
+gateway/slickpay.gateway.ts | Online payment with Slick-Pay.
+gateway/payment-gateway.ts | Common interface of the online payment companies.
+gateway/fake-chargily.ts | Simulated payment for development and tests.
+billing/iap.service.ts | Credit packs bought in the mobile application.
+iap/store-validators.ts | Checks a purchase with Google Play or the App Store.
+billing/invoice.service.ts | Invoices: number F-year-number, amount due, PDF.
+billing/limit.service.ts | Pauses what exceeds the plan when the plan changes, and starts it again.
+billing/order-payment.service.ts | Payment link of an order and refunds.
+billing/pack.service.ts | Purchase of credit packs.
+billing/promo.service.ts | Promo codes: checks, discount, uses.
+billing/subscription.service.ts | Subscription of a shop: plan change, amount, payment, cancellation.
+catalog/ai-fill.service.ts | Fills in a product from its photos with the AI.
+catalog/approved-content.ts | What a customer may see of a product: only what was approved.
+catalog/catalog.controllers.ts | Routes of the categories, units and stock.
+catalog/expense.service.ts | Expenses attached to a product: transport, packaging, advertising.
+catalog/margin.calculator.ts | Real cost and margin of a product.
+catalog/moderation-ai.service.ts | Job that has a product read by the AI before it is published.
+catalog/moderation-ai.ts | Question put to the AI on a product, and rules applied to its answer.
+catalog/moderation-hook.service.ts | Sends a product to review when it is created or changed.
+catalog/moderation-message.ts | Refusal sentence shown to the shop, in its language.
+catalog/moderation-prescreen.service.ts | Automatic checks of a product: forbidden words, brands, categories, abnormal price.
+catalog/plan-limit.service.ts | Number of products allowed by the plan.
+catalog/product.query.ts | Filters and sorting of the products list.
+catalog/products.controller.ts | Routes of the products, images, variants, import and export.
+catalog/sku.service.ts | References of the products: unique in the shop, generated when empty.
+catalog/stock.service.ts | The only place where a quantity changes, with the journal of movements.
+channels/channels.controller.ts | Routes of the Facebook and Instagram pages.
+channels/connect.service.ts | Connection of a page with Facebook or Instagram.
+clients/clients.controller.ts | Routes of the customers.
+clients/client-aggregates.service.ts | Totals and risk level of a customer, recalculated from the orders.
+credits/consumption.ts | Which credit lines count as consumption.
+credits/credit.service.ts | Credits: balance, reservation before a reply, charge or release after it, monthly renewal.
+dashboard/dashboard.controller.ts | Route of the shop's home page.
+dashboard/home.service.ts | Home page of the shop: things to handle, figures of the day.
+adapters/courier-adapter.ts | Common interface of the delivery companies: send, track, cancel, label, prices.
+adapters/courier-registry.ts | Chooses the driver of a delivery company.
+adapters/ecotrack.adapter.ts | Connection with the EcoTrack companies.
+adapters/fake-courier.ts | Simulated delivery company for development and tests.
+adapters/manual.adapter.ts | Delivery made by the shop itself.
+adapters/noest.adapter.ts | Connection with NOEST.
+adapters/status-maps.ts | Translation of each company's statuses into Djaber's statuses.
+adapters/yalidine.adapter.ts | Connection with Yalidine and Guepex.
+adapters/zrexpress.adapter.ts | Connection with the earlier platform of ZR Express.
+adapters/zrexpress-app.adapter.ts | Connection with the current platform of ZR Express.
+delivery/auto-send-skip.ts | Reasons why a confirmed order is not sent automatically.
+delivery/courier-account.service.ts | Accounts of the shop with the delivery companies, encrypted, with a connection test.
+delivery/courier-limiter.ts | Limits the number of requests sent to a delivery company.
+delivery/delivery-overview.service.ts | Delivery list: one line per order with its last parcel, filters and figures.
+delivery/delivery.controller.ts | Routes of the delivery prices, companies, parcels and tracking.
+delivery/fee.service.ts | Delivery prices of the shop per wilaya, and price of an order.
+delivery/label.service.ts | Labels of the parcels, one by one or grouped.
+labels/djaber-label.pdf.ts | PDF of Djaber's own label.
+delivery/own-delivery.ts | Counts the orders delivered by the shop itself in the figures.
+delivery/shipment-effects.service.ts | What changes on the order when a parcel changes status.
+delivery/shipment.presenter.ts | What the server returns about a parcel, with the possible actions.
+delivery/shipment.service.ts | Sending of parcels, one by one or grouped, new attempts and cancellation.
+delivery/stopdesk-names.ts | Name of the relay point chosen on an order.
+delivery/sync-cooldown.ts | One manual refresh of the tracking every 5 minutes per parcel.
+delivery/tracking.service.ts | Follow-up of the parcels: automatic, on request, or received from the company.
+gds/cash-rows.ts | Writes the payment and its line in the cash register for a sale or a purchase.
+gds/cash.service.ts | Cash register: entries, exits, closing of the day.
+gds/gds-exports.service.ts | Export of the purchases and sales.
+gds/inventory.service.ts | Stock counts: opening, entry of the quantities, validation.
+gds/purchase-effects.service.ts | Effects of a purchase on the stock, cost and cash register.
+gds/purchase.service.ts | Purchases from suppliers: order, reception, payment, cancellation.
+reports/definitions.ts | The 23 reports: the calculation of each one.
+gds/sale-effects.service.ts | Effects of a counter sale on the stock and cash register.
+gds/sale.service.ts | Counter sales: creation, payment, cancellation.
+gds/supplier.service.ts | Suppliers: record, purchases, balance.
+integrations/api-keys.service.ts | API keys created by the shop.
+sheets/fake-sheets.gateway.ts | Simulated Google Sheets for development and tests.
+sheets/google-sheets.gateway.ts | Real connection with Google Sheets.
+sheets/sheets-row.ts | The 18 columns written in the sheet for each order.
+sheets/sheets-sync.service.ts | Writes the orders in the shop's Google sheet.
+sheets/sheets.gateway.ts | Common interface of Google Sheets, real or simulated.
+sheets/sheets.service.ts | Connection of the shop's Google account and choice of the sheet.
+integrations/webhook-dispatch.service.ts | Sends the shop's events to its own system, with new attempts.
+jobs/export-cells.ts | How dates and labels are written in the export files.
+jobs/export-file-name.ts | Name of the exported file, in the person's language.
+jobs/export.service.ts | Prepares the CSV and Excel exports of every list.
+jobs/job.service.ts | Long tasks: progress, result, cancellation.
+jobs/jobs.controller.ts | Routes that follow a long task.
+messaging/batching.service.ts | Waits for the end of the customer's messages before asking the AI, and slows down floods.
+messaging/bidi.ts | Keeps numbers in the right order inside an Arabic message.
+messaging/cart-reminder.policy.ts | Who may receive a reminder and what it costs: plan included or credits.
+messaging/cart-reminder.service.ts | Reminders sent to a customer who stopped answering.
+messaging/conversation-resolver.ts | Finds or creates the conversation and the customer of a received message.
+messaging/conversation.service.ts | Inbox: list, conversation, answer, pause of the AI, assignment, archive.
+messaging/data-lifecycle.service.ts | Deletion of customer data on request and clean-up of old messages.
+messaging/greeting.ts | Recognises a message that is only a greeting.
+messaging/history-sync.service.ts | Imports the past conversations of a page.
+messaging/inbound-parser.ts | Reads the format of the messages sent by Meta.
+messaging/inbound.processor.ts | Handles a received message: customer, conversation, files, then the AI.
+messaging/learning-trigger.ts | Starts the learning when a team member answers after a hand-over.
+messaging/messaging.controllers.ts | Routes of the inbox, of the messages received from Meta and of data deletion.
+messaging/meta-webhook.service.ts | Receives the messages of Meta and checks their signature.
+messaging/order-review.service.ts | Asks for a rating after the delivery.
+messaging/outbound-send.service.ts | Everything sent to a customer: text, photos, product cards.
+messaging/product-card.ts | Product card shown to the customer in the conversation.
+messaging/report-excerpt.ts | Extract of the conversation attached to a report.
+messaging/unfinished-order.service.ts | Customers who wanted something and did not finish their order.
+messaging/window-rules.ts | What may still be sent after Meta's 24 hours.
+meta/meta.module.ts | Chooses the real Meta connection or the simulated one.
+notifications/notification-preferences.controller.ts | Routes of the notification preferences.
+notifications/notification.producer.ts | Creates a notification and sends it: application, e-mail, phone.
+notifications/notifications.controller.ts | Routes of the notifications.
+orders/auto-send.ts | Sends a confirmed order to the delivery company automatically.
+orders/order-effects.service.ts | Effects of an order on the stock, cash register and customer. The only place that writes them.
+orders/order-workflow.service.ts | Everything that moves an order: confirm, cancel, deliver, return.
+orders/order.query.ts | Filters, sorting and figures of the orders list.
+orders/order.service.ts | Creation, reading and change of an order.
+orders/orders.controller.ts | Routes of the orders.
+orders/unfinished-orders.controller.ts | Routes of the unfinished orders.
+public-site/announcements.service.ts | Announcements shown to the shops and on the public site.
+public-site/cms-public.service.ts | Contents published on the public pages.
+recommendations/cross-sell.engine.ts | Rules that find products to suggest together.
+recommendations/cross-sell.service.ts | Suggested products: rules of the shop, analysis, results.
+recommendations/pack.rules.ts | Packs: two products and their discount.
+recommendations/recommendations.module.ts | Declares the module and its nightly analysis at 03:00.
+saved-views/saved-view-query.interceptor.ts | Applies the filters of a saved view to a list.
+saved-views/saved-views.service.ts | Saved views of the lists.
+workspace/legal.service.ts | Legal texts to accept again and their acceptance.
+workspace/provisioning.service.ts | Creation of a shop: owner, trial, first credits, default messages and settings.
+workspace/settings.service.ts | Automatic messages of the shop and progress of the first setup.
+workspace/workspace-deletion.service.ts | Deletion of a shop, with 30 days to cancel.
+workspace/workspace.controller.ts | Routes of the shop, its settings and its first setup.
+worker/bootstrap.ts | Starting point of the background worker.
+worker/outbox.relay.ts | Sends every half-second what was recorded in the outbox.
+worker/worker.runner.ts | Starts the queues and the scheduled tasks.
+worker/main.js | Starts the worker program. Its code is in apps/api/src/worker and in each module.
+api/jest.config.cjs | Settings of the unit tests.
+api/jest.evals.config.cjs | Settings of the tests of the AI on recorded conversations.
+api/jest.int.config.cjs | Settings of the tests with a real database.
+api/jest.scenarios.config.cjs | Settings of the conversations played with the real AI model.
+api/jest.workflow.config.cjs | Settings of the server part of the complete test campaign.
+captcha/captcha.service.ts | "I am not a robot" check of the public forms.
+core/core.module.ts | Declares everything the core folder gives to the other modules.
+core/db.ts | Uses the current transaction when there is one.
+flags/flags.service.ts | Functions on trial: on or off per shop, per plan or for a share of the shops.
+http/envelope.interceptor.ts | Common format of every successful answer.
+http/request-context.middleware.ts | Gives each request its reference, its language and its context.
+i18n/viewer-locale.ts | Language of the person who is looking at the screen.
+redis/redis.provider.ts | Connection to Redis.
+ws/redis-io.adapter.ts | Shares the live updates between several servers.
+ws/ws.emitter.ts | Sends a live update from anywhere in the server.
+ws/ws.gateway.ts | Live connection of the screens, one channel per person and per shop.
+admin-core/admin.util.ts | Small functions shared by the platform administration.
+admin-core/audit-targets.ts | Readable name of each record cited in the audit log.
+admin-core/presets.service.ts | Typical agents: texts, versions, checks before publication.
+admin-ops/admin-ops.util.ts | Small functions shared by support, settings and jobs.
+analytics/analytics.controller.ts | Routes of the statistics.
+backoffice/bo-search.ts | Text search of the back office lists.
+journal/bo-journal.rules.ts | Rules of the journal filters.
+moderation/bo-moderation.controller.ts | Routes of the review area.
+moderation/bo-moderation.logic.ts | Rules of the lists of the review area.
+moderation/bo-moderation.service.ts | Lists of the review area: contested refusals, decisions, shops to watch.
+payments/bo-payments.util.ts | Calculations of the payments figures.
+reports/bo-reports.controller.ts | Routes of the reports, one per tab.
+reports/bo-reports.sql.ts | Parts of database queries shared by the reports.
+settings/bo-settings.controller.ts | Routes of the configuration.
+settings/bo-settings.util.ts | Rules of the lists of the configuration.
+shops/bo-shops-orders.stats.ts | Calculation of the order figures of a shop.
+shops/bo-shops.controller.ts | Routes of the record of a shop.
+shops/bo-shops.service.ts | Orders and pages shown in the record of a shop.
+social/bo-social.controller.ts | Routes of the connected pages.
+social/bo-social.rules.ts | Rules of the state of a page.
+support/bo-support.controller.ts | Routes of the support area.
+support/bo-support.rules.ts | Rules of the support lists.
+support/bo-support.service.ts | Counters, typical replies and deletion requests of the support area.
+billing/admin-billing.service.ts | Payment recorded by an administrator and credits given to a shop.
+billing/billing-misc.controllers.ts | Routes called by the payment companies, payment links and refunds.
+billing/billing.service.ts | Invoices, billing details and return from an online payment.
+billing/billing.util.ts | Small functions shared by the billing.
+billing/dev-billing.service.ts | Simulated payments. Never active on the live site.
+gateway/gateway.provider.ts | Chooses the online payment company.
+iap/apple-jws.ts | Checks the signature of an Apple purchase.
+iap/fake-stores.ts | Simulated mobile stores for tests.
+iap/live-stores.ts | Real connection with Google Play and the App Store.
+iap/stores.provider.ts | Chooses the real or simulated stores.
+billing/payment.service.ts | Every online payment of the platform: creation, confirmation, new attempt.
+billing/plan.service.ts | List of the plans and their limits.
+catalog/ai.providers.ts | Link between the catalogue and the AI.
+catalog/bulk.service.ts | Grouped actions on products.
+catalog/catalog.util.ts | Small functions shared by the catalogue.
+catalog/category.service.ts | Categories and units.
+catalog/import-rows.ts | Reads and checks each line of the import file.
+catalog/import.service.ts | Import of products: file, preview, columns, saving.
+catalog/low-stock.evaluator.ts | Finds the products below their minimum stock and warns.
+catalog/product-image.service.ts | Photos of the products: 10 at most, 5 MB each.
+catalog/product-image.util.ts | Where the photos are stored, and their sizes.
+catalog/product.presenter.ts | What the server returns about a product, with the possible actions.
+catalog/product.service.ts | Creation, change, archive, duplication of a product.
+catalog/variant.service.ts | Variants of a product: size, colour, price, stock.
+channels/channel-jobs.service.ts | Background jobs of the pages: checks, history, disconnection.
+channels/channel.service.ts | Pages of a shop: list, pause, activation, disconnection.
+channels/channel.util.ts | Small functions shared by the pages.
+clients/client.service.ts | Customers: list, record, change, merge, archive.
+credits/credits.controller.ts | Routes of the credits.
+adapters/http.ts | Sends the requests to the delivery companies.
+delivery/courier-choice.ts | Delivery company wished for an order.
+delivery/courier-name.ts | Name of a delivery company as the customer reads it.
+delivery/couriers.controller.ts | Routes of the delivery company accounts.
+delivery/delivery-ops.controller.ts | Routes of the delivery figures, company prices and public tracking.
+delivery/geo.service.ts | Checks that the commune belongs to the wilaya.
+labels/labels-recap.pdf.ts | PDF summary of the printed parcels.
+labels/product-labels.pdf.ts | PDF of the product labels.
+delivery/public-tracking.service.ts | Public tracking of a parcel, without personal data.
+delivery/rates.service.ts | Prices given by the delivery companies.
+delivery/return-stock.ts | What a return changed in the stock.
+delivery/shipments.controller.ts | Routes of the parcels.
+delivery/tracking-rules.ts | Which status may replace which, and how often a parcel is checked.
+gds/gds-document.pdf.ts | PDF of a purchase order and of a sale receipt.
+gds/gds-lines.ts | Product lines of a purchase or a sale, with their checks.
+gds/gds-print.service.ts | Keeps the PDF and gives its link.
+gds/gds.controllers.ts | Routes of the suppliers, purchases, sales, cash register and inventories.
+gds/gds.util.ts | Small functions shared by these services.
+gds/money-figures.ts | Definition of the money figures: revenue, cost, profit.
+gds/purchase-scope.ts | Which purchases count in the figures.
+reports/report-schedule.service.ts | Reports sent every month by e-mail.
+reports/report.service.ts | Pages, charts and exports of the reports.
+gds/reports/reports.controller.ts | Routes of the reports.
+reports/stock-queries.ts | Stock lines used by the reports.
+integrations/dev-integrations.controllers.ts | Simulated Google and webhooks for development.
+integrations/integrations.controllers.ts | Routes of the integrations.
+integrations/integrations.tokens.ts | Access to the simulated Google.
+integrations/integrations.util.ts | Small functions shared by the integrations.
+sheets/sheets.provider.ts | Chooses the real or simulated Google.
+integrations/webhook-signing.ts | Signature of the webhooks and allowed addresses.
+integrations/webhooks.service.ts | Webhooks of a shop: address, events, secret, history.
+jobs/table-file.ts | Reads and writes CSV and Excel files.
+jobs/xlsx.ts | Reads and writes the Excel format.
+messaging/messaging.presenter.ts | What the server returns about a message and a conversation.
+messaging/safety.service.ts | Blocked customers, reports and forbidden words of a shop.
+messaging/unfinished-order.rules.ts | Rules of the unfinished orders.
+meta/fake-meta.gateway.ts | Simulated Meta for development and tests.
+meta/graph-meta.gateway.ts | Real calls to Facebook and Instagram.
+meta/meta-errors.ts | Meaning of the errors returned by Meta.
+meta/meta-signature.ts | Checks the signature of Meta's messages.
+meta/meta.gateway.ts | Common interface of Meta, real or simulated.
+notifications/admin-notifications.controller.ts | Routes of the administrators' notifications.
+notifications/admin-notifier.service.ts | Creates the notifications of the Djaber team.
+notifications/notification-fanout.service.ts | Applies the preferences and sends by e-mail and phone.
+notifications/notification.catalog.ts | List of the notifications: family, page to open.
+notifications/notification.service.ts | Notifications of a person: list, read, unread.
+push/push.gateway.ts | Sending of notifications to phones.
+orders/order-import-rows.ts | Reads and checks each line of an order file.
+orders/order-import.service.ts | Import of orders: file, preview, columns, saving.
+orders/order-print.service.ts | Printing of the order slips.
+orders/order-rules.ts | Rules of an order: status, call results, payment, planned effects.
+orders/order-tools.service.ts | Creates and cancels the orders asked by the AI.
+orders/order.presenter.ts | What the server returns about an order, with the possible actions.
+print/order-slip.pdf.ts | PDF of the order slip.
+platform-public/app-version.controller.ts | Version of the mobile application to use.
+platform-public/geo.controller.ts | List of the wilayas and communes.
+public-site/cms-live.ts | Keeps showing the published text while a draft is written.
+public-site/openapi.ts | Documentation of the API, generated from the code.
+public-site/public-site.controllers.ts | Routes of the public pages and of the API documentation.
+recommendations/recommendations.controller.ts | Routes of the recommendations.
+recommendations/stock-reco.engine.ts | Rules of the stock advice.
+recommendations/stock-reco.service.ts | Stock advice: calculation, list, application.
+saved-views/saved-views.controller.ts | Routes of the saved views.
+uploads/image-upload.service.ts | Receives an image, checks it and reduces it.
+uploads/logo-bytes.ts | Prepares the shop's logo for the PDFs.
+uploads/uploads.controller.ts | Route to send a file.
+workspace/invitation.service.ts | Invitation of a member by e-mail.
+workspace/legal.controller.ts | Routes of the legal texts to accept.
+workspace/legal.guard.ts | Blocks the shop until the new legal text is accepted.
+workspace/members.controller.ts | Routes of the members and invitations.
+workspace/membership.service.ts | Members of a shop: role, removal.
+workspace/ownership-transfer.service.ts | Transfer of a shop to another owner.
+workspace/quick-reply.controller.ts | Routes of the quick replies.
+workspace/quick-reply.repository.ts | Database access of the quick replies.
+workspace/quick-reply.service.ts | Quick replies of a shop.
+workspace/shop-options.ts | Reads the options of a shop.
+workspace/workspace.service.ts | Profile and settings of a shop.
+worker/worker.module.ts | Declares the modules used by the worker.

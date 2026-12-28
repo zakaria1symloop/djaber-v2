@@ -1,0 +1,138 @@
+prisma/schema.prisma | The whole database: every table, column, status and relation.
+db/src/defaults.ts | Default messages, delivery prices and settings of a new shop.
+shared/src/autonomy.ts | Share of the conversations handled by the AI alone.
+shared/src/impersonation.ts | What an administrator may do inside a shop, and what stays forbidden.
+shared/src/permissions.ts | Rights of the shop's roles, used by the screens.
+backoffice/lookup.ts | Records offered by the filters of the back office.
+schemas/handoff.ts | Reasons for a hand-over to the team.
+schemas/shop-options.ts | Options of a shop with their choices and default values.
+schemas/reports.ts | List of the 23 reports and their columns.
+schemas/orders.ts | Orders: allowed status changes, forms, data returned.
+.storybook/main.ts | Settings of Storybook, the catalogue of the components.
+.storybook/storybook.css | Styles of Storybook.
+ui/src/analytics.tsx | Tiles, legends and frames of the statistics.
+ui/src/bidi.tsx | Keeps numbers in the right order inside Arabic text.
+ui/src/number-parse.ts | Reading of a number typed in a field.
+ui/src/shipments.tsx | Display of the delivery: timeline, delivery company, label.
+ui/src/tokens.css | Colours, spacing, sizes and fonts of the design.
+ui/src/wilaya-geo.ts | Drawing of the map of the wilayas.
+tools/demo-data.mjs | Creates a demonstration shop with its data.
+tools/demo-stock.mjs | Adds purchases, sales and stock to the demonstration shop.
+deploy/ai-review.cjs | Reads the real AI answers of a test shop.
+deploy/diag-couriers.cjs | Checks the delivery companies on the server.
+deploy/diag-payments.cjs | Checks the online payments on the server.
+deploy/diag-user.cjs | Finds why the AI does not answer for an account.
+deploy/enable-2fa.cjs | Turns on two-step verification for a platform account.
+deploy/make-admin.cjs | Creates an account of the platform team.
+deploy/qa-time.cjs | Moves the dates of a test shop to test the night jobs.
+deploy/set-plan-price.cjs | Changes the price of a plan, with the same rules as the back office.
+deploy/vps-update.sh | Updates the API and the worker on the server.
+tools/i18n-check.mjs | Checks that every text exists in the three languages.
+infra/start.mjs | Starts the local database and Redis.
+infra/redis.mjs | Local Redis.
+infra/stop.mjs | Stops the local database and Redis.
+qa/buttons-report.mjs | Result of the test of every button.
+qa/pw-kit.mjs | Common functions of the tests on the site.
+qa/scan-links.mjs | Finds the links to a page that does not exist.
+qa/scan-placeholders.mjs | Finds the texts with a missing value.
+qa/text-leak-crawl.mjs | Finds technical words shown to a merchant.
+qa/workflow-report.mjs | Tables of results of the test campaign.
+seeds/index.ts | Starting data: plans, credit packs, administrator, and call of the other files.
+seeds/ai.ts | Starting data of the AI: providers, models, credit prices, typical agents.
+seeds/ops-safety.ts | Starting lists of protected brands and forbidden words.
+seeds/ops-settings.ts | Starting platform settings.
+seeds/ops-support.ts | Starting help articles and typical replies.
+seeds/public-pages.ts | Starting contents of the public pages.
+db/src/client.ts | Connection to the database, limited to the current shop.
+db/src/tenant-context.ts | Remembers the current shop during a request.
+db/src/tenant-models.ts | List of the tables that belong to a shop. Generated.
+shared/src/backoffice-routes.ts | New address of each page of the earlier administration.
+enums/generated.ts | Every status and list of values. Generated from the database schema.
+errors/aliases.ts | Old names of error codes. Generated.
+errors/codes.ts | Every error code. Generated.
+shared/src/format.ts | Display of amounts, numbers and dates.
+shared/src/geo.ts | The 69 wilayas.
+i18n/messages.ts | Gathers the text files.
+i18n/stored-text.ts | Texts kept in the database and shown later in the reader's language.
+schemas/admin-ops.ts | Forms and data of the review, reports, support and settings.
+schemas/admin.ts | Forms and data of the platform administration.
+schemas/agents.ts | Forms and data of the agents.
+schemas/analytics.ts | Data of the statistics.
+schemas/auth.ts | Forms of the accounts.
+backoffice/ai.ts | Forms and data of the AI area of the back office.
+backoffice/home.ts | Data of the home page of the back office.
+backoffice/journal.ts | Data of the journal.
+backoffice/moderation.ts | Data of the review area.
+backoffice/payments.ts | Data of the payments area.
+backoffice/reports.ts | Data of the reports area.
+backoffice/settings.ts | Data of the configuration.
+backoffice/shops.ts | Data of the shops area.
+backoffice/social.ts | Data of the social networks area.
+backoffice/support.ts | Data of the support area.
+schemas/billing.ts | Forms and data of the subscription, credits and payments.
+schemas/catalog.ts | Forms and data of the products and stock.
+schemas/channels.ts | Forms and data of the pages.
+schemas/clients.ts | Forms and data of the customers.
+schemas/common.ts | Page size and sorting of the lists.
+schemas/dashboard.ts | Data of the home page of the shop.
+schemas/delivery.ts | Forms and data of the delivery.
+schemas/ecotrack-companies.ts | List of the companies that use EcoTrack.
+schemas/gds.ts | Forms and data of the purchases, sales, cash register and inventories.
+schemas/inbox.ts | Forms and data of the inbox and notifications.
+schemas/integrations.ts | Forms and data of the integrations.
+schemas/public-pages.ts | Data of the public pages.
+schemas/quick-reply.ts | Form of the quick replies.
+schemas/recommendations.ts | Forms and data of the recommendations.
+schemas/saved-views.ts | Form of the saved views.
+schemas/support.ts | Forms and data of the help and tickets.
+schemas/template-variables.ts | Words between braces allowed in the texts sent to customers.
+schemas/unfinished-orders.ts | Data of the unfinished orders.
+schemas/workspace.ts | Forms of the shop, team and settings.
+ui/src/admin-core.tsx | Parts of the platform administration: alerts, plan cards, role table.
+ui/src/admin-moderation.tsx | Parts of the product review.
+ui/src/admin-ops.tsx | Parts of support, settings and jobs.
+ui/src/agents.tsx | Parts of the agents, playground and credits.
+ui/src/billing.tsx | Parts of the subscription: plan cards, consumption, packs.
+ui/src/clients.tsx | Parts of the customer record.
+ui/src/crop.tsx | Cropping of an image.
+ui/src/data-table.tsx | Table of every list: selection, sorting, columns, phone display.
+ui/src/data.tsx | Simple table, page numbers, page header, figure tile.
+ui/src/delivery.tsx | Parts of the delivery prices.
+ui/src/filters.tsx | Parts of the filters.
+ui/src/forms.tsx | Password, code, steps, switch between options, alerts.
+ui/src/gds.tsx | Parts of purchases, sales, cash register and recommendations.
+ui/src/help.tsx | Parts of the help and service status.
+ui/src/home.tsx | Parts of the home page.
+ui/src/image-grid.tsx | Grid of a product's photos.
+ui/src/inbox.tsx | Parts of the inbox: list, bubbles, banners.
+ui/src/inputs.tsx | Fields: number, amount, quantity, search, list, progress.
+ui/src/integrations.tsx | Parts of the integrations.
+ui/src/notifications.tsx | Parts of the notifications and waiting list.
+ui/src/order-form.tsx | Parts of the new order form.
+ui/src/orders.tsx | Parts of the orders: phone, source, totals, history.
+ui/src/overlays.tsx | Windows, menus, messages, tabs, help bubbles.
+ui/src/primitives.tsx | Base components: button, field, badge, card.
+ui/src/public.tsx | Parts of the public site.
+ui/src/radio-keys.ts | Keyboard of the choice buttons.
+ui/src/saved-views.tsx | Panel of the saved views.
+ui/src/sheet.tsx | Side panel.
+ui/src/states.tsx | Loading, empty, error, message and banner displays.
+ui/src/status-pill.tsx | Colour of every status.
+tools/demo-admin.mjs | Creates an administrator on a local copy.
+tools/demo-delivery.mjs | Adds parcels to the demonstration shop.
+tools/demo-orders.mjs | Adds customers and orders to the demonstration shop.
+deploy/diag-conversation.cjs | Finds why the AI does not answer one conversation.
+deploy/diag-credits.cjs | Explains the credits of a shop.
+deploy/diag-yalidine.cjs | Checks the connection with Yalidine.
+deploy/remove-pack-credits.cjs | Takes back credits bought by a shop.
+deploy/resume-ai.cjs | Gives a conversation back to the AI.
+tools/gen-copy.mjs | Generates the text files from the text document.
+tools/gen-enums.mjs | Generates the lists of values from the database schema.
+tools/gen-errors.mjs | Generates the error codes and messages from their document.
+qa/merge-i18n-patches.mjs | Adds a batch of new texts to the text files.
+qa/merge-report.mjs | State of a test campaign.
+qa/workflow-run.mjs | Runs the complete test campaign.
+tools/shot.mjs | Takes a picture of a page.
+shared/src/validators/index.ts | Checks of phone, name, wilaya, commune, address, e-mail and amounts.
+shared/src/errors/index.ts | Builds the text of an error from its code, in the person's language.
+shared/src/i18n/index.ts | The three languages, and the writing direction of Arabic.

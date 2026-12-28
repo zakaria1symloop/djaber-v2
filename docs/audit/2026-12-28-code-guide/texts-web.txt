@@ -1,0 +1,536 @@
+web/next.config.ts | Settings of the web application: addresses, images, security headers.
+web/playwright.config.ts | Settings of the browser tests.
+web/postcss.config.mjs | Settings of the style sheets.
+web/vitest.config.ts | Settings of the component tests.
+scripts/public-messages.mjs | Prepares the texts needed by the public pages only, so they load faster.
+[locale]/error.tsx | Page shown when a screen fails.
+app/globals.css | General styles: fonts, page, Arabic, printing.
+app/robots.ts | What search engines may read.
+app/sitemap.ts | List of the public pages for search engines.
+components/app-page.tsx | Frame of a page of the shop: title, actions, refusal when the role has no right.
+components/auth/auth-guard.tsx | Sends a person already signed in to their home page.
+components/auth/auth-card.tsx | Card of the sign-in, sign-up and password pages.
+components/captcha.tsx | "I am not a robot" check of the public forms.
+components/close-guard.tsx | Asks before closing a window that contains unsaved text.
+components/closed-day-hint.tsx | Explains what to do when the cash register of the day is closed.
+components/confirm-action.tsx | Confirmation window used by the simple actions.
+components/global-states.tsx | Common states: loading, empty, error, no connection, access refused, not found.
+components/job-param-banner.tsx | Banner that shows the progress and result of a long task.
+components/providers.tsx | Common services of the screens: data, texts, notifications.
+components/public-footer.tsx | Footer of the public site.
+components/public-header.tsx | Header of the public site.
+shell/admin-nav.ts | Menu of the earlier administration.
+shell/admin-shell.tsx | Frame of the administration and of the back office: menu, header, notifications.
+shell/backoffice-nav.ts | Menu of the back office.
+shell/global-search.tsx | Search bar of the shop: pages, orders, customers, products.
+shell/merchant-shell.tsx | Frame of the shop: menu, header, banners, checks at opening.
+shell/nav.ts | Menu of the shop: entries, icons and order.
+shell/shortcuts-dialog.tsx | Window of the keyboard shortcuts.
+shell/sidebar.tsx | Side menu, on a computer and on a phone.
+admin-moderation/appeal-panel.tsx | Contested refusal: message of the shop and final decision.
+admin-moderation/moderation-page.tsx | Products to review: figures, tabs, filters, list.
+admin-moderation/review-panel.tsx | Review of one product: photos, flagged fields, decision.
+admin-moderation/rules-sheet.tsx | Forbidden words, brands and categories.
+admin-moderation/ui.tsx | Small display parts of the product review.
+admin-moderation/api.ts | Requests to the server for the product review.
+admin-ops/api.ts | Requests to the server for support, settings and jobs.
+admin-ops/common.tsx | Parts shared by support, settings and jobs.
+admin-ops/health-page.tsx | State of the queues, of Meta, of the AI and incidents.
+admin-ops/incident-dialogs.tsx | Windows to declare and follow an incident.
+admin-ops/settings-dialogs.tsx | Windows of the platform settings.
+admin-ops/settings-page.tsx | Platform settings: application versions, trial functions, maintenance, legal texts.
+admin-ops/support-page.tsx | Support desk: figures, tabs, list of tickets.
+admin-ops/support-dialogs.tsx | Windows of the support: new ticket, incident link, typical replies.
+admin-ops/ticket-conflict.ts | Message shown when a colleague changed the ticket meanwhile.
+admin-ops/ticket-detail.tsx | One ticket: messages, answer, internal notes.
+admin-ops/ticket-locale.ts | Support answers in the language of the shop's owner.
+admin-safety/api.ts | Requests to the server for reports, blacklist and forbidden words.
+admin-safety/reports-page.tsx | Abuse reports: figures, tabs, list.
+admin-safety/reveal.ts | Brings the handling panel into view.
+admin-safety/sheets.tsx | Forbidden words, automatic rules and platform blacklist.
+admin-safety/treatment-panel.tsx | Handling of a report: extract, decision, note.
+admin/ai/dialogs.tsx | Windows for the provider key, the model and the AI route.
+admin/ai/calculator.ts | Limits of the fields of the price calculator.
+admin/ai/failover.ts | Switch between the main and the fallback model.
+admin/ai/key-test.ts | Which provider keys are tested, and why the others are not.
+admin/api.ts | Requests to the server for the platform administration.
+admin/badges.ts | Counters shown in the administration menu.
+cms/announcement-preview.tsx | Preview of an announcement as the shops will see it.
+cms/editor.tsx | Editor of a content in three languages.
+cms/link-options.ts | Pages an announcement may open.
+credits/pack-draft.ts | Name of a credit pack in the three languages.
+credits/parts.tsx | Windows for credit packs, promo codes and price versions.
+admin/dialog-kit.tsx | Common frame of the administration windows, with the mandatory reason.
+admin/dialog-why.ts | Why the main button of a window is greyed.
+admin/impersonation.tsx | Red bar shown when an administrator is inside a shop.
+admin/job-failure.ts | Message of a failed administration task.
+admin/list-kit.tsx | Common frame of the administration lists: search, filters, pages.
+admin/notifications.tsx | Bell, panel and sound of the administrators' notifications.
+admin/pickers.tsx | Search of a shop or a plan in a window.
+plans/dialogs.tsx | Windows to create, delete, archive a plan and move its subscribers.
+plans/draft.ts | Content of the plan form.
+plans/editor.tsx | Change of a plan, with its effects shown before saving.
+plans/form.tsx | Fields of the plan form.
+plans/impact.ts | Names of the limits touched by a plan change.
+admin/platform.ts | Rights of the platform roles, to hide the buttons.
+presets/editor.tsx | Editor of a typical agent: texts, tone, abilities.
+presets/onboarding-preview.tsx | Preview of the typical agents offered to a new shop.
+presets/preview-logic.ts | Data of this preview.
+admin/reason-confirm.tsx | Confirmation window with a mandatory reason.
+admin/reasons.ts | Reasons of the greyed buttons in the administration.
+admin/specs.ts | Filters and sorting of the administration lists.
+subscriptions/dialogs.tsx | Windows for manual payment, plan change and accounting export.
+subscriptions/logic.ts | Rules of these windows before sending.
+team/data-deletion-logic.ts | Rules of the customer data deletion requests.
+team/data-deletion.tsx | List of the customer data deletion requests.
+team/deletion-logic.ts | Reason why an account deletion is blocked.
+team/dialogs.tsx | Windows to invite a member of the platform team and change a role.
+users/actions.tsx | Actions on a user account: password, sessions, blocking.
+users/sheet.tsx | Record of a user: shops, sessions, activity.
+viewers/parts.tsx | Read-only view of the conversations and products of a shop.
+workspaces/actions.tsx | Actions on a shop in the administration.
+workspaces/dialogs.tsx | Windows on a shop: suspend, add credits, extend, change plan, delete.
+workspaces/extend.ts | New end date when a trial or a period is extended.
+workspaces/sheet.tsx | Record of a shop: summary, members, subscription, pages, agents.
+workspaces/status.tsx | Status label of a shop.
+agent-page/agent-shell.tsx | Frame of an agent's page: name, status, tabs, actions.
+agent-page/configuration.tsx | Tab "Configuration": the wizard's steps on one page.
+agent-page/insights.tsx | Tab "Insights": what the agent could not handle.
+agent-page/overview.tsx | Tab "Vue d'ensemble": figures, summary, versions.
+agent-page/playground-tab.tsx | Tab "Playground": test of the agent.
+agents/agents-list.tsx | List of the agents.
+agents/api.ts | Requests to the server for the agents.
+fields/behaviour.tsx | Step 3, behaviour: abilities, order fields, limits, risky customers, hand-over.
+fields/channels.tsx | Step 4, pages the agent answers on.
+fields/identity.tsx | Step 1, identity: names, picture, languages, tone.
+fields/knowledge.tsx | Step 2, knowledge: products, shop rules, FAQ.
+agents/generate-review-logic.ts | Rules of the review of a generated agent.
+agents/generate-review.tsx | Review of the generated agent before applying it.
+agents/generate.tsx | Creation of an agent from a page, in 4 steps.
+agents/insight-detail.ts | Explains in words what the agent could not handle.
+insights/resolve-dialog.tsx | Window to answer such a point: instruction, FAQ or ignore.
+agents/logic.ts | Rules of the agent form: checks, differences, opening hours, estimated credits.
+playground/chat.tsx | Conversation of the test.
+playground/playground.tsx | Test screen: conversation, typical scenarios, detail of the answer.
+playground/resend.ts | Sends the question again when the answer does not arrive.
+playground/shared-test.tsx | Public page to test an agent.
+agents/ui.tsx | Small display parts of the agents.
+agents/use-agent-actions.tsx | Actions on an agent: pause, duplicate, export, delete, test link.
+agents/version-diff.ts | Differences between two versions, in words.
+agents/version-note.ts | Explains in words why a version was created.
+wizard/activate.tsx | Step 5: checks, test and activation.
+wizard/wizard.tsx | Creation of an agent in 5 steps.
+analytics/api.ts | Requests to the server for the statistics.
+analytics/parts.tsx | Common parts of the statistics: tiles, charts, tables, empty states.
+analytics/period.ts | Period chosen and comparison.
+analytics/shell.tsx | Frame of the statistics: tabs, period, comparison.
+tabs/detail.tsx | Tabs of the statistics: conversations, AI, agents, pages, products, orders, delivery.
+tabs/overview.tsx | First tab of the statistics: main figures and revenue per day.
+announcements/announcements.tsx | Announcements shown in the shop.
+auth/api.ts | Requests to the server for the accounts.
+auth/deactivated-account.tsx | Screen shown during the 30 days before an account is deleted.
+ai/calculator-tab.tsx | Tab "Calculateur": cost, revenue and margin of a credit.
+ai/costs-tab.tsx | Tab "Coûts": what the AI costs and what the shops pay.
+ai/ideas.ts | Ready-made rules offered for the general instructions.
+ai/instructions-tab.tsx | Tab "Consignes générales": instructions followed by every agent.
+ai/learning-tab.tsx | Tab "Apprentissage": what the agents did not know and what the shops did about it.
+backoffice/ai/logic.ts | Rules of the AI screens.
+ai/models-tab.tsx | Tab "Modèles & fournisseurs": keys, models, main and fallback model.
+backoffice/ai/pages.tsx | The AI page and its tabs.
+backoffice/ai/parts.tsx | Parts shared by the AI tabs.
+ai/presets-tab.tsx | Tab "Agents types": typical agents offered to the shops.
+ai/quality-tab.tsx | Tab "Qualité des réponses": reported answers, hand-overs, errors.
+backoffice/ai/specs.ts | Filters and sorting of the AI lists.
+ai/usage-tab.tsx | Tab "Consommation": calls to the AI and credits used.
+backoffice/enter-shop.tsx | Window "Entrer dans la boutique": act in the shop or only look.
+home/pages.tsx | Home page of the back office.
+backoffice/home/logic.ts | Links and order of the lines to handle.
+home/search.tsx | Search in the whole back office (Ctrl K).
+journal/detail-sheet.tsx | Detail of an action: who, where, reason, before and after.
+journal/export-dialog.tsx | Window to export the journal.
+journal/logic.ts | Rules of the journal screen.
+journal/pages.tsx | Page of the journal.
+backoffice/kit.tsx | Common frame of the back office pages.
+moderation/ai-switches.tsx | Switches of the product check by the AI.
+backoffice/moderation/api.ts | Requests to the server for the review area.
+moderation/appeals-tab.tsx | Tab "Contestations": refusals contested by the shops.
+moderation/decisions-tab.tsx | Tab of the decisions already taken.
+backoffice/moderation/logic.ts | Tabs, filters and rules of the review area.
+backoffice/moderation/pages.tsx | Page of the review area and its seven tabs.
+backoffice/moderation/parts.tsx | Parts shared by its tabs.
+moderation/product-sheet.tsx | Complete product shown during the review.
+moderation/products-tab.tsx | Tab "Produits à valider".
+moderation/reports-tab.tsx | Tabs "Clients signalés" and "Réponses de l'IA signalées".
+moderation/rules-tab.tsx | Tab "Mots, marques et numéros interdits".
+moderation/shops-tab.tsx | Tab "Boutiques à surveiller".
+payments/invoice-sheet.tsx | Side panel to record a payment on an invoice.
+payments/invoices-tab.tsx | Tab "Factures".
+payments/logic.ts | Rules of the payments screens.
+payments/pages.tsx | Page of the payments and its five tabs.
+payments/parts.tsx | Parts shared by its tabs.
+payments/promos-tab.tsx | Tab "Codes promo".
+payments/purchases-tab.tsx | Tab "Crédits achetés".
+payments/specs.ts | Filters and sorting of the payments lists.
+payments/subscriptions-tab.tsx | Tab "Abonnements".
+payments/to-record-tab.tsx | Tab "À enregistrer": invoices waiting for a payment.
+backoffice/relation-filter.tsx | Filter that searches a shop, a person, a plan, a product…
+backoffice/reports/exports-tab.tsx | Tab "Exports": files prepared and who asked for them.
+backoffice/reports/logic.ts | Rules of the reports: period, comparison, words.
+backoffice/reports/pages.tsx | Page of the reports and its tabs.
+backoffice/reports/parts.tsx | Parts shared by its tabs: period, comparison, filters.
+backoffice/reports/tabs.tsx | The eight tabs of figures: tiles, chart, table.
+settings/app-section.tsx | Section "Application & service": mobile versions, maintenance, linked services.
+settings/contents-section.tsx | Section "Contenus": help, announcements, legal texts, e-mails.
+settings/jobs-section.tsx | Section "Tâches en échec": background jobs and failures.
+backoffice/settings/logic.ts | Rules of the configuration screens.
+settings/offers-section.tsx | Section "Offres": plans, credit packs, price versions.
+backoffice/settings/pages.tsx | Page of the configuration.
+backoffice/settings/parts.tsx | Parts shared by its sections.
+settings/reminders-panel.tsx | Reminders to customers: price and plans that include them.
+settings/rules-section.tsx | Section "Règles & limites": rules common to every shop.
+backoffice/settings/specs.ts | Sections, tabs and filters of the configuration.
+settings/team-section.tsx | Section "Équipe": people who may open the back office.
+shops/accounts-tab.tsx | Tab "Comptes": people who work in the shops.
+backoffice/shops/enter-shop.tsx | Button to enter a shop, from the shops area.
+backoffice/shops/logic.ts | Rules of the shops screens.
+backoffice/shops/pages.tsx | Pages of the shops area.
+backoffice/shops/parts.tsx | Parts of the record of a shop.
+shops/shop-actions.tsx | Actions on a shop.
+shops/shop-ai.tsx | Record of a shop, tab "Agents IA & pages".
+shops/shop-billing.tsx | Record of a shop, tab "Abonnement & paiements".
+shops/shop-journal.tsx | Record of a shop, tab "Journal".
+shops/shop-orders.tsx | Record of a shop, tab "Commandes & livraison".
+shops/shop-page.tsx | Record of a shop: header and tabs.
+shops/shop-summary.tsx | Record of a shop, tab "Résumé".
+shops/shop-team.tsx | Record of a shop, tab "Équipe & accès".
+shops/shops-tab.tsx | Tab "Boutiques": list, filters, figures.
+backoffice/shops/specs.ts | Filters and sorting of the shops lists.
+social/meta-page.tsx | State of the link with Meta for every shop.
+social/page-sheet.tsx | Record of a connected page.
+social/pages.tsx | List of the connected Facebook and Instagram pages.
+backoffice/social/logic.ts | Rules of the social networks screens.
+backoffice/social/specs.ts | Filters and sorting of the connected pages.
+backoffice/support/api.ts | Requests to the server for the support area.
+support/canned-tab.tsx | Tab "Réponses types".
+support/deletions-tab.tsx | Tab "Suppressions de données".
+backoffice/support/enter-shop.tsx | Button to enter a shop, from a ticket.
+support/incidents-tab.tsx | Tab "Incidents".
+backoffice/support/logic.ts | Rules of the support screens.
+backoffice/support/pages.tsx | Pages of the support area.
+backoffice/support/specs.ts | Filters and sorting of the support lists.
+support/ticket-actions.tsx | Actions on a ticket.
+support/ticket-dialogs.tsx | Windows to assign a ticket and change its priority.
+backoffice/support/ticket-page.tsx | Page of a ticket: messages, answer, shop, history.
+support/tickets-tab.tsx | Tab "Tickets".
+billing/api.ts | Requests to the server for the subscription.
+billing/billing-dialogs.tsx | Windows to change or cancel the plan.
+billing/billing-page.tsx | Page of the plan and invoices of the shop.
+billing/checkout-return-page.tsx | Page shown after an online payment.
+billing/invoices.tsx | List of the shop's invoices.
+billing/logic.ts | Rules of the subscription screens: prices, plan buttons, banners.
+billing/recent-ledger.tsx | Last credits used.
+billing/shell.tsx | Banners on the state of the subscription.
+catalog/adjust-stock-dialog.tsx | Window "Ajuster le stock".
+catalog/api.ts | Requests to the server for the products and stock.
+categories/categories-view.tsx | Page of the categories and units.
+categories/category-sheet.tsx | Form of a category.
+categories/delete-dialog.tsx | Deletion of a category or a unit.
+categories/unit-dialog.tsx | Form of a unit.
+catalog/delete-mode.ts | Rules to archive or delete a product.
+catalog/generate-variants-dialog.tsx | Window that creates the variants from sizes and colours.
+import/import-wizard.tsx | Import of products, step by step.
+import/logic.ts | Checks of the import file.
+import/mapping-dialog.tsx | Matching of the file's columns.
+import/preview.tsx | Preview of the import with its errors.
+catalog/product-actions.ts | List of the actions on a product.
+catalog/product-dialogs.tsx | Windows to delete, archive, duplicate, restore a product.
+product-form/draft.ts | Keeps the form when the session expires.
+product-form/from-photo-dialog.tsx | Window "Créer depuis une photo".
+product-form/images-section.tsx | Photos of the product form.
+product-form/images.ts | Checks of a photo before sending.
+product-form/model.ts | Content and checks of the product form.
+product-form/moderation-banner.tsx | State of the review, above the form.
+product-form/product-form.tsx | Form to create or edit a product.
+product-form/stock-section.tsx | Stock and variants of the form.
+product-form/taxonomy-dialogs.tsx | Quick creation of a category or a unit.
+catalog/product-labels-dialog.tsx | Printing of product labels.
+product-page/blocks.tsx | Blocks of the product page: photos, price, stock, movements.
+product-page/moderation.tsx | Review of the product: refusal and contestation.
+product-page/product-page.tsx | Page of a product.
+product-page/use-product-actions.tsx | Actions of the product page.
+product-page/variants-block.tsx | Variants, changed directly on the page.
+products-list/bulk.tsx | Grouped actions of the products list.
+products-list/filters.tsx | Filters of the products list.
+products-list/quick-edit-sheet.tsx | Quick change of a product.
+products-list/spec.ts | Tabs, filters and sorting of the list.
+services/services-list.tsx | List of the services.
+stock/dashboard.tsx | Page of the stock.
+stock/movement-dialogs.tsx | Windows to reverse a movement and see the stock at a date.
+stock/movement-filters.tsx | Filters of the stock movements.
+stock/movements.tsx | Journal of the stock movements.
+channels/analysis-logic.ts | Rules of the page analysis.
+channels/api.ts | Requests to the server for the pages.
+channel-page/ai.tsx | Tab "IA & agent": agent of the page and first message.
+channel-page/analysis.tsx | Tab "Analyse": products found in the page's posts.
+channel-page/channel-shell.tsx | Frame of a connected page: name, state, tabs.
+channel-page/history.tsx | Tab "Historique" and import of past conversations.
+channel-page/messages.tsx | Tab "Messages".
+channel-page/overview.tsx | Tab "Vue d'ensemble": figures and connection.
+channels/channels-list.tsx | List of the connected pages.
+channels/connect-return.tsx | Return from Facebook or Instagram.
+channels/connect.tsx | Connection of a page.
+channels/link-agent.tsx | Choice of the agent of a page.
+channels/shell.ts | Banners on the state of the pages.
+channels/use-channel-actions.tsx | Actions on a page: disconnect, pause, reconnect.
+clients/action-keys.ts | Names of the actions on a customer.
+clients/api.ts | Requests to the server for the customers.
+clients/bulk.tsx | Grouped actions of the customers list.
+clients/client-actions.ts | Order of the actions on a customer.
+clients/client-sheet.tsx | Record of a customer.
+clients/dialogs.tsx | Windows on a customer: create, edit, merge, block.
+clients/filters.tsx | Filters of the customers list.
+clients/spec.ts | Tabs, filters and sorting of the list.
+clients/use-client-actions.tsx | Execution of the actions on a customer.
+credits/api.ts | Requests to the server for the credits.
+credits/buy-pack-dialog.tsx | Window to buy a credit pack.
+credits/calculator-dialog.tsx | Estimate of the credits needed.
+credits/credits-page.tsx | Page of the credits: balance and history.
+credits/shell.tsx | Credit counter of the header and its warnings.
+delivery/action-keys.ts | Names of the actions on a parcel.
+delivery/api.ts | Requests to the server for the delivery.
+delivery/bulk-send.tsx | Sending of several orders at once.
+delivery/copy-rates-dialog.tsx | Copies the prices of a delivery company.
+delivery/couriers.tsx | Page of the delivery companies and their accounts.
+delivery/delivery-shell.tsx | Frame and tabs of the delivery area.
+delivery/ecotrack.ts | List of the companies that use EcoTrack.
+delivery/fee-grid.tsx | Delivery prices per wilaya.
+delivery/fee-logic.ts | Rules of the price table.
+delivery/geo.tsx | Choice of wilaya, commune and relay point.
+delivery/labels.tsx | Display and printing of labels.
+delivery/order-block.tsx | Delivery block of the order page.
+delivery/overview-spec.ts | Tabs, filters and sorting of the delivery list.
+delivery/overview.tsx | List of the deliveries.
+public/report-dialog.tsx | Window "Signaler ce vendeur".
+public/tracking-page.tsx | Public tracking page of a parcel.
+delivery/send-dialog.tsx | Window to send an order to a delivery company.
+delivery/shipment-dialogs.tsx | Windows on a parcel: cancel, change company, failed, delivered.
+delivery/tracking-panel.tsx | Follow-up of a parcel.
+delivery/use-parcel-actions.tsx | Execution of the actions on a parcel.
+gds/api.ts | Requests to the server for purchases, sales, cash register and inventories.
+gds/cash-dialogs.tsx | Windows of the cash register: entry, exit, closing.
+gds/cash.tsx | Page of the cash register.
+gds/export-menu.tsx | Export button of the purchases and sales.
+gds/inventory.tsx | Pages of the inventories.
+gds/logic.ts | Calculations of the purchases, sales and inventories.
+gds/product-expenses.tsx | Expenses and margin of a product.
+gds/product-picker.tsx | Search of a product in a form.
+gds/purchase-dialogs.tsx | Windows of a purchase: receive, pay, cancel.
+gds/purchase-form.tsx | Form of a purchase.
+gds/purchase-page.tsx | Page of a purchase.
+gds/purchases.tsx | List of the purchases.
+gds/reco-texts.ts | Sentences of the recommendations page.
+gds/recommendations.tsx | Page of the recommendations: stock advice, suggested products, packs.
+gds/sale-dialogs.tsx | Windows of a sale: payment, cancellation.
+gds/sale-page.tsx | Page of a sale.
+gds/sales.tsx | List of the sales and new sale.
+gds/suppliers.tsx | Suppliers: list, record, payments.
+gds/ui.tsx | Small display parts of purchases, sales and cash.
+help/api.ts | Requests to the server for the help and the tickets.
+help/article-sheet.tsx | Reading of a help guide beside the page.
+help/attachments.tsx | Files attached to a ticket.
+help/contact-form.tsx | Form to contact the support.
+help/contact-page.tsx | Page of this form.
+features/help/help-center.tsx | Help page of the shop.
+help/help-panel.tsx | "?" button: guides of the current page.
+features/help/ticket-page.tsx | One support request of the shop.
+help/tickets-page.tsx | Support requests of the shop.
+features/home/api.ts | Requests to the server for the home page.
+features/home/greeting.ts | Greeting according to the time.
+features/home/logic.ts | Rules of the home page.
+inbox/ai-run-logic.ts | Data of the detail of an AI answer.
+inbox/ai-run.tsx | Detail of an AI answer in the conversation.
+inbox/api.ts | Requests to the server for the inbox, with live updates.
+inbox/bulk.tsx | Grouped actions of the inbox.
+inbox/client-panel.tsx | Customer panel beside the conversation.
+inbox/conversation-list.tsx | List of the conversations.
+inbox/inbox-view.tsx | Page of the inbox: list, conversation, customer.
+inbox/logic.ts | Rules of the inbox.
+inbox/message-view.tsx | Display of a message.
+inbox/sound.ts | Sound of a new message.
+inbox/thread.tsx | Conversation: messages, answer field, banners.
+inbox/typing-logic.ts | Rules of "is typing".
+inbox/typing.tsx | Display of "is typing".
+inbox/use-conversation-actions.tsx | Actions on a conversation: pause the AI, close, assign, block.
+integrations/api-keys-tab.tsx | Card of the API keys.
+integrations/google-picker.ts | Choice of a file in Google Drive.
+integrations/integrations-shell.tsx | Frame and tabs of the integrations.
+integrations/sheets-dialog.tsx | Window to choose the Google sheet.
+integrations/sheets-tab.tsx | Card of Google Sheets.
+integrations/tab-page.tsx | Shows the chosen tab.
+integrations/webhook-dialog.tsx | Form of a webhook.
+integrations/webhooks-tab.tsx | Card of the webhooks and their deliveries.
+notifications/api.ts | Requests to the server for the notifications.
+notifications/data-deletion-status.tsx | Public page that follows a data deletion request.
+notifications/logic.ts | Rules of the notifications.
+notifications/notifications-view.tsx | Page of the notifications.
+notifications/preferences-view.tsx | Choice of the notifications to receive.
+notifications/shell.tsx | Bell and counter.
+onboarding/logic.ts | Rules of the first setup.
+onboarding/onboarding-frame.tsx | Frame of the first setup.
+onboarding/presets.ts | Typical agents offered during the first setup.
+onboarding/tunnel.tsx | First setup of a shop, in 6 steps.
+orders/action-keys.ts | Names of the actions on an order.
+orders/api.ts | Requests to the server for the orders, with live updates.
+dialogs/address-dialog.tsx | Window to change the delivery address.
+dialogs/common.tsx | Parts shared by the windows of an order.
+dialogs/confirm-dialog.tsx | Window to confirm an order after the call.
+dialogs/order-dialogs.tsx | Windows of an order: cancel, call back, change status, delivered, return.
+dialogs/outcome.tsx | Result of a call.
+dialogs/payment-dialogs.tsx | Windows for the payment link and the refund.
+form/client-section.tsx | New order, part 1: customer.
+form/delivery-section.tsx | New order, part 3: delivery.
+form/items-section.tsx | New order, part 2: products.
+form/model.ts | Content, totals and checks of the new order.
+form/order-form.tsx | Form of a new order.
+import/order-import.tsx | Import of orders from a file.
+list/bulk.tsx | Grouped actions of the orders list.
+list/filters.tsx | Filters of the orders list.
+list/orders-list.tsx | List of the orders.
+list/spec.ts | Tabs, filters and sorting of the orders list.
+orders/logic.ts | Rules of display of the orders.
+orders/offline.ts | Behaviour of the orders without connection.
+page/blocks.tsx | Blocks of the order page: customer, products, payment, history, calls, notes.
+page/order-page.tsx | Page of an order.
+orders/preferred-courier.tsx | Delivery company wished by the customer.
+print/print-page.tsx | Printing of the order slip.
+orders/ui.tsx | Small display parts of the orders: status, source, risk.
+unfinished/api.ts | Requests to the server for the unfinished orders.
+unfinished/spec.ts | Tabs and filters of the unfinished orders.
+unfinished/switch.tsx | Buttons "Commandes" and "Non finalisées".
+unfinished/unfinished-orders.tsx | List of the unfinished orders.
+orders/use-order-actions.tsx | Execution of the actions on an order.
+public/account-deletion.tsx | Public page to delete an account.
+features/public/help-center.tsx | Public help pages.
+public/landing.tsx | Public home page and page of the features.
+public/legal-page.tsx | Legal texts.
+public/logic.ts | Rules of the public pages.
+public/pricing-cards.tsx | Cards of the plans.
+public/pricing-page.tsx | Page of the prices.
+public/shared.tsx | Parts shared by the public pages.
+queue/api.ts | Requests to the server for the waiting list.
+queue/logic.ts | Reason shown on a waiting conversation.
+queue/queue-view.tsx | Conversations waiting for a person.
+features/reports/api.ts | Requests to the server for the reports.
+reports/hub.tsx | List of the reports.
+features/reports/logic.ts | Rules of display of the reports.
+reports/report-page.tsx | Page of a report: table, chart, export.
+reports/schedule-dialog.tsx | Window to receive a report every month by e-mail.
+safety/api.ts | Requests to the server for blocked customers and reports.
+safety/dialogs.tsx | Windows to block or report a customer.
+safety/reports-block.tsx | Reports sent by the shop and their result.
+safety/reports-logic.ts | Status of these reports.
+safety/safety-sections.tsx | Blocked customers, forbidden words and automatic rules of the shop.
+saved-views/api.ts | Requests to the server for the saved views.
+saved-views/logic.ts | Link between a saved view and the filters.
+saved-views/saved-views.tsx | Menu of the saved views of a list.
+settings/account-dialogs.tsx | Windows for the e-mail, password, two-step verification and account deletion.
+settings/common.tsx | Common frame of the settings pages.
+settings/crop-dialog.tsx | Cropping of the logo or picture.
+settings/nav.ts | Menu of the settings.
+settings/shop-option-field.tsx | Display of one option of the shop.
+settings/shop-options.ts | List of the options of the shop.
+settings/user-agent.ts | Name of the browser in the list of sessions.
+status/api.ts | Requests to the server for the service status.
+status/maintenance.tsx | Maintenance banner and page.
+status/status-page.tsx | Public page of the service status.
+workspace/api.ts | Requests to the server for the shop, team and settings.
+workspace/section-access.tsx | Which sections each member may open.
+i18n/client-catalogue-stub.ts | Keeps the complete list of texts out of the browser.
+i18n/navigation.ts | Links that keep the language.
+i18n/request.ts | Language of the current page.
+i18n/routing.ts | Languages of the site.
+lib/api.ts | The only way to call the server: session, shop, language, errors.
+lib/auto-title.ts | Shows the complete text when it is cut.
+lib/back.ts | "Retour" button towards the page the person came from.
+lib/conflict.ts | Handles a record changed by someone else.
+lib/countdown.ts | Countdowns before a new attempt.
+lib/figures.ts | Refreshes the figures after a change.
+lib/forms.tsx | Errors of the forms and warning before leaving.
+lib/guards.ts | Who may open which page, and where the others are sent.
+lib/i18n.tsx | t('key'): gives a text in the person's language.
+lib/impersonation.ts | Session of an administrator inside a shop.
+lib/job-banner.ts | Rules of the banner of a long task.
+lib/jobs.tsx | Follow-up of a long task.
+lib/list-state.ts | Filters, sorting and page kept in the address.
+lib/origin.ts | Tells one's own changes from those of others.
+lib/plan-intent.ts | Remembers the plan chosen on the price page.
+lib/server-messages.tsx | Sends only the necessary texts to the browser.
+lib/session.tsx | Session of the person: shop, role, rights.
+lib/use-list-state.ts | Filters, sorting and page of a list, used by every list.
+lib/uuid.ts | Unique identifier, even without HTTPS.
+lib/ws.tsx | Live updates.
+src/middleware.ts | Adds the language to the address.
+web/playwright.workflow.config.ts | Settings of the complete test campaign in the browser.
+[locale]/opengraph-image.tsx | Picture shown when a link of the site is shared.
+auth/[...path]/route.ts | Passes the sign-in requests through the site, so Safari keeps the session.
+auth/forgot-form.tsx | Form of the forgotten password.
+components/ltr-text.tsx | Keeps an e-mail, phone or reference readable inside a sentence.
+components/public-announcements.tsx | Announcement strip of the public site.
+shell/app-shell.tsx | Common frame: menu, header, banner, content.
+shell/banner-stack.tsx | Shows one banner at a time, the most important first.
+admin-moderation/dialogs.tsx | Windows to refuse or assign several products.
+admin-moderation/logic.ts | Rules of display of the review.
+admin-moderation/rules-logic.ts | Key of a new platform rule.
+admin-ops/logic.ts | Rules of display of support, settings and jobs.
+admin-safety/logic.ts | Rules of display of the reports.
+admin/overview-logic.ts | Data of the first tile of the administration.
+admin/ui.tsx | Small display parts of the administration.
+analytics/format.ts | Display of the figures: money, rates, durations.
+tabs/links.ts | Links from a figure to the matching list.
+announcements/links.ts | Checks the link of an announcement.
+journal/specs.ts | Filters and sorting of the journal.
+backoffice/reports/specs.ts | Filters and sorting of the reports.
+categories/logic.ts | Rules of the categories and units.
+product-page/logic.ts | Rules of the product page.
+product-page/parts.tsx | Frame of a block of the page.
+stock/logic.ts | Rules of display of the stock.
+catalog/ui.tsx | Small display parts of the products.
+catalog/variants.ts | Calculation of the variants from sizes and colours.
+channels/logic.ts | Rules of display of the pages.
+channels/ui.tsx | Small display parts of the pages.
+clients/client-tag-input.tsx | Field of the customer's labels.
+clients/ui.tsx | Small display parts of the customers.
+credits/logic.ts | Rules of display of the credits.
+delivery/logic.ts | Rules of display of the delivery.
+features/help/logic.ts | Rules of the help pages.
+help/shared.tsx | Parts shared by the help pages.
+inbox/ui.tsx | Small display parts of the inbox.
+integrations/api.ts | Requests to the server for the integrations.
+integrations/common.tsx | Common frame of the integration cards.
+integrations/logic.ts | Rules of display of the integrations.
+integrations/tabs.ts | List of the tabs.
+notifications/preferences-api.ts | Requests to the server for the preferences.
+notifications/preferences.ts | List of the notification families.
+form/api.ts | Requests to the server for the new order.
+public/skeletons.tsx | Loading display of the public pages.
+queue/shell.ts | Counter shown in the menu.
+safety/logic.ts | Rules of the shop's security screens.
+settings/image.ts | Size limits of a logo or picture.
+settings/reorder.ts | Changes the order of the quick replies.
+settings/settings-shell.tsx | Frame and menu of the settings.
+status/incident-banner.tsx | Banner of an incident in the shop.
+status/logic.ts | Rules of the service status.
+lib/actions.ts | Builds the "Actions" menu from what the server allows.
+lib/contracts.ts | Names of the main data exchanged with the server.
+lib/document-title.ts | Title of the browser tab.
+lib/email.ts | Checks an e-mail address in a form.
+lib/format-message.ts | Puts the values in a text and handles plurals.
+lib/money.ts | Display and reading of amounts in dinars.
+lib/phone.ts | Checks a phone number in a form.
+lib/public-fetch.ts | Reads the data of the public pages.
+lib/seo.ts | Titles, descriptions and languages for search engines.
+lib/stick-to-bottom.ts | Opens a conversation on its last message.
+lib/time.ts | Relative times, such as "il y a 2 j".
+lib/upload.ts | Sends a file and shows its progress.
+lib/workspace-pick.ts | Shop opened at sign-in.
+features/admin/admin-page.tsx | Frame of an administration page: title, buttons, refusal when the role has no right.

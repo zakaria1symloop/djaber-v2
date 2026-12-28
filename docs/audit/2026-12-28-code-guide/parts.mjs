@@ -1,0 +1,78 @@
+// Names and one-line summaries of the folders, and the text of the pages whose screen is written in the page file itself.
+export const FOLDERS = [
+  ['apps/api', 'The server: rules, routes, AI, payments, delivery. Everything the screens ask for goes through it.'],
+  ['apps/api/src/core', 'Common part of the server: sign-in, rights, errors, queues, files.'],
+  ['apps/api/src/modules', 'One folder per subject: orders, catalog, delivery, ai, billing…'],
+  ['apps/api/src/worker', 'The program that runs the background jobs.'],
+  ['apps/worker', 'Starts that program.'],
+  ['apps/web', 'The screens: shop, back office, public site.'],
+  ['apps/web/src/app', 'One folder per address of the site.'],
+  ['apps/web/src/features', 'The content of the screens, one folder per subject.'],
+  ['apps/web/src/components', 'Parts common to several screens, menus and frames.'],
+  ['apps/web/src/lib', 'Common functions of the screens.'],
+  ['packages/shared', 'What the server and the screens share: forms, checks, statuses, errors, texts.'],
+  ['packages/ui', 'Buttons, fields, tables, windows, colours.'],
+  ['packages/db', 'The database: tables, changes, starting data.'],
+  ['tools', 'Commands for installation, checks and maintenance.'],
+  ['docs', 'Specifications, technical documents and test reports.'],
+];
+export const MODULES = {
+  ai: ['Artificial intelligence', 'Everything between the customer’s message and the reply.'],
+  agents: ['Agents', 'The agents created by a shop.'],
+  messaging: ['Messages', 'Messages received and sent, inbox, reminders, unfinished orders.'],
+  channels: ['Pages', 'Facebook and Instagram pages connected by a shop.'],
+  meta: ['Meta', 'The only connection with Facebook and Instagram.'],
+  orders: ['Orders', ''],
+  delivery: ['Delivery', 'Prices, delivery companies, parcels, tracking, labels.'],
+  clients: ['Customers', ''],
+  catalog: ['Products and stock', ''],
+  recommendations: ['Recommendations', 'Suggested products, packs and stock advice.'],
+  gds: ['Purchases, sales, cash register, reports', ''],
+  dashboard: ['Home page of the shop', ''],
+  analytics: ['Statistics', ''],
+  billing: ['Subscription and payments', ''],
+  credits: ['AI credits', ''],
+  workspace: ['Shop, team and settings', ''],
+  auth: ['Accounts and sign-in', ''],
+  account: ['Devices and shops of a person', ''],
+  notifications: ['Notifications', ''],
+  integrations: ['Google Sheets, API keys, webhooks', ''],
+  jobs: ['Long tasks and exports', ''],
+  uploads: ['Files sent by the users', ''],
+  'saved-views': ['Saved views of the lists', ''],
+  'public-site': ['Public site', ''],
+  'platform-public': ['Public data', 'Mobile version, wilayas and communes.'],
+  backoffice: ['Back office', 'Routes added for the back office. The others are in the two next modules.'],
+  'admin-core': ['Platform administration', 'Shops, users, plans, AI, contents. Used by the back office.'],
+  'admin-ops': ['Platform operation', 'Product review, reports, support, settings, jobs. Used by the back office.'],
+};
+export const FEATURES = {
+  inbox: ['Inbox', ''], queue: ['Waiting list', ''], orders: ['Orders', ''], delivery: ['Delivery', ''], clients: ['Customers', ''],
+  catalog: ['Products and stock', ''], gds: ['Purchases, sales, cash register, recommendations', ''], agents: ['Agents', ''], channels: ['Pages', ''],
+  home: ['Home page', 'The page itself is in app/[locale]/(app)/home/page.tsx.'], analytics: ['Statistics', ''], reports: ['Reports', ''], billing: ['Subscription', ''], credits: ['Credits', ''],
+  settings: ['Settings', 'Most settings pages are written in app/[locale]/(app)/settings.'], workspace: ['Shop and team', ''], integrations: ['Integrations', ''], notifications: ['Notifications', ''], safety: ['Security of the shop', ''], help: ['Help and support', ''],
+  'saved-views': ['Saved views', ''], announcements: ['Announcements', ''], onboarding: ['First setup', ''], auth: ['Accounts', ''], public: ['Public site', ''], status: ['Service status', ''],
+  backoffice: ['Back office', ''], admin: ['Platform administration', 'Windows and lists used by the back office and by the earlier administration.'], 'admin-moderation': ['Product review', 'Used by the back office and by the earlier administration.'],
+  'admin-ops': ['Support, settings and jobs', 'Used by the back office and by the earlier administration.'], 'admin-safety': ['Reports and forbidden words', 'Used by the back office and by the earlier administration.'],
+};
+export const TEXT_FILES = [
+  ['app', 'the shop, sign-in, settings and support'], ['deck', 'buttons, statuses, menus and notifications. Generated from docs/implementation/06-i18n-copy-deck.md'], ['admin-core', 'the platform administration and the administrators’ notifications'],
+  ['backoffice', 'the back office: menu, home page, search'], ['bo-ai', 'the back office, AI'], ['bo-journal', 'the back office, journal'], ['bo-moderation', 'the back office, product review'], ['bo-payments', 'the back office, payments'], ['bo-reports', 'the back office, reports'],
+  ['bo-settings', 'the back office, configuration'], ['bo-shops', 'the back office, shops'], ['bo-social', 'the back office, social networks'], ['bo-support', 'the back office, support'],
+  ['web-public', 'the public site'], ['web-integrations', 'the integrations'], ['web-gaps', 'various screens: saved views, members, reports, import'], ['web-carryovers', 'various messages'], ['api-agents', 'errors about the agents'], ['api-integrations', 'errors about the integrations'],
+];
+export const PAGE_TEXT = {
+  '/home': 'Home page: things to handle, figures of the day, quick actions.', '/products': 'List of the products, with its tabs, filters and grouped actions.', '/products/[id]/edit': 'Form to edit a product.', '/clients': 'List of the customers.', '/clients/[id]': 'Record of a customer.',
+  '/inbox': 'Inbox: list, conversation and customer.', '/inbox/[conversationId]': 'Inbox opened on a conversation.', '/analytics/[tab]': 'Tabs of the statistics.', '/help/contact': 'Form to contact the support.', '/inventory': 'List of the inventories.', '/inventory/[id]': 'One inventory: quantities counted and validation.', '/sales': 'List of the counter sales.', '/sales/new': 'New counter sale.', '/purchases/new': 'Form of a new purchase.', '/purchases/[id]/edit': 'Form to change a purchase.', '/status': 'State of the service.',
+  '/settings': 'Opens the profile.', '/settings/profile': 'Profile of the person.', '/settings/security': 'Password, two-step verification, sessions, blocked customers.', '/settings/workspace': 'Name, logo, phone, address and language of the shop.', '/settings/members': 'Members of the team, invitations and rights.', '/settings/options': 'Options of the shop.',
+  '/settings/quick-replies': 'Quick replies of the inbox.', '/settings/system-messages': 'Automatic messages sent to customers.', '/settings/stock-mode': 'Simple or advanced stock.', '/settings/danger': 'Deletion of the shop.', '/settings/integrations': 'Opens the first tab of the integrations.', '/settings/integrations/[tab]': 'Google Sheets, API keys and webhooks.',
+  '/login': 'Sign-in.', '/signup': 'Creation of an account.', '/forgot-password': 'Forgotten password.', '/reset-password': 'New password.', '/verify-email': 'Confirmation of the e-mail.', '/invitations/[token]': 'Acceptance of an invitation.', '/workspaces/new': 'Creation of a shop.',
+  '/features': 'Page of the features.', '/': 'Home page of the public site.', '/help/[slug]': 'A public help guide.', '/[...rest]': 'Any unknown address: page not found.', '/dev/states': 'Catalogue of the display states, for developers.', '/preview/cms/[key]': 'Preview of a content before its publication.', '/status/confirm/[token]': 'Confirms the subscription to the service status.', '/status/unsubscribe/[token]': 'Ends this subscription.',
+  '/backoffice/account': 'Profile and security of the administrator.', '/backoffice/shops/[id]': 'Record of a shop.', '/backoffice/social/meta': 'State of the link with Meta.', '/backoffice/support/[id]': 'A support ticket.', '/backoffice/shops': 'Shops and accounts.', '/backoffice/support': 'Tickets, deletion requests, incidents, typical replies.',
+  '/admin': 'Figures of the platform.', '/admin/account': 'Profile and security of the administrator.', '/admin/ai': 'Providers, models, routes and price calculator.', '/admin/audit': 'Audit log.', '/admin/cms': 'Contents.', '/admin/credits': 'Credit packs and promo codes.', '/admin/plans': 'Plans.', '/admin/presets': 'Typical agents.', '/admin/subscriptions': 'Subscriptions and invoices.', '/admin/team': 'Platform team and deletion requests.', '/admin/users': 'Accounts.', '/admin/workspaces': 'Shops.', '/admin/workspaces/[id]': 'Opens the record of a shop.', '/admin/viewers/products': 'Products of a shop, read-only.', '/admin/viewers/conversations/[id]': 'A conversation, read-only.', '/admin/support/canned-replies': 'Typical replies of the support.', '/admin/support/[id]': 'A support ticket.',
+};
+// pages drawn by their layout or by another page
+export const PAGE_SCREEN = {
+  '/inbox': ['apps/web/src/features/inbox/inbox-view.tsx', 'InboxView'], '/inbox/[conversationId]': ['apps/web/src/features/inbox/inbox-view.tsx', 'InboxView'],
+  '/backoffice/account': ['apps/web/src/app/[locale]/(admin)/admin/account/page.tsx', 'Page'],
+};
