@@ -1,0 +1,877 @@
+{
+  "title": "Djaber — technical presentation",
+  "subtitle": "How the platform is built, how its parts work together, and how security and quality are kept under control.",
+  "intro": [
+    "Djaber is a multi-tenant SaaS (one platform shared by many shops, each seeing only its own data). It gives a shop in Algeria an AI sales agent that answers its customers on Facebook Messenger and Instagram, takes cash-on-delivery orders, and brings together the catalogue, orders, delivery, customers, stock and cash, analytics and billing. A back office lets the platform team run the whole service.",
+    "This document describes the system as it is in the code repository on 23 December 2026: its architecture, technologies, data model, AI pipeline, background jobs, integrations, security, API, web application, tests and operations. Every statement comes from the source code or from the project specifications; every figure in chapter 1 was measured on the code that day.",
+    "Scope note: the web application, the API and the worker are built and live. The Flutter mobile application is specified but not built yet; the server already exposes the endpoints it will need."
+  ],
+  "chapters": [
+    {
+      "id": "figures",
+      "title": "The project in figures",
+      "intro": "These figures were measured on the source code on 23 December 2026. They give the size of the system: how much data it models, how wide its API is, how many screens it has and how much of it is covered by automated tests.",
+      "blocks": [
+        {
+          "type": "table",
+          "head": ["Figure", "Value", "What it means"],
+          "rows": [
+            ["Data models", "126", "Tables described in the database schema (Prisma): users, shops, conversations, orders, parcels, invoices, and so on."],
+            ["Enumerations", "148", "Closed lists of allowed values (order statuses, roles, payment methods…) enforced by the database itself."],
+            ["Database migrations", "49", "Versioned changes of the database structure, applied in order; the schema is never changed by hand."],
+            ["API modules", "28", "Functional areas of the server (authentication, catalogue, orders, delivery, AI, billing, back office…)."],
+            ["Controllers", "60", "Classes that receive HTTP requests and hand them to the business services."],
+            ["HTTP routes", "751", "Individual API endpoints (method + path) offered to the web app, to the future mobile app and to API clients."],
+            ["Web pages", "136", "Pages of the web application: public site, merchant app, platform administration and back office."],
+            ["Interface texts", "12 683 in each of 3 languages", "Every text shown on screen is a translation key that exists in French, Arabic and English."],
+            ["API unit-test files", "193 files, 2 958 tests, all passing", "Tests of business rules in isolation (order transitions, money, validators, AI rules…)."],
+            ["API integration-test files", "99", "Tests that call the real endpoints against a real PostgreSQL and a real Redis."],
+            ["Browser test files", "83", "Playwright tests that drive the web application in a real browser, like a user."],
+            ["Unit-test files in the web app and shared packages", "157", "Tests of interface logic, shared validators, formats and translation rules."]
+          ]
+        },
+        {
+          "type": "note",
+          "text": "Main versions, read from the package files: Node 22, TypeScript 5.6, NestJS 11, Prisma 6, BullMQ 5, Socket.IO 4, Vercel AI SDK 4, zod 3, Next.js 15, React 19, Tailwind CSS 4, managed with pnpm and Turborepo."
+        }
+      ]
+    },
+    {
+      "id": "architecture",
+      "title": "Architecture",
+      "intro": "Djaber is a modular monolith: one code base and one database, organised in clearly separated modules, with a separate worker process for background work. The specification deliberately chose this shape instead of a set of microservices, which the expected volume does not justify. Three applications and three shared packages live in one repository.",
+      "blocks": [
+        {
+          "type": "p",
+          "text": "The repository is a monorepo (a single repository holding several applications and libraries) managed with pnpm workspaces and Turborepo, which builds, checks and tests the parts in the right order."
+        },
+        {
+          "type": "table",
+          "head": ["Part", "What it is", "What it contains", "Where it runs"],
+          "rows": [
+            ["apps/api", "NestJS server (HTTP + WebSocket)", "The 28 modules, the cross-cutting core (authentication, tenancy, permissions, idempotency, audit, outbox, queues, storage, mail, logging, metrics) and the code of the background processors.", "A Node process on a Linux VPS, behind nginx."],
+            ["apps/worker", "Process entry for background work", "Starts the queue consumers, the scheduled jobs and the outbox relay. It runs the same module code as the API (the code lives in apps/api); only the entry point differs.", "A second Node process on the same VPS."],
+            ["apps/web", "Next.js application (App Router)", "The public site, the merchant application, the platform administration and the new back office.", "Vercel."],
+            ["packages/db", "Database package", "The Prisma schema, the migrations, the seed data (wilayas and communes, units, plans, credit packs, agent presets, default texts) and the database client that scopes every query to the current shop.", "Used by the API and the worker."],
+            ["packages/shared", "Shared rules and contracts", "zod schemas (descriptions of the shape of requests and answers), enumerations, validators (phone, name…), the error codes with their messages, the translation catalogue, the permission and impersonation rules.", "Used by the API, the worker and the web app, so a rule exists once."],
+            ["packages/ui", "Design system", "The interface components (tables, filters, dialogs, side sheets, status pills, screen states), the design tokens exported from the Figma file, and a Storybook story per state.", "Used by the web app."]
+          ]
+        },
+        {
+          "type": "diagram",
+          "id": "architecture",
+          "caption": "Show the browser talking to the web app on Vercel and, over HTTPS (/api/v1) and a WebSocket (/ws), to the API on the VPS behind nginx. Show the API and the worker as two Node processes sharing PostgreSQL 16, Redis 7 and S3-compatible object storage. Draw the outbox table inside PostgreSQL with an arrow to the worker's outbox relay, and the BullMQ queues inside Redis between API and worker. On the outside, show the external services reached only through the worker's adapters (Meta Messenger and Instagram, AI providers, the card-payment gateway, delivery companies, Google Sheets, e-mail, push) and the inbound webhooks (Meta, the payment gateway, delivery companies, app stores) entering the API with a signature check."
+        },
+        {
+          "type": "p",
+          "text": "How the pieces talk to each other:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Browser to API: HTTPS requests in JSON under /api/v1. The web app never reads the database; everything goes through the API.",
+            "API to browser, in real time: a Socket.IO WebSocket (a connection the server can push events on) on the namespace /ws. A Redis adapter lets an event produced by any process reach the right browsers.",
+            "API to worker: BullMQ queues stored in Redis. An HTTP request never calls Meta, a delivery company, the payment provider, Google or an AI provider directly (apart from a short list of documented exceptions); it records what must happen and the worker does it.",
+            "Transactional outbox: every side effect (a real-time event, a notification, a message to send, a webhook, a Google Sheets row, an audit line) is written as a row in the same database transaction as the business change. The worker's relay reads the unprocessed rows every 500 ms, in batches of 200, and dispatches them. If the transaction fails, nothing is emitted; if it succeeds, nothing is lost.",
+            "External services to API: inbound webhooks (Meta, the payment gateway, delivery companies, app stores). The signature is checked on the raw request body, the event is stored, a job is queued and the answer is returned at once.",
+            "Worker to external services: through adapters behind an interface (one per kind of service), each with a fake implementation used in development and in tests."
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Every API request passes through the same pipeline, in a fixed order:"
+        },
+        {
+          "type": "table",
+          "head": ["Step", "What it does", "Typical refusal"],
+          "rows": [
+            ["Raw body, security headers, CORS", "Keeps the raw body for webhook signatures; sets security headers; accepts browser calls only from the allowed web origins.", "—"],
+            ["Request id and logging", "Gives every request an id, returned in the X-Request-Id header and in every error.", "—"],
+            ["Rate limit", "Named limits counted in Redis.", "429 RATE_LIMITED"],
+            ["Authentication", "Access token, API key, or an explicitly public route.", "401 UNAUTHORIZED"],
+            ["Tenant resolution", "Finds the shop the request is for and checks membership, shop status and any administrator session.", "404 NOT_FOUND, 403 WORKSPACE_SUSPENDED"],
+            ["Permission", "Checks the permission key declared on the route (merchant role or platform role).", "403 FORBIDDEN, READ_ONLY_MEMBER"],
+            ["Validation", "Checks the body and the parameters against the zod schema.", "422 VALIDATION_ERROR with the fields"],
+            ["Idempotency", "Replays the stored answer when the same key is sent again.", "400 IDEMPOTENCY_KEY_MISSING, 422 IDEMPOTENCY_MISMATCH"],
+            ["Audit and version check", "Records sensitive actions; refuses a change made on a stale version of a record.", "409 CONFLICT"],
+            ["Handler, then envelope", "Runs the business service and wraps the result in the standard answer shape.", "Errors use one envelope and one catalogue of codes"]
+          ]
+        },
+        {
+          "type": "note",
+          "text": "Business rules live in services, never in controllers or in the interface. Stock, cash and customer totals change only through three dedicated services (OrderEffects, SaleEffects, PurchaseEffects), inside the transaction of the action that causes them, and totals are recomputed rather than incremented."
+        }
+      ]
+    },
+    {
+      "id": "stack",
+      "title": "Technology stack",
+      "intro": "The whole system is written in TypeScript, from the database client to the interface, so types and validation rules are shared end to end. Versions are the major versions declared in the package files of the repository.",
+      "blocks": [
+        {
+          "type": "table",
+          "head": ["Layer", "Technology", "Version", "What it is used for"],
+          "rows": [
+            ["Language", "TypeScript", "5.6", "All applications and packages."],
+            ["Runtime", "Node.js", "22", "API, worker, build tools."],
+            ["Monorepo", "pnpm workspaces + Turborepo", "pnpm 12, Turborepo 2", "Dependency management; ordered build, lint, type check and tests."],
+            ["API framework", "NestJS", "11", "HTTP server, WebSocket gateway, modules, guards and interceptors."],
+            ["Validation and contracts", "zod (with nestjs-zod)", "3", "One schema per request and answer, shared by server and web; source of the OpenAPI document."],
+            ["Database access", "Prisma", "6", "Schema, migrations, typed queries, tenant-scoped client."],
+            ["Database", "PostgreSQL", "16", "All business data; trigram extension (pg_trgm) for text search."],
+            ["Queues", "BullMQ on Redis", "BullMQ 5, Redis 7", "Background jobs, delayed jobs, retries, scheduled jobs."],
+            ["Cache and counters", "Redis (ioredis client)", "7", "Rate limits, locks, idempotency locks, session denylist, circuit-breaker counters."],
+            ["Real time", "Socket.IO with Redis adapter", "4", "Live updates of the inbox, orders, parcels, notifications, credits and jobs."],
+            ["AI", "Vercel AI SDK with the OpenAI, Anthropic, Google and Groq provider packages", "4", "Text generation with tool calls and structured output, image understanding."],
+            ["Authentication", "jose (EdDSA tokens), argon2, otplib (one-time codes)", "jose 5, otplib 12", "Access tokens, password hashing, two-factor authentication."],
+            ["Files and images", "S3 client (S3-compatible storage), sharp", "sharp 0.33", "Product images, attachments, exports, labels; image re-encoding and thumbnails."],
+            ["Documents", "pdfkit, pdf-lib, qrcode", "—", "Order slips, labels, invoices, reports, merged label files."],
+            ["E-mail", "nodemailer (SMTP), Resend, or a local file driver", "nodemailer 6", "Transactional e-mails in three languages."],
+            ["Logs and metrics", "Pino, prom-client", "Pino 9, prom-client 15", "Structured JSON logs with redaction; Prometheus-format metrics."],
+            ["Web framework", "Next.js (App Router) with React", "Next.js 15, React 19", "The whole web application; public pages are rendered on the server."],
+            ["Styling", "Tailwind CSS", "4", "Styles built on the design tokens; logical properties for right-to-left."],
+            ["Data fetching", "TanStack Query", "5", "Cache of API data in the browser, updated by WebSocket events."],
+            ["Forms", "react-hook-form with zod resolvers", "7", "Forms validated with the same schemas as the server."],
+            ["Languages", "next-intl plus the shared catalogue", "3", "Locale routing and formatters; texts come from packages/shared."],
+            ["Interface primitives", "Radix UI, lucide-react icons", "—", "Accessible dialogs, menus, popovers, tabs, tooltips."],
+            ["Component workshop", "Storybook", "8", "One story per component state in packages/ui."],
+            ["Tests", "Jest with Supertest (API), Vitest (web and shared), Playwright with axe (browser)", "Jest 29, Vitest 2, Playwright 1.49+", "Unit, integration, browser and accessibility tests."],
+            ["Code quality", "ESLint, Prettier, TypeScript compiler", "ESLint 9, Prettier 3", "Lint, formatting, strict type check."],
+            ["Continuous integration", "GitHub Actions", "—", "Runs the checks on every pull request and on the main branch."]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "data-model",
+      "title": "Data model",
+      "intro": "The database holds 126 tables and 148 enumerations in PostgreSQL 16, described in one Prisma schema and changed only through migrations. Tables fall into a small number of families that follow the business: a shop, its channels and conversations, its AI agents, its catalogue, its orders and parcels, its customers, its stock and cash, its subscription and credits, plus the tables the platform team works with.",
+      "blocks": [
+        {
+          "type": "p",
+          "text": "Conventions that apply everywhere:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Every table has an id (UUID), a creation date and an update date; tables that can be restored carry a deletion date instead of being erased at once (soft delete).",
+            "Money is stored as whole dinars (integer DZD); instants are stored in UTC.",
+            "Statuses and types are PostgreSQL enumerations, not free text.",
+            "Secrets are never stored in clear: tokens and credentials of third parties are encrypted (AES-256-GCM); passwords are hashed (argon2id); API keys and one-time tokens are stored as SHA-256 hashes.",
+            "Orders, products, agents and conversations carry a version number: a change made on an outdated copy is refused with a conflict instead of silently overwriting someone else's work (optimistic concurrency).",
+            "Order, sale and purchase numbers come from a counter per shop, incremented inside the transaction that creates the document."
+          ]
+        },
+        {
+          "type": "table",
+          "head": ["Family", "Main tables", "What they hold"],
+          "rows": [
+            ["Accounts and workspaces", "User, RefreshToken, EmailToken, DeviceToken, Workspace, Membership, Invitation, LegalAcceptance, SavedView", "A person's login identity and sessions; the shop (workspace) with its settings, language, stock mode and status; who belongs to which shop with which role; invitations; accepted legal documents; saved list views."],
+            ["Channels and conversations", "Channel, ChannelEvent, Conversation, Message, ConversationNote, QuickReply, InboundEvent, UnfinishedOrder", "The connected Facebook pages and Instagram accounts (with their encrypted token) and their history; each conversation with a customer and its messages; internal notes; ready-made replies; the raw events received from outside; orders a customer started and did not finish."],
+            ["Agents and AI runs", "Agent, AgentVersion, AgentChannel, AgentProduct, AgentFaq, AgentInsight, AgentPreset, AgentPresetVersion, AgentTestRun, AgentTestLink, AiProvider, AiModel, AiRoute, AiRun, AiToolCall", "The AI agents of a shop, their versions, the pages they answer on, their products, FAQ and the insights they raise; the platform's agent templates; the AI providers, models and routing; one row per AI run (model, tokens, latency, cost, status) and one per tool call."],
+            ["Catalogue", "Category, Unit, Product, ProductImage, ProductVariant, ProductExpense, Recommendation, RecommendationEvent", "Products and services with prices, images, variants (size, colour…), costs, categories and units; cross-sell and up-sell pairs and their results."],
+            ["Customers", "Client, ClientAddress, ClientIdentity", "The shop's customers, their addresses, and the link between a customer and their Messenger or Instagram identity."],
+            ["Orders", "Order, OrderItem, OrderStatusHistory, OrderCall, OrderNote, PaymentEntry, OrderPayment, Counter", "Orders and their lines, every status change, confirmation calls, notes, recorded payments, online payment links, and the per-shop numbering."],
+            ["Delivery", "Wilaya, Commune, DeliveryFeeRule, CourierAccount, CourierCommuneMap, CourierStopdesk, CourierRateCache, Shipment, ShipmentEvent", "The geography of Algeria (wilayas and communes), the shop's fee grid, its accounts at delivery companies (credentials encrypted), their offices and prices, each parcel and its tracking events."],
+            ["Stock, purchases, sales, cash", "StockMovement, InventoryCount, InventoryCountLine, StockRecommendation, Supplier, Purchase, PurchaseItem, Sale, SaleItem, CashTransaction, CashClosing", "Every movement of stock with its reason; inventory counts; restocking advice; suppliers and purchases; counter sales; the cash register and its daily closing."],
+            ["Billing and credits", "Plan, PlanVersion, Subscription, Invoice, BillingPayment, CreditLedger, CreditPack, CreditPackPurchase, CreditPricing, PromoCode, PromoRedemption", "Plans and their versions, the shop's subscription, invoices and payments, the append-only ledger of AI credits, credit packs and their purchases, promo codes."],
+            ["Moderation and safety", "ModerationItem, ModerationAppeal, ModerationRule, Report, CustomerBlock, PlatformBlacklist, BlockedWord", "What must be reviewed before it is shown to customers (products, images, agent names and instructions), appeals, forbidden words and categories, abuse reports, customers blocked by a shop or by the platform."],
+            ["Support", "SupportTicket, SupportMessage, CannedReply", "Support tickets opened by shops, their messages, and prepared answers of the support team."],
+            ["Notifications", "Notification, NotificationPreference", "In-app notifications and each person's choices per channel (in-app, e-mail, push)."],
+            ["Integrations", "ApiKey, WebhookEndpoint, WebhookDelivery, SheetsConnection, SheetsRow", "API keys (hashed, with scopes), the shop's outgoing webhooks and their deliveries, the Google Sheets link and the rows already written."],
+            ["Platform settings and audit", "PlatformSetting, PlatformSettingVersion, FeatureFlag, FeatureFlagOverride, PlatformProvider, MetaPermission, AppVersion, LegalDocument, CmsEntry (with locales and versions), Incident, IncidentUpdate, StatusSubscriber, PlatformInvitation, ImpersonationSession, AuditLog", "Versioned platform settings, feature flags, the state of external providers, legal documents and site content, incidents shown on the status page, the platform team's invitations, administrator sessions inside a shop, and the audit journal."],
+            ["Jobs, files and statistics", "Outbox, Job, Upload, IdempotencyKey, DailyStat, PlatformDailyStat, ReportSchedule", "The outbox of pending side effects, long-running jobs and their results, uploaded files, stored answers of idempotent requests, daily statistics (recomputed, never incremented), scheduled reports."],
+            ["Deletion requests", "AccountDeletionRequest, DataDeletionRequest", "Requests to delete a user account, and requests to delete the data of an end customer (from Meta's callback or received by the support team)."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "An order carries four independent status fields rather than one long list, so that fulfilment, the confirmation call, the money and the parcel can each move at their own pace:"
+        },
+        {
+          "type": "table",
+          "head": ["Field", "Values", "What it follows"],
+          "rows": [
+            ["status", "new, confirmed, preparing, shipped, delivered, cancelled, returned", "The fulfilment of the order. Cancelled and returned are final. Any other move than the allowed ones is refused (ORDER_INVALID_TRANSITION)."],
+            ["confirmationStatus", "pending, no_answer, confirmed, rejected, wrong_number, callback", "The result of the confirmation call to the customer."],
+            ["paymentStatus", "unpaid, partial, paid, pending_link, refunded", "The money: cash on delivery, recorded payments, online payment link."],
+            ["deliveryStatus", "not_sent, pending, sent, in_transit, out_for_delivery, delivered, failed, returned", "The parcel as seen from the order; it follows the parcel's own status and never moves backwards on a courier event."]
+          ]
+        },
+        {
+          "type": "diagram",
+          "id": "order-lifecycle",
+          "caption": "Draw the order status as a state machine: new → confirmed → preparing → shipped → delivered, with cancelled reachable from new, confirmed and preparing, and returned reachable from shipped and delivered; cancelled and returned are final. Note that the AI creates orders in the state new only, that every change is written to the order history, that stock leaves at confirmation and cash is recorded at delivery (through OrderEffects), and that a parcel created at a delivery company moves the order to shipped (at creation, or at pickup when the shop chose that option). Beside it, show the three other fields as small parallel tracks: confirmation call, payment, delivery."
+        },
+        {
+          "type": "p",
+          "text": "Multi-tenancy (keeping every shop's data separate) is built into the data layer, not left to each screen:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "One tenant is one workspace (the shop). Every business table carries a non-null workspace id with a foreign key and an index.",
+            "The active workspace is resolved once per request, from the signed-in person's memberships (or from the API key, which is bound to one shop). It is never read from the request body.",
+            "The database client adds the workspace filter to every read, update and delete of a tenant table, and the workspace id to every creation. A query on a tenant table without a tenant context fails instead of returning everything.",
+            "Background jobs carry the workspace id and set the same context before any query.",
+            "Reading or changing a record of another shop answers 404 not found — never 403 — so that the existence of the record is not revealed. Integration tests include this cross-workspace case for the endpoints.",
+            "A small set of platform tables has no workspace (plans, AI providers and models, platform settings, legal documents, site content, incidents): they are reached only through the platform routes, protected by platform roles."
+          ]
+        },
+        {
+          "type": "diagram",
+          "id": "tenancy",
+          "caption": "Show two shops (workspace A and workspace B) with their own members, and one request from a member of A: the tenant guard resolves workspace A, the database client adds the workspace filter to every query, and the rows of B are invisible. Show a second arrow where the same member asks for a record id that belongs to B and receives 404 not found. On the side, show the platform tables without workspace, reachable only by platform roles, and a background job carrying its workspace id into the same filter."
+        }
+      ]
+    },
+    {
+      "id": "ai-pipeline",
+      "title": "The AI pipeline",
+      "intro": "This chapter follows one customer message from the moment Meta delivers it to the moment the reply leaves. The pipeline is asynchronous (the webhook answers at once and the work is done by queued jobs), idempotent (a retry never sends a second reply or creates a second order) and guarded (what the model writes is checked by the server before it reaches the customer).",
+      "blocks": [
+        {
+          "type": "diagram",
+          "id": "message-flow",
+          "caption": "Draw a left-to-right flow: customer on Messenger or Instagram → Meta webhook → API (signature check on the raw body, event stored, answer 200) → queue meta-inbound (conversation, customer and message stored; inbox updated live) → eligibility checks → queue ai-reply (short batching window per conversation) → AI run: credits reserved, context built (platform rules, shop instructions, FAQ, catalogue or catalogue search, history), model called through the routing layer with fallback, tools executed with each call saved first → reply guard and blocked-word check → message stored and written to the outbox → queue outbox (meta-send) → Meta → customer. Show the side exits: hand-over to a human (conversation marked needs_human, team notified) and failure (retries, then error insight and credits released)."
+        },
+        {
+          "type": "table",
+          "head": ["Step", "What happens"],
+          "rows": [
+            ["1. Webhook", "Meta calls the API. The server computes the HMAC-SHA256 of the raw body with the app secret and compares it, in constant time, with the signature header; a mismatch is refused (401 WEBHOOK_SIGNATURE_INVALID). The event is stored (a duplicate event id is ignored), a job is queued, and 200 is returned at once — the target is under 200 ms."],
+            ["2. Intake (queue meta-inbound)", "The channel is found, the conversation and the customer are found or created, the message is stored (a message id already seen is ignored), attachments are queued for download, and the inbox is updated live over the WebSocket."],
+            ["3. Eligibility", "The AI does not answer when the customer is blocked, when the conversation waits for a human or the AI is paused, when no active agent is linked to the page, when the attachment type is not supported, or when the shop has no credits left or has reached its monthly conversation quota."],
+            ["4. Batching (queue ai-reply)", "One delayed job per conversation waits for a short window (the agent's reply delay, 3 seconds by default) so that several messages sent in a row are answered together. An abuse guard widens the window, then hands over to a human, when a sender floods the page."],
+            ["5. Run start", "An AI run row is created — or reused if the job is a retry of the same batch — and the credits for the turn are reserved."],
+            ["6. Context building", "The prompt is assembled from fixed sections (see below) for the model chosen for the turn, within its token budget."],
+            ["7. Model loop", "The model is called with the tools it may use: at most 4 steps, that is 3 rounds of tools and a final answer. The answer is structured (reply text, status, intent, product cards, confidence, language), not free text."],
+            ["8. Checks", "The reply guard compares the reply with the facts of the turn; blocked words are checked; a hand-over asked by the model is verified against the customer's actual words."],
+            ["9. Send", "The reply is stored as a message first, then written to the outbox with a key equal to its message id; the worker sends the text, then up to 5 product cards, in order. A reply is sent only inside Meta's 24-hour window; the AI never uses message tags."],
+            ["10. Finish", "The run is closed with its status, tokens, latency and cost; credits are settled; an insight is written when the question was unclear or unknown."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "What the model is given (context building), in a fixed order:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Identity and personality of the agent.",
+            "Platform rules: the general instructions written by the platform's administrators in the back office (versioned, up to 8 000 characters). They come before the shop's own instructions and the shop cannot change them.",
+            "Shop policies (delivery, payment, returns, opening hours), the owner's own instructions and the shop's FAQ.",
+            "The catalogue. Up to 60 products, the full list is in the prompt. Beyond that size the prompt carries only the number of products, the products mentioned recently and up to 30 products matched by text search on the customer's message; the model must then call the search tool before naming a product.",
+            "Only products that are active, not deleted and approved by moderation are ever shown to the model. Stock counts are never given: the model only knows whether a product is in stock.",
+            "Delivery rules, the order-taking rules (which details to collect, limits per order), the result of image recognition when the customer sent a photo, cross-sell pairs, the hand-over rules, the language rule (answer in the customer's language and script: Arabic-script darija, Latin-script arabizi, French, English) and the output format.",
+            "The last 30 messages of the conversation; a voice note is replaced by its transcript and a photo by the result of image recognition.",
+            "When the prompt is too large for the model, the oldest history is dropped first, then the FAQ is shortened, then product descriptions. The part of the prompt that does not change from one turn to the next is sent to Anthropic models as a cached block."
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Model routing and fallback. The merchant never chooses a model. The platform keeps, for each capability (text, image understanding, speech-to-text), a route with a primary model and a fallback model, edited in the back office. Four providers are supported through the Vercel AI SDK: OpenAI, Anthropic, Google and Groq; their keys are stored encrypted in the database."
+        },
+        {
+          "type": "list",
+          "items": [
+            "A provider failure (server error, network error, rate limit, timeout) makes the same turn try the route's other model within the same attempt. A rejected key raises a platform alert and falls back at once.",
+            "Circuit breaker (a switch that stops calling a failing service for a while): failures are counted per model in Redis over a 10-minute window. When the error rate passes the route's threshold — with at least 20 calls and 5 failures in the window — traffic goes to the fallback model for 5 minutes, then the primary is tried again.",
+            "A request that is simply too large for a model is not counted as an outage: the breaker does not move, and the back office shows the fact so the model's size can be corrected.",
+            "Each model call has its own timeout (20 seconds by default) and the whole run has a budget of 45 seconds.",
+            "Voice notes are transcribed by Groq Whisper, with OpenAI Whisper as fallback. A photo is recognised in two passes: the image is described, then compared with the pictures of up to 10 candidate products; below a confidence of 0.7 the agent asks the customer to confirm and never states a price for an unconfirmed match."
+          ]
+        },
+        {
+          "type": "p",
+          "text": "The tools the AI may call. Every argument is validated with the shared validators; an invalid value is returned to the model as an error it can act on (re-ask the customer), never thrown."
+        },
+        {
+          "type": "table",
+          "head": ["Tool", "What it does", "Writes data?"],
+          "rows": [
+            ["search_products", "Finds products of the shop by free text or by category, page by page.", "No"],
+            ["get_product", "Returns the full details of one product (description, variants, recommendations).", "No"],
+            ["check_availability", "Says whether a quantity of a product or variant can be ordered now, without revealing the stock count unless the quantity is short.", "No"],
+            ["quote_delivery", "Gives the delivery fee for a wilaya from the shop's fee grid (home or office), applying the free-delivery threshold.", "No"],
+            ["create_order", "Creates a cash-on-delivery order once the customer has written their name, phone and address; can replace an earlier order of the same customer.", "Yes"],
+            ["cancel_order", "Cancels one of this customer's orders that the shop has not confirmed yet.", "Yes"],
+            ["lookup_order", "Finds the status of an order by number, phone or tracking number.", "No"],
+            ["handoff_to_human", "Passes the conversation to the shop's team, with the rule that applies and the customer's exact words as evidence.", "Yes"],
+            ["add_faq_candidate", "Records a general question the shop has no answer for, so the merchant can add it to the FAQ.", "Yes"],
+            ["create_payment_link", "Creates an online payment link (CIB / Edahabia cards, through the platform's payment gateway) for an order when the customer asks to pay online.", "Yes"]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Persistence before execution, and replay on retry. Each tool call is saved before it runs, under a key computed from the tool name and its arguments. If the job is retried — because a provider failed or the process restarted — a call that already has a result is not executed again: the stored result is returned to the model. A replayed create_order therefore returns the order that already exists. The reply job is tried 3 times (after 10 seconds, 1 minute and 5 minutes); after the last failure the run is closed in error, an insight is written, the conversation is marked as needing a human and the reserved credits are released. A run left running for more than 5 minutes is closed by a scheduled job."
+        },
+        {
+          "type": "p",
+          "text": "Guardrails and moderation around the model:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Reply guard: before a reply is stored or sent, the server checks its text against the facts of the turn (catalogue prices, amounts returned by the tools, numbers written by the shop or by the customer, language of the customer). The same check runs in the merchant's test playground, so a test shows what a customer would receive.",
+            "Hand-over check: a hand-over asked by the model is accepted only when the customer's current message really matches a rule; reasons such as an order above the limits or a risky customer are accepted only when a tool result of the same turn established them.",
+            "Blocked words: every outgoing AI reply is checked against the platform's list and the shop's list. A match replaces the reply by the hand-over message, marks the conversation for a human and, for a platform word, opens a report.",
+            "Product moderation: a new product is reviewed by the platform before the AI may show it (automatic pre-screening against forbidden words and categories, optional reading by an AI model, then a moderator's decision); agent names and flagged instructions are reviewed too.",
+            "Malformed output: one reminder turn is allowed; the customer never receives raw technical output."
+          ]
+        },
+        {
+          "type": "table",
+          "head": ["AI action", "Credits", "When it is charged"],
+          "rows": [
+            ["Text reply", "1 per turn", "When the reply is handed to the send queue."],
+            ["Turn with at least one photo", "5 (replaces 1)", "When image recognition succeeded."],
+            ["Turn with a voice note", "3 (if no photo)", "When the transcription succeeded."],
+            ["Order created by the AI, playground test, page analysis, agent generation, FAQ extraction", "0", "Not charged; limited in number instead (playground 60 turns per hour per shop, analyses 3 per day per shop)."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Credits are reserved when the run starts, charged when the conditions above are met, and released on failure. The ledger is append-only, each line stores the balance after it and carries an idempotency key per run, so a retry cannot charge twice. Plan credits are used first, then purchased packs (which do not expire). At 80 % of the plan's credits the owner is notified; at zero the AI stops, the customer receives the shop's ‘unavailable’ message once, and the conversation waits for a human."
+        },
+        {
+          "type": "p",
+          "text": "Hand-over to a human. The AI passes a conversation to the team when the customer asks for a person, a refund or files a complaint, when the tone is angry, on a keyword chosen by the shop, on an off-catalogue request, when an order exceeds the shop's limits, for a risky customer, after three messages in a row it could not understand, and when it cannot answer at all (no credits, provider failure, outside the 24-hour window). In one transaction the conversation is marked needs_human with the AI paused, an insight is recorded, the shop's hand-over message is sent once, the members are notified, and the inbox is updated live. A scheduled job reminds the owner of conversations left unattended. The AI takes a conversation back by itself only in defined cases — for most reasons after 30 minutes without a human reply — and never after a manual pause, the abuse guard, exhausted credits or a risky-customer hand-over."
+        },
+        {
+          "type": "note",
+          "text": "In development and in automated tests the AI providers are never called: a scripted, deterministic stand-in answers instead. The real adapter is refused on a developer machine unless it is switched on deliberately. Live scenarios against a real model exist and are run by hand."
+        }
+      ]
+    },
+    {
+      "id": "events-jobs",
+      "title": "Events, jobs and reliability",
+      "intro": "Everything that happens outside the immediate request — sending a message, calling a delivery company, sending an e-mail, updating a spreadsheet, recomputing statistics — is a job in a queue, run by the worker. The design goal is that any step can be run twice without harm, because networks fail and processes restart.",
+      "blocks": [
+        {
+          "type": "p",
+          "text": "The outbox pattern. Business code never emits anything directly. It writes an outbox row inside its own database transaction; the worker's relay (every 500 ms, batches of 200, with row locking so two workers never take the same row) dispatches each row by topic. The pair topic + key is unique, so a retried transaction cannot emit twice."
+        },
+        {
+          "type": "table",
+          "head": ["Outbox topic", "What the relay does with it"],
+          "rows": [
+            ["ws", "Emits a real-time event to a WebSocket room."],
+            ["notification", "Creates the notification and fans it out to in-app, e-mail and push according to each person's preferences."],
+            ["job", "Adds a job to its queue with the given job id (message to send, attachment to fetch, inbound event to process, long-running job)."],
+            ["webhook", "Queues one delivery per active endpoint of the shop subscribed to the event."],
+            ["sheets", "Queues the update of the order's row in the shop's Google Sheet."],
+            ["audit", "Inserts the audit line."]
+          ]
+        },
+        {
+          "type": "table",
+          "head": ["Queue", "What it does"],
+          "rows": [
+            ["meta-inbound", "Processes each event received from Messenger or Instagram: conversation, customer, message, then schedules the AI reply."],
+            ["ai-reply", "Runs the AI turn of a conversation (one delayed job per conversation) and the turns of the merchant's test playground."],
+            ["media", "Downloads attachments to storage, transcribes voice notes, re-encodes images, writes a search caption for product images."],
+            ["outbox", "Sends messages to Meta (with a per-channel rate limit and the 24-hour rule), delivers outgoing webhooks, updates Google Sheets, sends e-mails and push notifications."],
+            ["jobs", "Long-running work with progress: product and order imports, exports, page analysis, agent generation, FAQ extraction, history sync, bulk send to a courier, label merging, recommendations, AI reading of products to moderate, daily statistics, scheduled reports, personal-data exports, end-customer data deletion."],
+            ["courier", "Creates and cancels parcels at delivery companies, tracks parcels in batches, fetches labels, processes courier webhooks."],
+            ["payments", "Processes payment webhooks, validates app-store receipts, processes store refund notifications, creates order payment links."],
+            ["notifications", "Fans a notification out to its recipients and channels."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Scheduled jobs run in the worker on cron schedules evaluated in the Africa/Algiers time zone; they are paused during a maintenance window. About thirty exist; the main ones:"
+        },
+        {
+          "type": "table",
+          "head": ["Scheduled job", "When", "What it does"],
+          "rows": [
+            ["Credit periods", "Daily", "Opens the new monthly credit period of each subscription and resets the conversation quota."],
+            ["Subscription expiry and dunning", "Daily", "Reminds before renewal, issues the unpaid invoice with a payment link, reminds again, then moves an unpaid shop to the free plan. Nothing is deleted and a shop is never suspended for non-payment."],
+            ["Payment reconcile", "Every 10 minutes", "Verifies pending online payments with the provider and expires old ones; re-validates pending store purchases."],
+            ["Tracking sync", "Every 10 minutes", "Asks delivery companies for the status of parcels due for a check (every 2 hours for the first 3 days, then every 12 hours); marks parcels without news for 30 days as stale."],
+            ["Token refresh and health", "Daily / weekly", "Refreshes Instagram tokens before they expire and checks Facebook page tokens; a dead token marks the channel as needing reconnection and notifies the shop."],
+            ["Order reminders", "Every minute", "Notifies the assignee when a scheduled call-back to a customer is due."],
+            ["Cart reminder", "Every 5 minutes", "Reminds a customer who left a cart without ordering, always inside Meta's 24-hour window."],
+            ["Unattended hand-over", "Every 5 minutes", "Reminds the owner of conversations waiting for a human for too long."],
+            ["AI run reaper", "Every minute", "Closes AI runs stuck for more than 5 minutes and releases their credits."],
+            ["Daily statistics", "Nightly", "Recomputes the statistics rows of recent days for every shop; a re-run overwrites, never adds."],
+            ["Recommendations", "Nightly", "Regenerates cross-sell and restocking advice from delivered orders."],
+            ["Trust levels and moderation deadlines", "Daily / every 15 minutes in business hours", "Adjusts a shop's trust level from its moderation history; flags reviews and support tickets past their deadline."],
+            ["Retention", "Nightly", "Deletes or anonymises data past its retention period (see Security and privacy)."],
+            ["Workspace purge and account anonymisation", "Nightly", "Applies shop and account deletions once their 30-day grace period is over."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Idempotency (doing something twice has the same effect as doing it once) is applied at every level:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "HTTP requests: an Idempotency-Key header is required on the routes that create money, stock or messages (orders, payments, shipments, sales, purchases, stock adjustments, cash, sending a message, checkouts, import commits). The answer is stored for 24 hours and replayed for the same key; the same key with a different body is refused.",
+            "Jobs: every job has a deterministic job id built from what it acts on, so adding it twice is a no-op while it exists.",
+            "Inbound events: unique by the provider's event id; messages unique by conversation and external message id.",
+            "AI tool calls: saved before execution and replayed on retry.",
+            "Money: credit ledger lines and payment activations carry their own idempotency keys.",
+            "Totals (stock, cash, customer figures, statistics) are recomputed from their source rows, never incremented."
+          ]
+        },
+        {
+          "type": "table",
+          "head": ["Job", "Deterministic id", "Attempts and waiting time", "After the last failure"],
+          "rows": [
+            ["Process an inbound Meta event", "inbound:<event id>", "5, exponential from 2 seconds", "The error is kept on the stored event; a platform alert is raised when failures accumulate."],
+            ["AI reply", "ai:<conversation id>", "3: 10 s, 60 s, 300 s", "Run in error, insight, conversation waits for a human, credits released."],
+            ["Send a message to Meta", "send:<message id>", "5, exponential from 15 seconds, only for temporary errors", "Message marked failed and shown as such in the thread; an expired token marks the channel as needing reconnection."],
+            ["Deliver an outgoing webhook", "wh:<delivery id>:<attempt>", "1 + 6 retries: 1 min, 5 min, 30 min, 2 h, 12 h, 24 h", "Delivery marked exhausted; an endpoint is switched off after 50 consecutive failures and the shop is notified."],
+            ["Create a parcel at a courier", "parcel:<shipment id>", "6: 1 min, 5 min, 30 min, then 2 h three times; only when the courier is unavailable", "Parcel marked failed, order unchanged, shop notified, manual retry possible."],
+            ["Update a Google Sheet row", "sheets:<order id>", "5, exponential from 30 seconds", "Connection marked in error and the shop notified."],
+            ["Send an e-mail", "mail:<notification id>", "8, exponential from 30 seconds", "Logged."],
+            ["Process a payment webhook", "pay:<event id>", "5, every 30 seconds", "Platform alert; the reconcile job still verifies the payment."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Failed jobs and the back office. A job that failed its last attempt stays in its queue's failed list. The back office shows, per queue, the number of waiting, active, delayed and failed jobs and the heartbeat of each worker; a failed job can be opened (payload and error) and replayed with its attempts reset. Replays are written to the audit journal with the name of the person. A queue can be paused and resumed — except the queue of inbound Meta events, which cannot be paused. Incidents declared there feed the public status page."
+        }
+      ]
+    },
+    {
+      "id": "integrations",
+      "title": "Integrations",
+      "intro": "Each external service sits behind an interface with two implementations: the real one and a fake one. The fake is the default in development and is always used by automated tests; the real one is refused on a developer machine unless a dedicated switch is set on purpose, so that no real message, payment or parcel can be created by accident.",
+      "blocks": [
+        {
+          "type": "table",
+          "head": ["Service", "Used for", "How it is connected", "Development and tests"],
+          "rows": [
+            ["Meta — Facebook Messenger", "Connecting a shop's pages, receiving customer messages, sending replies, history sync, page analysis.", "Facebook Login (OAuth) to connect pages; page tokens stored encrypted; one webhook verified by HMAC-SHA256 on the raw body; replies sent through the Graph API by the worker with a per-channel rate limit; Meta's 24-hour messaging rule enforced by the server.", "Fake Meta gateway by default; the Graph driver is refused locally unless explicitly allowed."],
+            ["Meta — Instagram", "Same as Messenger, for Instagram accounts.", "Instagram Business Login; long-lived token refreshed by a scheduled job; same webhook path. The interface follows the approval status of the Instagram permissions of the Meta app.", "Same fake gateway."],
+            ["Meta — data deletion", "Deleting an end customer's data on request.", "Signed callback from Meta, verified, then a background job; a public status page shows the result.", "Covered by the fake gateway."],
+            ["AI providers — OpenAI, Anthropic, Google, Groq", "Text replies with tools, image understanding, speech-to-text (Groq Whisper, OpenAI Whisper as fallback).", "Vercel AI SDK; keys stored encrypted in the database and tested from the back office; routing with primary and fallback model per capability.", "Scripted, deterministic fake by default; the live adapter is refused locally unless explicitly allowed."],
+            ["Card payments (CIB / Edahabia) — Slick-Pay, Chargily Pay", "Subscriptions, credit packs bought on the web, payment links for orders.", "Hosted checkout — no card data ever reaches Djaber. One interface with two drivers, chosen by configuration: Slick-Pay (the gateway chosen on 22 December 2026) and Chargily Pay (the earlier gateway, kept). The gateway's confirmation is accepted only with a valid HMAC-SHA256 signature; every pending payment is also verified by a reconcile job; an amount that does not match is flagged and not activated. Manual payments (transfer, CCP, cash) are recorded by the platform's finance role.", "Fake gateway with a local payment page; a real gateway is refused on a developer machine unless explicitly allowed, and each provider's test mode is selected by configuration."],
+            ["Google Play and App Store in-app purchases", "Credit packs bought from the future mobile app.", "Receipts validated on the server with each store's API; refund notifications from the stores remove the credits. The server side is written; the mobile app that will use it is not built yet.", "Fake store validators by default."],
+            ["ZR Express", "Creating parcels, labels, tracking.", "Two adapters behind the same provider: the earlier platform and the newer one; credentials per shop, stored encrypted.", "Fake courier; the live driver is refused locally unless explicitly allowed."],
+            ["Yalidine / Guepex", "Creating parcels, labels, tracking, office (stop-desk) lists, prices.", "One adapter for both: the same API on two hosts, chosen per account.", "Fake courier."],
+            ["EcoTrack", "Creating parcels and tracking for the delivery companies that run on the EcoTrack platform.", "One adapter; one account per delivery company, whose address is chosen from a list of 22 proposed companies or typed. NOEST Express, which runs on the EcoTrack platform but has its own API, has its own driver under the same provider (API token and partner identifier).", "Fake courier."],
+            ["Own delivery", "Shops that deliver themselves.", "No external API: a manual adapter; the shop sets the statuses and a label is generated by Djaber.", "Same code in every environment."],
+            ["Google Sheets", "Copying each order into a sheet of the shop, one way (Djaber to the sheet).", "Google OAuth; refresh token stored encrypted; one row per order, updated by a queued job; a health job retries connections in error.", "Fake Sheets gateway by default."],
+            ["E-mail", "Account e-mails, notifications, invoices, scheduled reports — in French, Arabic and English.", "Three drivers behind one service: SMTP, Resend, or a local file driver.", "File driver: e-mails are written to a local folder that tests read."],
+            ["Push notifications", "Notifications on the future mobile app.", "Firebase Cloud Messaging (HTTP v1); device registration endpoints exist.", "In-memory fake by default."],
+            ["SMS", "Payment reminders (optional).", "An interface with a fake driver and an off driver only: no live SMS provider is wired.", "Fake driver writes each message to a local folder."],
+            ["Object storage", "Product images, attachments, labels, exports, uploads.", "Two drivers behind one service with the same keys and signed links: S3-compatible storage, or local files.", "Local driver."],
+            ["Captcha", "Protecting the report form of the public parcel-tracking page (optional).", "Cloudflare Turnstile driver, or none.", "Fake driver."],
+            ["Shop's own systems", "Letting a shop connect its tools.", "API keys with scopes (stored hashed) and outgoing webhooks signed with the endpoint's secret, with retries.", "Live deliveries from a developer machine need an explicit switch."]
+          ]
+        },
+        {
+          "type": "note",
+          "text": "Common rules for all inbound webhooks: the signature is verified on the raw body before anything is parsed, the event is stored and de-duplicated by the provider's event id, the answer is returned at once and the processing happens in a queue. A courier webhook is never trusted on its content alone: the worker fetches the parcel's status again before applying it."
+        }
+      ]
+    },
+    {
+      "id": "security",
+      "title": "Security and privacy",
+      "intro": "Security is enforced by the server on every request, never by hiding a button. This chapter lists the mechanisms present in the code: how people sign in, how secrets are stored, how each request is authorised, what is recorded, and how personal data is protected and deleted.",
+      "blocks": [
+        {
+          "type": "table",
+          "head": ["Topic", "Mechanism"],
+          "rows": [
+            ["Passwords", "Hashed with argon2id. A wrong password and an unknown e-mail cost the same verification and return the same error, so the login form does not reveal which accounts exist."],
+            ["Sessions", "A short access token (JWT signed with EdDSA, valid 15 minutes) kept in memory by the web app, plus a refresh token (random, 7 days by default) stored only as a hash on the server and sent to the browser in an HttpOnly cookie limited to the authentication path. The refresh token is rotated at every use; presenting an old one revokes the whole session family. Logging out, revoking sessions or blocking an account invalidates the access token at once through a denylist in Redis."],
+            ["Two-factor authentication", "Time-based one-time codes (TOTP) with recovery codes. Optional for merchants; mandatory for every platform role, which cannot switch it off."],
+            ["Sensitive actions", "Re-authentication by password and/or one-time code in the request itself (role changes, ownership transfer, account deletion, switching off 2FA)."],
+            ["API keys", "Stored as SHA-256 hashes, bound to one shop, limited by scopes; only a short prefix is shown after creation."],
+            ["Encryption at rest", "AES-256-GCM for page and Instagram tokens, delivery-company credentials and webhook secrets, AI provider keys, one-time-code secrets, Google refresh tokens and outgoing-webhook secrets. Each encrypted value carries the id of the key that encrypted it, so several keys can coexist and keys can be replaced."],
+            ["Inbound webhooks", "Signature verified on the raw body, in constant time, for Meta and the payment gateway; Meta's data-deletion request and the app stores' notifications are verified with their own signatures or tokens."],
+            ["Browser security", "Strict CORS allowlist (only the configured web origins, no wildcard); security headers on the API; the web app sends headers that forbid framing by other sites, MIME sniffing and object embedding."],
+            ["Input", "Every request body is validated against a zod schema; uploads are checked for type and size; images are re-encoded on the server."],
+            ["Logs", "Structured JSON logs; secrets and personal data (phones, e-mails, message texts, tokens, credentials) are redacted at the logger."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Rate limits are named limits counted in Redis; exceeding one answers 429 with the time to wait."
+        },
+        {
+          "type": "table",
+          "head": ["Scope", "Limit"],
+          "rows": [
+            ["Login", "5 failures per 15 minutes, per IP address and e-mail"],
+            ["Forgotten password, resend of verification", "3 per hour per e-mail"],
+            ["Two-factor code", "5 attempts per 15 minutes"],
+            ["Signed-in user", "1 200 requests per minute"],
+            ["API key", "600 requests per minute"],
+            ["AI playground", "60 turns per hour per shop"],
+            ["Page analysis, agent generation, FAQ extraction, product from photo", "3 per day per shop"],
+            ["Manual parcel tracking refresh", "1 per 5 minutes per parcel"]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Permissions. Every route declares either a merchant permission key, a platform role, or is explicitly public. Keys come from a single permission table shared by the server and the web app; the web app greys or hides what the server would refuse, and gives the reason."
+        },
+        {
+          "type": "table",
+          "head": ["Role", "Where", "What it can do"],
+          "rows": [
+            ["Owner", "Shop", "Everything in the shop, including billing, members, ownership transfer and deletion. Exactly one per shop."],
+            ["Admin", "Shop", "Runs the shop: catalogue, orders, agents, pages, delivery, stock and cash, reports, integrations. No billing purchase, no member management."],
+            ["Operator", "Shop", "Inbox and day-to-day orders and parcels; reads the catalogue, agents and analytics; cannot change the catalogue or the shop's settings, delete records, or export customers and orders."],
+            ["API client", "Shop", "A machine with a scoped key; only the listed scopes are open."],
+            ["Read", "Platform", "Reads the back office."],
+            ["Support", "Platform", "Reads the back office; answers support tickets, replays failed jobs, enters a shop, adjusts a shop's credits, handles data-deletion requests."],
+            ["Moderator", "Platform", "Reads the back office; decides on moderation items and abuse reports."],
+            ["Finance", "Platform", "Reads the back office; billing changes (invoices, manual payments, credit packs, promo codes), credit adjustments, export of the audit journal."],
+            ["Super admin", "Platform", "Everything on the platform, including settings and the platform team."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Platform roles have no merchant permission: a member of the platform team cannot simply open a shop's data. To work in a shop, a super admin or a support agent opens a time-limited session with a written reason (at least 10 characters). Two modes exist:"
+        },
+        {
+          "type": "table",
+          "head": ["Mode", "What is allowed", "What is always refused"],
+          "rows": [
+            ["Read (‘look only’)", "Every screen can be read; customers' names and phones are masked.", "Every change and every export."],
+            ["Write (‘act in the shop’) — needs an additional permission", "The administrator works with the rights of the shop's owner, and can open and repair even a suspended shop.", "The owner's own account (profile, password, 2FA, sessions, personal data export); the shop's subscription, credits and payments; deleting or transferring the shop."]
+          ]
+        },
+        {
+          "type": "list",
+          "items": [
+            "Four further kinds of action are closed in write mode unless a super admin opens them in the platform settings, with a reason: writing to the shop's customers from the inbox; touching secrets (API keys, webhooks, the Google Sheets link, courier accounts); managing members; starting an export. All four switches are off by default.",
+            "Every request made under such a session is recorded (method, path, allowed or refused, the rule that refused it). Every change keeps the administrator as its author, so the shop's own history and the platform journal both read ‘by this administrator, inside the shop’.",
+            "One shared rule decides for the API guard, for the audit line and for the screens, which hide or grey what is closed and say why."
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Audit journal. Sensitive actions are written to an audit log with the actor (a member, an administrator, an API key, the AI, a delivery company or the system), the action, the record, the before/after of the changed fields, the IP address, the browser, the reason given and, when applicable, the administrator session. This covers every change made from the platform administration, role and member changes, API keys and webhooks, courier accounts, AI provider keys, plan and credit changes, order deletion, customer blocks, replays of failed jobs and security events. Audit lines are kept 24 months."
+        },
+        {
+          "type": "p",
+          "text": "Personal data in the platform's own screens. In the cross-shop viewers used by the platform team, customers' names and phones and the personal details inside message texts are masked. Every opening of a conversation in a viewer is written to the audit journal; only a super admin can remove the mask, with a written reason, and that is audited too."
+        },
+        {
+          "type": "table",
+          "head": ["Data", "Retention or deletion rule"],
+          "rows": [
+            ["Messages and attachments", "Deleted after 12 months; the conversation row is anonymised."],
+            ["Raw inbound events (Meta, couriers)", "7 days."],
+            ["Payment events", "5 years."],
+            ["Invoices, payments, credit-pack purchases", "10 years; they survive the deletion of the shop or of the account."],
+            ["Audit journal", "24 months."],
+            ["AI runs and tool calls", "24 months; tool arguments and results are redacted after 12 months."],
+            ["Outgoing webhook deliveries", "30 days."],
+            ["Finished jobs", "90 days."],
+            ["Deleted shop", "30 days of grace, then permanent deletion (billing records kept as required)."],
+            ["Deleted user account", "30 days of grace, then anonymisation."],
+            ["End customer of a shop", "Deleted on request, through Meta's data-deletion callback or a request handled by the platform's support team; a status page shows the outcome."]
+          ]
+        },
+        {
+          "type": "note",
+          "text": "A user can also export their own data, and the legal documents (terms, privacy, account deletion, content rules) are versioned: a major new version must be accepted again before the application can be used."
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "title": "API",
+      "intro": "The API is the single entrance to the system for the web application, the future mobile application and third-party clients. It is a JSON API under /api/v1 with one success shape, one error shape and one catalogue of error codes, described by schemas shared with the web app.",
+      "blocks": [
+        {
+          "type": "table",
+          "head": ["Convention", "Rule"],
+          "rows": [
+            ["Format", "JSON, camelCase keys, instants in ISO-8601 UTC, money as whole dinars, null for an absent optional value."],
+            ["Dates", "Date-only values (from, to, day) are read in the Africa/Algiers time zone; ‘to’ includes the whole day."],
+            ["Authentication", "Bearer access token for people; X-API-Key for machines; an extra session header for an administrator working inside a shop."],
+            ["Workspace", "The shop is named by the X-Workspace-Id header (default: the person's own shop). An API key is bound to its shop."],
+            ["Request id", "Every answer carries X-Request-Id; errors repeat it as a reference that support can search in the logs."],
+            ["Versioning", "The version is in the path (/api/v1). Deprecations are announced with Deprecation and Sunset headers; a breaking change would be a new /api/v2."],
+            ["Localised text", "The server returns messages in the language asked by Accept-Language (French, Arabic or English)."]
+          ]
+        },
+        {
+          "type": "table",
+          "head": ["Answer", "Shape"],
+          "rows": [
+            ["One resource", "{ data, meta? } — meta may carry non-blocking warnings."],
+            ["List by pages", "{ data: [...], meta: { page, pageSize, total } }"],
+            ["List by cursor (inbox, messages, notifications)", "{ data: [...], meta: { nextCursor, hasMore } }"],
+            ["Long-running job", "HTTP 202 with { data: { jobId } }; progress is read on the job endpoint and pushed over the WebSocket."],
+            ["Bulk action", "{ data: { results: [...] }, meta: { ok, failed } } — one result per item."],
+            ["Error", "{ error: { code, message, params?, fields?, details?, ref } }"]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Error codes come from one catalogue in the shared package: 250 codes at the time of writing, each with its message in French, Arabic and English. The code is stable and machine-readable; the message is safe to show; fields maps each invalid form field to a validation key; ref is the request id. HTTP statuses are used consistently: 400 malformed, 401 not signed in, 402 no credits, 403 forbidden or plan limit, 404 not found or belonging to another shop, 409 conflict, 422 validation or business rule, 429 rate limit, 503 provider down or maintenance."
+        },
+        {
+          "type": "table",
+          "head": ["List feature", "How it is asked"],
+          "rows": [
+            ["Pages", "page and pageSize (25, 50 or 100); cursor and limit for the inbox, messages and notifications."],
+            ["Several values", "A comma list: status=new,confirmed."],
+            ["Ranges", "min… and max… parameters, for example minTotal and maxTotal."],
+            ["Periods", "from and to, or a named period (today, 7 days, 30 days, month, last month, 90 days, year)."],
+            ["Search", "q, searched on the server, at least 2 characters."],
+            ["Sort", "sort=-orderedAt,clientName (a leading minus means descending); only the fields allowed for that list."],
+            ["Saved view", "view=<id> expands the stored filters; explicit parameters win."],
+            ["Figures above a list", "The statistics endpoint of a list takes the same filters, so the figures always follow the filters."]
+          ]
+        },
+        {
+          "type": "list",
+          "items": [
+            "Idempotency: the Idempotency-Key header (a fresh identifier per submit, reused on retry) is required on routes that create money, stock or messages; the stored answer is replayed for 24 hours with the header Idempotent-Replayed.",
+            "Optimistic concurrency: updates of orders, products, agents, conversations and shop settings carry the version that was read; a stale version answers 409 with the current record, so the screen can show who changed it and let the user merge.",
+            "Row actions: the detail of a record lists the actions possible now, each enabled or disabled with a reason code, so the interface never offers a dead control and always explains a greyed one.",
+            "Uploads: one multipart endpoint with limits by kind of file (images, PDF, audio, spreadsheets).",
+            "Documentation: the OpenAPI document is generated from the zod schemas and served by the API at /api/docs, together with the OpenAPI JSON and a Postman collection."
+          ]
+        },
+        {
+          "type": "p",
+          "text": "WebSocket. The real-time channel is Socket.IO on the namespace /ws. The connection is authenticated with the access token; the server warns 60 seconds before the token expires so the client can refresh and reconnect, and after a reconnection the client asks for what changed since its last event (resync)."
+        },
+        {
+          "type": "table",
+          "head": ["Room", "Who joins", "Typical events"],
+          "rows": [
+            ["ws:<workspace id>", "Every member connected to that shop", "message.created, message.updated, conversation.updated, order.created, order.updated, shipment.updated, product.updated, credits.updated, channel.updated, agent.updated, workspace.updated, member.updated, job.updated"],
+            ["user:<user id>", "The person, on all their tabs", "notification.created, notification.read, job.updated"],
+            ["admin:platform", "People with a platform role", "platform.alert (queue delay, AI error rate, provider down, missed deadline, incident), moderation, report and ticket queues"]
+          ]
+        },
+        {
+          "type": "note",
+          "text": "Shops can also receive events in their own systems through outgoing webhooks, signed with a secret and retried on failure, and call the API with scoped keys."
+        }
+      ]
+    },
+    {
+      "id": "web",
+      "title": "Web application",
+      "intro": "The web application is a Next.js 15 application using the App Router (folders are routes), written in React 19 and TypeScript. It holds 136 pages in one code base: the public site, the merchant application and the platform's administration. It reads and writes only through the API.",
+      "blocks": [
+        {
+          "type": "table",
+          "head": ["Route group", "What it contains", "Access"],
+          "rows": [
+            ["(public)", "Landing, features, pricing, help centre, legal documents, public status page — rendered on the server.", "Everyone"],
+            ["(auth)", "Sign in, sign up, two-factor, forgotten password, e-mail verification, invitation.", "Everyone"],
+            ["(onboarding)", "The guided setup of a new shop, step by step.", "Signed-in person"],
+            ["(app)", "The merchant application: home, queue and inbox, orders, delivery and tracking, customers, stock (products, services, categories, movements, suppliers, purchases, sales, cash), agents, channels, analytics and reports, settings, billing and credits, help.", "Members of a shop, by role"],
+            ["(admin)", "The earlier platform administration.", "Platform roles"],
+            ["(backoffice)", "The new back office: home, shops, moderation, support, payments, AI, social networks, reports, journal, configuration.", "Platform roles, each screen by its permission key"],
+            ["Standalone pages", "Public parcel tracking page, shared agent test page, Meta data-deletion status.", "Everyone with the link"]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Every address starts with the language (/fr, /ar or /en; French is the default). The design system lives in the packages/ui package, built on the design tokens exported from the Figma file: the data table, the filter bar and filter panel, the per-row Actions menu, side sheets, dialogs, toasts, banners, status pills and the screen states. Each component state has a Storybook story."
+        },
+        {
+          "type": "p",
+          "text": "The list pattern is the same on every list of the application:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Search, filters, sort, page, density and the active tab are in the address of the page: a filtered list can be bookmarked, shared, and survives the back button.",
+            "Tables are paginated on the server; the figures above a list follow its filters.",
+            "Each row has one Actions menu; an action that is not allowed is greyed with a readable reason, never a dead button.",
+            "A row opens its detail in a side sheet or in its own page.",
+            "Lists update live from WebSocket events, with periodic refresh as a fallback when the connection drops."
+          ]
+        },
+        {
+          "type": "table",
+          "head": ["State", "What the user sees"],
+          "rows": [
+            ["Skeleton", "Grey rows in the shape of the list while it loads."],
+            ["Empty", "An icon, one sentence and one action to create the first item."],
+            ["Filtered-empty", "‘No result’ with a button to clear the filters."],
+            ["Error", "A message, the request reference and a Retry button."],
+            ["Offline", "A banner giving the date of the data shown; changes are disabled."],
+            ["403", "The role does not allow this page or action, with the reason."],
+            ["404", "The record does not exist or belongs to another shop."],
+            ["Conflict", "Someone else changed the record: who and when; the user's draft is kept."],
+            ["Leave guard", "A confirmation before leaving a form with unsaved changes."],
+            ["Saving and validation", "Fields locked while saving; server errors shown on the fields, inside the open dialog, with the form content preserved."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "Data layer. TanStack Query holds the API data in the browser and WebSocket events update it. The access token stays in memory; when it expires the client refreshes it once silently, then sends the user to the sign-in page with a return address. Forms use react-hook-form with the same zod schemas as the server, so a rule is written once."
+        },
+        {
+          "type": "p",
+          "text": "Three languages. Every text on screen is a key of the shared catalogue, present in French, Arabic and English (12 683 keys per language). Public pages receive only the subset of texts they need. Arabic is displayed right to left: the layout uses logical CSS properties (start and end instead of left and right), directional icons are mirrored, and numbers, phone numbers, references and amounts are always isolated left to right so they stay readable inside Arabic text. Plurals follow each language's rules, including the six Arabic plural forms."
+        },
+        {
+          "type": "table",
+          "head": ["Format", "Rule", "Example"],
+          "rows": [
+            ["Money", "Whole dinars, space as thousands separator, suffix DA, Latin digits in every language.", "12 500 DA"],
+            ["Time", "Stored in UTC; shown and grouped by day, week or month in the Africa/Algiers time zone.", "23 Dec 2026, 14:30"],
+            ["Digits", "Latin digits everywhere, including in Arabic.", "0555123456"],
+            ["Percentages", "Number, space, percent sign.", "68 %"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "quality",
+      "title": "Quality and tests",
+      "intro": "Tests are part of every task, not a later phase: a rule comes with its unit test, an endpoint with its integration tests, a screen with its browser test. Four levels of automated tests exist, each proving something different, completed by checks on texts, types and code style.",
+      "blocks": [
+        {
+          "type": "table",
+          "head": ["Level", "Tool", "Size", "What it proves"],
+          "rows": [
+            ["API unit tests", "Jest", "193 files, 2 958 tests, all passing", "Each business rule in isolation: order transitions, stock and cash effects, money, validators, delivery status mapping, credit arithmetic, the AI prompt sections, the reply guard in every language, tool behaviour, permission rules."],
+            ["API integration tests", "Jest + Supertest, against a real PostgreSQL 16 and a real Redis started for the run", "99 files", "Each endpoint as a client sees it: the normal case, validation errors, refusal per role, the cross-workspace case (404), idempotent replay, version conflict; background processors and scheduled jobs run with the fake external services."],
+            ["Web and shared unit tests", "Vitest", "157 files", "Interface logic, shared schemas and validators, formats, translation rules (including Arabic plurals), the rule for administrator sessions."],
+            ["Browser tests", "Playwright (with axe for accessibility)", "83 files", "The application driven in a real browser like a user: sign-in, onboarding, inbox, orders, delivery, stock, billing, administration and back office, right-to-left display, accessibility of the default state."]
+          ]
+        },
+        {
+          "type": "list",
+          "items": [
+            "Acceptance tests by id: the specification lists acceptance tests with an identifier per area (383 distinct identifiers of the form AT-AREA-number). A test that covers one starts its title with that identifier, so a requirement can be traced to its test.",
+            "Integration tests need no Docker: the test run starts its own PostgreSQL (with the migrations applied) and its own Redis, and removes them at the end.",
+            "No external service is called by automated tests: Meta, the AI providers, the payment gateway, the delivery companies, Google Sheets, push and mail all use their fake implementation.",
+            "AI evaluation: conversation fixtures in darija, arabizi, French, English and mixed language check the structured output, the tool calls and that no product outside the catalogue is named; scenarios against a real model are run by hand.",
+            "A separate workflow campaign runs complete business scenarios end to end (browser lane and scripted AI conversations) against local servers and produces a result matrix."
+          ]
+        },
+        {
+          "type": "table",
+          "head": ["Check", "What it does"],
+          "rows": [
+            ["Button sweep", "A browser test clicks the enabled buttons and links of the merchant app, the administration and the public site, and reports every dead click (nothing happened), every click answered by an error, every page that opens in an error state and every link that leaves its area."],
+            ["Text check (pnpm i18n:check)", "Fails when the three languages do not have exactly the same keys, when a translation is empty or its placeholders differ from the French ones, or when the web app uses a key that does not exist."],
+            ["Arabic plural test", "Checks the plural forms of the Arabic texts."],
+            ["Technical-text crawler", "Opens every shop page in the three languages and looks for technical text shown to a merchant: codes, raw keys, unfilled placeholders, raw dates, ‘undefined’."],
+            ["Link and placeholder scans", "Check that every link in the code points to an existing page, and that texts with values are always given their values."],
+            ["Data invariants", "Read-only database queries that must return no row (for example: a finished order with a parcel still on its way)."],
+            ["Type check", "The TypeScript compiler in strict mode over all applications and packages."],
+            ["Lint and format", "ESLint and Prettier."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "What runs before every delivery. The continuous-integration pipeline defined in the repository runs on every pull request and on the main branch, in this order: install, build of the shared packages, lint, type check, text check, unit tests, integration tests, full build; then the browser tests; on the main branch the container images of the API, the worker and the web app are built. The QA sweeps and crawlers listed above are run by hand during test campaigns and before a screen is declared tested."
+        }
+      ]
+    },
+    {
+      "id": "operations",
+      "title": "Delivery and operations",
+      "intro": "This chapter describes the environments, how a new version goes live, and what exists to watch the system. It reports what the code and the documents show; hosting is described at a high level only.",
+      "blocks": [
+        {
+          "type": "table",
+          "head": ["Environment", "What runs", "Notes"],
+          "rows": [
+            ["Local development", "API, worker and web app on a developer machine, without Docker: an embedded PostgreSQL 16 and a local Redis 7 started by one command.", "Files go to a local folder, e-mails are written to local files, and every external service uses its fake implementation by default."],
+            ["Automated tests", "A temporary PostgreSQL and Redis started and removed by the test run.", "Same fakes; nothing leaves the machine."],
+            ["Live", "Web app on Vercel; API and worker as two Node processes on a Linux VPS behind nginx (HTTPS); PostgreSQL 16; Redis 7; S3-compatible object storage.", "Configuration comes from environment variables that are never committed to the repository."]
+          ]
+        },
+        {
+          "type": "p",
+          "text": "How a version goes live. The API and the worker are updated by a script kept in the repository, which stops at the first problem and changes nothing before the backup is confirmed:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "1. Find the two running processes (API and worker) and ask for confirmation.",
+            "2. Read the database address from the server's configuration, without displaying it.",
+            "3. Back up the database to a dated file; an empty backup stops the update.",
+            "4. Fetch the branch to deploy, remembering the version that was running.",
+            "5. Install the dependencies from the lock file and build the API and its packages.",
+            "6. Apply the pending database migrations.",
+            "7. Restart the API and the worker, then call the readiness endpoint and print the result, the previous version and the backup file.",
+            "The web app is built and published by Vercel from the repository. Database changes are only ever made by migrations."
+          ]
+        },
+        {
+          "type": "table",
+          "head": ["What", "Where", "What it tells"],
+          "rows": [
+            ["Liveness", "API: /health", "The process answers, with its uptime."],
+            ["Readiness", "API: /ready", "The database, Redis and the storage each answer; otherwise 503 with the failing check."],
+            ["Worker health", "A small HTTP answer on the worker's own port, and a heartbeat written every 30 seconds", "The worker is alive; the back office shows each worker's last heartbeat."],
+            ["Metrics", "A Prometheus-format endpoint on the API and on the worker, closed to the public (internal network or access token)", "Request durations, queue sizes and job durations, AI latency and errors, Meta webhook and send figures, courier calls, credits charged."],
+            ["Logs", "Structured JSON on standard output, one line per event, with the request id, the shop and the route", "What happened for a given request reference; secrets and personal data are redacted."],
+            ["Queues and failed jobs", "Back office", "Waiting, active, delayed and failed jobs per queue; failed jobs can be read and replayed; queues can be paused."],
+            ["Alerts to the platform team", "Back office, live", "Queue delay, AI error rate, provider down, review deadline missed, incident; plus notifications for events that need a decision."],
+            ["Public status page", "Web app: /status", "Components, open and past incidents; visitors can subscribe by e-mail."]
+          ]
+        },
+        {
+          "type": "list",
+          "items": [
+            "Maintenance mode: a platform setting defines a window during which changes are refused with a clear message while inbound webhooks are still stored and queued; the web app shows a banner.",
+            "Platform settings are versioned and audited; feature flags can switch a feature on per shop or per plan.",
+            "Backups: the update script takes a full database backup before every migration. The specification sets the targets for continuous backups (recovery of the last hour, 30 days kept); they belong to the hosting setup and are not visible in the code.",
+            "Container images of the API, the worker and the web app are defined in the repository and built by the pipeline on the main branch."
+          ]
+        },
+        {
+          "type": "note",
+          "text": "Safety of development against production: live drivers for Meta, AI, payments, couriers, Google Sheets and push are refused on a developer machine unless a dedicated switch is set, and the tools used for live test campaigns block calls that could touch the real world (parcels, payments, pages, deletions)."
+        }
+      ]
+    },
+    {
+      "id": "glossary",
+      "title": "Glossary",
+      "intro": "The terms used in this document, each in one line.",
+      "blocks": [
+        {
+          "type": "table",
+          "head": ["Term", "Meaning"],
+          "rows": [
+            ["Workspace", "A shop on the platform: the unit that owns data, members, a subscription and credits."],
+            ["Tenant, multi-tenancy", "A tenant is one customer of the platform (here, a workspace); multi-tenancy means many tenants share the same system while each sees only its own data."],
+            ["Member and role", "A person attached to a workspace as owner, admin or operator; the role decides what they may do."],
+            ["Platform role", "A role of the platform team (read, support, moderator, finance, super admin), separate from shop roles."],
+            ["Channel", "A Facebook page or an Instagram account connected to a workspace."],
+            ["Conversation", "The thread of messages between one customer and one channel."],
+            ["Agent", "The AI sales assistant configured by a shop: personality, instructions, FAQ, products it sells, order rules."],
+            ["AI run", "One execution of the AI for a batch of customer messages, recorded with its model, tokens, cost, duration and status."],
+            ["Tool call", "An action the AI model asks the server to perform (search a product, quote delivery, create an order…); saved before it runs."],
+            ["Hand-over", "The AI passes a conversation to the shop's team; the conversation is marked as needing a human and the AI is paused on it."],
+            ["Insight", "A note raised by the AI for the merchant: an unclear question, an unknown topic, a hand-over, an error."],
+            ["Credits", "The unit that measures AI usage: 1 per text reply, 3 with a voice note, 5 with a photo; included in the plan each month or bought as packs."],
+            ["Plan and subscription", "The offer a shop is on (limits, monthly credits, features) and its current billing period."],
+            ["Moderation item", "Something that waits for the platform's review before customers can see it: a product, an image, an agent's name or instructions."],
+            ["Trust level", "A shop's standing with moderation (new, standard, trusted, watch), which decides how much is reviewed by a person."],
+            ["Outbox", "A database table where side effects are written in the same transaction as the business change, then dispatched by the worker."],
+            ["Queue and job", "A list of tasks waiting to be done in the background, and one such task; jobs are retried on failure."],
+            ["Idempotency", "The property that doing the same operation twice has the same effect as doing it once; achieved here with keys on requests, jobs, events and ledger lines."],
+            ["Webhook", "An HTTP call made by one system to another when something happens; inbound from Meta, the payment gateway or couriers, outbound to a shop's own system."],
+            ["Circuit breaker", "A switch that stops sending traffic to a failing AI model for a few minutes and uses the fallback instead."],
+            ["Shipment", "A parcel created for an order at a delivery company (or delivered by the shop itself), with its tracking events."],
+            ["Wilaya and commune", "The administrative divisions of Algeria used for addresses and delivery fees."],
+            ["Stop-desk", "A delivery company's office where the customer collects the parcel, as opposed to home delivery."],
+            ["Impersonation session", "A time-limited, logged session in which a platform administrator looks at, or acts inside, a shop."],
+            ["Audit journal", "The record of sensitive actions: who did what, on which record, when, from where and why."]
+          ]
+        }
+      ]
+    }
+  ]
+}

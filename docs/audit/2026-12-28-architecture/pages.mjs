@@ -91,7 +91,6 @@ const pipeline = `<div class="steps">${[
   step(10, 'Answer', 'Audit line for sensitive actions, one single shape for every answer', ''),
 ].join('')}</div>`;
 
-const R = (y) => y; // rows
 const erd = svg(1080, 500,
   box(10, 10, 176, 56, 'Plan', ['price, limits'], 'G'), box(233, 10, 176, 56, 'Subscription', ['period, price paid'], 'G'), box(456, 10, 176, 56, 'Workspace', ['the shop'], 'K'), box(679, 10, 176, 56, 'Membership', ['role'], 'G'), box(894, 10, 176, 56, 'User', ['login'], 'G'),
   box(10, 118, 176, 56, 'CreditLedger', ['credits used and added'], 'G'), box(233, 118, 176, 56, 'AiRun', ['one AI reply, its cost'], 'G'), box(456, 118, 176, 56, 'Conversation', ['one buyer, one page'], 'G'), box(679, 118, 176, 56, 'Channel', ['page or account'], 'G'),
@@ -332,3 +331,6 @@ export const PAGES = [
     ['Mobile application', 'Specified, not built; the API it needs is ready', 'Build with Flutter, then connect push notifications'],
   ]) },
 ];
+
+/** The drawings alone, reused by the technical document (../2026-12-28-technical). */
+export const FIG = { context, containers, repo, modules, pipeline, erd, tenancy, flow, ai, outbox, orders, billing, web, live };
