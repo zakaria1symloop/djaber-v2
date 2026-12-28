@@ -149,11 +149,11 @@ try {
   const p = await unit(SKU.a);
   const [commune] = await api('GET', '/geo/wilayas/16/communes');
   const djOrder = await api('POST', '/orders', { client: { name: 'Yacine Merabet', phone: '0661223344' }, items: [{ productId: p.id, quantity: 3 }], delivery: { wilayaId: 16, communeId: commune.id, isStopdesk: false, address: 'Cité 500 logements, bât. 12, n° 4', deliveryFee: 400 }, paymentMethod: 'cash', confirm: true });
-  await check('5. an order of Djaber is written in the shop: total, units, phone', async () => {
+  await check('5. an order of Djaber is written in the shop: total in dinars, units, phone', async () => {
     const l = await linkOf(djOrder.id);
     if (!l) return 'not sent';
     const o = await shop.act('readOrder', { id: (await db.$queryRaw`SELECT "externalId" FROM "StoreLink" WHERE "connectionId" = ${conn.id}::uuid AND "orderId" = ${djOrder.id}::uuid`)[0].externalId });
-    return eq([o.total, o.units, o.state, o.phone.replace(/\D/g, '').slice(-9)], [djOrder.total, 3, 'open', '661223344']);
+    return eq([o.total, o.currency, o.units, o.state, o.phone.replace(/\D/g, '').slice(-9)], [djOrder.total, 'DZD', 3, 'open', '661223344']);
   });
   await check('6. … and lowers its quantity (18 − 3)', same(15));
   const ext = await extOf(djOrder.id);
@@ -211,7 +211,15 @@ try {
     return i ? (/12345/.test(i.message) ? true : i.message) : 'no problem shown';
   });
   await check('22. … its unit is still counted as sold', same(4, SKU.b));
+  const foreign = await shop.act('order', { lines: [{ sku: SKU.b, qty: 1 }], name: 'Client Etranger', phone: '0550111222', city: 'Alger', currency: 'USD' });
+  await check('22a. an order in dollars is not taken: shown as a problem', async () => {
+    const i = (await state()).issues.find((x) => x.ref === foreign);
+    return i ? (/USD/.test(i.message) ? true : i.message) : 'no problem shown';
+  });
+  await check('22b. … its unit is still counted as sold', same(3, SKU.b));
   const issue = (await state()).issues.find((x) => x.ref === bad);
+  const issue2 = (await state()).issues.find((x) => x.ref === foreign);
+  if (issue2) await api('POST', `/store-connections/${conn.id}/issues/${issue2.id}/ignore`, {});
   if (issue) await api('POST', `/store-connections/${conn.id}/issues/${issue.id}/ignore`, {});
   await api('POST', `/store-connections/${conn.id}/sync`, { full: true });
   await sleep(6000);
@@ -219,7 +227,7 @@ try {
     const s = await state();
     if (s.syncing) return 'syncing';
     if (s.issues.length) return s.issues.map((i) => `${i.kind} ${i.label}: ${i.message}`);
-    return (await same(25)()) === true ? same(4, SKU.b)() : same(25)();
+    return (await same(25)()) === true ? same(3, SKU.b)() : same(25)();
   }, 40_000);
   const n = await db.$queryRaw`SELECT COUNT(DISTINCT i."orderId")::int AS n FROM "OrderItem" i JOIN "Order" o ON o.id = i."orderId" WHERE o."workspaceId" = ${ws}::uuid AND i.sku LIKE ${`%${run}%`}`;
   await check('24. no order was doubled', async () => eq(n[0].n, 5));

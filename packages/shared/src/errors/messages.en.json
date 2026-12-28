@@ -223,6 +223,7 @@
   "STORE_LIMIT": "5 connections at most: delete one first.",
   "STORE_NOT_CONNECTED": "The shop has not answered yet: paste the key in its plugin.",
   "STORE_NOT_LINKED": "This item does not exist in the connected shop.",
+  "STORE_ORDER_CURRENCY": "Order in {currency}: Djaber only takes orders in dinars (DZD).",
   "STORE_REFUSED": "The shop refused: {reason}",
   "STORE_SYNC_KIND": "This action does not exist for this type of connection.",
   "STORE_UNREACHABLE": "The shop does not answer. It is tried again automatically.",

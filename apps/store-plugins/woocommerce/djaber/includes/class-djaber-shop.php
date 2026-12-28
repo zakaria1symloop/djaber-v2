@@ -229,6 +229,7 @@ class Djaber_Shop {
 				'number'    => (string) $o->get_order_number(),
 				'state'     => self::state( $o ),
 				'createdAt' => $o->get_date_created() ? gmdate( 'Y-m-d\TH:i:s\Z', $o->get_date_created()->getTimestamp() ) : gmdate( 'Y-m-d\TH:i:s\Z' ),
+				'currency'  => (string) $o->get_currency(),
 				'client'    => array( 'name' => trim( $o->get_formatted_billing_full_name() ) ? trim( $o->get_formatted_billing_full_name() ) : trim( $o->get_formatted_shipping_full_name() ), 'phone' => (string) $phone, 'email' => (string) $o->get_billing_email() ),
 				'address'   => array( 'wilaya' => isset( $states[ $state ] ) ? html_entity_decode( $states[ $state ], ENT_QUOTES, 'UTF-8' ) : (string) $state, 'commune' => (string) $pick( 'city' ), 'street' => trim( $pick( 'address_1' ) . ' ' . $pick( 'address_2' ) ) ),
 				'shipping'  => max( 0, self::price( $o->get_shipping_total() + $o->get_shipping_tax() + $fees ) ),
@@ -313,6 +314,7 @@ class Djaber_Shop {
 			$id = $order->get_id();
 			// written before anything else: a call cut here finds the same order again
 			$wpdb->replace( $t, array( 'djaber_id' => $o['djaberId'], 'order_id' => $id ) );
+			$order->set_currency( 'DZD' );
 			self::fill( $order, $o );
 			$order->set_payment_method( 'cod' );
 			$order->set_payment_method_title( empty( $o['paid'] ) ? 'Paiement à la livraison' : 'Payée (Djaber)' );

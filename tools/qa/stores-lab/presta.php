@@ -32,6 +32,7 @@ switch ($op) {
     if (!$k) { $p->reference = $a['sku']; $p->id_category_default = (int) Configuration::get('PS_HOME_CATEGORY'); $p->active = 1; $p->state = 1; $p->id_tax_rules_group = 0; $p->price = 0; $p->product_type = empty($a['variants']) ? 'standard' : 'combinations'; }
     foreach (Language::getIDs(false) as $l) { if (isset($a['name'])) { $p->name[$l] = $a['name']; $p->link_rewrite[$l] = Tools::str2url($a['name']); } }
     if (isset($a['price'])) $p->price = $a['price'];
+    $p->active = 1;
     $k ? $p->update() : ($p->add() && $p->addToCategories([$p->id_category_default]));
     if (isset($a['stock'])) StockAvailable::setQuantity($p->id, 0, $a['stock'], 1);
     foreach ($a['variants'] ?? [] as $sku => $v) { $x = new Combination(); $x->id_product = $p->id; $x->reference = $sku; $x->price = 0; $x->minimal_quantity = 1; $x->add(); $x->setAttributes([$v['attribute']]); StockAvailable::setQuantity($p->id, $x->id, $v['stock'], 1); }
@@ -40,6 +41,11 @@ switch ($op) {
   case 'read':
     foreach ($a['skus'] as $s) { $k = $by($s); if (!$k) { $out[$s] = null; continue; } $p = new Product($k[0], false, $lang); $out[$s] = ['id' => $k[0], 'name' => $p->name, 'price' => (int) round(Product::getPriceStatic($k[0], true, $k[1] ?: null)), 'stock' => (int) $db->getValue('SELECT quantity FROM ' . _DB_PREFIX_ . "stock_available WHERE id_product={$k[0]} AND id_product_attribute={$k[1]}", false), 'images' => count(Image::getImages($lang, $k[0]))]; } break;
   case 'order':
+    if (!empty($a['currency'])) {
+      $id = (int) Currency::getIdByIsoCode($a['currency']);
+      if (!$id) { $cu = new Currency(); $cu->iso_code = $a['currency']; $cu->name = $a['currency']; $cu->numeric_iso_code = '840'; $cu->conversion_rate = 1; $cu->active = 1; $cu->add(); $id = (int) $cu->id; }
+      $ctx->currency = new Currency($id);
+    }
     $c = new Customer(); $c->firstname = $c->lastname = 'Test'; $c->email = 'lab' . uniqid() . '@example.test'; $c->passwd = Tools::hash('lab-only-' . uniqid()); $c->is_guest = 1; $c->id_default_group = (int) Configuration::get('PS_GUEST_GROUP'); $c->add();
     $n = explode(' ', $a['name'], 2); $ad = new Address(); $ad->id_customer = $c->id; $ad->alias = 'x'; $ad->firstname = $n[0]; $ad->lastname = $n[1] ?? $n[0]; $ad->id_country = (int) Country::getByIso('DZ'); $ad->address1 = $a['street'] ?? 'Cité 200 logements, bât. 4'; $ad->city = $a['city'] ?? 'Kouba'; $ad->phone = $a['phone']; $ad->add();
     $cart = new Cart(); $cart->id_customer = $c->id; $cart->id_address_delivery = $cart->id_address_invoice = $ad->id; $cart->id_currency = $ctx->currency->id; $cart->id_lang = $lang; $cart->id_shop = 1; $cart->id_shop_group = 1; $cart->secure_key = $c->secure_key; $cart->add(); $ctx->cart = $cart; $ctx->customer = $c;
@@ -51,7 +57,7 @@ switch ($op) {
     $o = new Order((int) $a['id']); $h = new OrderHistory(); $h->id_order = $o->id; $h->id_employee = 1; $h->changeIdOrderState((int) Configuration::get(['cancelled' => 'PS_OS_CANCELED', 'delivered' => 'PS_OS_DELIVERED', 'open' => 'PS_OS_COD_VALIDATION'][$a['to']]), $o, true); $h->add(); $out = true; break;
   case 'readOrder':
     $o = new Order((int) $a['id']); $m = ['PS_OS_CANCELED' => 'cancelled', 'PS_OS_DELIVERED' => 'delivered', 'PS_OS_SHIPPING' => 'shipped', 'PS_OS_PREPARATION' => 'preparing', 'PS_OS_REFUND' => 'returned']; $st = 'open'; foreach ($m as $k => $v) if ((int) Configuration::get($k) === (int) $o->current_state) $st = $v;
-    $ad = new Address($o->id_address_delivery); $out = ['state' => $st, 'total' => (int) round($o->total_paid_tax_incl), 'phone' => $ad->phone, 'units' => (int) $db->getValue('SELECT SUM(product_quantity) FROM ' . _DB_PREFIX_ . 'order_detail WHERE id_order=' . (int) $o->id, false)]; break;
+    $ad = new Address($o->id_address_delivery); $out = ['state' => $st, 'total' => (int) round($o->total_paid_tax_incl), 'phone' => $ad->phone, 'currency' => (new Currency((int) $o->id_currency))->iso_code, 'units' => (int) $db->getValue('SELECT SUM(product_quantity) FROM ' . _DB_PREFIX_ . 'order_detail WHERE id_order=' . (int) $o->id, false)]; break;
 }
 } catch (Throwable $e) { $out = ['error' => $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine()]; }
 while (ob_get_level()) ob_end_clean();

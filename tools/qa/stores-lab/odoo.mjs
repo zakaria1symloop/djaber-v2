@@ -58,12 +58,17 @@ const ops = {
     }
     return out;
   },
-  async order({ lines, name, phone, city, note }) {
+  /** `currency`: an order of another price list than the dinar one. ODOO_NO_DZD_LIST=1: the shop has no price list in dinars. */
+  async order({ lines, name, phone, city, note, currency = 'DZD' }) {
+    const cur = (await kw('res.currency', 'search_read', [[['name', '=', currency], ['active', 'in', [true, false]]]], { fields: ['active'] }))[0];
+    if (!cur.active) await kw('res.currency', 'write', [[cur.id], { active: true }]);
+    const list = (await one('product.pricelist', [['currency_id', '=', cur.id]], ['id']))?.id ?? (await kw('product.pricelist', 'create', [{ name: `Prix ${currency}`, currency_id: cur.id }]));
     const partner = await kw('res.partner', 'create', [{ name, phone, street: 'Cité 200 logements, bât. 4', city, country_id: await setup() }]);
-    const list = [];
-    for (const l of lines) list.push([0, 0, { product_id: (await product(l.sku)).id, product_uom_qty: l.qty }]);
-    const id = await kw('sale.order', 'create', [{ partner_id: partner, note: note ?? '', order_line: list }]);
+    const rows = [];
+    for (const l of lines) rows.push([0, 0, { product_id: (await product(l.sku)).id, product_uom_qty: l.qty }]);
+    const id = await kw('sale.order', 'create', [{ partner_id: partner, pricelist_id: list, note: note ?? '', order_line: rows }]);
     await kw('sale.order', 'action_confirm', [[id]]);
+    if (process.env.ODOO_NO_DZD_LIST && currency === 'DZD') await kw('product.pricelist', 'write', [[list], { active: false }]);
     return String(id);
   },
   async status({ id, to }) {
@@ -72,9 +77,9 @@ const ops = {
     return true;
   },
   async readOrder({ id }) {
-    const o = await one('sale.order', [['id', '=', Number(id)]], ['state', 'amount_total', 'partner_id', 'order_line']);
+    const o = await one('sale.order', [['id', '=', Number(id)]], ['state', 'amount_total', 'partner_id', 'order_line', 'currency_id']);
     const [partner, lines, pick] = [await one('res.partner', [['id', '=', o.partner_id[0]]], ['phone']), await kw('sale.order.line', 'read', [o.order_line], { fields: ['product_id', 'product_uom_qty', 'product_type'] }), await kw('stock.picking', 'search_read', [[['sale_id', '=', Number(id)], ['state', '!=', 'cancel']]], { fields: ['state'] })];
-    return { state: o.state === 'cancel' ? 'cancelled' : pick.length && pick.every((p) => p.state === 'done') ? 'shipped' : 'open', total: Math.round(o.amount_total), phone: partner.phone, units: lines.filter((l) => l.product_type !== 'service').reduce((s, l) => s + l.product_uom_qty, 0) };
+    return { state: o.state === 'cancel' ? 'cancelled' : pick.length && pick.every((p) => p.state === 'done') ? 'shipped' : 'open', total: Math.round(o.amount_total), currency: o.currency_id[1], phone: partner.phone, units: lines.filter((l) => l.product_type !== 'service').reduce((s, l) => s + l.product_uom_qty, 0) };
   },
 };
 export const shop = async () => ({ kind: 'odoo', login: { url: URL_, database: DB, login: USER, apiKey: KEY }, poll: true, act: (op, a = {}) => ops[op](a), states: ['open', 'shipped', 'cancelled'] });

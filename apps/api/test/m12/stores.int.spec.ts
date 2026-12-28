@@ -278,6 +278,17 @@ describe('exchange with a shop (spec 16 §4–§7)', () => {
     expect([await free(owner.workspaceId, productId), shop.list.get('1')!.stock]).toEqual([9, 9]);
   });
 
+  it('AT-STORE-05 an order of the shop in another currency is not taken at a wrong price: problem with the currency, units counted as sold', async () => {
+    const { owner, c, shop, sync, productId } = await connected();
+    shop.sell('1', 1, { currency: 'EUR' });
+    shop.sell('1', 2, { currency: 'DZD' });
+    await sync();
+    const d = (await owner.get(`/store-connections/${c.id}`)).body.data;
+    expect(d.counts).toMatchObject({ issues: 1, orders: 1 });
+    expect(d.issues[0]).toMatchObject({ kind: 'order_in', message: expect.stringContaining('EUR') });
+    expect([await free(owner.workspaceId, productId), shop.list.get('1')!.stock]).toEqual([7, 7]);
+  });
+
   it('AT-STORE-06 the shop does not answer ⇒ error shown and owners told once; it answers again ⇒ active, nothing lost', async () => {
     const { owner, c, shop, sync, productId } = await connected();
     shop.sell('1', 4);

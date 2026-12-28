@@ -475,6 +475,7 @@ export class StoreSyncService implements OnModuleInit {
   }
 
   private async importOrder(x: Ctx, link: StoreLink, o: StoreOrder) {
+    if (o.currency && o.currency !== 'DZD') throw new AppException('STORE_ORDER_CURRENCY', { currency: o.currency.slice(0, 10) });
     const phone = phoneOf(o.client.phone);
     if (!phone) throw new AppException('VALIDATION_ERROR', { value: o.client.phone.slice(0, 40) }, { 'client.phone': 'validation.phone' });
     const items: CreateOrderInput['items'] = [];
@@ -749,7 +750,7 @@ export class StoreSyncService implements OnModuleInit {
   private async openQuantities(x: Ctx, list: StoreProduct[]) {
     const seen = new Map<string, number | null>(list.flatMap((p) => (p.variants.length ? p.variants.map((v) => [unitKey(p.id, v.id), v.stock] as const) : [[p.id, p.stock] as const])));
     // quantities not exchanged: a product just created still starts with the quantity of the shop (0 could not be sold)
-    const units = (await this.units(x, x.o.stock ? undefined : [...x.fresh])).filter((u) => u.link.qty === null && seen.get(u.unit) != null);
+    const units = (await this.units(x, x.o.stock ? undefined : [...x.fresh])).filter((u) => u.link.qty === null && (seen.get(u.unit) ?? null) !== null);
     if (!units.length) return;
     const [have, shared] = [await this.available(x, units), await this.shared(x, units)];
     for (const u of units) {
@@ -810,7 +811,7 @@ export class StoreSyncService implements OnModuleInit {
       );
       this.count(x, 'stockIn', touched.filter((t) => t.diff).length);
     }
-    const first = units.filter((u) => u.link.qty === null && snap.stock[u.unit] != null);
+    const first = units.filter((u) => u.link.qty === null && (snap.stock[u.unit] ?? null) !== null);
     if (first.length) {
       const [have, shared] = [await this.available(x, first), await this.shared(x, first)];
       for (const u of first) {
@@ -826,7 +827,7 @@ export class StoreSyncService implements OnModuleInit {
       }
     }
     // what Djaber may sell and what the shop shows: the difference goes to the shop
-    const counted = units.filter((u) => u.link.qty !== null && snap.stock[u.unit] != null);
+    const counted = units.filter((u) => u.link.qty !== null && (snap.stock[u.unit] ?? null) !== null);
     const have = await this.available(x, counted);
     const out = counted.flatMap((u) => {
       const delta = shopTarget(have.get(u.link.id)!, u.link.qty!) - u.link.qty!;

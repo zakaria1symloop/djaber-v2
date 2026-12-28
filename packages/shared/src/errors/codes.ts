@@ -220,6 +220,7 @@ export const ERROR_CODES = {
   STORE_LIMIT: { status: 422, params: [] },
   STORE_NOT_CONNECTED: { status: 409, params: [] },
   STORE_NOT_LINKED: { status: 422, params: [] },
+  STORE_ORDER_CURRENCY: { status: 422, params: ['currency'] },
   STORE_REFUSED: { status: 422, params: ['reason'] },
   STORE_SYNC_KIND: { status: 409, params: [] },
   STORE_UNREACHABLE: { status: 502, params: [] },

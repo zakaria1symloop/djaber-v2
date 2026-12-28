@@ -348,6 +348,7 @@ class DjaberShop
                 'number' => (string) $o->reference,
                 'state' => self::state($o),
                 'createdAt' => gmdate('Y-m-d\TH:i:s\Z', strtotime($o->date_add)),
+                'currency' => (string) (new Currency((int) $o->id_currency))->iso_code,
                 'client' => ['name' => $name !== '' ? $name : trim($customer->firstname . ' ' . $customer->lastname), 'phone' => (string) ($a->phone_mobile ?: $a->phone ?: $b->phone_mobile ?: $b->phone), 'email' => (string) $customer->email],
                 'address' => ['wilaya' => $state ? (string) $state->name : '', 'commune' => (string) $a->city, 'street' => trim($a->address1 . ' ' . $a->address2)],
                 'shipping' => (int) round((float) $o->total_shipping_tax_incl + (float) $o->total_wrapping_tax_incl),

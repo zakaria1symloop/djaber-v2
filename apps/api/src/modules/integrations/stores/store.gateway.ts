@@ -29,6 +29,8 @@ export type StoreOrder = {
   number: string;
   state: StoreOrderState;
   createdAt: string;
+  /** an order in another currency than DZD is never imported */
+  currency?: string;
   client: { name: string; phone: string; email: string };
   address: { wilaya: string; commune: string; street: string };
   shipping: number;

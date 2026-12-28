@@ -223,6 +223,7 @@
   "STORE_LIMIT": "5 connexions au maximum : supprimez-en une.",
   "STORE_NOT_CONNECTED": "La boutique n’a pas encore répondu : collez la clé dans son module.",
   "STORE_NOT_LINKED": "Cet article n’existe pas dans la boutique connectée.",
+  "STORE_ORDER_CURRENCY": "Commande en {currency} : Djaber ne reprend que les commandes en dinars (DZD).",
   "STORE_REFUSED": "La boutique a refusé : {reason}",
   "STORE_SYNC_KIND": "Cette action n’existe pas pour ce type de connexion.",
   "STORE_UNREACHABLE": "La boutique ne répond pas. Nouvel essai automatique.",

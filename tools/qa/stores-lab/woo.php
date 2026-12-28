@@ -26,6 +26,7 @@ switch ($op) {
     foreach ($a['skus'] as $s) { $id = wc_get_product_id_by_sku($s); if (!$id) { $out[$s] = null; continue; } $p = wc_get_product($id); $out[$s] = ['id' => $id, 'name' => $p->get_name(), 'price' => (int) $p->get_price(), 'stock' => $p->get_stock_quantity(), 'images' => count(array_filter([$p->get_image_id()]))]; } break;
   case 'order':
     $o = wc_create_order(['status' => 'pending', 'created_via' => 'checkout']);
+    if (!empty($a['currency'])) $o->set_currency($a['currency']);
     foreach ($a['lines'] as $l) $o->add_product($by($l['sku']), $l['qty']);
     $adr = ['first_name' => $a['name'], 'address_1' => $a['street'] ?? 'Cité 200 logements, bât. 4', 'city' => $a['city'] ?? 'Kouba', 'state' => $a['state'] ?? 'DZ-16', 'country' => 'DZ', 'phone' => $a['phone']];
     $o->set_address($adr, 'billing'); $o->set_address($adr, 'shipping');
@@ -34,7 +35,7 @@ switch ($op) {
   case 'status':
     $map = ['cancelled' => 'cancelled', 'delivered' => 'completed', 'open' => 'processing']; $o = wc_get_order($a['id']); $o->update_status($map[$a['to']]); $out = $o->get_status(); break;
   case 'readOrder':
-    $o = wc_get_order($a['id']); $out = ['state' => ['processing' => 'open', 'completed' => 'delivered', 'refunded' => 'returned'][$o->get_status()] ?? $o->get_status(), 'total' => (int) $o->get_total(), 'phone' => $o->get_billing_phone(), 'units' => array_sum(array_map(function ($i) { return $i->get_quantity(); }, $o->get_items()))]; break;
+    $o = wc_get_order($a['id']); $out = ['state' => ['processing' => 'open', 'completed' => 'delivered', 'refunded' => 'returned'][$o->get_status()] ?? $o->get_status(), 'total' => (int) $o->get_total(), 'phone' => $o->get_billing_phone(), 'currency' => $o->get_currency(), 'units' => array_sum(array_map(function ($i) { return $i->get_quantity(); }, $o->get_items()))]; break;
 }
 while (ob_get_level()) ob_end_clean();
 echo json_encode(['out' => $out]), "\n";

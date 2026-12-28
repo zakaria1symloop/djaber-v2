@@ -207,7 +207,7 @@ test('AT-ST-10 / AT-API-01 — API key: create (name, scopes) → shown once →
   expect(((await after.json()) as { error: { code: string } }).error.code).toBe('API_KEY_REVOKED');
   await revoked.getByRole('button', { name: 'Actions' }).click();
   await expect(page.getByRole('menuitem', { name: 'Révoquer' })).toHaveAttribute('aria-disabled', 'true');
-  await expect(page.getByRole('menu')).toContainText('(CONFLICT)');
+  await expect(page.getByRole('menu')).toContainText('Clé API révoquée');
   await page.keyboard.press('Escape');
 });
 
@@ -310,7 +310,7 @@ test('plan without api_keys / webhooks (Starter): create disabled with PLAN_FEAT
   await subscribe(request, starter, 'starter');
   await signIn(page, starter);
   await openPage(page, '/fr/settings/integrations/api-keys', () => page.getByTestId('api-keys-card'));
-  await expect(page.locator('[data-testid="plan-gate"][data-feature="api_keys"]')).toContainText(errText('PLAN_FEATURE_REQUIRED'));
+  await expect(page.locator('[data-testid="plan-gate"][data-feature="api_keys"]')).toContainText('Les clés API ne sont pas incluses dans votre plan.');
   await expect(page.getByTestId('api-key-create')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByTestId('api-key-create')).toHaveAttribute('title', errText('PLAN_FEATURE_REQUIRED'));
   await page.getByTestId('integrations-tabs').locator('[data-tab="webhooks"]').click();

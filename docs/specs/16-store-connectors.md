@@ -53,6 +53,7 @@ A sync is `jobs/store-sync`. A sync asked for less than a minute ago counts as `
 
 ## 7. Errors
 
+- Orders are in dinars both ways. An order of the shop in another currency is not taken: problem `STORE_ORDER_CURRENCY`, its units still leave the stock. In Odoo, Djaber writes its orders with a price list in DZD, or with none (company currency), whatever the customer's default list, and checks the currency before it confirms.
 - One product or order refused ⇒ a `StoreIssue` with its reason; retried by itself; « Ignorer » for orders and statuses.
 - The whole exchange stopped (key refused, site down, currency) ⇒ `lastError`; status `error` and notification `store_error` to owners and admins, once. A site that does not answer raises no alarm before 30 minutes (`UNREACHABLE_GRACE_MS`).
 - Codes: `STORE_AUTH_FAILED`, `STORE_UNREACHABLE`, `STORE_REFUSED`, `STORE_CURRENCY_UNSUPPORTED`, `STORE_URL_INVALID`, `STORE_SYNC_KIND`, `STORE_LIMIT`, `STORE_NOT_CONNECTED`, `STORE_FILE_INVALID` (11-error-catalogue).

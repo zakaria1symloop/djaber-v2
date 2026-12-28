@@ -226,6 +226,7 @@ exports[`M0 — HTTP pipeline error envelope (11-error-catalogue) statuses of th
   "STORE_LIMIT": 422,
   "STORE_NOT_CONNECTED": 409,
   "STORE_NOT_LINKED": 422,
+  "STORE_ORDER_CURRENCY": 422,
   "STORE_REFUSED": 422,
   "STORE_SYNC_KIND": 409,
   "STORE_UNREACHABLE": 502,

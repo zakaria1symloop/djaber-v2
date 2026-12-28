@@ -38,7 +38,7 @@ const readCursor = (raw: string | null): Cursor | null => {
 export class OdooStoreGateway implements StoreGateway {
   private uid: number | null = null;
   private major = 0;
-  private place: { warehouse: number; location: number; company: number; pricelist: number | null } | null = null;
+  private place: { warehouse: number; location: number; company: number; pricelist: number | false } | null = null;
 
   constructor(
     private readonly http: StoreHttp,
@@ -94,7 +94,9 @@ export class OdooStoreGateway implements StoreGateway {
     const company = m2o(me?.company_id)!;
     const [wh] = await this.search('stock.warehouse', [['company_id', '=', company]], ['lot_stock_id'], { limit: 1, order: 'sequence,id' });
     if (!wh) throw new StoreApiError('refused', 'no warehouse: install the Inventory app');
-    return (this.place = { warehouse: wh.id, location: m2o(wh.lot_stock_id)!, company, pricelist: null });
+    // the orders of Djaber are in dinars: a customer's default price list may be in another currency (no price list = the company's currency)
+    const [list] = await this.search('product.pricelist', [['currency_id.name', '=', 'DZD'], ['company_id', 'in', [false, company]]], ['id'], { limit: 1 });
+    return (this.place = { warehouse: wh.id, location: m2o(wh.lot_stock_id)!, company, pricelist: list?.id ?? false });
   }
 
   async identify() {
@@ -225,6 +227,7 @@ export class OdooStoreGateway implements StoreGateway {
         number: str(r.name),
         state: states.get(r.id) ?? 'open',
         createdAt: iso(r.date_order),
+        currency: name(r.currency_id),
         client: { name: str(c.name), phone: str(ship.phone) || str(c.phone), email: str(c.email) },
         address: { wilaya: name(ship.state_id).replace(/\s*\([A-Z]{2}\)$/, ''), commune: str(ship.city), street: [str(ship.street), str(ship.street2)].filter(Boolean).join(', ') },
         shipping: Math.round(mine.filter(service).reduce((s, l) => s + Number(l.price_total), 0)),
@@ -242,7 +245,7 @@ export class OdooStoreGateway implements StoreGateway {
     });
   }
 
-  private readonly orderFields = ['name', 'state', 'partner_id', 'partner_shipping_id', 'date_order', 'note', 'client_order_ref', 'write_date'];
+  private readonly orderFields = ['name', 'state', 'partner_id', 'partner_shipping_id', 'date_order', 'note', 'client_order_ref', 'write_date', 'currency_id'];
 
   async changes(raw: string | null, want: { products: boolean; orders: boolean }): Promise<StoreChanges> {
     await this.setup();
@@ -328,7 +331,7 @@ export class OdooStoreGateway implements StoreGateway {
   }
 
   async pushOrder(o: OrderPush): Promise<OrderPushed> {
-    await this.setup();
+    const { pricelist } = await this.setup();
     const ref = `djaber:${o.number}:${o.djaberId}`;
     // prices of Djaber are what the customer pays: no tax is added on top
     const none = [[6, 0, []]];
@@ -349,10 +352,12 @@ export class OdooStoreGateway implements StoreGateway {
       if (state === 'shipped' || state === 'returned') return { id: String(id), number: str(found.name), state };
       if (found.state === 'sale' || found.state === 'done') await this.cancelOrder(id);
       if (found.state !== 'draft' && found.state !== 'sent') await this.kw('sale.order', 'action_draft', [[id]]);
-      await this.kw('sale.order', 'write', [[id], { partner_id: partner, partner_shipping_id: partner, partner_invoice_id: partner, note: o.note, order_line: [[5, 0, 0], ...lines] }]);
+      await this.kw('sale.order', 'write', [[id], { partner_id: partner, partner_shipping_id: partner, partner_invoice_id: partner, pricelist_id: pricelist, note: o.note, order_line: [[5, 0, 0], ...lines] }]);
     } else {
-      id = await this.kw<number>('sale.order', 'create', [{ partner_id: partner, client_order_ref: ref, origin: `Djaber ${o.number}`, note: o.note, order_line: lines }]);
+      id = await this.kw<number>('sale.order', 'create', [{ partner_id: partner, pricelist_id: pricelist, client_order_ref: ref, origin: `Djaber ${o.number}`, note: o.note, order_line: lines }]);
     }
+    const [money] = await this.kw<Row[]>('sale.order', 'read', [[id]], { fields: ['currency_id'] });
+    if (name(money?.currency_id) !== 'DZD') throw new StoreApiError('refused', `the sales order would be in ${name(money?.currency_id)}: add a price list in DZD`);
     if (o.state !== 'cancelled') await this.kw('sale.order', 'action_confirm', [[id]]);
     const [row] = await this.search('sale.order', [['id', '=', id]], this.orderFields);
     return { id: String(id), number: str(row?.name), state: (await this.stateOf([row!])).get(id) ?? 'open' };

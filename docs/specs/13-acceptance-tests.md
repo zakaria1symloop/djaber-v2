@@ -556,6 +556,6 @@ All questions are closed: `../audit/decisions-log-2026-10-11.md`.
 
 ## Shops and ERP (28/12/2026, specs 16)
 
-`apps/api/test/m12/stores.int.spec.ts` — AT-STORE-01 products once with price and quantity · 02 shop order once, cancelled there ⇒ here, units back · 03 Djaber order once in the shop, statuses · 04 sold on both sides at once · 05 refused order: reason, units counted, « Ignorer » · 06 shop down: 30 min of grace, error, one notification, recovery · 07 options off · 08 Sage files · 09 the same article in two shops.
+`apps/api/test/m12/stores.int.spec.ts` — AT-STORE-01 products once with price and quantity · 02 shop order once, cancelled there ⇒ here, units back · 03 Djaber order once in the shop, statuses · 04 sold on both sides at once · 05 refused order (wrong phone, other currency than DZD): reason, units counted, « Ignorer » · 06 shop down: 30 min of grace, error, one notification, recovery · 07 options off · 08 Sage files · 09 the same article in two shops.
 `apps/web/e2e/m12-stores.spec.ts`, `m12-stores-files.spec.ts` — AT-STORE-10 connect, key once, file, waiting, connected · 11 problem, ignore, pill of the order page · 12 rename, options, new key, disconnect · 13 Sage in the browser · 14 Arabic, phone width, Operator, plan.
 Real programs: `tools/qa/stores-lab/run.mjs woo|presta|odoo` (WooCommerce, PrestaShop 8.2.9, Odoo 18.0).
