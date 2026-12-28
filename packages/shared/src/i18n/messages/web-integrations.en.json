@@ -184,7 +184,7 @@
   "settings.integrations.planGate.store_connectors": "Connecting an online shop or an ERP is not included in your plan.",
   "settings.integrations.stores.title": "Online shops and ERP",
   "settings.integrations.stores.description": "Djaber exchanges products, quantities and orders with your shop or your management software. A sale on one side lowers the quantity on the other.",
-  "settings.integrations.stores.allowance": "{used} of {limit} connections",
+  "settings.integrations.stores.allowance": "{count, plural, one {{used} of {limit} connections} other {{used} of {limit} connections}}",
   "settings.integrations.stores.create": "Connect a shop",
   "settings.integrations.stores.empty": "No shop connected",
   "settings.integrations.stores.emptyHint": "Connect WooCommerce, PrestaShop, Odoo or Sage: your products and quantities arrive in Djaber.",

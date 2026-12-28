@@ -184,7 +184,7 @@
   "settings.integrations.planGate.store_connectors": "ربط متجر إلكتروني أو ERP غير مشمول في خطتك.",
   "settings.integrations.stores.title": "المتاجر الإلكترونية و ERP",
   "settings.integrations.stores.description": "يتبادل جابر المنتجات والكميات والطلبات مع متجرك أو برنامج التسيير. كل بيع في جهة يُنقص الكمية في الجهة الأخرى.",
-  "settings.integrations.stores.allowance": "{used} من {limit} اتصالات",
+  "settings.integrations.stores.allowance": "{count, plural, one {{used} من {limit} اتصالات} other {{used} من {limit} اتصالات}}",
   "settings.integrations.stores.create": "ربط متجر",
   "settings.integrations.stores.empty": "لا يوجد متجر متصل",
   "settings.integrations.stores.emptyHint": "اربط WooCommerce أو PrestaShop أو Odoo أو Sage: تصل منتجاتك وكمياتك إلى جابر.",

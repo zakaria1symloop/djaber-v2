@@ -184,7 +184,7 @@
   "settings.integrations.planGate.store_connectors": "La connexion à une boutique en ligne ou à un ERP n’est pas incluse dans votre plan.",
   "settings.integrations.stores.title": "Boutiques en ligne et ERP",
   "settings.integrations.stores.description": "Djaber échange les produits, les quantités et les commandes avec votre boutique ou votre logiciel de gestion. Une vente d’un côté baisse la quantité de l’autre.",
-  "settings.integrations.stores.allowance": "{used} connexion(s) sur {limit}",
+  "settings.integrations.stores.allowance": "{count, plural, one {{used} connexion} other {{used} connexions}} sur {limit}",
   "settings.integrations.stores.create": "Connecter une boutique",
   "settings.integrations.stores.empty": "Aucune boutique connectée",
   "settings.integrations.stores.emptyHint": "Connectez WooCommerce, PrestaShop, Odoo ou Sage : vos produits et vos quantités arrivent dans Djaber.",

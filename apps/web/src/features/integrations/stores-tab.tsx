@@ -128,7 +128,7 @@ export function StoresTab() {
         description={t(`${P}.description`)}
         status={
           <span className="ts-label-meta text-text-muted" data-testid="stores-allowance">
-            {t(`${P}.allowance`, { used: formatNumber(data.used), limit: formatNumber(data.limit) })}
+            {t(`${P}.allowance`, { count: data.used, used: formatNumber(data.used), limit: formatNumber(data.limit) })}
           </span>
         }
         action={
