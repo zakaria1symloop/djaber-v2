@@ -16,7 +16,7 @@ import { useFormats, useLimit } from '@/features/admin/ui';
 import { toMenuActions } from '@/lib/actions';
 import { useLocaleCode, useT } from '@/lib/i18n';
 
-const FEATURE_LINE = ['voice_notes', 'image_recognition', 'google_sheets', 'api_keys', 'couriers'] as const;
+const FEATURE_LINE = ['voice_notes', 'image_recognition', 'google_sheets', 'store_connectors', 'api_keys', 'couriers'] as const;
 
 export default function AdminPlansPage() {
   const t = useT();

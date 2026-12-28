@@ -597,6 +597,7 @@
  "notification.quota.80.title": "تم استهلاك 80 % من محادثات الشهر",
  "notification.report.resolved.title": "تمت معالجة البلاغ: {decision}",
  "notification.sheets.error.title": "Google Sheets: خطأ في المزامنة",
+  "notification.store.error.title": "{name}: خطأ في المزامنة",
  "notification.shipment.created.title": "تم إنشاء الطرد #{number} · {tracking}",
  "notification.shipment.delivered.title": "تم التسليم #{number}",
  "notification.shipment.failed.body": "{courier}: {reason}. صحّح وأعد الإرسال، أو علّم الطلب كمُرتجَع.",

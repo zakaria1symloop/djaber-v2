@@ -70,6 +70,7 @@ export class OrderService implements OnModuleInit {
   // --- context helpers ------------------------------------------------------------------------------------------------
   actor(): Actor {
     const t = TenantContext.get();
+    if (t.storeConnectionId) return { type: 'api', id: t.storeConnectionId };
     return t.apiKeyId ? { type: 'api', id: null } : { type: 'user', id: t.userId ?? null };
   }
 
@@ -139,16 +140,19 @@ export class OrderService implements OnModuleInit {
     const assigned = o.history.filter((h) => h.field === 'assigneeId').flatMap((h) => [h.from, h.to]).filter((x): x is string => !!x && /^[0-9a-f-]{36}$/.test(x));
     const userIds = [...new Set([...o.history.filter((h) => h.actorType === 'user' && h.actorId).map((h) => h.actorId!), ...assigned])];
     const agentIds = [...new Set(o.history.filter((h) => h.actorType === 'ai' && h.actorId).map((h) => h.actorId!))];
-    const [payments, users, agents, ctx, rule, ws, held] = await Promise.all([
+    const storeIds = [...new Set(o.history.filter((h) => h.actorType === 'api' && h.actorId).map((h) => h.actorId!))];
+    const [payments, users, agents, stores, ctx, rule, ws, held] = await Promise.all([
       prisma.paymentEntry.findMany({ where: { sourceType: 'order', sourceId: id }, orderBy: [{ paidAt: 'desc' }, { id: 'desc' }], include: { createdBy: { select: { id: true, firstName: true, lastName: true, avatarUrl: true } }, cashTransaction: { select: { category: true, method: true, description: true } } } }),
       userIds.length ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, firstName: true, lastName: true } }) : [],
       agentIds.length ? prisma.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, name: true } }) : [],
+      // CDC §8.4: a change made by a connected shop / ERP carries its name
+      storeIds.length ? prisma.storeConnection.findMany({ where: { id: { in: storeIds } }, select: { id: true, name: true } }) : [],
       this.presentCtx(locale),
       o.wilayaId ? prisma.deliveryFeeRule.findFirst({ where: { wilayaId: o.wilayaId } }) : null,
       prisma.workspace.findUniqueOrThrow({ where: { id: o.workspaceId }, select: { freeDeliveryThreshold: true } }),
       o.status === 'new' ? reservedQuantities(prisma, o.items.filter((i) => holdsStock(i.product)).map((i) => i.product.id), [o.id]) : undefined, // ORD-004: nothing is held on a product sold out of stock
     ]);
-    const actorNames = new Map<string, string>([...users.map((u) => [u.id, `${u.firstName} ${u.lastName}`.trim()] as [string, string]), ...agents.map((a) => [a.id, a.name] as [string, string])]);
+    const actorNames = new Map<string, string>([...users.map((u) => [u.id, `${u.firstName} ${u.lastName}`.trim()] as [string, string]), ...[...agents, ...stores].map((a) => [a.id, a.name] as [string, string])]);
     let explanation = '';
     if (o.wilayaId) {
       // journey J08-2: the threshold is read on the subtotal after the discount, as the create / items paths and the order

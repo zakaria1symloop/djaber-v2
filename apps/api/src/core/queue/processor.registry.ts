@@ -32,6 +32,12 @@ export class ProcessorRegistry {
     this.outbox.set(topic, handler);
   }
 
+  /** Sees every outbox row after its own handler (never delays nor fails it): the shop / ERP sync listens to orders and stock here. */
+  readonly outboxTaps: ((row: { topic: string; workspaceId: string | null; payload: any }) => Promise<unknown>)[] = [];
+  tapOutbox(fn: (row: { topic: string; workspaceId: string | null; payload: any }) => Promise<unknown>) {
+    this.outboxTaps.push(fn);
+  }
+
   /** Scheduled job, cron pattern evaluated in Africa/Algiers (03 §4). Singleton across worker instances. */
   cron(name: string, pattern: string, handler: () => Promise<unknown>) {
     if (this.crons.some((c) => c.name === name)) return;

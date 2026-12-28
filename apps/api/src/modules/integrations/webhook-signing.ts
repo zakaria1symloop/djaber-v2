@@ -22,7 +22,7 @@ const PRIVATE_V4 = [/^127\./, /^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\
 /** Loopback / private / link-local hosts (LAN test receivers in development; refused in production). */
 export const isLocalHost = (hostname: string) => {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  return h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '::1' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80') || PRIVATE_V4.some((re) => re.test(h));
+  return h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '::1' || (h.includes(':') && /^(fc|fd|fe80)/.test(h)) || PRIVATE_V4.some((re) => re.test(h));
 };
 
 /** 422 WEBHOOK_URL_INVALID rules: production = `https://` + public host; development / test also accept `http://` and local hosts. */

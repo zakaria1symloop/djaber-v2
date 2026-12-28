@@ -102,6 +102,8 @@ export const cheapestPack = (packs: readonly PublicPack[]): number | null => (pa
 const FEATURE_GROUPS: readonly (readonly string[])[] = [
   ['voice_notes', 'image_recognition'],
   ['google_sheets', 'couriers'],
+  // CDC §8.4 (28/12/2026): WooCommerce, PrestaShop, Odoo, Sage
+  ['store_connectors'],
   ['advanced_stock', 'scheduled_reports'],
   ['api_keys', 'webhooks', 'priority_support'],
   // PV-01 D4 (24/12/2026): shown only by the plans that carry the reminders

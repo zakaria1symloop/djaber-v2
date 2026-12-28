@@ -44,6 +44,7 @@ export const TYPE_GROUP: Partial<Record<NotificationType, NotificationGroup>> = 
   member_joined: 'members',
   member_role_changed: 'members',
   sheets_error: 'integrations',
+  store_error: 'integrations',
   webhook_disabled: 'integrations',
   job_finished: 'jobs',
   job_failed: 'jobs',

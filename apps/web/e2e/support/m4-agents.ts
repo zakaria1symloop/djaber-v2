@@ -65,6 +65,7 @@ export async function openPage(page: Page, url: string, ready: () => Locator) {
 export async function signIn(page: Page, a: { email: string; password: string }, locale = 'fr') {
   const home = new RegExp(`/${locale}/home$`);
   await page.goto(`/${locale}/login`);
+  await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => undefined); // typed before the page is alive = lost
   await expect(async () => {
     if (home.test(page.url())) return;
     if (await page.locator('#email').isVisible()) {

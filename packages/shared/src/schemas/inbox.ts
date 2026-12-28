@@ -284,6 +284,7 @@ export const NOTIFICATION_CHANNELS: Record<NotificationTypeName, NotificationCha
   account_verify_reminder: ch(false, A, N),
   workspace_deleted: ch(false, A, N),
   sheets_error: ch(true, A, N),
+  store_error: ch(true, A, N),
   webhook_disabled: ch(true, A, N),
   job_finished: ch(true, N, N),
   order_callback_due: ch(true, N, A),

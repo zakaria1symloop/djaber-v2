@@ -53,6 +53,7 @@ export class OutboxRelay implements OnModuleDestroy {
               try {
                 if (!handler) throw new Error(`no outbox handler for topic ${row.topic}`);
                 await handler(row);
+                for (const tap of this.registry.outboxTaps) void tap(row).catch((e) => this.log.warn({ topic: row.topic, err: String(e) }, 'outbox tap failed'));
                 await tx.$executeRaw`UPDATE "Outbox" SET "processedAt" = now() WHERE "id" = ${row.id}::uuid`;
               } catch (e) {
                 this.log.error({ topic: row.topic, key: row.key, err: String(e) }, 'outbox dispatch failed');

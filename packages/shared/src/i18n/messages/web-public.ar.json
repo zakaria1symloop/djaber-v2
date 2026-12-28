@@ -70,6 +70,7 @@
   "public.pricing.feature.channels.messenger": "Messenger فقط",
   "public.pricing.feature.voice_notes": "الرسائل الصوتية",
   "public.pricing.feature.image_recognition": "الصور",
+  "public.pricing.feature.store_connectors": "المتاجر الإلكترونية و ERP",
   "public.pricing.feature.google_sheets": "Google Sheets",
   "public.pricing.feature.couriers": "شركات التوصيل",
   "public.pricing.feature.advanced_stock": "وضع المخزون المتقدم",

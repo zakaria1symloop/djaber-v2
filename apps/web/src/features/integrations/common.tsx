@@ -27,7 +27,7 @@ export function IntegrationCard({ title, description, status, action, children, 
 }
 
 /** The plan has no `api_keys` / `webhooks` / `google_sheets` feature (PLAN_FEATURE_REQUIRED): explain + compare plans. */
-export function PlanGate({ feature }: { feature: 'api_keys' | 'webhooks' | 'google_sheets' }) {
+export function PlanGate({ feature }: { feature: 'api_keys' | 'webhooks' | 'google_sheets' | 'store_connectors' }) {
   const t = useT();
   const router = useRouter();
   return (

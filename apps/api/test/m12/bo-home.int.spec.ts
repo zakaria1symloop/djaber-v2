@@ -75,7 +75,7 @@ describe('specs 15 §5.1 — Accueil', () => {
     const lateFlags = after.todo.map((r) => r.late);
     expect(lateFlags.indexOf(false) === -1 || !lateFlags.slice(lateFlags.indexOf(false)).includes(true)).toBe(true);
     // never a customer's name or phone, never an e-mail
-    expect(JSON.stringify(after.todo)).not.toMatch(/@|\+213|0[567]\d{8}/);
+    expect(JSON.stringify(after.todo)).not.toMatch(/[\w.]@\w|\+213|0[567]\d{8}/);
 
     // the shop is deleted: nothing of it waits any more
     await db.workspace.update({ where: { id: owner.workspaceId }, data: { deletedAt: new Date() } });

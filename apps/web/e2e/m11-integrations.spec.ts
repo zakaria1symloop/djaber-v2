@@ -102,7 +102,7 @@ test('AT-ST-10 / AT-GSH-01 — Sheets: not connected → simulated Google consen
     }, { timeout: 20_000, intervals: [1_000] })
     .toBe('updated');
   await page.reload();
-  await expect(page.getByTestId('sheets-rows')).toContainText('1 commandes synchronisées', { timeout: 30_000 });
+  await expect(page.getByTestId('sheets-rows')).toContainText('1 commande synchronisée', { timeout: 30_000 });
   await expect(page.getByTestId('sheets-pill')).toContainText(/synchro/i);
 
   // filters: only orders of the source "manuel" (the dialog keeps "toutes les pages")
@@ -197,7 +197,7 @@ test('AT-ST-10 / AT-API-01 — API key: create (name, scopes) → shown once →
   // revoke (one Actions ⌄ per row) ⇒ RÉVOQUÉE, the key answers 401 API_KEY_REVOKED, the menu item is greyed
   await page.getByTestId('api-key-row').filter({ hasText: 'ERP interne' }).getByRole('button', { name: 'Actions' }).click();
   await page.getByRole('menuitem', { name: 'Révoquer' }).click();
-  await expect(page.getByRole('dialog')).toContainText(errText('API_KEY_REVOKED'));
+  await expect(page.getByRole('dialog')).toContainText('Les appels avec cette clé sont refusés immédiatement');
   await page.getByRole('dialog').getByRole('button', { name: 'Révoquer' }).click();
   const revoked = page.getByTestId('api-key-row').filter({ hasText: 'ERP interne' });
   await expect(revoked).toHaveAttribute('data-status', 'revoked');

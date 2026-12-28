@@ -70,6 +70,7 @@
   "public.pricing.feature.channels.messenger": "Messenger uniquement",
   "public.pricing.feature.voice_notes": "Messages vocaux",
   "public.pricing.feature.image_recognition": "Photos",
+  "public.pricing.feature.store_connectors": "Boutiques en ligne et ERP",
   "public.pricing.feature.google_sheets": "Google Sheets",
   "public.pricing.feature.couriers": "Transporteurs",
   "public.pricing.feature.advanced_stock": "Mode stock avancé",

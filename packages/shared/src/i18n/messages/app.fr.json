@@ -6746,6 +6746,7 @@
  "notifications.type.member_joined": "Nouveau membre",
  "notifications.type.account_verify_reminder": "Vérification de l'e-mail",
  "notifications.type.workspace_deleted": "Espace supprimé",
+  "notifications.type.store_error": "Boutique ou ERP : erreur de synchronisation",
  "notifications.type.sheets_error": "Erreur Google Sheets",
  "notifications.type.webhook_disabled": "Webhook désactivé",
  "notifications.type.job_finished": "Tâche terminée",

@@ -42,6 +42,8 @@ Rebuild of Djaber AI (AI sales agent for Facebook / Instagram shops, Algerian ma
 | 12 | [12-screen-states.md](12-screen-states.md) | Per-screen states, permissions, RTL |
 | 13 | [13-acceptance-tests.md](13-acceptance-tests.md) | Test scenarios mapped to requirement IDs |
 | 14 | [14-mobile-app.md](14-mobile-app.md) | Flutter mobile app — Mobile V2 Figma reading rules, scope (web-only list), mobile-only rules, screen map, mobile endpoints, phase. Refines module MOB (03 §21) and wins over it |
+| 15 | [15-back-office-v3.md](15-back-office-v3.md) | Back office V3 |
+| 16 | [16-store-connectors.md](16-store-connectors.md) | Online shops and ERP (CDC §8.4): WooCommerce plugin, PrestaShop module, Odoo, Sage files — quantities, orders, errors, routes, tests |
 
 Audit trail: `../audit/` (independent Fable audit, self-audit, V1 inventories, final consistency audit of 2026-10-11 with its decisions log and Figma text-fix list). All findings of 2026-10-05 and 2026-10-11 are applied in this revision.
 

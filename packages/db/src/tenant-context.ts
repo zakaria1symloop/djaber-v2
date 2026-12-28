@@ -17,6 +17,8 @@ export type TenantInfo = {
   workspaceId: string;
   userId?: string;
   apiKeyId?: string;
+  /** the shop / ERP sync is acting (CDC §8.4): history lines carry the connection */
+  storeConnectionId?: string;
   role?: MembershipRole;
   readOnly: boolean;
   /** sections the Owner hid from this member (`MEMBER_SECTIONS`): every key of them is refused */

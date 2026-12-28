@@ -597,6 +597,7 @@
  "notification.quota.80.title": "80 % des conversations du mois utilisées",
  "notification.report.resolved.title": "Signalement traité : {decision}",
  "notification.sheets.error.title": "Google Sheets : erreur de synchronisation",
+  "notification.store.error.title": "{name} : erreur de synchronisation",
  "notification.shipment.created.title": "Colis créé #{number} · {tracking}",
  "notification.shipment.delivered.title": "Livrée #{number}",
  "notification.shipment.failed.body": "{courier} : {reason}. Corrigez et renvoyez, ou marquez retournée.",

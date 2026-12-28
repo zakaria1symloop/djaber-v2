@@ -131,6 +131,8 @@ export const ConfigSchema = z.object({
     .default(''),
   // outbound merchant webhooks (M11): in development / test only local / LAN receivers are called unless this is true
   WEBHOOKS_ALLOW_LIVE: bool.default(false),
+  /** shops and ERP outside this machine are never called in development / test unless true (production ignores it) */
+  STORES_ALLOW_LIVE: bool.default(false),
   // captcha of the public forms (M11): none | fake (token `fake-pass`) | turnstile (refused in development / test unless CAPTCHA_ALLOW_LIVE)
   CAPTCHA_DRIVER: z.enum(['none', 'fake', 'turnstile']).default('fake'),
   CAPTCHA_ALLOW_LIVE: bool.default(false),

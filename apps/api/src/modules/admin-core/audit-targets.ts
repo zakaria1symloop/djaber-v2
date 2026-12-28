@@ -220,6 +220,7 @@ export const AUDIT_TARGETS: Record<string, AuditTargetSpec> = {
     },
   },
   ApiKey: { kind: 'named', load: async (i) => byId(await prisma.apiKey.findMany({ ...where(i), select: { id: true, name: true } }), (k) => k.name) },
+  StoreConnection: { kind: 'named', load: async (i) => byId(await prisma.storeConnection.findMany({ ...where(i), select: { id: true, name: true } }), (c) => c.name) },
   WebhookEndpoint: { kind: 'named', load: async (i) => byId(await prisma.webhookEndpoint.findMany({ ...where(i), select: { id: true, url: true } }), (w) => host(w.url)) },
   WebhookDelivery: { kind: 'named', load: async (i) => byId(await prisma.webhookDelivery.findMany({ ...where(i), select: { id: true, event: true, endpoint: { select: { url: true } } } }), (d) => `${d.event} → ${host(d.endpoint.url)}`) },
   SheetsConnection: { kind: 'named', load: async (i) => byId(await prisma.sheetsConnection.findMany({ ...where(i), select: { id: true, spreadsheetTitle: true, googleEmail: true } }), (s) => s.spreadsheetTitle ?? maskEmail(s.googleEmail)), fromRow: (r) => { const s = { ...obj(r.before), ...obj(r.after) }; return str(s.spreadsheetTitle) ?? (str(s.googleEmail) ? maskEmail(str(s.googleEmail)!) : null); } },

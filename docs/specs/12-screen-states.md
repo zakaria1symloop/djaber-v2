@@ -404,3 +404,18 @@ Blocking "Mise à jour requise" screen (`426 APP_UPDATE_REQUIRED {minVersion, st
 | Settings › Members › roles | Admin: « Voit le plan, les crédits et les factures ; seul le propriétaire achète des packs, paie et change le plan ». Pack, invoice and plan buttons greyed for the Admin (13/12, L97). |
 | Super Admin › Workspaces | « Prolonger l’essai / la période » greyed with its reason on a Free-plan shop. |
 | Shell | One scroll bar: the page area scrolls, the sidebar keeps the full height (UX-091). |
+
+## Paramètres › Intégrations › Boutiques & ERP (28/12/2026, specs 16 §9)
+
+| State | What is shown |
+|---|---|
+| Loading | card skeleton |
+| Empty | « Aucune boutique connectée » + « Connecter une boutique » |
+| Plan without `store_connectors` | plan banner « Comparer les plans », button disabled with its reason; existing connections stay readable |
+| Waiting for the shop | amber pill, note « À terminer dans la boutique », file to download; the screen reads itself again every 3 s and turns green alone |
+| Connected | green pill, last exchange, linked products and orders, « Problèmes » / « Historique » |
+| Exchange stopped | red pill, reason in a sentence; the products and orders already there are untouched |
+| Problem on one product or order | line with its reason; « Ignorer » for orders and statuses |
+| Sage | import and download buttons, number of orders to enter; a refused file is explained on the page |
+| Key | shown once, closes only with « J’ai copié la clé » |
+| 403 (Operator) / 404 / offline / error | GLOBAL catalogue |

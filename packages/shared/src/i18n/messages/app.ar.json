@@ -6746,6 +6746,7 @@
  "notifications.type.member_joined": "عضو جديد",
  "notifications.type.account_verify_reminder": "التحقق من البريد الإلكتروني",
  "notifications.type.workspace_deleted": "تم حذف المساحة",
+  "notifications.type.store_error": "المتجر أو ERP: خطأ في المزامنة",
  "notifications.type.sheets_error": "خطأ في Google Sheets",
  "notifications.type.webhook_disabled": "تم تعطيل Webhook",
  "notifications.type.job_finished": "انتهت المهمة",

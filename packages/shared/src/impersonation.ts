@@ -1,10 +1,10 @@
 // Administrator session inside a shop — what it may do (docs/specs/15-back-office-v3.md §4; 04 §17).
 // One pure rule for the API guard, the audit row (`allowed`, `rule`) and the screens that explain a refusal.
 import { z } from 'zod';
+import type { ImpersonationMode } from './enums/generated';
 
 /** `read`: the shop is looked at, nothing is changed (D21-bis). `write`: the administrator acts as the shop's owner; every action is logged under their name. */
 export const IMPERSONATION_MODES = ['read', 'write'] as const;
-export type ImpersonationMode = (typeof IMPERSONATION_MODES)[number];
 
 /**
  * What Djaber may open to an administrator who acts inside a shop (Configuration › Règles & limites, platform setting

@@ -28,6 +28,7 @@ import { useOrderActions } from '../use-order-actions';
 import { OrderDeliveryBlock } from '@/features/delivery/order-block';
 import { useParcelActions } from '@/features/delivery/use-parcel-actions';
 import { CallsBlock, ClientBlock, contactOf, HistoryBlock, ItemsBlock, itemsOf, itemsPatch, NotesBlock, PaymentBlock, type ContactDraft, type ItemsDraft, ReviewBlock } from './blocks';
+import { OrderStorePills } from './store-pills';
 
 /** Same rule as the server (PATCH items): new / confirmed / preparing, not sent. */
 const itemsEditable = (o: Pick<Order, 'status' | 'deliveryStatus'>): boolean => ['new', 'confirmed', 'preparing'].includes(o.status) && o.deliveryStatus === 'not_sent';
@@ -158,6 +159,7 @@ export function OrderPage({ id }: { id: string }) {
               {t(`enum.Channel.platform.${order.channel.platform}`)} · {order.channel.name}
             </Pill>
           ) : null}
+          <OrderStorePills orderId={order.id} version={order.version} />
         </>
       }
       actions={

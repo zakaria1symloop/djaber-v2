@@ -597,6 +597,7 @@
  "notification.quota.80.title": "80% of this month's conversations used",
  "notification.report.resolved.title": "Report handled: {decision}",
  "notification.sheets.error.title": "Google Sheets: sync error",
+  "notification.store.error.title": "{name}: sync error",
  "notification.shipment.created.title": "Parcel created #{number} · {tracking}",
  "notification.shipment.delivered.title": "Delivered #{number}",
  "notification.shipment.failed.body": "{courier}: {reason}. Fix and resend, or mark as returned.",

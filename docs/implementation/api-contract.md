@@ -701,3 +701,20 @@ Every route is `@Platform()` + `@RequirePlatformRole(<key>)`; reads only unless 
 | `GET /admin/bo/reports/ai` · `GET /admin/bo/reports/revenue` | `admin.ai.read` · `admin.billing.read`; same query. |
 | `POST /admin/bo/reports/exports` | `Idempotency-Key`; `{ report, …the filters of the table }` → `202 { jobId }` (CSV, ≤ 5 000 lines); `admin.billing.write` for `revenue`, `admin.overview.write` for the others, else `403 FORBIDDEN`; audit `report.export`. |
 
+## Shops and ERP (28/12/2026) — CDC §8.4, specs 16 (zod + types: `packages/shared/src/schemas/stores.ts`)
+
+| Route | Permission | Body → answer |
+|---|---|---|
+| `GET /store-connections` | `integrations.manage` | `StoreConnectionsOverviewDto` (list, plan feature, limit 5, actions) |
+| `POST /store-connections` | `integrations.manage` | `CreateStoreConnectionSchema` → 201 `StoreConnectionCreatedDto` (`connectionKey` once, plugins only). `PLAN_FEATURE_REQUIRED` 403, `STORE_LIMIT` 422, `STORE_URL_INVALID` 422 |
+| `GET /store-connections/:id` | `integrations.manage` | `StoreConnectionDetailDto` (100 last problems, last exchanges) |
+| `PATCH /store-connections/:id` | `integrations.manage` | `UpdateStoreConnectionSchema` → `StoreConnectionDto` |
+| `DELETE /store-connections/:id` | `integrations.manage` | 204; products, quantities and orders stay |
+| `POST /store-connections/:id/rotate-key` | `integrations.manage` | `StoreConnectionCreatedDto`; the old key stops at once |
+| `POST /store-connections/:id/sync` | `integrations.manage` | `{ full? }` → 202; `STORE_SYNC_KIND` 409 (Sage, or shop not connected yet) |
+| `POST /store-connections/:id/issues/:issueId/ignore` | `integrations.manage` | `StoreConnectionDetailDto` |
+| `POST /store-connections/:id/import-file` | `integrations.manage` | multipart `file` (Sage articles) → 202; `STORE_FILE_INVALID` 422, `CONFLICT` 409 while a file is read |
+| `POST /store-connections/:id/export-orders` | `integrations.manage` | `{ all? }` → `{ fileName, content, count }` (Sage orders, CSV) |
+| `GET /orders/:id/stores` | `orders.read` | `OrderStoreRefDto[]` |
+| `POST /store-sync/hello` | public, signed (`x-djaber-connection`, `x-djaber-signature`) | `StoreHelloSchema` → `{ connected, name }`; 401 `STORE_AUTH_FAILED`, 422 `STORE_CURRENCY_UNSUPPORTED` |
+| `POST /store-sync/ring` | public, signed | `{}` → `{ ok }`: something changed in the shop |

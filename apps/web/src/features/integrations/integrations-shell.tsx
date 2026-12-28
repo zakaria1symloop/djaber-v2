@@ -1,5 +1,5 @@
 'use client';
-// IntegrationsTabs (02-next-route-map §1 `settings/integrations/layout.tsx`): Google Sheets · Clés API · Webhooks, under
+// IntegrationsTabs (02-next-route-map §1 `settings/integrations/layout.tsx`): Google Sheets · Boutiques & ERP · Clés API · Webhooks, under
 // the page header of Figma "SET — Settings — Integrations (Sheets · API keys · webhooks)" ("Intégrations" + the couriers
 // pointer) with the link to the generated API documentation (`/api/docs`, API-04). Permission `integrations.manage`.
 import { buttonClass, cn } from '@djaber/ui';

@@ -50,6 +50,6 @@ import { VariantService } from './variant.service';
     { provide: IMAGE_CAPTION_PROVIDER, useExisting: RoutedImageCaptionProvider },
     { provide: PRODUCT_VISION_PROVIDER, useExisting: RoutedProductVisionProvider },
   ],
-  exports: [CategoryService, StockService, ProductService, ProductImageService, LowStockEvaluator, ModerationHookService, ModerationPrescreenService, PlanLimitService, SkuService],
+  exports: [CategoryService, StockService, ProductService, VariantService, ProductImageService, LowStockEvaluator, ModerationHookService, ModerationPrescreenService, PlanLimitService, SkuService],
 })
 export class CatalogModule {}

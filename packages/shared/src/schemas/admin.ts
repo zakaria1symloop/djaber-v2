@@ -5,7 +5,8 @@
 // Every admin write that touches a merchant carries `reason` (≥ 10 chars ⇒ else 422 ADMIN_REASON_REQUIRED, `fields.reason`).
 import { z } from 'zod';
 import { WILAYA_COUNT } from '../geo';
-import { IMPERSONATION_MODES, type ImpersonationMode, type ImpersonationPolicy } from '../impersonation';
+import type { ImpersonationMode } from '../enums/generated';
+import { IMPERSONATION_MODES, type ImpersonationPolicy } from '../impersonation';
 import {
   AiCapabilityValues,
   AiProviderKeyValues,
@@ -57,7 +58,7 @@ export const presetBlockingLocales = (missing: readonly string[]): ('fr' | 'ar')
 export const unknownPresetVariables = (prompt: string): string[] =>
   [...new Set([...prompt.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)].map((m) => m[1]!))].filter((v) => !(PRESET_PROMPT_VARIABLES as readonly string[]).includes(v));
 /** Plan feature flags drawn on ADM-04 (`Plan.features`). */
-export const PLAN_FEATURES = ['voice_notes', 'image_recognition', 'google_sheets', 'couriers', 'api_keys', 'webhooks', 'advanced_stock', 'scheduled_reports', 'instagram', 'priority_support', 'cart_reminders'] as const;
+export const PLAN_FEATURES = ['voice_notes', 'image_recognition', 'google_sheets', 'store_connectors', 'couriers', 'api_keys', 'webhooks', 'advanced_stock', 'scheduled_reports', 'instagram', 'priority_support', 'cart_reminders'] as const;
 
 // --- helpers -----------------------------------------------------------------------------------------------------------------
 const id = z.string({ required_error: 'validation.required', invalid_type_error: 'validation.id' }).uuid('validation.id');
