@@ -108,6 +108,12 @@ export const autoSendApplies = (scope: ShopOptions['autoSendScope'], from: Order
   return (from === null && to === 'confirmed') || (from === 'new' && to === 'preparing');
 };
 
+/**
+ * « Restaurer la commande » (owner request 28/12/2026, 04 §1.2): a cancelled order — and only a cancelled one — comes back
+ * as « Nouvelle ». Not a transition of the matrix: it has its own route and button, never « Changer le statut ».
+ */
+export const restoreRefusal = (o: { status: OrderStatusName }): Refusal | null => (o.status === 'cancelled' ? null : { code: 'ORDER_INVALID_TRANSITION', params: { from: o.status, to: 'new' } });
+
 /** Targets offered in the "Changer le statut" dialog / row menu for this actor (feeds `actions`). */
 export const allowedTargets = (o: OrderState, role: Role): OrderStatusName[] =>
   (['new', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled', 'returned'] as OrderStatusName[]).filter((to) => {

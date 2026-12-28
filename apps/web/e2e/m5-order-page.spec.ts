@@ -31,7 +31,7 @@ test('AT-ORD-04 / AT-ORD-20 — confirm dialog: blocked without address, then pi
   await page$(page, o.id);
   await page.getByTestId('call-confirm').click();
   await expect(page.getByTestId('confirm-dialog')).toHaveAttribute('data-step', 'review');
-  await expect(dialog(page)).toContainText(errText('ORDER_ADDRESS_REQUIRED'));
+  await expect(dialog(page)).toContainText('wilaya, commune et adresse (ou bureau) sont requises pour confirmer');
 
   // complete the address from the dialog, back to the confirm dialog
   await page.getByTestId('confirm-address').click();
@@ -216,4 +216,35 @@ test('A5 print preview and axe on the order page', async ({ page, request }) => 
   await expect(page.getByTestId('a5-slip')).toContainText('TOTAL À PAYER');
   await page.getByText('Avec les prix').click();
   await expect(page.getByTestId('a5-slip')).not.toContainText('TOTAL À PAYER');
+});
+
+test('AT-ORD-34 — a cancelled order is restored from its page (button, dialog) and from the Actions menu; units sold meanwhile are refused in the dialog', async ({ page, request }) => {
+  const o = await seedOrder(request, owner, { productId: product.id });
+  await page$(page, o.id);
+  // an open order has no « Restaurer »
+  await expect(page.getByTestId('restore-order')).toHaveCount(0);
+  await setStatus(request, owner, o.id, 'cancelled');
+  await page$(page, o.id);
+  await expect(page.getByTestId('cancel-order')).toHaveCount(0);
+  await page.getByTestId('restore-order').click();
+  await expect(page.getByTestId('restore-dialog')).toContainText('Nouvelle');
+  await expectNoA11yViolations(page);
+  await page.locator('#restore-note').fill('annulée par erreur');
+  await page.getByTestId('dialog-submit').click();
+  await expect(page.getByTestId('restore-dialog')).toHaveCount(0);
+  await expect(page.getByTestId('call-confirm')).toBeVisible();
+  await expect(page.getByTestId('restore-order')).toHaveCount(0);
+  expect((await getOrder(request, owner, o.id)).status).toBe('new');
+
+  // the last unit, sold to someone else between the cancellation and the restore
+  const last = await seedProduct(request, owner, 'Robe dernière pièce', 1000, 1);
+  const a = await seedOrder(request, owner, { productId: last.id });
+  await setStatus(request, owner, a.id, 'cancelled');
+  await seedOrder(request, owner, { productId: last.id });
+  await page$(page, a.id);
+  await page.getByRole('button', { name: 'Actions' }).first().click();
+  await page.getByRole('menuitem', { name: /Restaurer la commande/ }).click();
+  await page.getByTestId('dialog-submit').click();
+  await expect(page.getByTestId('restore-dialog').getByRole('alert')).toBeVisible();
+  expect((await getOrder(request, owner, a.id)).status).toBe('cancelled');
 });

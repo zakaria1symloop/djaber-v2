@@ -1,7 +1,7 @@
 // AT-ORD-01 (table-driven over every (from, to) pair of 04 §1.2 + D14 + §21), AT-ORD-02 COD plan, AT-ORD-03 / 18 / 25
 // call outcomes, AT-ORD-22 payment rules, the 04 §3 effects plan of every allowed transition, totals and stock deltas.
 import { derivePaymentStatus, ORDER_STATUS_TRANSITIONS, type OrderStatusName } from '@djaber/shared';
-import { allowedTargets, autoSendApplies, itemsChange, itemsHistoryText, remainingOf, statusHistoryReason } from './order-rules';
+import { allowedTargets, autoSendApplies, itemsChange, itemsHistoryText, remainingOf, restoreRefusal, statusHistoryReason } from './order-rules';
 import { formatMessage, renderStoredTextIn } from '@djaber/shared';
 import { callPlan, checkEffectiveAt, checkOrderedAt, checkPaymentPatch, checkTransition, codPlan, linkPaymentSurplus, orderTotals, paymentLinkRefusal, recordPaymentRefusal, refundRefusal, stockDeltas, transitionPlan, type OrderState } from './order-rules';
 
@@ -348,5 +348,13 @@ describe('shop option shippedWhen = picked_up — the parcel an order « En pré
     const plan = transitionPlan('preparing', 'confirmed', { paymentStatus: 'unpaid', hasActiveShipment: false });
     expect(plan).toMatchObject({ deliveryStatus: 'not_sent', stock: null, cash: null, customerText: null, webhooks: [], aggregates: false, confirmationStatus: 'confirmed' });
     expect(transitionPlan('shipped', 'confirmed', { paymentStatus: 'unpaid', hasActiveShipment: true })).toMatchObject({ deliveryStatus: 'not_sent', shipment: 'cancel_manual', stock: null, cash: null, customerText: null });
+  });
+});
+
+describe('AT-ORD-34 restore a cancelled order (owner request 28/12/2026)', () => {
+  it.each(ALL)('%s', (from) => {
+    expect(restoreRefusal({ status: from })).toEqual(from === 'cancelled' ? null : { code: 'ORDER_INVALID_TRANSITION', params: { from, to: 'new' } });
+    // never through « Changer le statut »: the matrix keeps « Annulée » closed
+    if (from === 'cancelled') expect(allowedTargets({ status: from, deliveryStatus: 'not_sent', shipmentStatus: null, courierParcel: false, hasAddress: true }, 'owner')).toEqual([]);
   });
 });

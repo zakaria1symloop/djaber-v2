@@ -7364,5 +7364,14 @@
  "adminMod.ai.advice": "This is an opinion: the decision is yours.",
  "adminMod.ai.by": "AI",
  "adminMod.panel.imageOpen": "Open image {n} full size",
- "adminMod.panel.noPhoto": "This product has no photo."
+ "adminMod.panel.noPhoto": "This product has no photo.",
+  "orders.restore.action": "Restore the order",
+  "orders.restore.hint": "STATUS → NEW",
+  "orders.restore.title": "Restore order #{number}",
+  "orders.restore.toNew": "The order goes back to \"New\": confirm it again to prepare it.",
+  "orders.restore.stock": "Its items are reserved again. If there are not enough left, it stays cancelled.",
+  "orders.restore.payments": "Payments removed by the cancellation do not come back: record them again if needed.",
+  "orders.restore.customer": "The customer gets no message now.",
+  "orders.restore.done": "Order #{number} restored",
+  "inbox.system.order_restored": "Order {number} restored · {time}"
 }

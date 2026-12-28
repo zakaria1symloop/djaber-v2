@@ -25,6 +25,8 @@ export const ORDER_ACTION = {
   print: 'print',
   duplicate: 'duplicate',
   cancel: 'cancel',
+  /** a cancelled order back to « Nouvelle » (owner request 28/12/2026) */
+  restore: 'restore',
   delete: 'delete',
 } as const;
 export type OrderActionKey = (typeof ORDER_ACTION)[keyof typeof ORDER_ACTION];

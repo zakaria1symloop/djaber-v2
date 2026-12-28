@@ -277,6 +277,54 @@ describe('status machine and effects (04 §1.2, §3)', () => {
     expect(await productStock(product.id)).toBe(10);
   });
 
+  it('AT-ORD-34 restore a cancelled order ⇒ « Nouvelle », units held again, removed payments stay removed, no customer text; then confirmed like any order', async () => {
+    const owner = await shop();
+    const { order, product } = await newOrder(owner, { status: 'confirmed' });
+    await owner.post(`/orders/${order.id}/payments`, { amount: 1000, method: 'ccp' }).set(idem()).expect(200);
+    const refused = await owner.post(`/orders/${order.id}/restore`, {}).expect(422);
+    expect(refused.body.error).toMatchObject({ code: 'ORDER_INVALID_TRANSITION' });
+    expect((await reload(owner, order.id)).actions.map((a: any) => a.key)).not.toContain('restore');
+    const cancelled = (await owner.post(`/orders/${order.id}/cancel`, { reason: 'fake', note: 'erreur' }).expect(200)).body.data;
+    expect(cancelled.actions[0]).toMatchObject({ key: 'restore', enabled: true, primary: true });
+    expect(await db.client.findUniqueOrThrow({ where: { id: order.client.id } })).toMatchObject({ cancelCount: 1, riskLevel: 'high' });
+    const day = new Date(`${new Date(cancelled.cancelledAt).toISOString().slice(0, 10)}T00:00:00.000Z`);
+    // stale version, then the restore
+    expect((await owner.post(`/orders/${order.id}/restore`, { version: cancelled.version - 1 }).expect(409)).body.error.code).toBe('CONFLICT');
+    const back = (await owner.post(`/orders/${order.id}/restore`, { note: 'annulée par erreur', version: cancelled.version }).expect(200)).body.data;
+    expect(back).toMatchObject({ number: order.number, status: 'new', confirmationStatus: 'pending', deliveryStatus: 'not_sent', amountPaid: 0, paymentStatus: 'unpaid', cancelReason: null, cancelNote: null, cancelledAt: null, total: order.total, payments: [] });
+    expect(back.actions.map((a: any) => a.key)).toEqual(expect.arrayContaining(['confirm', 'cancel']));
+    // held, not moved
+    expect(await productStock(product.id)).toBe(10);
+    expect((await owner.get(`/products/${product.id}`).expect(200)).body.data.stockDetail).toMatchObject({ reserved: 1 });
+    expect(await cashOf(order.id)).toHaveLength(0);
+    // the customer is no longer « à risque » for a cancellation that did not happen
+    expect(await db.client.findUniqueOrThrow({ where: { id: order.client.id } })).toMatchObject({ cancelCount: 0, riskLevel: 'normal' });
+    expect((await db.orderStatusHistory.findMany({ where: { orderId: order.id, field: 'status', to: 'new', from: 'cancelled' } })).map((h) => h.reason)).toEqual(['annulée par erreur']);
+    expect(await db.outbox.count({ where: { topic: 'webhook', key: { startsWith: `order.status_changed:${order.id}:${back.version}` } } })).toBe(1);
+    expect(await db.dailyStat.count({ where: { workspaceId: owner.workspaceId, day } })).toBe(0);
+    // twice ⇒ refused; then confirmed and cancelled again, the stock stays right
+    await owner.post(`/orders/${order.id}/restore`, {}).expect(422);
+    await status(owner, back, 'confirmed').expect(200);
+    expect(await productStock(product.id)).toBe(9);
+    await owner.post(`/orders/${order.id}/cancel`, { reason: 'other' }).expect(200);
+    expect(await productStock(product.id)).toBe(10);
+  });
+
+  it('AT-ORD-34 restore: units sold meanwhile ⇒ refused and still cancelled; operator allowed; another shop ⇒ 404', async () => {
+    const owner = await shop();
+    const product = await createProduct(owner, { price: 1000, stock: 1 });
+    const { order } = await newOrder(owner, {}, product);
+    await owner.post(`/orders/${order.id}/cancel`, { reason: 'changed_mind' }).expect(200);
+    const { order: other } = await newOrder(owner, {}, product);
+    expect((await owner.post(`/orders/${order.id}/restore`, {}).expect(422)).body.error).toMatchObject({ code: 'ORDER_INSUFFICIENT_STOCK', params: { available: 0 } });
+    expect(await reload(owner, order.id)).toMatchObject({ status: 'cancelled', cancelReason: 'changed_mind' });
+    const stranger = await asOwner(app);
+    await stranger.post(`/orders/${order.id}/restore`, {}).expect(404);
+    await owner.post(`/orders/${other.id}/cancel`, { reason: 'other' }).expect(200);
+    const operator = await asOperator(app, owner.workspaceId);
+    expect((await operator.post(`/orders/${order.id}/restore`, {}).expect(200)).body.data.status).toBe('new');
+  });
+
   it('AT-ORD-06 returned ⇒ stock back with the return, income rows removed; a self-delivered parcel books no return fee (J08r-3; courier ⇒ grid returnPrice, AT-DLV-06); client returnCount', async () => {
     const owner = await shop();
     const { order, product } = await newOrder(owner, { status: 'confirmed' });

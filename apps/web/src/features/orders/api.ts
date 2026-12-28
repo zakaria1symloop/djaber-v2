@@ -34,6 +34,7 @@ import type {
   OrderUpdatedEvent,
   PaymentEntry,
   RecordPaymentInput,
+  RestoreOrderInput,
   ReturnOrderInput,
   Shipment,
   ShipManualInput,
@@ -60,6 +61,7 @@ export const ordersApi = {
   update: (id: string, b: UpdateOrderInput) => api<Order>(`/orders/${id}`, { method: 'PATCH', body: b }),
   /** Idempotency-Key required: the key is created when the dialog opens and reused on retry */
   status: (id: string, b: OrderStatusChangeInput, key: string) => api<Order>(`/orders/${id}/status`, { method: 'POST', body: b, idempotent: key }),
+  restore: (id: string, b: RestoreOrderInput) => api<Order>(`/orders/${id}/restore`, { method: 'POST', body: b }),
   cancel: (id: string, b: CancelOrderInput) => api<Order>(`/orders/${id}/cancel`, { method: 'POST', body: b }),
   deliver: (id: string, b: DeliverOrderInput) => api<Order>(`/orders/${id}/deliver`, { method: 'POST', body: b }),
   returnOrder: (id: string, b: ReturnOrderInput) => api<Order>(`/orders/${id}/return`, { method: 'POST', body: b }),

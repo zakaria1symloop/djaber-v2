@@ -299,6 +299,7 @@ GET /support/tickets/:id · POST /support/tickets/:id/messages { body, attachmen
 ### 8.5 Orders, delivery, clients — dialogs not covered in §2
 ```
 POST /orders/:id/cancel { reason: CancelReason, note?, notifyCustomer? } (= status cancelled; 409 DELIVERY_ORDER_ALREADY_SENT when an active shipment exists ⇒ use returned)  `[FIG DLG Annuler la commande]`
+POST /orders/:id/restore { note?, version? } (cancelled ⇒ new, 04 §1.2 / §3; other status ⇒ 422 ORDER_INVALID_TRANSITION, units sold meanwhile ⇒ 422 ORDER_INSUFFICIENT_STOCK; `orders.write`)
 POST /orders/:id/deliver { amountCollected, reason?, deliveredAt } (manual delivery, COD rule)   `[FIG DLG Marquer livrée manuellement]`
 POST /orders/:id/return { reason: address|unreachable|refused|damaged|other (FailureReason), restoreStock, returnFee?, note? }   `[FIG DLG Marquer retournée]`
 POST /orders/:id/ship-manual { trackingNumber? } (Shipment provider=manual)

@@ -19,12 +19,12 @@ import { callDialogKind } from './logic';
 import { AddressDialog } from './dialogs/address-dialog';
 import { refusal } from './dialogs/common';
 import { ConfirmOrderDialog } from './dialogs/confirm-dialog';
-import { AssignDialog, CallbackDialog, CancelOrderDialog, ChangeStatusDialog, DeleteOrderDialog, DeliverDialog, PaymentDialog, ReturnDialog, ShipManualDialog } from './dialogs/order-dialogs';
+import { AssignDialog, CallbackDialog, CancelOrderDialog, ChangeStatusDialog, DeleteOrderDialog, DeliverDialog, PaymentDialog, RestoreOrderDialog, ReturnDialog, ShipManualDialog } from './dialogs/order-dialogs';
 import { withCourierSetup } from '@/features/delivery/logic';
 import { SendToCourierDialog } from '@/features/delivery/send-dialog';
 import type { ShipmentErrorView } from '@djaber/shared';
 
-export type OrderDialogKind = 'confirm' | 'log_call' | 'callback' | 'cancel' | 'status' | 'deliver' | 'return' | 'delete' | 'payment' | 'assign' | 'address' | 'ship' | 'send' | 'payment_link' | 'refund';
+export type OrderDialogKind = 'confirm' | 'log_call' | 'callback' | 'cancel' | 'restore' | 'status' | 'deliver' | 'return' | 'delete' | 'payment' | 'assign' | 'address' | 'ship' | 'send' | 'payment_link' | 'refund';
 type OrderLike = Pick<OrderListItem, 'id' | 'number' | 'status' | 'version' | 'actions' | 'conversationId' | 'client' | 'assignee'> & { noDelivery?: boolean };
 
 /** Status targets of "Changer le statut" (04 §1.2), cancellation having its own dialog. */
@@ -58,6 +58,7 @@ export function orderMenuActions(o: OrderLike, run: (kind: OrderDialogKind | 'co
     client: { label: t('orders.menu.client', { count: o.client.orderCount }), onSelect: () => nav(`/clients?sheet=${o.client.id}`), hint: t('orders.menu.hint.clients'), local: true },
     [ORDER_ACTION.duplicate]: { label: t('orders.menu.duplicate'), onSelect: () => nav(`/orders/new?duplicate=${o.id}`), hint: t('orders.menu.hint.duplicate'), local: true, hidden: !opt.canWrite },
     [ORDER_ACTION.cancel]: { label: t('action.cancelOrder').replace(/^✕\s*/, ''), onSelect: () => run('cancel', o), destructive: true, separated: true },
+    [ORDER_ACTION.restore]: { label: t('orders.restore.action'), onSelect: () => run('restore', o), hint: t('orders.restore.hint') },
     [ORDER_ACTION.delete]: { label: t('action.delete'), onSelect: () => run('delete', o), destructive: true },
   };
   return toMenuActions(withCourierSetup(o.actions, !!opt.canManageCouriers), handlers, t);
@@ -147,6 +148,7 @@ export function useOrderActions(o: { onDeleted?: () => void; onChanged?: (orderI
           />
           <CallbackDialog {...base} open={is('callback')} />
           <CancelOrderDialog {...base} open={is('cancel')} />
+          <RestoreOrderDialog {...base} open={is('restore')} />
           <ChangeStatusDialog {...base} open={is('status')} targets={statusTargets(base.order.status)} onReload={() => void q.refetch()} onChooseVariant={() => chooseVariant(base.order.id)} />
           <DeliverDialog {...base} open={is('deliver')} />
           <ReturnDialog {...base} open={is('return')} />

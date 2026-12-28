@@ -101,6 +101,7 @@ export function OrderPage({ id }: { id: string }) {
   const canWrite = can('orders.write');
   const call = actionState(order.actions, ORDER_ACTION.call, t);
   const cancel = actionState(order.actions, ORDER_ACTION.cancel, t);
+  const restore = actionState(order.actions, ORDER_ACTION.restore, t);
   const edit = actionState(order.actions, ORDER_ACTION.edit, t);
   // same rule as the server (PATCH items: new / confirmed / preparing, not sent): a cancelled parcel does not lock the items
   // any more, and the reason talks about items, not the address (full-test ORDERS-19)
@@ -164,9 +165,14 @@ export function OrderPage({ id }: { id: string }) {
           <Link href={`/orders/${order.id}/print`} className={buttonClass()} data-testid="print-order">
             {t('action.print')}
           </Link>
-          {cancel.present ? (
+          {cancel.present && order.status !== 'cancelled' ? (
             <Button className="!border-accent-alert/60 !text-accent-alert hover:!border-accent-alert" onClick={() => actions.run('cancel', order)} disabledReason={cancel.enabled ? undefined : cancel.reason} data-testid="cancel-order">
               {t('action.cancel')}
+            </Button>
+          ) : null}
+          {restore.present ? (
+            <Button variant="primary" onClick={() => actions.run('restore', order)} disabledReason={restore.enabled ? undefined : restore.reason} data-testid="restore-order">
+              {t('orders.restore.action')}
             </Button>
           ) : null}
           {/* journey J14-8 d (J05-11): a read-only order (delivered, cancelled, returned) has no « Appeler & confirmer » */}

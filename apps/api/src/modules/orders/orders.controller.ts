@@ -29,6 +29,7 @@ import {
   OrderStatusChangeSchema,
   OrdersQuerySchema,
   RecordPaymentSchema,
+  RestoreOrderSchema,
   ReturnOrderSchema,
   ShipManualSchema,
   UpdateOrderSchema,
@@ -55,6 +56,7 @@ class UpdateOrderDto extends createZodDto(UpdateOrderSchema) {}
 class OrderStatusChangeDto extends createZodDto(OrderStatusChangeSchema) {}
 class CancelOrderDto extends createZodDto(CancelOrderSchema) {}
 class DeliverOrderDto extends createZodDto(DeliverOrderSchema) {}
+class RestoreOrderDto extends createZodDto(RestoreOrderSchema) {}
 class ReturnOrderDto extends createZodDto(ReturnOrderSchema) {}
 class ShipManualDto extends createZodDto(ShipManualSchema) {}
 class CallLogDto extends createZodDto(CallLogSchema) {}
@@ -212,6 +214,15 @@ export class OrdersController {
   @Idempotent()
   cancel(@Id() id: string, @Body() dto: CancelOrderDto, @Req() req: any) {
     return this.workflow.cancel(id, dto, loc(req));
+  }
+
+  /** Owner request 28/12/2026: the only way out of « Annulée » — back to « Nouvelle », stock held again. */
+  @Post(':id/restore')
+  @HttpCode(200)
+  @RequirePermission('orders.write')
+  @Idempotent()
+  restore(@Id() id: string, @Body() dto: RestoreOrderDto, @Req() req: any) {
+    return this.workflow.restore(id, dto, loc(req));
   }
 
   @Post(':id/deliver')

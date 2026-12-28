@@ -7,13 +7,14 @@ import { randomBytes } from 'node:crypto';
 import { CancelReasonValues, FailureReasonValues, formatMoney, ORDER_BULK_STATUS_TARGETS, storedText, type CallLogInput, type CancelReasonName, type FailureReasonName, type OrderAddressInput, type OrderStatusName, type OrderView, type ShipmentStatusName, type RecordPaymentInput } from '@djaber/shared';
 import { prisma, TenantContext, type Order, type Prisma, type Tx } from '@djaber/db';
 import { AppException } from '../../core/errors/app.exception';
+import { algiersDay } from '../../core/time/algiers';
 import { runBulk, type BulkCtx } from '../../core/http/bulk';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { QueueOutbox } from '../../core/queue/queue.outbox';
 import type { CancellableOrder, OrderToolContext, ToolResult } from '../ai/tools/order-tools';
 import { withinWindow } from '../messaging/window-rules';
-import { aiCancelNote, codPlan, callPlan, checkEffectiveAt, checkTransition, isTerminal, remainingOf, statusHistoryReason, transitionPlan } from './order-rules';
+import { aiCancelNote, codPlan, callPlan, checkEffectiveAt, checkTransition, isTerminal, remainingOf, restoreRefusal, statusHistoryReason, transitionPlan } from './order-rules';
 import type { Actor } from './order-effects.service';
 export type LockedOrder = Locked;
 import { addressSnapshot, hasDeliveryAddress, stateOf } from './order.presenter';
@@ -221,6 +222,43 @@ export class OrderWorkflowService implements OnModuleInit {
   /** `POST /orders/:id/cancel { reason, note?, notifyCustomer? }` (409 DELIVERY_ORDER_ALREADY_SENT with a live courier parcel). */
   cancel(id: string, input: { reason: CancelReasonName; note?: string | null; notifyCustomer?: boolean; version?: number }, locale: string) {
     return this.run(id, input.version, locale, (tx, o) => this.transition(tx, o, 'cancelled', { actor: this.orders.actor(), reason: input.reason, note: input.note, notifyCustomer: input.notifyCustomer }));
+  }
+
+  /**
+   * `POST /orders/:id/restore { note? }` (owner request 28/12/2026, 04 §1.2 / §3) — undoes a cancellation: the order is
+   * « Nouvelle » again, whatever it was before, so nothing leaves by itself (no customer message, no parcel) and the shop
+   * confirms it again. Its units are held again (`422 ORDER_INSUFFICIENT_STOCK` when they were sold meanwhile); the payments
+   * removed by the cancellation do not come back — only what was received since (a late online payment) still counts.
+   */
+  restore(id: string, input: { note?: string | null; version?: number }, locale: string) {
+    return this.run(id, input.version, locale, async (tx, o) => {
+      const refusal = restoreRefusal(o);
+      if (refusal) throw refuse(refusal);
+      const actor = this.orders.actor();
+      const actorUserId = actor.type === 'user' ? actor.id : null;
+      await this.effects.holdStock(tx, { id: o.id, number: o.number, status: 'new' }, await this.orders.itemLines(tx, o.id), actorUserId);
+      const paid = await this.effects.recomputePaid(tx, o);
+      const updated = await tx.order.update({
+        where: { id: o.id },
+        data: { status: 'new', confirmationStatus: 'pending', deliveryStatus: 'not_sent', confirmedAt: null, cancelledAt: null, cancelReason: null, cancelNote: null, callbackAt: null, ...paid, version: { increment: 1 } },
+      });
+      const history = { orderId: o.id, actorType: actor.type, actorId: actor.id };
+      await tx.orderStatusHistory.create({ data: { ...history, field: 'status', from: 'cancelled', to: 'new', reason: input.note ?? null } });
+      if (o.confirmationStatus !== 'pending') await tx.orderStatusHistory.create({ data: { ...history, field: 'confirmationStatus', from: o.confirmationStatus, to: 'pending' } });
+      if (paid.paymentStatus !== o.paymentStatus) await tx.orderStatusHistory.create({ data: { ...history, field: 'paymentStatus', from: o.paymentStatus, to: paid.paymentStatus } });
+      await this.effects.recomputeClient(tx, o.clientId);
+      await this.effects.recoConversions(tx, o);
+      // the days already closed in the statistics counted the cancellation: they are computed again when read
+      const days = [...new Set([o.orderedAt, o.cancelledAt].filter((d): d is Date => !!d).map((d) => algiersDay(d)))];
+      await tx.dailyStat.deleteMany({ where: { workspaceId: o.workspaceId, day: { in: days.map((d) => new Date(`${d}T00:00:00.000Z`)) } } });
+      await this.effects.emitUpdated(tx, updated, ['status', 'confirmationStatus', 'paymentStatus', 'amountPaid', 'deliveryStatus']);
+      await this.effects.webhook(tx, 'order.status_changed', o.id, { from: 'cancelled', to: 'new', actorType: actor.type, reason: input.note ?? null });
+      await this.effects.sheets(tx, updated);
+      if (o.assigneeId && o.assigneeId !== actor.id) {
+        await this.effects.notify(tx, 'order_status_changed', { workspaceId: o.workspaceId, key: `order_status_changed:${o.id}:${updated.version}`, userIds: [o.assigneeId], data: { orderId: o.id, number: o.number, from: 'cancelled', to: 'new', actorType: actor.type } });
+      }
+      await this.effects.threadEvent(tx, o, 'order_restored', { orderId: o.id, number: o.number });
+    });
   }
 
   /** `POST /orders/:id/deliver { amountCollected?, reason?, deliveredAt? }` (COD rule; a different amount needs a reason). */

@@ -451,6 +451,45 @@ export function ReturnDialog({ order, open, onClose, onDone }: Props) {
 }
 
 /* ---------- Supprimer la commande (typed number, exact) ---------- */
+/* ---------- Restaurer une commande annulée (owner request 28/12/2026) ---------- */
+export function RestoreOrderDialog({ order, open, onClose, onDone }: Props) {
+  const t = useT();
+  const [note, setNote] = useState('');
+  useOnOpen(open, () => setNote(''));
+  const s = useDialogSubmit(() => ordersApi.restore(order.id, { note: note.trim() || null, version: order.version }));
+  const submit = async () => {
+    const r = await s.submit();
+    if (r === undefined) return;
+    toast(t('orders.restore.done', { number: order.number }));
+    await onDone(r);
+    onClose();
+  };
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => !o && !s.busy && onClose()}
+      title={t('orders.restore.title', { number: order.number })}
+      description={orderContext(t, order)}
+      closeLabel={t('action.close')}
+      size="md"
+      footer={<DialogFooter onClose={onClose} busy={s.busy} onSubmit={() => void submit()} label={t('orders.restore.action')} closeLabel={t('action.close')} />}
+    >
+      <div className="flex flex-col gap-4" data-testid="restore-dialog">
+        <ul className="flex list-disc flex-col gap-1.5 ps-5 text-[13px] text-text-secondary">
+          <li>{t('orders.restore.toNew')}</li>
+          <li>{t('orders.restore.stock')}</li>
+          <li>{t('orders.restore.payments')}</li>
+          <li>{t('orders.restore.customer')}</li>
+        </ul>
+        <Field label={t('common.noteOptional')} htmlFor="restore-note" error={s.fieldError('note')}>
+          <Input id="restore-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        {s.error ? <FormAlert>{s.error}</FormAlert> : null}
+      </div>
+    </Dialog>
+  );
+}
+
 export function DeleteOrderDialog({ order, open, onClose, onDone }: Props) {
   const t = useT();
   const [typed, setTyped] = useState('');

@@ -27,7 +27,8 @@ Enforced in the backend domain layer, never only in the UI. Each rule has a unit
 | `preparing` | shipped, delivered, cancelled | Operator+ |
 | `shipped` | delivered, returned | Operator+ or courier sync |
 | `delivered` | returned | Admin+ (and courier sync) |
-| `cancelled`, `returned` | — terminal | — |
+| `cancelled` | new, by « Restaurer la commande » only (`POST /orders/:id/restore`, owner request 28/12/2026) — terminal for every other action | Operator+ |
+| `returned` | — terminal | — |
 
 `shipped` = parcel created at a courier **or** marked shipped manually (creates a Shipment `provider=manual`, status `sent`, optional `trackingNumber`). Manual `→ delivered` without shipment sets `deliveryStatus=delivered`. Courier events never move an order backwards. Other transitions ⇒ `422 ORDER_INVALID_TRANSITION`; terminal ⇒ `422 ORDER_TERMINAL`. Every change appends `OrderStatusHistory`. Manual create may be `new` or `confirmed` (confirm fields validated).
 
@@ -99,6 +100,7 @@ Create: ≥ 1 item, client name, phone (validated). Confirm: + wilaya, commune, 
 | Order amount paid changed | — | auto `order` rows for this order replaced by one row for `amountPaid` | — | `order.paid` when paid |
 | Order → delivered (COD unpaid) | — | + income = total "(COD - delivered)" | recompute | customer msg, `order.delivered` |
 | Order → cancelled (any path) | + qty restored when it was taken (movement `return` reason `order_cancelled`); a `new` order only releases its reservation | auto rows removed; `amountPaid=0`, unpaid | recompute | customer msg, `order.status_changed` |
+| Cancelled order restored (28/12/2026) | the units are held again like a new order's (no movement; `ORDER_INSUFFICIENT_STOCK` ⇒ it stays cancelled) | nothing comes back: payments removed by the cancellation are recorded again by the shop; a payment received since still counts | recompute (count of cancellations, risk) | no customer message, no parcel; `order.status_changed { from: cancelled, to: new }`; line in the conversation. The order is « Nouvelle », confirmation « À appeler », cancel reason cleared (kept in the history) |
 | Order → returned | + qty restored when "return received" confirmed, movement `return` reason `order_returned` | auto income rows removed; + expense `shipping` = grid `returnPrice` (D27) for a **courier** parcel only — a self-delivered parcel (provider `manual`, or no parcel) books no return fee and no Caisse row unless the caller states one (journey J08r-3) | recompute | alert |
 | Order deleted (not `delivered`, no active parcel — §9) | restore if not already (movement `return` reason `order_cancelled`) | **auto** rows removed only (**fix**) | recompute | — |
 | Sale created / payment changed / deleted (unpaid only) | − (`out`, reason `sale`; conditional `quantity ≥ qty`, else `422 SALE_INSUFFICIENT_STOCK`) / — / + (`return`, reason `sale_cancelled`) | + income `sale` for paid; replaced; removed | recompute | — |

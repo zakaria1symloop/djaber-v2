@@ -90,9 +90,12 @@ test('row Actions ⌄ — state items from the server, greyed ones with their co
   await expect(menu).toBeVisible();
   const items = menu.getByRole('menuitem');
   expect(await items.count()).toBeGreaterThan(3);
-  // a disabled item is shown with its reason code (D42)
+  // a disabled item is shown with its reason in words, never a code (D42, full-test ORDERS-24)
   const disabled = menu.locator('[data-disabled]');
-  if ((await disabled.count()) > 0) await expect(menu).toContainText(/\([A-Z_]+\)/);
+  if ((await disabled.count()) > 0) {
+    await expect(menu).toContainText(/\S : \S/);
+    await expect(menu).not.toContainText(/\([A-Z]+_[A-Z_]+\)/);
+  }
   await page.keyboard.press('Escape');
   // "Ouvrir" leads to the order page
   await rowAction(page, o.b.id, /^Ouvrir/);

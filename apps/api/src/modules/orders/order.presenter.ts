@@ -8,7 +8,7 @@ import type { MerchantPermission } from '../../core/rbac/permission-matrix';
 import { thumbUrlOf } from '../catalog/product-image.util';
 import { presentShipment, type ShipmentRow } from '../delivery/shipment.presenter';
 import { channelRef } from '../channels/channel.service';
-import { allowedTargets, checkTransition, isTerminal, paymentLinkRefusal, recordPaymentRefusal, refundRefusal, remainingOf, type OrderState, type Refusal } from './order-rules';
+import { allowedTargets, checkTransition, isTerminal, paymentLinkRefusal, recordPaymentRefusal, refundRefusal, remainingOf, type OrderState, type Refusal, restoreRefusal } from './order-rules';
 
 const userRef = { select: { id: true, firstName: true, lastName: true, avatarUrl: true } } as const;
 export const ACTIVE_SHIPMENT = ['pending', 'sent', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered'] as const;
@@ -168,6 +168,8 @@ export const orderActions = (o: Pick<Order, 'status' | 'deliveryStatus' | 'confi
     act('change_status', 'orders.write', { reason: readOnly || !allowedTargets(state, role).length ? 'ORDER_TERMINAL' : null }),
     // no « Delete » hint on « Annuler » next to « Supprimer » (full-test ORDERS-24)
     act('cancel', 'orders.write', { reason: t('cancelled') }),
+    // owner request 28/12/2026: a cancelled order can come back (« Nouvelle »)
+    act('restore', 'orders.write', { reason: restoreRefusal(o), primary: true }),
     // journey J05r-6: any active parcel, the merchant's own delivery included (04 §9)
     act('delete', 'orders.money', { reason: o.status === 'delivered' ? 'ORDER_DELETE_DELIVERED' : activeShipment ? 'DELIVERY_ORDER_ALREADY_SENT' : null }),
     // M9 (PAY-02 / PAY-03, P2): online payment link and recorded refund — UX-060: the reason fits the order (nothing paid,

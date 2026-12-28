@@ -7364,5 +7364,14 @@
  "adminMod.ai.advice": "C'est un avis : la décision vous revient.",
  "adminMod.ai.by": "IA",
  "adminMod.panel.imageOpen": "Ouvrir l’image {n} en grand",
- "adminMod.panel.noPhoto": "Ce produit n’a aucune photo."
+ "adminMod.panel.noPhoto": "Ce produit n’a aucune photo.",
+  "orders.restore.action": "Restaurer la commande",
+  "orders.restore.hint": "STATUT → NOUVELLE",
+  "orders.restore.title": "Restaurer la commande #{number}",
+  "orders.restore.toNew": "La commande repasse « Nouvelle » : confirmez-la de nouveau pour la préparer.",
+  "orders.restore.stock": "Ses articles sont réservés à nouveau. S’il n’en reste pas assez, elle reste annulée.",
+  "orders.restore.payments": "Les paiements retirés à l’annulation ne reviennent pas : enregistrez-les à nouveau si besoin.",
+  "orders.restore.customer": "Le client ne reçoit aucun message maintenant.",
+  "orders.restore.done": "Commande #{number} restaurée",
+  "inbox.system.order_restored": "Commande {number} restaurée · {time}"
 }

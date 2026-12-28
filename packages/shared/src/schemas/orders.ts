@@ -224,6 +224,9 @@ export const CancelOrderSchema = z
   .object({ reason: z.enum(CancelReasonValues, { errorMap: () => ({ message: 'validation.required' }) }), note: emptyToNull(text(500)), notifyCustomer: z.boolean().optional(), version: z.number().int().min(1).optional() })
   .strict();
 export type CancelOrderInput = z.infer<typeof CancelOrderSchema>;
+/** `POST /orders/:id/restore` (owner request 28/12/2026) — a cancelled order comes back as « Nouvelle », to confirm again. */
+export const RestoreOrderSchema = z.object({ note: emptyToNull(text(500)), version: z.number().int().min(1).optional() }).strict();
+export type RestoreOrderInput = z.infer<typeof RestoreOrderSchema>;
 /** `POST /orders/:id/deliver` `[FIG DLG Marquer livrée manuellement]` — COD rule; `amountCollected ≠ total` needs `reason`. */
 export const DeliverOrderSchema = z
   .object({ amountCollected: money.optional(), reason: emptyToNull(text(500)), deliveredAt: instant.optional(), notifyCustomer: z.boolean().optional(), version: z.number().int().min(1).optional() })

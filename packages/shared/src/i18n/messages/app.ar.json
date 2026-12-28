@@ -7364,5 +7364,14 @@
  "adminMod.ai.advice": "هذا مجرد رأي: القرار لك.",
  "adminMod.ai.by": "الذكاء الاصطناعي",
  "adminMod.panel.imageOpen": "فتح الصورة {n} بالحجم الكامل",
- "adminMod.panel.noPhoto": "هذا المنتج بلا صور."
+ "adminMod.panel.noPhoto": "هذا المنتج بلا صور.",
+  "orders.restore.action": "استعادة الطلب",
+  "orders.restore.hint": "الحالة ← جديد",
+  "orders.restore.title": "استعادة الطلب #{number}",
+  "orders.restore.toNew": "يعود الطلب إلى « جديد »: أكّدوه من جديد لتحضيره.",
+  "orders.restore.stock": "تُحجز منتجاته من جديد. إذا لم تبقَ كمية كافية يبقى الطلب ملغى.",
+  "orders.restore.payments": "الدفعات المحذوفة عند الإلغاء لا تعود: سجّلوها من جديد عند الحاجة.",
+  "orders.restore.customer": "لا تصل أي رسالة إلى الزبون الآن.",
+  "orders.restore.done": "تمت استعادة الطلب #{number}",
+  "inbox.system.order_restored": "تمت استعادة الطلب {number} · {time}"
 }
