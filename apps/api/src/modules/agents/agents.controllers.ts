@@ -4,7 +4,7 @@
 // Literal sub-paths (`presets`, `generate`, `bulk/*`) are declared before `:id`.
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import type { AgentsQuery, AnalysisImportInput, CreateAgentInput, InsightsQuery, PlaygroundTurnInput, ResolveInsightInput, SetChannelAgentInput, UpdateAgentInput } from '@djaber/shared';
+import type { AgentsQuery, AnalysisImportInput, CreateAgentInput, InsightsQuery, PlaygroundTurnInput, ResolveInsightInput, ReviewInviteInput, SetChannelAgentInput, UpdateAgentInput } from '@djaber/shared';
 import { Audited, Public, RateLimit, RequirePermission, RequireVerifiedEmail } from '../../core/auth/decorators';
 import { PlaygroundService, serverTiming } from '../ai/playground.service';
 import type { UploadedFile as Incoming } from '../uploads/image-upload.service';
@@ -31,6 +31,7 @@ import {
   PlaygroundFlagDto,
   PlaygroundTurnDto,
   ResolveInsightDto,
+  ReviewInviteDto,
   SetChannelAgentDto,
   SharedTestMessageDto,
   TestLinkDto,
@@ -345,6 +346,14 @@ export class ChannelAgentController {
   @RequirePermission('channels.manage')
   setIcebreaker(@Id() id: string, @Body() dto: IcebreakerDto) {
     return this.pages.setIcebreaker(id, dto.text);
+  }
+
+  /** PV-DJABER-04 point 3: the page's invitation to review it, after a rating of 4 or 5. */
+  @Put(':id/review-invite')
+  @RequirePermission('channels.manage')
+  @Audited({ entity: 'Channel', action: 'channel.review_invite_set', idFrom: 'params.id' })
+  setReviewInvite(@Id() id: string, @Body() dto: ReviewInviteDto) {
+    return this.pages.setReviewInvite(id, dto as ReviewInviteInput);
   }
 
   @Post(':id/analysis')

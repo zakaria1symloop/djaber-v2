@@ -7,13 +7,15 @@
 // - The answer — a button, or a short answer right after the question (« 4 », « ٤ », « تقييم ٤ », « note 4 », « ⭐⭐⭐⭐ ») — is saved on
 //   the order, thanked, and the AI does not answer it.
 // - An agent whose `capabilities.reviewRequest` is false asks nothing (the option is on by default).
-// - PV-DJABER-02 D12 (22/12): after a rating of 4 or 5 the thank-you also invites the customer to review Djaber — one sentence, then
-//   each link the platform admin has set (Facebook page, Android app, iOS app: platform setting `review_links`), in the language of
-//   the thank-you. A link left empty is left out; no link set ⇒ the thank-you is exactly the text of before. 1 to 3: unchanged.
+// - PV-DJABER-04 point 3 (meeting 24/12, built 29/12) replaces D12 (22/12, the invitation to review Djaber with the links of the
+//   platform setting `review_links`, no longer sent to customers): after a rating of 4 or 5 the thank-you is followed by the page's
+//   own invitation — the text the merchant wrote for that page (« IA & agent » tab, switched on per page) with one link button,
+//   « Noter la page » (the Facebook page's reviews tab) or « Voir le profil » (the Instagram profile), in the language of the
+//   thank-you. Switched off, no text, or no link that can be built ⇒ the thank-you alone. 1 to 3: unchanged.
 import { Injectable } from '@nestjs/common';
-import { formatMessage, getMessages, reviewLinksSet, type AppLocale } from '@djaber/shared';
-import { Prisma, type Conversation, type Message, type Order, type Tx } from '@djaber/db';
-import { OutboundSendService } from './outbound-send.service';
+import { getMessages, pageReviewUrl, type AppLocale } from '@djaber/shared';
+import { Prisma, type Channel, type Conversation, type Message, type Order, type Tx } from '@djaber/db';
+import { OutboundSendService, waitForOf } from './outbound-send.service';
 
 const DAY_MS = 86_400_000;
 const PENDING_DAYS = 30;
@@ -39,18 +41,19 @@ export const ratingOf = (m: Pick<Message, 'text' | 'payload'>): { orderId: strin
   const d = digit[1]!;
   return { orderId: null, rating: ARABIC_DIGITS.includes(d) ? ARABIC_DIGITS.indexOf(d) : Number(d) };
 };
-/** D12: the ratings whose thank-you carries the invitation to review Djaber. */
+/** PV-DJABER-04 point 3: the ratings whose thank-you is followed by the page's invitation to review it. */
 export const REVIEW_INVITE_MIN = 4;
+type InvitingPage = Pick<Channel, 'platform' | 'externalId' | 'name' | 'reviewInviteEnabled' | 'reviewInviteText'>;
 /**
- * D12 — the lines written under the thank-you of a rating: the sentence of invitation, then one line per link that is set (the
- * platform setting `review_links` as stored). Null when the rating is under 4 or no link is set: nothing is added.
+ * PV-DJABER-04 point 3 — the page's invitation: its text as the merchant wrote it and one link button, labelled in `locale` (the
+ * language of the thank-you). Null when the page has it switched off, has no text, or no link can be built: nothing is sent.
  */
-export const reviewInvite = (rating: number, links: unknown, locale: AppLocale): string | null => {
-  if (!(rating >= REVIEW_INVITE_MIN)) return null;
-  const set = reviewLinksSet(links);
-  if (!set.length) return null;
-  const m = getMessages(locale);
-  return [m['customer.reviewInvite'], ...set.map(({ key, url }) => formatMessage(m[`customer.reviewInvite.${key}`] ?? '{url}', { url }, locale))].join('\n');
+export const pageReviewInvite = (page: InvitingPage, locale: AppLocale): { text: string; button: { title: string; url: string } } | null => {
+  const text = page.reviewInviteText?.trim();
+  const url = pageReviewUrl(page);
+  if (!page.reviewInviteEnabled || !text || !url) return null;
+  const title = getMessages(locale)[`customer.pageReviewInvite.${page.platform === 'instagram' ? 'instagram' : 'facebook'}`]!;
+  return { text, button: { title, url } };
 };
 type ReviewOrder = Pick<Order, 'id' | 'number' | 'conversationId' | 'reviewAskedAt' | 'reviewAnsweredAt'>;
 
@@ -120,10 +123,18 @@ export class OrderReviewService {
     // a second tap keeps the first answer, without a second thanks
     if (order.reviewAnsweredAt) return true;
     await tx.order.update({ where: { id: order.id }, data: { reviewRating: r.rating, reviewAnsweredAt: new Date(), reviewPendingAt: null } });
-    // D12: a happy customer (4 or 5) is also invited to review Djaber, with the links the platform admin has set
-    const links = r.rating >= REVIEW_INVITE_MIN ? (await tx.platformSetting.findUnique({ where: { key: 'review_links' }, select: { value: true } }))?.value : null;
-    await this.outbound.sendSystemText(conv.id, r.rating >= 4 ? 'reviewThanks' : 'reviewThanksLow', { number: order.number }, { tx, kind: 'transactional', append: (locale) => reviewInvite(r.rating, links, locale) });
+    const thanks = await this.outbound.sendSystemText(conv.id, r.rating >= REVIEW_INVITE_MIN ? 'reviewThanks' : 'reviewThanksLow', { number: order.number }, { tx, kind: 'transactional' });
+    // PV-DJABER-04 point 3: a happy customer (4 or 5) is then invited to review the page, when the merchant switched it on
+    if (r.rating >= REVIEW_INVITE_MIN) await this.invite(tx, conv.id, thanks?.id ?? null);
     return true;
+  }
+
+  /** The page's invitation, sent once the thank-you `after` is sent (it reaches the customer second). */
+  private async invite(tx: Tx, conversationId: string, after: string | null) {
+    const conv = await tx.conversation.findFirst({ where: { id: conversationId }, select: { channel: { select: { platform: true, externalId: true, name: true, reviewInviteEnabled: true, reviewInviteText: true } } } });
+    const invite = conv ? pageReviewInvite(conv.channel, await this.outbound.customerLocale(tx, conversationId)) : null;
+    if (!invite) return;
+    await this.outbound.store(tx, conversationId, { author: 'system', kind: 'transactional', text: invite.text, payload: { templateKey: 'pageReviewInvite', linkButtons: [invite.button], ...waitForOf([after]) } });
   }
 
   /** A bare « 4 »: only right after the question (the page's last message is it) for an order not answered yet. */

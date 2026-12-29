@@ -136,3 +136,14 @@ export const eventsQuery = (kinds: readonly ChannelEventKind[], period: HistoryP
 
 /** "ID 1049…82": the Meta id of the page, shortened for the header line. */
 export const shortExternalId = (id: string) => (id.length > 8 ? `${id.slice(0, 4)}…${id.slice(-2)}` : id);
+
+/* ---------- review invitation of a page (PV-DJABER-04 point 3) ---------- */
+/**
+ * The card « Invitation à noter la page »: no text, no invitation — an empty text turns the switch off (and greys it, Houssem 29/12);
+ * `dirty` when the text or the switch differs from what is saved; more than `max` characters cannot be saved.
+ */
+export const reviewInviteForm = (f: { on: boolean; text: string; savedOn: boolean; savedText: string; max: number }) => {
+  const empty = !f.text.trim();
+  const active = f.on && !empty;
+  return { empty, active, dirty: f.text.trim() !== f.savedText.trim() || active !== f.savedOn, tooLong: f.text.trim().length > f.max };
+};

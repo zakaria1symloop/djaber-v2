@@ -1,10 +1,11 @@
 'use client';
 // /channels/[id]/ai — Figma "CHN-07b — … IA & agent": the agent that answers on this page with "Changer ⌄" /
 // "Détacher" (or none: "Rattacher un agent" / "Créer un agent"), the icebreaker of the page, and the welcome message
-// sent before the first AI reply (workspace system message `welcome`, edited in Settings › Messages système).
-// `PUT /channels/:id/agent` (move confirmation in `link-agent.tsx`), `PUT /channels/:id/icebreaker`.
-import { Button, buttonClass, Card, ConfirmDialog, FormAlert, Ltr, StatusPill, Textarea, toast } from '@djaber/ui';
-import type { AppLocale } from '@djaber/shared';
+// sent before the first AI reply (workspace system message `welcome`, edited in Settings › Messages système), and under it the
+// page's invitation to review it after a rating of 4 or 5 (PV-DJABER-04 point 3).
+// `PUT /channels/:id/agent` (move confirmation in `link-agent.tsx`), `PUT /channels/:id/icebreaker`, `PUT /channels/:id/review-invite`.
+import { Button, buttonClass, Card, ConfirmDialog, FormAlert, Ltr, StatusPill, Switch, Textarea, toast } from '@djaber/ui';
+import { REVIEW_INVITE_TEXT_MAX, type AppLocale } from '@djaber/shared';
 import { Bot, ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from '@/i18n/navigation';
@@ -12,6 +13,7 @@ import { errorMessage, useLeaveGuard } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { channelsApi, useChannelsRefresh } from '../api';
+import { reviewInviteForm } from '../logic';
 import { useChannelPage } from './channel-shell';
 
 export const ICEBREAKER_MAX = 300;
@@ -117,23 +119,173 @@ export function ChannelAi() {
         onConfirm={() => void link.link(c, null).then(() => setDetach(false))}
       />
 
-      <Card className="flex flex-col gap-3 p-4" data-testid="channel-welcome">
-        <h2 className="ts-title">{t('channels.ai.welcome.title')}</h2>
-        {welcome ? (
-          <blockquote dir="auto" className="rounded-card border border-line-edge bg-ink-raised px-3.5 py-3 text-[13px]">
-            {welcome}
-          </blockquote>
-        ) : (
-          <p className="text-[13px] text-text-muted">{t('channels.ai.welcome.empty')}</p>
-        )}
-        <p className="ts-label-meta text-text-muted">{t('channels.ai.welcome.note')}</p>
-        {can('workspace.settings') ? (
-          <Link href="/settings/system-messages" className={buttonClass({ size: 'sm', className: 'w-fit' })}>
-            {t('channels.ai.welcome.edit')}
-          </Link>
-        ) : null}
-      </Card>
+      <div className="flex min-w-0 flex-col gap-5">
+        <Card className="flex flex-col gap-3 p-4" data-testid="channel-welcome">
+          <h2 className="ts-title">{t('channels.ai.welcome.title')}</h2>
+          {welcome ? (
+            <blockquote dir="auto" className="rounded-card border border-line-edge bg-ink-raised px-3.5 py-3 text-[13px]">
+              {welcome}
+            </blockquote>
+          ) : (
+            <p className="text-[13px] text-text-muted">{t('channels.ai.welcome.empty')}</p>
+          )}
+          <p className="ts-label-meta text-text-muted">{t('channels.ai.welcome.note')}</p>
+          {can('workspace.settings') ? (
+            <Link href="/settings/system-messages" className={buttonClass({ size: 'sm', className: 'w-fit' })}>
+              {t('channels.ai.welcome.edit')}
+            </Link>
+          ) : null}
+        </Card>
+        <ReviewInviteCard
+          key={c.id}
+          channelId={c.id}
+          pageName={c.name}
+          platform={c.platform}
+          enabled={c.reviewInvite.enabled}
+          value={c.reviewInvite.text ?? ''}
+          url={c.reviewInvite.url}
+          manage={manage}
+          lockedReason={lockedReason}
+        />
+      </div>
     </div>
+  );
+}
+
+/**
+ * PV-DJABER-04 point 3 — the page's invitation to review it: after a rating of 4 or 5 the customer gets, right after the thank-you,
+ * this text with a « Noter la page » (Facebook: reviews tab) or « Voir le profil » (Instagram: profile) button. ≤ 500 characters;
+ * the switch stays off while the text is empty (Houssem 29/12).
+ */
+function ReviewInviteCard({
+  channelId,
+  pageName,
+  platform,
+  enabled,
+  value,
+  url,
+  manage,
+  lockedReason,
+}: {
+  channelId: string;
+  pageName: string;
+  platform: 'facebook' | 'instagram';
+  enabled: boolean;
+  value: string;
+  url: string | null;
+  manage: boolean;
+  lockedReason?: string;
+}) {
+  const t = useT();
+  const refresh = useChannelsRefresh();
+  const [text, setText] = useState(value);
+  const [on, setOn] = useState(enabled);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setText(value), [value]);
+  useEffect(() => setOn(enabled), [enabled]);
+  // no text, no invitation: emptying the text turns the switch off
+  const { empty, active, dirty, tooLong } = reviewInviteForm({ on, text, savedOn: enabled, savedText: value, max: REVIEW_INVITE_TEXT_MAX });
+  const { guard } = useLeaveGuard(manage && dirty && !pending, pageName);
+  const button = t(`customer.pageReviewInvite.${platform}`);
+  const save = async () => {
+    setPending(true);
+    setError(null);
+    try {
+      await channelsApi.setReviewInvite(channelId, { enabled: active, text: text.trim() });
+      await refresh(channelId);
+      toast(t('channels.reviewInvite.saved'));
+    } catch (e) {
+      setError(errorMessage(e, t));
+    } finally {
+      setPending(false);
+    }
+  };
+  const preview = (body: string) => (
+    <div className="flex flex-col gap-2" data-testid="review-invite-preview">
+      <span className="ts-label-meta text-text-muted">{t('channels.reviewInvite.preview')}</span>
+      <div className="flex flex-col overflow-hidden rounded-card border border-line-edge bg-ink-raised text-[13px]">
+        <p dir="auto" className="whitespace-pre-wrap px-3.5 py-3">
+          {body}
+        </p>
+        <span className="border-t border-line-edge px-3.5 py-2 text-center font-medium text-accent-inbound" data-testid="review-invite-button">
+          {button}
+        </span>
+      </div>
+      {url ? (
+        <p className="ts-label-meta text-text-muted" data-testid="review-invite-url">
+          {t('channels.reviewInvite.opens')}{' '}
+          <a href={url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+            <Ltr>{url}</Ltr>
+          </a>
+        </p>
+      ) : null}
+    </div>
+  );
+  return (
+    <Card className="flex flex-col gap-3 p-4" data-testid="channel-review-invite">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="ts-title">{t('channels.reviewInvite.title')}</h2>
+          <p className="mt-1 text-[13px] text-text-secondary">{t('channels.reviewInvite.description')}</p>
+        </div>
+        {manage ? (
+          <span title={lockedReason ?? (empty ? t('channels.reviewInvite.locked') : undefined)} data-testid="review-invite-switch">
+            <Switch checked={active} onCheckedChange={setOn} label={t('channels.reviewInvite.switch')} disabled={pending || !!lockedReason || empty} />
+          </span>
+        ) : null}
+      </div>
+      {manage ? (
+        <>
+          {empty ? <p className="ts-label-meta text-text-muted">{t('channels.reviewInvite.locked')}</p> : null}
+          <Textarea
+            dir="auto"
+            aria-label={t('channels.reviewInvite.title')}
+            aria-invalid={tooLong || undefined}
+            value={text}
+            disabled={pending || !!lockedReason}
+            title={lockedReason}
+            placeholder={t('channels.reviewInvite.placeholder')}
+            onChange={(e) => setText(e.target.value)}
+            className="min-h-24"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`ts-label-meta tabular-nums ${tooLong ? 'text-accent-alert' : 'text-text-muted'}`} data-testid="review-invite-count">
+              <Ltr>
+                {text.trim().length} / {REVIEW_INVITE_TEXT_MAX}
+              </Ltr>
+            </span>
+            <span className="flex-1" />
+            {dirty ? (
+              <Button size="sm" variant="ghost" onClick={() => (setText(value), setOn(enabled), setError(null))} disabled={pending} data-testid="review-invite-cancel">
+                {t('action.cancel')}
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => void save()}
+              loading={pending}
+              disabled={!dirty}
+              disabledReason={lockedReason ?? (tooLong ? t('validation.length', { max: REVIEW_INVITE_TEXT_MAX }) : undefined)}
+              data-testid="review-invite-save"
+            >
+              {t('action.save')}
+            </Button>
+          </div>
+          {error ? <FormAlert>{error}</FormAlert> : null}
+          {!empty ? preview(text.trim()) : null}
+          {guard}
+        </>
+      ) : value ? (
+        <>
+          <p className={`ts-label-meta ${enabled ? 'text-signal-live' : 'text-text-muted'}`}>{t(enabled ? 'channels.reviewInvite.on' : 'channels.reviewInvite.off')}</p>
+          {preview(value)}
+        </>
+      ) : (
+        <p className="text-[13px] text-text-muted">{t('channels.reviewInvite.empty')}</p>
+      )}
+    </Card>
   );
 }
 

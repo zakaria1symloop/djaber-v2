@@ -1,6 +1,6 @@
 // PV-DJABER-02 D5 (CDC §12.1, §2.3): the review question after delivery — the rating a customer message gives, the buttons sent to Meta.
-import { getMessages } from '@djaber/shared';
-import { ratingOf, reviewButtons, reviewInvite } from './order-review.service';
+import { getMessages, pageReviewUrl } from '@djaber/shared';
+import { pageReviewInvite, ratingOf, reviewButtons } from './order-review.service';
 import { OutboundSendService } from './outbound-send.service';
 
 const ORDER = '01a1c5a8-9952-730e-8521-40c9e3c81a52';
@@ -33,39 +33,47 @@ describe('order review (D5)', () => {
   });
 });
 
-// PV-DJABER-02 D12 (22/12): after 4 or 5 stars the thank-you also invites the customer to review Djaber, with the links the admin set
-describe('invitation to review Djaber (D12)', () => {
-  const FB = 'https://www.facebook.com/djaber.ai/reviews';
-  const ANDROID = 'https://play.google.com/store/apps/details?id=ai.djaber.app';
-  const IOS = 'https://apps.apple.com/dz/app/djaber/id6471234567';
-  const all = { facebookUrl: FB, androidUrl: ANDROID, iosUrl: IOS };
+// PV-DJABER-04 point 3 (24/12, built 29/12) — replaces D12 (Djaber's own review links): after 4 or 5 stars the thank-you is followed by
+// the page's own invitation, the text the merchant wrote for that page with one link button (Facebook reviews tab / Instagram profile)
+describe('invitation to review the page (PV-DJABER-04 point 3)', () => {
+  const FB_URL = 'https://www.facebook.com/104455667788990/reviews';
+  const IG_URL = 'https://www.instagram.com/boutique.yasmine/';
+  const TEXT = 'Merci ! Laissez-nous une note sur notre page 🙏';
+  const FB_PAGE = { platform: 'facebook' as const, externalId: '104455667788990', name: 'Boutique Yasmine', reviewInviteEnabled: true, reviewInviteText: `  ${TEXT}  ` };
+  const IG_PAGE = { ...FB_PAGE, platform: 'instagram' as const, externalId: '17841400000000001', name: '@boutique.yasmine' };
 
-  it('ratings 4 and 5 get the invitation; 1, 2 and 3 never do', () => {
-    for (const rating of [4, 5]) expect([rating, reviewInvite(rating, all, 'fr')]).toEqual([rating, `Vous pouvez aussi donner votre avis sur Djaber :\nPage Facebook : ${FB}\nApplication Android : ${ANDROID}\nApplication iPhone : ${IOS}`]);
-    for (const rating of [1, 2, 3, 0, Number.NaN]) expect([rating, reviewInvite(rating, all, 'fr')]).toEqual([rating, null]);
+  it('the page link: the Facebook reviews tab, the Instagram profile from the « @username » name, else none', () => {
+    expect(pageReviewUrl(FB_PAGE)).toBe(FB_URL);
+    expect(pageReviewUrl({ ...FB_PAGE, externalId: '104455667788990#legacy' })).toBe(FB_URL);
+    expect(pageReviewUrl(IG_PAGE)).toBe(IG_URL);
+    for (const name of ['Boutique Yasmine', '@', '@boutique yasmine', '@a/b', '@' + 'x'.repeat(31)]) expect([name, pageReviewUrl({ ...IG_PAGE, name })]).toEqual([name, null]);
+    expect(pageReviewUrl({ ...FB_PAGE, externalId: 'abc' })).toBeNull();
   });
-  it('a link left empty is left out; the three empty, or nothing stored ⇒ no invitation at all', () => {
-    expect(reviewInvite(5, { facebookUrl: '', androidUrl: ANDROID, iosUrl: '' }, 'fr')).toBe(`Vous pouvez aussi donner votre avis sur Djaber :\nApplication Android : ${ANDROID}`);
-    expect(reviewInvite(5, { facebookUrl: FB, androidUrl: '  ', iosUrl: IOS }, 'en')).toBe(`You can also review Djaber:\nFacebook page: ${FB}\niPhone app: ${IOS}`);
-    for (const none of [{ facebookUrl: '', androidUrl: '', iosUrl: '' }, {}, null, undefined, 'x']) expect(reviewInvite(5, none, 'fr')).toBeNull();
+  it('the text as the merchant wrote it (trimmed) and one button: « Noter la page » on Facebook, « Voir le profil » on Instagram, in the language of the thank-you', () => {
+    expect(pageReviewInvite(FB_PAGE, 'fr')).toEqual({ text: TEXT, button: { title: 'Noter la page', url: FB_URL } });
+    expect(pageReviewInvite(IG_PAGE, 'fr')!.button).toEqual({ title: 'Voir le profil', url: IG_URL });
+    expect(pageReviewInvite(FB_PAGE, 'en')!.button.title).toBe('Rate the page');
+    expect(pageReviewInvite(IG_PAGE, 'ar')!.button.title).toBe('عرض الملف الشخصي');
+    // the merchant's text is never translated
+    expect(pageReviewInvite(FB_PAGE, 'ar')!.text).toBe(TEXT);
   });
-  it('a stored value that is not an https link never reaches the customer', () => {
-    expect(reviewInvite(5, { facebookUrl: 'http://facebook.com/djaber', androidUrl: 'javascript:alert(1)', iosUrl: 7 }, 'fr')).toBeNull();
-    expect(reviewInvite(4, { facebookUrl: 'facebook.com/djaber', androidUrl: ANDROID }, 'fr')).toBe(`Vous pouvez aussi donner votre avis sur Djaber :\nApplication Android : ${ANDROID}`);
+  it('switched off, no text, or no link ⇒ nothing is sent', () => {
+    expect(pageReviewInvite({ ...FB_PAGE, reviewInviteEnabled: false }, 'fr')).toBeNull();
+    for (const reviewInviteText of [null, '', '   ']) expect(pageReviewInvite({ ...FB_PAGE, reviewInviteText }, 'fr')).toBeNull();
+    expect(pageReviewInvite({ ...IG_PAGE, name: 'Boutique Yasmine' }, 'fr')).toBeNull();
   });
-  it('written in the language of the thank-you; in Arabic each link stands alone on its line (it reads left to right)', () => {
-    expect(reviewInvite(5, all, 'ar')).toBe(`يمكنك أيضًا تقييم Djaber:\nصفحة فيسبوك:\n${FB}\nتطبيق أندرويد:\n${ANDROID}\nتطبيق آيفون:\n${IOS}`);
-    expect(reviewInvite(5, all, 'ar')!.split('\n').filter((l) => l.startsWith('https://'))).toEqual([FB, ANDROID, IOS]);
+  it('the button labels exist in the three languages and fit Meta (20 characters)', () => {
+    for (const locale of ['fr', 'ar', 'en'] as const)
+      for (const k of ['facebook', 'instagram']) {
+        const title = getMessages(locale)[`customer.pageReviewInvite.${k}`];
+        expect([locale, k, !!title && title.length <= 20]).toEqual([locale, k, true]);
+      }
   });
-  it('the texts exist in the three languages and each link line carries its address', () => {
-    for (const locale of ['fr', 'ar', 'en'] as const) {
-      const m = getMessages(locale);
-      expect(m['customer.reviewInvite']).toBeTruthy();
-      for (const k of ['facebookUrl', 'androidUrl', 'iosUrl']) expect([locale, k, m[`customer.reviewInvite.${k}`]?.includes('{url}')]).toEqual([locale, k, true]);
-    }
-  });
-  it('an address keeps its digits in an Arabic message (the rule that joins « 2 000 » leaves a link alone)', () => {
-    const text = `شكرًا على رأيك!\n\n${reviewInvite(5, all, 'ar')}`;
-    expect(OutboundSendService.partsOf({ text, attachments: [], type: 'text', payload: { templateKey: 'reviewThanks' } } as never)).toEqual([{ kind: 'text', text }]);
+  it('the stored invitation goes to Meta as one button template; an Arabic text keeps its numbers as a plain text does', () => {
+    const linkButtons = [{ title: 'Noter la page', url: FB_URL }];
+    expect(OutboundSendService.partsOf({ text: TEXT, attachments: [], type: 'text', payload: { templateKey: 'pageReviewInvite', linkButtons } } as never)).toEqual([{ kind: 'button', text: TEXT, buttons: linkButtons }]);
+    const ar = 'خصم 2 000 دج';
+    const [plain] = OutboundSendService.partsOf({ text: ar, attachments: [], type: 'text', payload: null } as never);
+    expect(OutboundSendService.partsOf({ text: ar, attachments: [], type: 'text', payload: { linkButtons } } as never)).toEqual([{ kind: 'button', text: (plain as { text: string }).text, buttons: linkButtons }]);
   });
 });

@@ -226,6 +226,7 @@ type ChannelStatus = 'active'|'paused'|'pending_review'|'needs_reconnect'|'disab
 type ChannelDto = {
   id: string; platform: 'facebook'|'instagram'; externalId: string; name: string; avatarUrl: string | null; followersCount: number | null;
   status: ChannelStatus; pausedReason: 'manual'|'plan'|null; parentChannelId: string | null; agent: AgentRef | null; icebreaker: string | null;
+  reviewInvite: { enabled: boolean; text: string | null; url: string | null }; // PV-DJABER-04 point 3: url = Facebook reviews tab / Instagram profile, null when none
   counts: { conversations: number; active: number; needsHuman: number; unread: number; messages7d: number; inbound7d: number; productsInScope: number };
   health: { webhookSubscribed: boolean; tokenValid: boolean; tokenCheckedAt: string | null; permissions: Record<string, 'granted'|'pending'|'missing'>; lastInboundAt: string | null; lastSyncAt: string | null };
   connectedAt: string; connectedBy: UserRef; actions: ActionDescriptor[];
@@ -718,3 +719,11 @@ Every route is `@Platform()` + `@RequirePlatformRole(<key>)`; reads only unless 
 | `GET /orders/:id/stores` | `orders.read` | `OrderStoreRefDto[]` |
 | `POST /store-sync/hello` | public, signed (`x-djaber-connection`, `x-djaber-signature`) | `StoreHelloSchema` → `{ connected, name }`; 401 `STORE_AUTH_FAILED`, 422 `STORE_CURRENCY_UNSUPPORTED` |
 | `POST /store-sync/ring` | public, signed | `{}` → `{ ok }`: something changed in the shop |
+
+### PV-DJABER-04 point 3 (24/12, built 29/12) — the page's invitation to review it
+
+| Route | Permission | Body → answer |
+|---|---|---|
+| `PUT /channels/:id/review-invite` | `channels.manage` | `{ enabled: boolean, text: string ≤ 500 }` → `ChannelDto`; `enabled` without a text ⇒ 422 `validation.required` (`text`); empty text clears it; audited `channel.review_invite_set` |
+
+After a rating of 4 or 5 (PV-DJABER-02 D5), the thank-you is followed by the page's text with one link button (Meta button template): « Noter la page » → the Facebook page's reviews tab, « Voir le profil » → the Instagram profile (read from the page name « @username »). Switched off, no text or no link ⇒ the thank-you alone. The Djaber review links (`review_links`, D12) are no longer sent to customers.

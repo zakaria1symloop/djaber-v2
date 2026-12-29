@@ -30,7 +30,9 @@ export type MetaOutgoing =
   | { kind: 'text'; text: string; quickReplies?: { title: string; payload: string }[] }
   | { kind: 'attachment'; type: 'image' | 'audio' | 'video' | 'file'; url: string }
   /** MSG-07 product cards: generic template, one element per product / picture, postback buttons (PV 09/11) */
-  | { kind: 'generic'; elements: { title: string; subtitle?: string; imageUrl?: string; buttons: { title: string; payload: string }[] }[] };
+  | { kind: 'generic'; elements: { title: string; subtitle?: string; imageUrl?: string; buttons: { title: string; payload: string }[] }[] }
+  /** PV-DJABER-04 point 3: a text (640 characters at most) with link buttons under it (button template, `web_url`, 1 to 3) */
+  | { kind: 'button'; text: string; buttons: { title: string; url: string }[] };
 export type MetaSendInput = { recipientId: string; message: MetaOutgoing; messagingType: MetaMessagingType; tag?: MetaTag };
 export type MetaSendResult = { messageId: string; recipientId: string | null };
 

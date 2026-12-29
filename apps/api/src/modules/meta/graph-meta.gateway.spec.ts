@@ -241,6 +241,20 @@ describe('send API (05 §1.4)', () => {
     });
   });
 
+  it('PV-DJABER-04 point 3: a text with link buttons goes as the button template (web_url), on Messenger and on Instagram', async () => {
+    net.reply({ json: fx.sendOk }, { json: fx.sendOk });
+    const message = { kind: 'button' as const, text: 'Merci ! Laissez-nous une note 🙏', buttons: [{ title: 'Noter la page', url: 'https://www.facebook.com/104455667788990/reviews' }] };
+    await graph.send(page, { recipientId, message, messagingType: 'RESPONSE' });
+    await graph.send(igLogin, { recipientId, message: { ...message, buttons: [{ title: 'Voir le profil', url: 'https://www.instagram.com/boutique.yasmine/' }] }, messagingType: 'RESPONSE' });
+    expect(bodyOf(0)).toEqual({
+      recipient: { id: recipientId },
+      messaging_type: 'RESPONSE',
+      message: { attachment: { type: 'template', payload: { template_type: 'button', text: 'Merci ! Laissez-nous une note 🙏', buttons: [{ type: 'web_url', url: 'https://www.facebook.com/104455667788990/reviews', title: 'Noter la page' }] } } },
+    });
+    expect(net.calls[1]!.url).toBe('https://graph.instagram.com/v21.0/me/messages');
+    expect(bodyOf(1).message.attachment.payload.buttons).toEqual([{ type: 'web_url', url: 'https://www.instagram.com/boutique.yasmine/', title: 'Voir le profil' }]);
+  });
+
   it('Instagram: Business Login tokens use graph.instagram.com with a bearer; linked accounts use the page token; tags are never sent', async () => {
     net.reply({ json: fx.sendOk }, { json: fx.sendOk });
     await graph.send(igLogin, { recipientId, message: { kind: 'text', text: 'Salam' }, messagingType: 'RESPONSE' });
@@ -298,6 +312,13 @@ describe('history, page info, insights (05 §1.6)', () => {
     expect(await graph.insights(page)).toEqual([{ key: 'page_messages_total_messaging_connections', value: 418 }, { key: 'page_fans', value: 15230 }]);
     expect(path(net.calls[1]!.url)).toBe('https://graph.facebook.com/v21.0/104455667788990/insights');
     expect(q(net.calls[1]!.url)).toEqual({ metric: 'page_messages_total_messaging_connections,page_fans', period: 'day', access_token: fx.TOKENS.page });
+  });
+
+  it('Instagram page info keeps the « @username » name given at connect (PV-DJABER-04 point 3: the profile link is read from it)', async () => {
+    net.reply({ json: { name: 'Boutique Yasmine', username: 'boutique.yasmine', followers_count: 860 } }, { json: { name: 'Boutique Yasmine' } });
+    expect(await graph.pageInfo(igLogin)).toEqual({ name: '@boutique.yasmine', avatarUrl: null, followersCount: 860 });
+    // no user name from Meta: the display name, as before
+    expect((await graph.pageInfo(igViaPage)).name).toBe('Boutique Yasmine');
   });
 
   it('media download: Meta CDN hosts only, over https', async () => {

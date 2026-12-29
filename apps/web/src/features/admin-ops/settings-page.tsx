@@ -270,7 +270,7 @@ export function SettingsPage() {
           <div className="flex min-w-0 flex-col gap-5">
             <ModerationPolicyPanel value={formManualReview} onChange={setManualReview} ai={formAiPolicy} onAi={setAiPolicy} error={errors.policy} />
             <LegalPanel docs={settings.data.legal} contacts={formContacts} onContacts={editContacts} error={errors.contacts} fieldErrors={errors} />
-            <ReviewLinksPanel value={formReviewLinks} onChange={editReviewLinks} error={errors.reviewLinks} fieldErrors={errors} />
+            {REVIEW_LINKS_SHOWN ? <ReviewLinksPanel value={formReviewLinks} onChange={editReviewLinks} error={errors.reviewLinks} fieldErrors={errors} /> : null}
             <MetaPanel permissions={settings.data.metaPermissions} />
             <ProvidersPanel providers={settings.data.providers} />
             <LimitsPanel value={formLimits} onChange={editLimits} error={errors.limits} fieldErrors={errors} />
@@ -606,6 +606,12 @@ function LegalPanel({ docs, contacts, onContacts, error, fieldErrors }: { docs: 
 }
 
 /* ---------- Reviews of Djaber (PV-DJABER-02 D12): the links sent with the thank-you of a 4 or 5-star rating ---------- */
+/**
+ * Direction decision 29/12/2026 (PV-DJABER-04 point 3): the three « Avis sur Djaber » links are disabled for now — customers no longer
+ * get them (each shop invites to review its own page), the apps are not ready, and rating the apps will be asked of merchants. The
+ * panel is hidden on both admin screens; the stored setting and its route are kept, ready to show again.
+ */
+export const REVIEW_LINKS_SHOWN = false;
 export function ReviewLinksPanel({ value, onChange, error, fieldErrors }: { value: ReviewLinks; onChange: (v: ReviewLinks) => void; error?: string; fieldErrors: Record<string, string> }) {
   const t = useT();
   const write = useWrite('admin.settings.write');

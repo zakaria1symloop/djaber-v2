@@ -37,6 +37,7 @@
  "bo.journal.action.channel.disconnect": "فصل صفحة",
  "bo.journal.action.channel.enable": "إعادة تفعيل صفحة",
  "bo.journal.action.channel.force_release": "تحرير الصفحة",
+ "bo.journal.action.channel.review_invite_set": "تعديل دعوة تقييم الصفحة",
  "bo.journal.action.channel.status": "تم تغيير حالة الصفحة",
  "bo.journal.action.client.risk": "تم تغيير مستوى خطر الزبون",
  "bo.journal.action.cms.create": "تم إنشاء محتوى",

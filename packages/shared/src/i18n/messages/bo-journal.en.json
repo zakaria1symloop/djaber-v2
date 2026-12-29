@@ -37,6 +37,7 @@
  "bo.journal.action.channel.disconnect": "Page disconnected",
  "bo.journal.action.channel.enable": "Page switched back on",
  "bo.journal.action.channel.force_release": "Page released",
+ "bo.journal.action.channel.review_invite_set": "Page review invitation changed",
  "bo.journal.action.channel.status": "Page state changed",
  "bo.journal.action.client.risk": "Customer risk level changed",
  "bo.journal.action.cms.create": "Content created",

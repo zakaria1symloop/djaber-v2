@@ -1,7 +1,7 @@
 // PV-DJABER-02 D12 (22/12) — reviews of Djaber. The platform admin sets three links (Facebook page, Android app, iOS app) with
-// `PUT /admin/settings/review_links` (existing endpoint: `admin.settings.write`, motive, version row, audit); a customer who
-// rates a delivered order 4 or 5 is thanked and invited to review Djaber with each link that is set, in the conversation's
-// language. A link left empty is left out; no link ⇒ the thank-you of before; 1 to 3 ⇒ unchanged.
+// `PUT /admin/settings/review_links` (existing endpoint: `admin.settings.write`, motive, version row, audit).
+// Direction decision 29/12 (PV-DJABER-04 point 3): the links are disabled for now — the setting is kept (hidden in the back office)
+// but customers no longer get them: after 4 or 5 stars each shop invites to review its own page (test/m4/page-review-invite.int.spec.ts).
 // The platform-wide row touched here (`review_links`) is removed at the end.
 import { rawPrisma as db } from '@djaber/db';
 import { REVIEW_LINK_MAX } from '@djaber/shared';
@@ -88,8 +88,8 @@ describe('D12 `PUT /admin/settings/review_links`', () => {
   });
 });
 
-describe('D12 the thank-you after a rating', () => {
-  /** A shop with a connected page, a customer conversation in `language`, a delivered order of that conversation whose review question was asked. */
+describe('D12 the thank-you after a rating (links no longer sent since 29/12)', () => {
+  /** A shop with a connected page, a customer conversation, a delivered order of that conversation whose review question was asked. */
   const deliveredOrder = async (first = 'Bonjour, je veux commander') => {
     const owner: Actor = await asOwner(app);
     await seedFees(app, owner.workspaceId);
@@ -99,64 +99,29 @@ describe('D12 the thank-you after a rating', () => {
     const { order } = await newOrder(owner, { conversationId: conversation.id });
     await owner.post(`/orders/${order.id}/deliver`, {}).expect(200);
     await work(app, [owner.workspaceId]);
-    const asked = (await outMessages(conversation.id)).filter((m) => templateOf(m) === 'reviewAsk');
-    expect(asked).toHaveLength(1);
     const rate = async (n: number) => {
       await receive(app, page, sender, { text: `${n} ⭐`, quick_reply: { payload: `REVIEW:${order.id}:${n}` } });
       expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).reviewRating).toBe(n);
-      const thanks = (await outMessages(conversation.id)).filter((m) => /^reviewThanks/.test(templateOf(m) ?? ''));
-      expect(thanks).toHaveLength(1);
-      return thanks[0]!;
+      return (await outMessages(conversation.id)).filter((m) => /^reviewThanks/.test(templateOf(m) ?? ''));
     };
-    return { owner, rate };
+    return { rate };
   };
 
-  it('rating 5, no link set: the thank-you is exactly the text of before', async () => {
-    await setLinks(NONE);
-    const m = await (await deliveredOrder()).rate(5);
-    expect(templateOf(m)).toBe('reviewThanks');
-    expect(m.text).toBe('Merci pour votre avis !');
-  });
-
-  it('rating 5, never configured (no stored setting): the thank-you is exactly the text of before', async () => {
-    const row = await db.platformSetting.findUnique({ where: { key: 'review_links' } });
-    if (row) {
-      await db.platformSettingVersion.deleteMany({ where: { settingId: row.id } });
-      await db.platformSetting.delete({ where: { key: 'review_links' } });
-    }
-    expect((await (await deliveredOrder()).rate(5)).text).toBe('Merci pour votre avis !');
-  });
-
-  it('rating 5, one link set: one sentence of invitation and that link only', async () => {
-    await setLinks({ facebookUrl: '', androidUrl: ANDROID, iosUrl: '' });
-    const m = await (await deliveredOrder()).rate(5);
-    expect(m.text).toBe(`Merci pour votre avis !\n\nVous pouvez aussi donner votre avis sur Djaber :\nApplication Android : ${ANDROID}`);
-    expect(m.text).not.toContain('Facebook');
-    expect(m.text).not.toContain('iPhone');
-  });
-
-  it('rating 5 (and 4), the three links set: the invitation then the Facebook page, the Android app and the iOS app, each with its link', async () => {
+  it('the three links set: 5 and 4 get the plain thank-you, without the invitation to review Djaber nor any link', async () => {
     await setLinks({ facebookUrl: FB, androidUrl: ANDROID, iosUrl: IOS });
-    const expected = `Merci pour votre avis !\n\nVous pouvez aussi donner votre avis sur Djaber :\nPage Facebook : ${FB}\nApplication Android : ${ANDROID}\nApplication iPhone : ${IOS}`;
-    const five = await (await deliveredOrder()).rate(5);
-    expect(five.text).toBe(expected);
-    expect(five).toMatchObject({ author: 'system', direction: 'out', deliveryStatus: expect.stringMatching(/^(pending|sent)$/) });
-    expect((await (await deliveredOrder()).rate(4)).text).toBe(expected);
+    for (const n of [5, 4]) {
+      const thanks = await (await deliveredOrder()).rate(n);
+      expect(thanks.map((m) => m.text)).toEqual(['Merci pour votre avis !']);
+    }
+    const ar = await (await deliveredOrder('السلام عليكم، أريد أن أطلب هذا المنتج من فضلكم')).rate(5);
+    expect(ar.map((m) => m.text)).toEqual(['شكرًا على رأيك!']);
   });
 
-  it('rating 3 (and 1), the three links set: the low-rating text unchanged, no invitation, no link', async () => {
+  it('rating 3 (and 1): the low-rating text unchanged', async () => {
     await setLinks({ facebookUrl: FB, androidUrl: ANDROID, iosUrl: IOS });
     for (const n of [3, 1]) {
-      const m = await (await deliveredOrder()).rate(n);
-      expect(templateOf(m)).toBe('reviewThanksLow');
-      expect(m.text).toBe('Merci pour votre avis. Nous sommes désolés que tout ne se soit pas bien passé : l’équipe de la boutique en tiendra compte.');
-      expect(m.text).not.toContain('https://');
+      const thanks = await (await deliveredOrder()).rate(n);
+      expect(thanks.map((m) => [templateOf(m), m.text])).toEqual([['reviewThanksLow', 'Merci pour votre avis. Nous sommes désolés que tout ne se soit pas bien passé : l’équipe de la boutique en tiendra compte.']]);
     }
-  });
-
-  it('a customer who writes Arabic gets the invitation in Arabic, each link alone on its line', async () => {
-    await setLinks({ facebookUrl: FB, androidUrl: ANDROID, iosUrl: IOS });
-    const m = await (await deliveredOrder('السلام عليكم، أريد أن أطلب هذا المنتج من فضلكم')).rate(5);
-    expect(m.text).toBe(`شكرًا على رأيك!\n\nيمكنك أيضًا تقييم Djaber:\nصفحة فيسبوك:\n${FB}\nتطبيق أندرويد:\n${ANDROID}\nتطبيق آيفون:\n${IOS}`);
   });
 });

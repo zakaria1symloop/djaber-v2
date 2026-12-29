@@ -98,11 +98,18 @@ export const MessageView = memo(function MessageView({ message: m, grouped, unre
   const t = useT();
   if (m.type === 'system' || m.author === 'system') {
     const s = systemText(m, t);
+    // PV-DJABER-04 point 3: the page's review invitation carries the button the customer got (« Noter la page » / « Voir le profil »)
+    const links = m.payload?.linkButtons ?? [];
     return (
-      <div className="mt-3 flex justify-center" data-message-id={m.id}>
+      <div className={links.length ? 'mt-3 flex flex-col items-center gap-1.5' : 'mt-3 flex justify-center'} data-message-id={m.id}>
         {/* R112-1 (07/12): an Arabic system line (« … في الطريق · رقم التتبع 19-181CVMIYI8-ZR — https://… ») split the tracking number and the
             link as the AI bubbles did before UX-112: the same LTR islands */}
         {s.handoff ? <HandoffNote>{isolateNumbers(s.text)}</HandoffNote> : <SystemEvent tone={s.warning ? 'warning' : undefined}>{isolateNumbers(s.text)}</SystemEvent>}
+        {links.map((b) => (
+          <a key={b.url} href={b.url} target="_blank" rel="noopener noreferrer" title={b.url} className="ts-label-meta rounded-card border border-line-edge px-3 py-1 text-accent-inbound hover:underline" data-testid="message-link-button">
+            {b.title}
+          </a>
+        ))}
       </div>
     );
   }

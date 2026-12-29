@@ -2,7 +2,7 @@
 // disable · enable · disconnect, `needs_reconnect` on a Meta token error, App Review status. Nothing here calls Meta from
 // an HTTP handler: Meta work is queued (CLAUDE.md rule 4) and done by channel-jobs.service.ts.
 import { Inject, Injectable } from '@nestjs/common';
-import { autonomyPct } from '@djaber/shared';
+import { autonomyPct, pageReviewUrl } from '@djaber/shared';
 import type {
   ActionDescriptor,
   AppReviewStatusView,
@@ -142,6 +142,7 @@ export class ChannelService {
       parentChannelId: c.parentChannelId,
       agent: agent ? { id: agent.id, name: agent.name, status: agent.status } : null,
       icebreaker: c.icebreaker,
+      reviewInvite: { enabled: c.reviewInviteEnabled, text: c.reviewInviteText, url: pageReviewUrl(c) },
       counts,
       health: {
         webhookSubscribed: c.webhookSubscribed && c.status !== 'disconnected',

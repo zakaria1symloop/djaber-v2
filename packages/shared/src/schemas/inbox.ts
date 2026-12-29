@@ -460,6 +460,8 @@ export type MessagePayloadView = {
   quickReplyButtons?: { title: string; payload: string }[];
   reviewAnswer?: number;
   reviewOrderId?: string;
+  /** PV-DJABER-04 point 3: link buttons sent under the text (the page's review invitation: « Noter la page » / « Voir le profil ») */
+  linkButtons?: { title: string; url: string }[];
   /** shared position (`type = location`) */
   location?: { lat: number; lng: number; label?: string | null };
   /** Instagram story reply / mention */

@@ -22,6 +22,7 @@ import {
   PlaygroundFlagSchema,
   PlaygroundTurnSchema,
   ResolveInsightSchema,
+  ReviewInviteSchema,
   SetChannelAgentSchema,
   SharedTestMessageSchema,
   TestLinkSchema,
@@ -53,3 +54,4 @@ export class ApplyGenerationDto extends createZodDto(ApplyGenerationSchema) {}
 export class AnalysisImportDto extends createZodDto(AnalysisImportSchema) {}
 export class SetChannelAgentDto extends createZodDto(SetChannelAgentSchema) {}
 export class IcebreakerDto extends createZodDto(IcebreakerSchema) {}
+export class ReviewInviteDto extends createZodDto(ReviewInviteSchema) {}

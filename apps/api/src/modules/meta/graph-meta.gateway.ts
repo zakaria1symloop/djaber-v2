@@ -267,6 +267,7 @@ export class GraphMetaGateway implements MetaGateway {
   private static messageBody(m: MetaOutgoing): Json {
     if (m.kind === 'text') return m.quickReplies?.length ? { text: m.text, quick_replies: m.quickReplies.slice(0, 13).map((q) => ({ content_type: 'text', title: q.title.slice(0, 20), payload: q.payload })) } : { text: m.text };
     if (m.kind === 'attachment') return { attachment: { type: m.type, payload: { url: m.url, is_reusable: true } } };
+    if (m.kind === 'button') return { attachment: { type: 'template', payload: { template_type: 'button', text: m.text.slice(0, 640), buttons: m.buttons.slice(0, 3).map((b) => ({ type: 'web_url', url: b.url, title: b.title.slice(0, 20) })) } } };
     return {
       attachment: {
         type: 'template',
@@ -369,7 +370,8 @@ export class GraphMetaGateway implements MetaGateway {
       const b = this.usesInstagramHost(auth)
         ? await this.get(this.ig('/me'), { fields }, auth.token)
         : await this.get(this.fb(`/${auth.externalId}`), { fields, access_token: auth.token });
-      return { name: b.name ?? b.username ?? null, avatarUrl: b.profile_picture_url ?? null, followersCount: typeof b.followers_count === 'number' ? b.followers_count : null };
+      // the name stays « @username » as at connect (connect.service): the review invitation links the profile from it (PV-DJABER-04 point 3)
+      return { name: b.username ? `@${b.username}` : (b.name ?? null), avatarUrl: b.profile_picture_url ?? null, followersCount: typeof b.followers_count === 'number' ? b.followers_count : null };
     }
     const b = await this.get(this.fb(`/${auth.externalId}`), { fields: 'name,picture{url},followers_count', access_token: auth.token });
     return { name: b.name ?? null, avatarUrl: b.picture?.data?.url ?? null, followersCount: typeof b.followers_count === 'number' ? b.followers_count : null };

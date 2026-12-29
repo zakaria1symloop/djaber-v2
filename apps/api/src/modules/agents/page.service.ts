@@ -1,5 +1,6 @@
 // What links agents to pages (06 §8.7):
 //   PUT /channels/:id/agent, PUT /channels/:id/icebreaker                 (AGT-05 move dialog, CHN-07)
+//   PUT /channels/:id/review-invite                                      (PV-DJABER-04 point 3)
 //   POST /agents/generate → job `agent-generation` → …/apply            (AGT-03 "Générer depuis ma page")
 //   POST /agents/:id/faq/extract → job `faq-extract`                    (AGV-02 step 2)
 //   POST|GET /channels/:id/analysis → job `page-analysis`, …/import     (CHN-08, FL-15)
@@ -9,7 +10,7 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { ANALYSIS_RUNS_PER_DAY, ApplyGenerationSchema, type AgentDto, type AgentGenerationResult, type AnalysisDto, type AnalysisImportInput, type AnalysisImportResult, type AnalysisItem, type SetChannelAgentInput } from '@djaber/shared';
+import { ANALYSIS_RUNS_PER_DAY, ApplyGenerationSchema, type AgentDto, type AgentGenerationResult, type AnalysisDto, type AnalysisImportInput, type AnalysisImportResult, type AnalysisItem, type ReviewInviteInput, type SetChannelAgentInput } from '@djaber/shared';
 import { prisma, Prisma, TenantContext, type Channel, type Tx } from '@djaber/db';
 import { AppException, conflict, notFound } from '../../core/errors/app.exception';
 import { addWarning } from '../../core/http/envelope.interceptor';
@@ -214,6 +215,20 @@ export class PageService implements OnModuleInit {
     await prisma.$transaction(async (db) => {
       const tx = db as Tx;
       const updated = await tx.channel.update({ where: { id: channel.id }, data: { icebreaker: text.trim() || null } });
+      await this.channelEvents.changed(tx, updated);
+    });
+    return this.channels.get(channelId);
+  }
+
+  /**
+   * `PUT /channels/:id/review-invite { enabled, text }` (PV-DJABER-04 point 3) — stored on the page; an empty text clears it (the
+   * schema refuses the switch on without a text).
+   */
+  async setReviewInvite(channelId: string, input: ReviewInviteInput) {
+    const channel = await this.channelOrNotFound(channelId);
+    await prisma.$transaction(async (db) => {
+      const tx = db as Tx;
+      const updated = await tx.channel.update({ where: { id: channel.id }, data: { reviewInviteEnabled: input.enabled, reviewInviteText: input.text.trim() || null } });
       await this.channelEvents.changed(tx, updated);
     });
     return this.channels.get(channelId);

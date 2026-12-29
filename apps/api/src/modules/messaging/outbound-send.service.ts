@@ -165,6 +165,14 @@ export class OutboundSendService implements OnModuleInit {
     return l ? systemLocale(l, fallback) : fallback;
   }
 
+  /** The language a customer text of this conversation is sent in (as `sendSystemText`): the customer's last language, else the workspace's. */
+  async customerLocale(tx: Tx, conversationId: string): Promise<AppLocale> {
+    const conv = await tx.conversation.findFirst({ where: { id: conversationId }, select: { context: true, workspaceId: true } });
+    if (!conv) return 'fr';
+    const ws = await tx.workspace.findUniqueOrThrow({ where: { id: conv.workspaceId }, select: { locale: true } });
+    return this.localeOf(conv, ws.locale);
+  }
+
   /** The text `sendSystemText` would send for this key (workspace text or catalogue), or null when nothing would go out. */
   async systemTemplate(tx: Tx, conversationId: string, key: string, lang?: string): Promise<string | null> {
     const conv = await tx.conversation.findFirst({ where: { id: conversationId } });
@@ -196,7 +204,7 @@ export class OutboundSendService implements OnModuleInit {
     conversationId: string,
     key: string,
     params: Record<string, string | number> = {},
-    o: { kind?: SendKind; oncePer24h?: boolean; tx?: Tx; author?: 'system' | 'human'; authorUserId?: string | null; patch?: Prisma.ConversationUncheckedUpdateInput; /** the language of the AI turn being answered (journey 16/11 J04-2) */ lang?: string; /** stored with the text (PV-DJABER-02 D5: quick-reply buttons) */ payload?: Record<string, unknown>; /** lines written under the text, in the language the text is sent in (PV-DJABER-02 D12: the invitation to review Djaber); null or '' ⇒ nothing added */ append?: (locale: AppLocale) => string | null } = {},
+    o: { kind?: SendKind; oncePer24h?: boolean; tx?: Tx; author?: 'system' | 'human'; authorUserId?: string | null; patch?: Prisma.ConversationUncheckedUpdateInput; /** the language of the AI turn being answered (journey 16/11 J04-2) */ lang?: string; /** stored with the text (PV-DJABER-02 D5: quick-reply buttons) */ payload?: Record<string, unknown> } = {},
   ): Promise<MessageRow | null> {
     const run = async (tx: Tx) => {
       const conv = await tx.conversation.findFirst({ where: { id: conversationId } });
@@ -209,8 +217,7 @@ export class OutboundSendService implements OnModuleInit {
       const locale = this.localeOf(o.lang ? { context: { ...ctx, lastLanguage: o.lang } as Prisma.JsonValue } : conv, ws.locale);
       const template = this.templateOf(key, locale, ws.systemMessages);
       if (!template) return null;
-      const extra = o.append?.(locale)?.trim();
-      const text = formatMessage(template, { shop: ws.name, ...params }, locale) + (extra ? `\n\n${extra}` : '');
+      const text = formatMessage(template, { shop: ws.name, ...params }, locale);
       const patch: Prisma.ConversationUncheckedUpdateInput = { ...(o.patch ?? {}), context: { ...((o.patch?.context as object | undefined) ?? {}), lastSystemTextAt: { ...(ctx.lastSystemTextAt ?? {}), [key]: now.toISOString() } } as Prisma.InputJsonValue };
       const { message } = await this.store(tx, conversationId, { author: o.author ?? 'system', kind: o.kind ?? 'system', text, payload: { templateKey: key, ...(o.payload ?? {}) }, authorUserId: o.authorUserId ?? null }, { patch, now });
       return message;
@@ -244,7 +251,10 @@ export class OutboundSendService implements OnModuleInit {
     }
     // UX-109 / PV-DJABER-01 R6: numbers keep their order in an Arabic message (« 2 000 » never « 0002 »)
     const buttons = ((m.payload ?? null) as { quickReplyButtons?: { title: string; payload: string }[] } | null)?.quickReplyButtons;
-    if (m.text) parts.push({ kind: 'text', text: bidiSafeNumbers(m.text), ...(buttons?.length ? { quickReplies: buttons } : {}) });
+    // PV-DJABER-04 point 3: a text with link buttons under it (the page's review invitation) goes as one button template
+    const links = ((m.payload ?? null) as { linkButtons?: { title: string; url: string }[] } | null)?.linkButtons;
+    if (m.text && links?.length) parts.push({ kind: 'button', text: bidiSafeNumbers(m.text), buttons: links });
+    else if (m.text) parts.push({ kind: 'text', text: bidiSafeNumbers(m.text), ...(buttons?.length ? { quickReplies: buttons } : {}) });
     // PV 09/11: one generic template — picture, name, variants and price, « Commander » / « Plus de photos » buttons —
     // instead of a picture and a text line per product, without any button
     const payload = (m.payload ?? null) as { cards?: MessageCardView[]; locale?: 'fr' | 'ar' | 'en'; gallery?: boolean } | null;

@@ -247,6 +247,7 @@ export const fixtureChannel = (id: string, name: string, over: Json = {}) => ({
   parentChannelId: null,
   agent: null,
   icebreaker: null,
+  reviewInvite: { enabled: false, text: null, url: null },
   counts: { conversations: 128, active: 12, needsHuman: 2, unread: 3, messages7d: 240, inbound7d: 130, productsInScope: 128 },
   health: { webhookSubscribed: true, tokenValid: true, tokenCheckedAt: at(30), tokenExpiresAt: null, permissions: {}, lastInboundAt: at(3), lastSyncAt: null },
   connectedAt: '2026-08-12T09:02:00.000Z',
@@ -368,6 +369,11 @@ export async function mockAgents(page: Page, w: World) {
         return fulfil(route, c);
       }
       if (method === 'PUT' && ch[2] === '/icebreaker') return fulfil(route, Object.assign(c, { icebreaker: String(body.text ?? '') || null }));
+      // PV-DJABER-04 point 3: the page's invitation to review it (the link of its button stays the one of the fixture)
+      if (method === 'PUT' && ch[2] === '/review-invite') {
+        const text = String(body.text ?? '').trim();
+        return fulfil(route, Object.assign(c, { reviewInvite: { ...(c.reviewInvite as object), enabled: body.enabled === true && !!text, text: text || null } }));
+      }
       if (ch[2] === '/analysis' && method === 'GET') return fulfil(route, w.analysis ?? fixtureAnalysis({ state: 'none', jobId: null, items: [], progress: 0, postsDone: 0, postsTotal: 0, startedAt: null, finishedAt: null, runsLeftToday: 3 }));
       if (ch[2] === '/analysis' && method === 'POST') {
         if (w.analysisAfterRun) w.analysis = w.analysisAfterRun;

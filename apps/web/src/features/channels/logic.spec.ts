@@ -10,6 +10,7 @@ import {
   insightValue,
   isDimmed,
   limitReached,
+  reviewInviteForm,
   listSummary,
   normalizeReport,
   parseConnectMessage,
@@ -36,6 +37,7 @@ const channel = (o: Partial<Channel> & { id: string }): Channel => ({
   parentChannelId: null,
   agent: null,
   icebreaker: null,
+  reviewInvite: { enabled: false, text: null, url: null },
   counts: { conversations: 0, active: 0, needsHuman: 0, unread: 0, messages7d: 0, inbound7d: 0, productsInScope: 0 },
   health: { webhookSubscribed: true, tokenValid: true, tokenCheckedAt: null, tokenExpiresAt: null, permissions: {}, lastInboundAt: null, lastSyncAt: null },
   connectedAt: '2026-08-12T09:00:00.000Z',
@@ -199,5 +201,27 @@ describe('history filters (URL `?kind=&period=`)', () => {
   it('builds the API query', () => {
     expect(eventsQuery(['connected', 'approved'], '7d', now)).toEqual({ kind: ['connected', 'approved'], from: '2026-10-06', to: '2026-10-12' });
     expect(eventsQuery([], 'all', now)).toEqual({});
+  });
+});
+
+describe('reviewInviteForm (PV-DJABER-04 point 3)', () => {
+  const base = { on: false, text: '', savedOn: false, savedText: '', max: 500 };
+  it('no text: the switch is off and greyed, nothing to save', () => {
+    expect(reviewInviteForm(base)).toEqual({ empty: true, active: false, dirty: false, tooLong: false });
+    // switched on, then the text emptied: off again
+    expect(reviewInviteForm({ ...base, on: true, text: '   ' })).toMatchObject({ empty: true, active: false, dirty: false });
+  });
+  it('a text and the switch on: active; a change of either is unsaved', () => {
+    expect(reviewInviteForm({ ...base, on: true, text: 'Merci !' })).toEqual({ empty: false, active: true, dirty: true, tooLong: false });
+    const saved = { ...base, on: true, text: 'Merci !', savedOn: true, savedText: 'Merci !' };
+    expect(reviewInviteForm(saved).dirty).toBe(false);
+    expect(reviewInviteForm({ ...saved, text: ' Merci ! ' }).dirty).toBe(false);
+    expect(reviewInviteForm({ ...saved, on: false }).dirty).toBe(true);
+    // the saved invitation, its text emptied: it will be switched off and cleared
+    expect(reviewInviteForm({ ...saved, text: '' })).toMatchObject({ active: false, dirty: true });
+  });
+  it('more than 500 characters cannot be saved; 500 can', () => {
+    expect(reviewInviteForm({ ...base, text: 'x'.repeat(501) }).tooLong).toBe(true);
+    expect(reviewInviteForm({ ...base, text: 'x'.repeat(500) }).tooLong).toBe(false);
   });
 });

@@ -42,6 +42,8 @@ export const channelsApi = {
   setAgent: (id: string, b: SetChannelAgentInput) => api<Channel>(`/channels/${id}/agent`, { method: 'PUT', body: b }),
   /** empty text clears the icebreaker */
   setIcebreaker: (id: string, text: string) => api<Channel>(`/channels/${id}/icebreaker`, { method: 'PUT', body: { text } }),
+  /** PV-DJABER-04 point 3: the page's invitation to review it (on without a text ⇒ 422); empty text clears it */
+  setReviewInvite: (id: string, b: { enabled: boolean; text: string }) => api<Channel>(`/channels/${id}/review-invite`, { method: 'PUT', body: b }),
   /** CHN-08: last page analysis (state, progress, review items, runs left today) */
   analysis: (id: string) => api<AnalysisDto>(`/channels/${id}/analysis`),
   startAnalysis: (id: string) => api<JobRef>(`/channels/${id}/analysis`, { method: 'POST', body: {} }),

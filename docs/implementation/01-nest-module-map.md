@@ -145,7 +145,7 @@ express.raw (only /webhooks/*)  →  Helmet / CORS  →  RequestIdMiddleware  �
 | `inbox.read` | ● | ● | ● | conversations list/counts/thread/messages, send (incl. `templateKey`), read/unread, notes, assign, pause/resume AI, resolve/reopen/archive, `POST /conversations/bulk/{resolve\|archive\|assign\|resume-ai}` |
 | `inbox.delete` | ● | ● | — | `DELETE /conversations/:id`, `POST /conversations/:id/restore` |
 | `channels.read` | ● | ● | ● | channels list/detail/insights/summary/messages/events, `GET /channels/app-review-status` |
-| `channels.manage` | ● | ● | — | connect, reconnect, `PATCH /channels/:id`, disable/enable, disconnect, sync, sync-info, analysis + import, `PUT /channels/:id/agent` |
+| `channels.manage` | ● | ● | — | connect, reconnect, `PATCH /channels/:id`, disable/enable, disconnect, sync, sync-info, analysis + import, `PUT /channels/:id/agent`, `PUT /channels/:id/review-invite` |
 | `agents.read` | ● | ● | ● | agents list/detail/metrics/versions/readiness, presets, `GET /ai/routes` |
 | `agents.manage` | ● | ● | — | wizard create/save, activate, pause/resume, delete, duplicate, versions restore, apply-preset-update, export, FAQ, test links, generate-from-page, `POST /agents/bulk/*` |
 | `agents.test` | ● | ● | ● | playground `POST /agents/:id/test`, test scenarios, `POST …/test/flag`, `GET …/test/export` |

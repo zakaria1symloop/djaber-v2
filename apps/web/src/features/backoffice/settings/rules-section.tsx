@@ -1,7 +1,7 @@
 'use client';
 // « Règles & limites » of Configuration (docs/specs/15-back-office-v3.md §5.10 and §4; Figma BO-08f `1165:47640`): the
 // rules common to every shop, each one a platform setting with its versions — product validation (`moderation_policy`),
-// the links sent after a 4 or 5-star rating (`review_links`), what an administrator may do inside a shop
+// the links once sent after a 4 or 5-star rating (`review_links`, hidden since 29/12: REVIEW_LINKS_SHOWN), what an administrator may do inside a shop
 // (`impersonation`), the limits (`limits`) and the legal contacts (`legal_contacts`). No table here: panels.
 // « Enregistrer » asks ONE reason and saves each changed setting with the version this tab read: when another member
 // saved meanwhile (409) the panel says who and when, the draft is kept and the untouched fields show the other version
@@ -31,7 +31,7 @@ import { opsApi, opsKeys, useAdminSettings } from '@/features/admin-ops/api';
 import { useWrite } from '@/features/admin-ops/common';
 import { aiPolicyOf, rebaseDraft, sameValues, settingRefusal, staleSaveParams, type AiPolicy } from '@/features/admin-ops/logic';
 import { SettingsHistoryDialog } from '@/features/admin-ops/settings-dialogs';
-import { inRange, LIMIT_FIELDS, LimitsPanel, ModerationPolicyPanel, rangeText, ReviewLinksPanel, settingValue, settingVersion, type ContactsForm, type LimitsForm } from '@/features/admin-ops/settings-page';
+import { inRange, LIMIT_FIELDS, LimitsPanel, ModerationPolicyPanel, rangeText, REVIEW_LINKS_SHOWN, ReviewLinksPanel, settingValue, settingVersion, type ContactsForm, type LimitsForm } from '@/features/admin-ops/settings-page';
 import { BoPage } from '@/features/backoffice/kit';
 import { Link } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api';
@@ -275,7 +275,7 @@ export function RulesSection() {
                 }
               />
             ) : null}
-            <ReviewLinksPanel value={formReviewLinks} onChange={editReviewLinks} error={errors.reviewLinks} fieldErrors={errors} />
+            {REVIEW_LINKS_SHOWN ? <ReviewLinksPanel value={formReviewLinks} onChange={editReviewLinks} error={errors.reviewLinks} fieldErrors={errors} /> : null}
             <CartRemindersPanel settings={settings.data} write={write.allowed} />
           </div>
           <div className="flex min-w-0 flex-col gap-5">

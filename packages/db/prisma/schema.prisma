@@ -1904,6 +1904,8 @@ model Channel {
   parentChannelId String?         @db.Uuid
   connectedById   String          @db.Uuid
   icebreaker      String?
+  reviewInviteEnabled Boolean @default(false) // PV-DJABER-04 point 3: after a rating of 4 or 5, the page's own invitation to review it
+  reviewInviteText String? // that invitation, written by the merchant (500 characters at most); required while enabled
   grantedScopes   String[]        @default([])
   webhookSubscribed Boolean       @default(true) // false after PAGE_WEBHOOK_SUBSCRIBE_FAILED; retried by sched-channel-webhook-retry (05-integrations §1.5)
   lastSyncAt      DateTime?

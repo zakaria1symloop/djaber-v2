@@ -49,6 +49,33 @@ export const EnableChannelSchema = z.object({ swapWithChannelId: id.optional() }
 /** `POST /channels/:id/sync` [FIG DLG "Synchroniser l'historique"]. */
 export const SyncHistorySchema = z.object({ days: z.union([z.literal(7), z.literal(30), z.literal(90)], { errorMap: () => ({ message: 'validation.invalid' }) }).default(30) }).strict();
 export type SyncHistoryInput = z.infer<typeof SyncHistorySchema>;
+/**
+ * PV-DJABER-04 point 3 (24/12): `PUT /channels/:id/review-invite { enabled, text }` — the page's invitation to review it, sent after a
+ * rating of 4 or 5 with a link button to the page. The switch cannot be on without a text (Houssem 29/12); an empty text clears it.
+ */
+export const REVIEW_INVITE_TEXT_MAX = 500;
+export const ReviewInviteSchema = z
+  .object({ enabled: z.boolean({ required_error: 'validation.required', invalid_type_error: 'validation.invalid' }), text: z.string({ invalid_type_error: 'validation.invalid' }).trim().max(REVIEW_INVITE_TEXT_MAX, 'validation.length') })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.enabled && !v.text) ctx.addIssue({ code: 'custom', message: 'validation.required', path: ['text'] });
+  });
+export type ReviewInviteInput = z.infer<typeof ReviewInviteSchema>;
+/** Instagram user names: letters, digits, « . » and « _ », 30 at most. */
+const INSTAGRAM_USERNAME = /^@([A-Za-z0-9._]{1,30})$/;
+/**
+ * The page the invitation's button opens: a Facebook page's reviews tab (« Avis »), an Instagram account's profile (Instagram has no
+ * reviews). The Instagram profile is read from the page name, kept as « @username » (at connect and at « Synchroniser les infos »);
+ * null when the name is not one (Meta gave no user name): no invitation is sent then (Houssem 29/12).
+ */
+export const pageReviewUrl = (c: { platform: string; externalId: string; name: string }): string | null => {
+  if (c.platform === 'instagram') {
+    const u = INSTAGRAM_USERNAME.exec(c.name.trim());
+    return u ? `https://www.instagram.com/${u[1]}/` : null;
+  }
+  const pageId = c.externalId.split('#')[0]!;
+  return /^\d+$/.test(pageId) ? `https://www.facebook.com/${pageId}/reviews` : null;
+};
 /** `GET /channels/:id/messages?direction&from&to&cursor`. */
 export const ChannelMessagesQuerySchema = z
   .object({
@@ -94,6 +121,8 @@ export type ChannelView = {
   parentChannelId: string | null;
   agent: ChannelAgentRef | null;
   icebreaker: string | null;
+  /** PV-DJABER-04 point 3: the page's invitation to review it (`url` = the page its button opens, null when none can be built) */
+  reviewInvite: { enabled: boolean; text: string | null; url: string | null };
   counts: ChannelCounts;
   health: ChannelHealth;
   connectedAt: string;

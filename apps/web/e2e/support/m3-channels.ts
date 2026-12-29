@@ -57,6 +57,7 @@ const base = (o: Fixture): Fixture => ({
   parentChannelId: null,
   agent: { id: 'a1', name: 'Vendeur Pro', status: 'active' },
   icebreaker: null,
+  reviewInvite: { enabled: false, text: null, url: null },
   counts,
   health,
   connectedAt: '2026-08-12T09:00:00.000Z',

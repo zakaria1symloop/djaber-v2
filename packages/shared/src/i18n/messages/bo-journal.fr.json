@@ -37,6 +37,7 @@
  "bo.journal.action.channel.disconnect": "Page déconnectée",
  "bo.journal.action.channel.enable": "Page réactivée",
  "bo.journal.action.channel.force_release": "Page libérée",
+ "bo.journal.action.channel.review_invite_set": "Invitation à noter la page modifiée",
  "bo.journal.action.channel.status": "État de la page changé",
  "bo.journal.action.client.risk": "Niveau de risque du client changé",
  "bo.journal.action.cms.create": "Contenu créé",
