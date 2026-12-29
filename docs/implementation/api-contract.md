@@ -338,6 +338,7 @@ type OrderListItemDto = {
   status: OrderStatus; confirmationStatus: 'pending'|'no_answer'|'confirmed'|'rejected'|'wrong_number'|'callback'; callAttempts: number; callbackAt: string | null;
   paymentStatus: 'unpaid'|'partial'|'paid'|'pending_link'|'refunded'; paymentMethod: PaymentMethod; deliveryStatus: DeliveryStatus; shipment: { provider: string; trackingNumber: string | null; status: ShipmentStatus; stale: boolean } | null;
   wilaya: { id: number; name: string } | null; isStopdesk: boolean; riskLevel: 'normal'|'high'; channel: ChannelRef | null; conversationId: string | null; labelPrintedAt: string | null; actions: ActionDescriptor[];
+  rating: number | null; // PV-DJABER-04 point 5 « Évaluation »: the 1–5 rating the customer gave after delivery (D5); null = none
 };
 type OrderDto = OrderListItemDto & {
   clientName: string; clientPhone: string; clientPhone2: string | null; address: Address | null; items: OrderItemDto[];
@@ -526,7 +527,7 @@ Exhaustive table in `../specs/06-api.md` §10 (one row per filter panel). Below,
 type Period = 'today'|'7d'|'30d'|'month'|'last_month'|'90d'|'year'|'custom';
 type Paging = { page?: number; pageSize?: 25|50|100; sort?: string; view?: string };
 
-type OrdersQuery = Paging & { status?: OrderStatus[]; confirmationStatus?: ConfirmationStatus[]; minCalls?: number; neverCalled?: boolean; paymentStatus?: PaymentStatus[]; paymentMethod?: PaymentMethod[]; hasRemaining?: boolean; deliveryStatus?: DeliveryStatus[]; shipmentProvider?: string[]; source?: ('ai'|'manual'|'mobile'|'api'|'import')[]; channelId?: string[]; importJobId?: string; agentId?: string[]; assigneeId?: string | 'me' | 'none'; wilayaId?: number[]; isStopdesk?: boolean; minTotal?: number; maxTotal?: number; period?: Period; from?: string; to?: string; productId?: string; riskLevel?: 'normal'|'high'; clientId?: string; callbackDue?: boolean; q?: string }; // sort: orderedAt|total|status|clientName
+type OrdersQuery = Paging & { status?: OrderStatus[]; confirmationStatus?: ConfirmationStatus[]; minCalls?: number; neverCalled?: boolean; paymentStatus?: PaymentStatus[]; paymentMethod?: PaymentMethod[]; hasRemaining?: boolean; deliveryStatus?: DeliveryStatus[]; shipmentProvider?: string[]; source?: ('ai'|'manual'|'mobile'|'api'|'import')[]; channelId?: string[]; importJobId?: string; agentId?: string[]; assigneeId?: string | 'me' | 'none'; wilayaId?: number[]; isStopdesk?: boolean; minTotal?: number; maxTotal?: number; period?: Period; from?: string; to?: string; productId?: string; riskLevel?: 'normal'|'high'; clientId?: string; callbackDue?: boolean; reviewRating?: ('1'|'2'|'3'|'4'|'5'|'none')[]; q?: string }; // sort: orderedAt|total|status|clientName|reviewRating (PV-DJABER-04 point 5)
 type ProductsQuery = Paging & { categoryIds?: string[]; status?: ('active'|'inactive'|'archived')[]; type?: ('stock'|'service'|'variants'|'no_variants')[]; stockState?: ('low'|'out'|'in_stock')[]; minQty?: number; maxQty?: number; minPrice?: number; maxPrice?: number; minCost?: number; maxCost?: number; minMargin?: number; maxMargin?: number; agentId?: string[]; noAgent?: boolean; moderationStatus?: string[]; createdFrom?: string; createdTo?: string; updatedFrom?: string; updatedTo?: string; rating?: ('4plus'|'3plus'|'under3'|'none')[]; q?: string }; // sort: name|sku|price|cost|stock|updatedAt|rating (PV-DJABER-04 point 6)
 type ClientsQuery = Paging & { source?: string[]; quality?: ('placeholder'|'no_phone'|'no_address'|'duplicates')[]; tags?: string[]; riskLevel?: 'high'; channelId?: string[]; noConversation?: boolean; minOrders?: number; maxOrders?: number; neverOrdered?: boolean; unconfirmed?: boolean /* « À relancer »: an order new / cancelled or a conversation, no order confirmed or beyond, no completed sale; blocked clients left out */; returned?: boolean; minSpent?: number; maxSpent?: number; lastOrder?: 'lt30'|'30_90'|'gt90'|'never'; wilayaId?: number[]; createdFrom?: string; createdTo?: string; blocked?: boolean; archived?: boolean /* journey J09-8: only the cards archived with their history (orders or sales), never a merged one — « Archivés » toggle of the list */; q?: string }; // sort: lastOrderAt|name|totalSpent|createdAt
 type InboxQuery = { channelIds?: string[]; status?: ConversationStatus; ai?: 'active'|'paused'|'no_agent'; agentId?: string[]; unread?: boolean; assigneeId?: string | 'me' | 'none'; order?: 'with'|'cart'|'abandoned'|'without'; intent?: AiIntent[]; client?: ('risk'|'placeholder'|'vip')[]; language?: string[]; lastMessage?: 'lt24h'|'gt24h'|'7d'|'custom'; from?: string; to?: string; blocked?: boolean; q?: string; sort?: 'lastMessageAt'|'oldestWaiting'|'unreadFirst'; cursor?: string; limit?: number };
@@ -728,6 +729,13 @@ Every route is `@Platform()` + `@RequirePlatformRole(<key>)`; reads only unless 
 | `PUT /channels/:id/review-invite` | `channels.manage` | `{ enabled: boolean, text: string ≤ 500 }` → `ChannelDto`; `enabled` without a text ⇒ 422 `validation.required` (`text`); empty text clears it; audited `channel.review_invite_set` |
 
 After a rating of 4 or 5 (PV-DJABER-02 D5), the thank-you is followed by the page's text with one link button (Meta button template): « Noter la page » → the Facebook page's reviews tab, « Voir le profil » → the Instagram profile (read from the page name « @username »). Switched off, no text or no link ⇒ the thank-you alone. The Djaber review links (`review_links`, D12) are no longer sent to customers.
+
+### PV-DJABER-04 point 5 (24/12, built 29/12) — « Évaluation » in the orders list
+
+| Where | What |
+|---|---|
+| `GET /orders` | `rating` on each row (`Order.reviewRating`, 1 to 5, PV-DJABER-02 D5; null = none); `reviewRating=1,2,3,4,5,none` (several ⇒ any of them; `none` = not rated yet); `sort=reviewRating` / `-reviewRating` (no rating last both ways) |
+| `GET /orders/export` | column « Évaluation » / « Rating » / « التقييم » in the standard columns, after « Livraison (statut) »: the number alone, empty without a rating (XLSX / CSV; not in the PDF) |
 
 ### PV-DJABER-04 point 6 (24/12, built 29/12) — « Évaluation » of the products
 
