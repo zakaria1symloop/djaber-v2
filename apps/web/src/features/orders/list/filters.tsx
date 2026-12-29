@@ -31,7 +31,7 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { filterBool, filterList, filterText, formatSort, parseSort } from '@/lib/list-state';
 import type { ListController } from '@/lib/use-list-state';
 import { useOrderClient } from '../api';
-import { ORDER_SORTS, PAYMENT_METHODS, type OrderStatus } from '../contracts';
+import { ORDER_RATING_FILTER_VALUES, ORDER_SORTS, PAYMENT_METHODS, type OrderStatus } from '../contracts';
 import { activeChips, ORDER_TABS, PERIOD_PRESETS, periodOf, withoutValue, type PeriodPreset } from './spec';
 
 const CONFIRMATIONS = ['pending', 'no_answer', 'confirmed', 'rejected', 'wrong_number', 'callback'] as const;
@@ -39,6 +39,9 @@ const PAYMENTS = ['unpaid', 'partial', 'paid', 'pending_link', 'refunded'] as co
 const DELIVERIES = ['not_sent', 'pending', 'sent', 'in_transit', 'out_for_delivery', 'delivered', 'failed', 'returned'] as const;
 const PROVIDERS = ['zrexpress', 'ecotrack', 'yalidine', 'manual'] as const;
 const SOURCES = ['ai', 'manual', 'mobile', 'api', 'import'] as const;
+
+/** PV-DJABER-04 point 5: « 4 ★ », « Sans note » */
+const ratingLabel = (t: ReturnType<typeof useT>, v: string) => (v === 'none' ? t('orders.filter.rating.none') : `${v} ★`);
 
 function useLabels() {
   const t = useT();
@@ -50,6 +53,7 @@ function useLabels() {
     delivery: opts(DELIVERIES, (v) => t(`orders.filter.delivery.${v}`)),
     provider: opts(PROVIDERS, (v) => t(`enum.Courier.${v}`)),
     source: opts(SOURCES, (v) => t(`orders.filter.source.${v}`)),
+    rating: opts(ORDER_RATING_FILTER_VALUES, (v) => ratingLabel(t, v)),
     period: opts(PERIOD_PRESETS, (v) => t(`common.period.${v}`)),
   };
 }
@@ -130,6 +134,7 @@ export function OrdersActiveFilters({ list, importFile }: { list: ListController
     delivery: dict(DELIVERIES, (v) => t(`orders.filter.delivery.${v}`)),
     provider: dict(PROVIDERS, (v) => t(`enum.Courier.${v}`)),
     source: dict(SOURCES, (v) => t('orders.chip.source', { source: t(`orders.filter.source.${v}`) })),
+    rating: dict(ORDER_RATING_FILTER_VALUES, (v) => t('orders.chip.rating', { rating: ratingLabel(t, v) })),
     channel: (names) => t('orders.chip.channel', { names }),
     channelName: (id) => channels.data?.rows.find((c) => c.id === id)?.name ?? '…',
     importJob: importFile ? t('orders.chip.import', { file: importFile }) : t('orders.filter.source.import'),
@@ -245,6 +250,10 @@ export function OrdersFilterPanel({ open, onClose, list, total }: { open: boolea
         <FilterChips label={t('orders.filter.sourceChip')} multiple options={l.source} value={filterList(s, 'source')} onChange={(v) => list.setFilter('source', v)} />
         {channels.data?.rows.length ? <FilterCheckList options={channels.data.rows.map((c) => ({ value: c.id, label: `${c.name} (${c.platform === 'facebook' ? 'FB' : 'IG'})` }))} value={filterList(s, 'channelId')} onChange={(v) => list.setFilter('channelId', v)} /> : null}
         {agents.data?.rows.length ? <FilterChips label={t('orders.filter.agent')} multiple options={agents.data.rows.map((a) => ({ value: a.id, label: a.name }))} value={filterList(s, 'agentId')} onChange={(v) => list.setFilter('agentId', v)} /> : null}
+      </FilterGroup>
+      {/* PV-DJABER-04 point 5: the stars the customer gave, several at once, and « Sans note » */}
+      <FilterGroup label={t('orders.filter.rating')} source="Order.reviewRating">
+        <FilterChips label={t('orders.filter.rating')} multiple options={l.rating} value={filterList(s, 'reviewRating')} onChange={(v) => list.setFilter('reviewRating', v)} />
       </FilterGroup>
       <FilterGroup label={t('orders.filter.assignee')} source="Order.assigneeId">
         <FilterChips label={t('orders.filter.assignee')} options={assigneeOptions} value={assignee ? [assignee] : []} onChange={(v) => list.setFilter('assigneeId', v[0] ?? null)} />

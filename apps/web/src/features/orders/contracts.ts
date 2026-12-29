@@ -106,7 +106,8 @@ export type BulkItemResult = { id: string; ok: boolean; skipped?: boolean; error
 export type BulkResponse = { results: BulkItemResult[]; ok: number; failed: number };
 
 /* ---------- local copies of the shared constants (same values; replace by the shared exports when published) ---------- */
-export const ORDER_SORTS = ['orderedAt', 'total', 'status', 'clientName'] as const;
+export const ORDER_SORTS = ['orderedAt', 'total', 'status', 'clientName', 'reviewRating'] as const;
+export const ORDER_RATING_FILTER_VALUES = ['1', '2', '3', '4', '5', 'none'] as const;
 export const ORDER_STATUSES = ['new', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled', 'returned'] as const satisfies readonly OrderStatus[];
 export const ORDER_BULK_STATUS_TARGETS = ['confirmed', 'preparing', 'shipped', 'cancelled'] as const satisfies readonly OrderStatus[];
 export const ORDER_READ_ONLY_STATUSES: readonly OrderStatus[] = ['delivered', 'cancelled', 'returned'];

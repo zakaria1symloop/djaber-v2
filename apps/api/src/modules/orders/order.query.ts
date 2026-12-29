@@ -25,6 +25,14 @@ export const orderWhere = (q: OrderFilters, o: { omit?: (keyof OrderFilters)[]; 
   if (has('deliveryStatus') && q.deliveryStatus!.length) and.push({ deliveryStatus: { in: q.deliveryStatus } });
   if (has('shipmentProvider') && q.shipmentProvider!.length) and.push({ shipments: { some: { provider: { in: q.shipmentProvider }, status: { notIn: ['cancelled'] } } } });
   if (has('source') && q.source!.length) and.push({ source: { in: q.source } });
+  if (has('reviewRating') && q.reviewRating!.length) {
+    // PV-DJABER-04 point 5: the stars chosen (several at once) and / or « Sans note » (no rating yet)
+    const stars = q.reviewRating!.filter((v) => v !== 'none').map(Number);
+    const or: Prisma.OrderWhereInput[] = [];
+    if (stars.length) or.push({ reviewRating: { in: stars } });
+    if (q.reviewRating!.includes('none')) or.push({ reviewRating: null });
+    and.push(or.length === 1 ? or[0]! : { OR: or });
+  }
   if (has('channelId') && q.channelId!.length) and.push({ channelId: { in: q.channelId } });
   if (has('importJobId')) and.push({ importJobId: q.importJobId });
   if (has('agentId') && q.agentId!.length) and.push({ agentId: { in: q.agentId } });
@@ -71,6 +79,8 @@ export const orderOrderBy = (sort: string | undefined): Prisma.OrderOrderByWithR
   const field = s.replace(/^-/, '');
   if (!(ORDER_SORTS as readonly string[]).includes(field)) throw new AppException('BAD_REQUEST');
   const dir = s.startsWith('-') ? 'desc' : 'asc';
+  // PV-DJABER-04 point 5: the orders without a rating come last, whatever the direction
+  if (field === 'reviewRating') return [{ reviewRating: { sort: dir, nulls: 'last' } }, { id: 'desc' }];
   return [{ [field]: dir }, { id: 'desc' }];
 };
 

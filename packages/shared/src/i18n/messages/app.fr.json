@@ -7374,5 +7374,11 @@
   "orders.restore.payments": "Les paiements retirés à l’annulation ne reviennent pas : enregistrez-les à nouveau si besoin.",
   "orders.restore.customer": "Le client ne reçoit aucun message maintenant.",
   "orders.restore.done": "Commande #{number} restaurée",
-  "inbox.system.order_restored": "Commande {number} restaurée · {time}"
+  "inbox.system.order_restored": "Commande {number} restaurée · {time}",
+ "orders.col.rating": "ÉVALUATION",
+ "orders.filter.rating": "Évaluation",
+ "orders.filter.rating.none": "Sans note",
+ "orders.chip.rating": "ÉVALUATION : {rating}",
+ "orders.sort.reviewRating": "Évaluation",
+ "orders.list.ratingAria": "Évaluation {rating} sur 5"
 }

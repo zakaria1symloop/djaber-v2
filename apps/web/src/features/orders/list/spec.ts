@@ -17,6 +17,7 @@ export const ORDERS_LIST: ListSpec = {
     deliveryStatus: 'list',
     shipmentProvider: 'list',
     source: 'list',
+    reviewRating: 'list',
     channelId: 'list',
     importJobId: 'text',
     agentId: 'list',
@@ -81,6 +82,8 @@ export type ChipLabels = {
   delivery: Record<string, string>;
   provider: Record<string, string>;
   source: Record<string, string>;
+  /** PV-DJABER-04 point 5: « ÉVALUATION : 4 ★ » / « ÉVALUATION : Sans note » */
+  rating: Record<string, string>;
   channel: (names: string) => string;
   channelName: (id: string) => string;
   /** the orders of one import (« Voir les commandes importées ») */
@@ -123,6 +126,7 @@ export function activeChips(s: ListState, l: ChipLabels): Chip[] {
   for (const v of filterList(s, 'deliveryStatus')) chips.push({ key: `deliveryStatus:${v}`, label: l.delivery[v] ?? v, clear: { deliveryStatus: null } });
   for (const v of filterList(s, 'shipmentProvider')) chips.push({ key: `shipmentProvider:${v}`, label: l.provider[v] ?? v, clear: { shipmentProvider: null } });
   for (const v of filterList(s, 'source')) chips.push({ key: `source:${v}`, label: l.source[v] ?? v, clear: { source: null } });
+  for (const v of filterList(s, 'reviewRating')) chips.push({ key: `reviewRating:${v}`, label: l.rating[v] ?? v, clear: { reviewRating: null } });
   const channels = filterList(s, 'channelId');
   if (channels.length) chips.push({ key: 'channelId', label: l.channel(channels.map(l.channelName).join(', ')), clear: { channelId: null } });
   if (filterText(s, 'importJobId')) chips.push({ key: 'importJobId', label: l.importJob, clear: { importJobId: null } });

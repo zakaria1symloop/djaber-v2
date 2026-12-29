@@ -144,6 +144,21 @@ export function OrdersList() {
         </div>
       ),
     },
+    // PV-DJABER-04 point 5 (24/12): the customer's rating after delivery, after DELIVERY, shown at every width (Houssem 29/12)
+    {
+      key: 'rating',
+      header: t('orders.col.rating'),
+      sortKey: 'reviewRating',
+      cell: (r) =>
+        r.rating ? (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap" aria-label={t('orders.list.ratingAria', { rating: r.rating })}>
+            <span aria-hidden className="text-accent-starred">{'★'.repeat(r.rating)}{'☆'.repeat(5 - r.rating)}</span>
+            <Ltr aria-hidden className="ts-label-micro tabular-nums text-text-secondary">{r.rating}/5</Ltr>
+          </span>
+        ) : (
+          <span className="text-text-muted">—</span>
+        ),
+    },
     { key: 'risk', header: t('common.risk'), hideBelow: '2xl', cell: (r) => <RiskPill client={r.client} risk={r.riskLevel} /> },
   ];
   // inside a status tab the status column repeats the tab: it gives its place

@@ -48,7 +48,7 @@ describe('orders list spec (URL state)', () => {
     const s = parseListState(ORDERS_LIST, params('q=x&confirmationStatus=no_answer,callback&minCalls=2&hasRemaining=1&paymentMethod=cash&period=7d&importJobId=j1'));
     const dict = new Proxy({}, { get: (_t, k) => String(k).toUpperCase() }) as Record<string, string>;
     const chips = activeChips(s, {
-      search: (q) => `«${q}»`, confirmation: dict, minCalls: (n) => `≥ ${n}`, neverCalled: 'NEVER', payment: dict, method: dict, hasRemaining: 'RESTE', delivery: dict, provider: dict, source: dict,
+      search: (q) => `«${q}»`, confirmation: dict, minCalls: (n) => `≥ ${n}`, neverCalled: 'NEVER', payment: dict, method: dict, hasRemaining: 'RESTE', delivery: dict, provider: dict, source: dict, rating: dict,
       channel: (n) => n, channelName: (id) => id, importJob: 'IMPORT : a.csv', agent: (n) => n, agentName: (id) => id, assignee: (n) => n, assigneeName: (id) => id, wilaya: (n) => n, wilayaName: (id) => id,
       stopdesk: { true: 'SD', false: 'HOME' }, total: (r) => r, period: dict, range: (a, b) => `${a}→${b}`, product: 'P', client: 'C', risk: dict, callbackDue: 'CB', ids: (n) => `${n}`,
     });
@@ -56,6 +56,19 @@ describe('orders list spec (URL state)', () => {
     // row 103 (client list 29/11): the orders of one import
     expect(chips.find((c) => c.key === 'importJobId')?.clear).toEqual({ importJobId: null });
     expect(chips.find((c) => c.key === 'period')?.clear).toEqual({ period: null });
+  });
+  it('PV-DJABER-04 point 5: one chip per chosen rating (stars and « Sans note »), each removable alone', () => {
+    const s = parseListState(ORDERS_LIST, params('reviewRating=4,5,none'));
+    const dict = new Proxy({}, { get: (_t, k) => String(k).toUpperCase() }) as Record<string, string>;
+    const fn = (n: unknown) => String(n);
+    const chips = activeChips(s, {
+      search: fn, confirmation: dict, minCalls: fn, neverCalled: '', payment: dict, method: dict, hasRemaining: '', delivery: dict, provider: dict, source: dict,
+      rating: { '4': '4 ★', '5': '5 ★', none: 'SANS NOTE' },
+      channel: fn, channelName: fn, importJob: '', agent: fn, agentName: fn, assignee: fn, assigneeName: fn, wilaya: fn, wilayaName: fn,
+      stopdesk: { true: '', false: '' }, total: fn, period: dict, range: fn, product: '', client: '', risk: dict, callbackDue: '', ids: fn,
+    });
+    expect(chips.map((c) => [c.key, c.label])).toEqual([['reviewRating:4', '4 ★'], ['reviewRating:5', '5 ★'], ['reviewRating:none', 'SANS NOTE']]);
+    expect(ordersQuery({ reviewRating: ['4', '5'] }, null)).toEqual({ reviewRating: ['4', '5'] });
   });
 });
 

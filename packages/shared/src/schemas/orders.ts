@@ -41,7 +41,9 @@ export const ORDER_BACKDATE_MAX_DAYS = 7;
 export const AI_ORDER_DUPLICATE_WINDOW_MIN = 10;
 /** 04 §21: after the 3rd `no_answer` the UI proposes cancel or reminder. */
 export const ORDER_NO_ANSWER_PROPOSAL_AT = 3;
-export const ORDER_SORTS = ['orderedAt', 'total', 'status', 'clientName'] as const;
+export const ORDER_SORTS = ['orderedAt', 'total', 'status', 'clientName', 'reviewRating'] as const;
+/** PV-DJABER-04 point 5 (24/12): « Évaluation » filter of the orders list — the stars 1…5 the customer gave, `none` = no rating yet. */
+export const ORDER_RATING_FILTER_VALUES = ['1', '2', '3', '4', '5', 'none'] as const;
 export const ORDER_TERMINAL_STATUSES: readonly OrderStatusName[] = ['cancelled', 'returned'];
 /** Statuses whose order fields are read-only except notes (ORD-06). */
 export const ORDER_READ_ONLY_STATUSES: readonly OrderStatusName[] = ['delivered', 'cancelled', 'returned'];
@@ -331,6 +333,8 @@ const ordersFilters = {
   deliveryStatus: csv(z.enum(DeliveryStatusValues)).optional(),
   shipmentProvider: csv(z.enum(ShipmentProviderValues)).optional(),
   source: csv(z.enum(OrderSourceValues)).optional(),
+  /** PV-DJABER-04 point 5: the customer's rating (several at once); `none` = orders without a rating */
+  reviewRating: csv(z.enum(ORDER_RATING_FILTER_VALUES)).optional(),
   channelId: csv(id).optional(),
   /** the orders of one import (« Voir les commandes importées »): the id of its job */
   importJobId: id.optional(),
@@ -464,6 +468,8 @@ export type OrderListItemView = {
   orderedAt: string;
   client: ClientRefView;
   source: SourceBadge;
+  /** PV-DJABER-04 point 5: the 1–5 rating the customer gave after delivery (« Évaluation » column); null = none */
+  rating: number | null;
   assignee: OrderUserRef | null;
   items: { name: string; variant: string | null; qty: number }[];
   itemCount: number;

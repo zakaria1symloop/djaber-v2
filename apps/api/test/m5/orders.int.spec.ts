@@ -818,6 +818,27 @@ describe('journey J05v (19/11): unreached customer, export risk / confirmation, 
     return { col: (row: string[], name: string) => row[head!.indexOf(name)], rows };
   };
 
+  it('PV-DJABER-04 point 5: the rating in the list rows, the `reviewRating` filter (stars + « Sans note »), the sort (no rating last) and « Évaluation » in the export', async () => {
+    const owner = await shop();
+    const five = (await newOrder(owner)).order;
+    const two = (await newOrder(owner)).order;
+    const none = (await newOrder(owner)).order;
+    await db.order.update({ where: { id: five.id }, data: { reviewRating: 5, reviewAnsweredAt: new Date() } });
+    await db.order.update({ where: { id: two.id }, data: { reviewRating: 2, reviewAnsweredAt: new Date() } });
+    const ids = async (q: string) => (await owner.get(`/orders?${q}`).expect(200)).body.data.map((o: any) => o.id);
+    const rows = (await owner.get('/orders').expect(200)).body.data;
+    expect(Object.fromEntries(rows.map((o: any) => [o.id, o.rating]))).toEqual({ [five.id]: 5, [two.id]: 2, [none.id]: null });
+    expect(await ids('reviewRating=5')).toEqual([five.id]);
+    expect(await ids('reviewRating=4,5')).toEqual([five.id]);
+    expect(await ids('reviewRating=none')).toEqual([none.id]);
+    expect((await ids('reviewRating=2,none')).sort()).toEqual([two.id, none.id].sort());
+    await owner.get('/orders?reviewRating=6').expect(422); // validation error, like the other filters
+    expect(await ids('sort=-reviewRating')).toEqual([five.id, two.id, none.id]);
+    expect(await ids('sort=reviewRating')).toEqual([two.id, five.id, none.id]);
+    const x = await xlsxOf(owner, 'format=xlsx&sort=-reviewRating');
+    expect(x.rows.map((r) => String(x.col(r, 'Évaluation') ?? ''))).toEqual(['5', '2', '']);
+  });
+
   it('J05v-1: after « Sans réponse » a new order cannot be prepared / shipped / delivered (ORDER_CONFIRMATION_REQUIRED, greyed); « Confirmer » is the logged way on', async () => {
     const owner = await shop();
     const { order } = await newOrder(owner);

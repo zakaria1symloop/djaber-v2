@@ -198,6 +198,7 @@ export const presentOrderListItem = (o: OrderListRow, ctx: PresentCtx): OrderLis
     orderedAt: o.orderedAt.toISOString(),
     client: clientRefOf({ ...o.client, name: o.clientName || o.client.name }, ctx.blocked(o.clientId, o.client.phone ?? o.clientPhone)),
     source: sourceOf(o),
+    rating: o.reviewRating ?? null,
     assignee: o.assignee,
     items: o.items.map((i) => ({ name: i.productName, variant: i.variantName, qty: i.quantity })),
     itemCount: o.items.reduce((n, i) => n + i.quantity, 0),

@@ -7374,5 +7374,11 @@
   "orders.restore.payments": "الدفعات المحذوفة عند الإلغاء لا تعود: سجّلوها من جديد عند الحاجة.",
   "orders.restore.customer": "لا تصل أي رسالة إلى الزبون الآن.",
   "orders.restore.done": "تمت استعادة الطلب #{number}",
-  "inbox.system.order_restored": "تمت استعادة الطلب {number} · {time}"
+  "inbox.system.order_restored": "تمت استعادة الطلب {number} · {time}",
+ "orders.col.rating": "التقييم",
+ "orders.filter.rating": "التقييم",
+ "orders.filter.rating.none": "بدون تقييم",
+ "orders.chip.rating": "التقييم: {rating}",
+ "orders.sort.reviewRating": "التقييم",
+ "orders.list.ratingAria": "التقييم {rating} من 5"
 }

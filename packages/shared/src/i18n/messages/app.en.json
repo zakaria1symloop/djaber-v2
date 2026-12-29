@@ -7374,5 +7374,11 @@
   "orders.restore.payments": "Payments removed by the cancellation do not come back: record them again if needed.",
   "orders.restore.customer": "The customer gets no message now.",
   "orders.restore.done": "Order #{number} restored",
-  "inbox.system.order_restored": "Order {number} restored · {time}"
+  "inbox.system.order_restored": "Order {number} restored · {time}",
+ "orders.col.rating": "RATING",
+ "orders.filter.rating": "Rating",
+ "orders.filter.rating.none": "No rating",
+ "orders.chip.rating": "RATING: {rating}",
+ "orders.sort.reviewRating": "Rating",
+ "orders.list.ratingAria": "Rated {rating} out of 5"
 }
