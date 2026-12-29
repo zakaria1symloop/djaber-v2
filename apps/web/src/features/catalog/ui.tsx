@@ -4,10 +4,11 @@
 import { formatNumber } from '@djaber/shared';
 import { cn, ColorPill, Ltr, Pagination, StatusPill } from '@djaber/ui';
 import { ImageOff } from 'lucide-react';
-import { useT } from '@/lib/i18n';
+import { useLocaleCode, useT } from '@/lib/i18n';
 import type { PageSize } from '@/lib/list-state';
 import { pctText, signedMoney } from '@/lib/money';
 import { productState, type ModerationStatus, type MovementType, type ProductListItem, type StockState } from './contracts';
+import { ratingAverage } from './products-list/spec';
 
 /** `12 500 DA`, always left-to-right; `—` when absent. */
 export function Money({ value, className, muted }: { value: number | null | undefined; className?: string; muted?: boolean }) {
@@ -24,6 +25,23 @@ export function Pct({ value, className }: { value: number | null | undefined; cl
   if (value === null || value === undefined) return <span className="text-text-muted">—</span>;
   const text = pctText(value);
   return <Ltr className={cn('tabular-nums', value < 0 ? 'text-accent-alert' : 'text-accent-money', className)}>{text}</Ltr>;
+}
+
+/**
+ * PV-DJABER-04 point 6 — « Évaluation »: « ★ 4,3 (12) », the average of the rated orders and how many; « — » without one.
+ * `long`: « ★ 4,3 sur 5 · 12 commandes notées » (product page).
+ */
+export function RatingValue({ rating, long, className }: { rating: { average: number; count: number } | null | undefined; long?: boolean; className?: string }) {
+  const t = useT();
+  const locale = useLocaleCode();
+  if (!rating) return <span className={cn('text-text-muted', className)}>—</span>;
+  const average = ratingAverage(rating.average, locale);
+  return (
+    <span className={cn('whitespace-nowrap', className)} aria-label={t('products.rating.aria', { average, count: rating.count })} data-testid="product-rating">
+      <span aria-hidden className="text-accent-starred">★</span> <Ltr className="tabular-nums">{average}</Ltr>{' '}
+      <span className="text-text-muted">{long ? t('products.rating.long', { count: rating.count }) : <Ltr>({rating.count})</Ltr>}</span>
+    </span>
+  );
 }
 
 export function ProductThumb({ src, name, size = 40, className }: { src: string | null | undefined; name: string; size?: number; className?: string }) {

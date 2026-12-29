@@ -3,7 +3,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { prisma, TenantContext, type ModerationSource, type Prisma, type Tx } from '@djaber/db';
-import { formatMoney, type CreateProductInput, type DuplicateProductInput, type ProductListItemView, type ProductView, type UpdateProductInput } from '@djaber/shared';
+import { formatMoney, type CreateProductInput, type DuplicateProductInput, type ProductListItemView, type ProductRatingView, type ProductView, type UpdateProductInput } from '@djaber/shared';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
 import { page, toSkipTake, type Page } from '../../core/http/pagination';
 import { originSessionId } from '../../core/tenancy/tenant.guard';
@@ -20,7 +20,7 @@ import { folderOf, IMAGE_FILE, isProcessed, THUMB_FILE, thumbUrlOf } from './pro
 import { approvedImages } from './approved-content';
 import { isProposed, LIST_INCLUDE, toImageView, toListItem, toVariantView, unitOf, type ProductListRow } from './product.presenter';
 import { cardElement, cardLabels, productCards } from '../messaging/product-card';
-import { findProductIds } from './product.query';
+import { findProductIds, productRatings, variantRatings } from './product.query';
 import { SkuService } from './sku.service';
 import { StockService, holdsStock, reservedQuantities } from './stock.service';
 import { VariantService } from './variant.service';
@@ -69,7 +69,9 @@ export class ProductService implements OnModuleInit {
   /** `GET /products` */
   async list(q: ProductsQuery): Promise<Page<ProductListItemView>> {
     const { ids, total } = await findProductIds(q, toSkipTake(q));
-    return page(await this.withTrueMargins((await this.rows(ids)).map(toListItem)), total, q);
+    const [rows, ratings] = await Promise.all([this.rows(ids), productRatings(ids)]);
+    // PV-DJABER-04 point 6: the « Évaluation » of each product of the page
+    return page(await this.withTrueMargins(rows.map((r) => ({ ...toListItem(r), rating: ratings.get(r.id) ?? null }))), total, q);
   }
 
   /** `GET /products/search?q` — what an order form or the AI may sell: active, live, validated products. */
@@ -168,7 +170,7 @@ export class ProductService implements OnModuleInit {
   async get(id: string): Promise<ProductView> {
     const row = await this.rowOrNotFound(id);
     const since = new Date(Date.now() - MARGIN_PERIOD_DAYS * DAY_MS);
-    const [images, variants, links, reserved, pricing, orders30d, moderationDetail] = await Promise.all([
+    const [images, variants, links, reserved, pricing, orders30d, moderationDetail, rating, byVariant] = await Promise.all([
       prisma.productImage.findMany({ where: { productId: id }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
       prisma.productVariant.findMany({ where: { productId: id, deletedAt: row.deletedAt }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
       prisma.agentProduct.findMany({ where: { productId: id, agent: { deletedAt: null } }, select: { agent: { select: { id: true, name: true, status: true } } } }),
@@ -178,8 +180,11 @@ export class ProductService implements OnModuleInit {
       this.margins(id, row),
       prisma.order.findMany({ where: { orderedAt: { gte: since }, items: { some: { productId: id } } }, select: { id: true, conversationId: true } }),
       this.moderation.detail(id),
+      // PV-DJABER-04 point 6: « Évaluation des clients » of the product and of each variant
+      productRatings([id]),
+      row.hasVariants ? variantRatings([id]) : new Map<string, ProductRatingView>(),
     ]);
-    const base = toListItem({ ...row, variants });
+    const base = { ...toListItem({ ...row, variants }), rating: rating.get(id) ?? null };
     const total = base.stock;
     // tester log 26/10 UX-039: the pictures of a changed product that its approved version does not have yet
     const approvedImageIds = row.moderationStatus === 'pending' && row.approvedSnapshot ? new Set(approvedImages(row, images).map((i) => i.id)) : null;
@@ -193,7 +198,7 @@ export class ProductService implements OnModuleInit {
       keywords: row.keywords,
       images: images.map((i) => ({ ...toImageView(i), awaitingReview: !!approvedImageIds && !approvedImageIds.has(i.id) })),
       // client row 95: each variant with the units the open orders hold on it — the dialog « Ajuster le stock » names them
-      variants: variants.map((v) => ({ ...toVariantView(v), reserved: reserved.get(`${id}:${v.id}`) ?? 0 })),
+      variants: variants.map((v) => ({ ...toVariantView(v), reserved: reserved.get(`${id}:${v.id}`) ?? 0, rating: byVariant.get(v.id) ?? null })),
       stockDetail: {
         total,
         reserved: reservedQty,
@@ -515,19 +520,25 @@ export class ProductService implements OnModuleInit {
     // variants has its own line first (its price, flags, description…; no stock: it is the sum of its variants), then one
     // line per variant under the same SKU; the stock flags (« Suivi du stock », « Vente en rupture »), the description,
     // the weight and the keywords are exported too. Every header is an alias of the import (import-rows HEADER_ALIASES).
-    type R = { sku: string; name: string; variant: string; variantSku: string; category: string; unit: string; price: number; oldPrice: number | null; cost: number | null; stock: number | null; min: number; active: boolean; product?: { trackStock: boolean; sellOutOfStock: boolean; description: string; weightGrams: number | null; keywords: string } };
+    // PV-DJABER-04 point 6: « Évaluation » last (the product's on its line, each variant's on its own), a header the import ignores.
+    type R = { sku: string; name: string; variant: string; variantSku: string; category: string; unit: string; price: number; oldPrice: number | null; cost: number | null; stock: number | null; min: number; active: boolean; rating: number | null; product?: { trackStock: boolean; sellOutOfStock: boolean; description: string; weightGrams: number | null; keywords: string } };
     const rows: R[] = [];
     for (let i = 0; i < ids.length; i += 500) {
       const chunk = ids.slice(i, i + 500);
-      const [products, variants] = await Promise.all([this.rows(chunk), prisma.productVariant.findMany({ where: { productId: { in: chunk }, deletedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })]);
+      const [products, variants, ratings, byVariant] = await Promise.all([
+        this.rows(chunk),
+        prisma.productVariant.findMany({ where: { productId: { in: chunk }, deletedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
+        productRatings(chunk),
+        variantRatings(chunk),
+      ]);
       const byProduct = new Map<string, typeof variants>();
       for (const v of variants) byProduct.set(v.productId, [...(byProduct.get(v.productId) ?? []), v]);
       for (const p of products) {
         const base = { sku: p.sku, name: p.name, category: p.category?.name ?? '', unit: unitOf(p.unit, locale)?.abbreviation ?? '' };
         const list = p.hasVariants ? (byProduct.get(p.id) ?? []) : [];
         const product = { trackStock: p.trackStock, sellOutOfStock: p.trackStock && p.sellOutOfStock, description: p.description ?? '', weightGrams: p.weightGrams, keywords: p.keywords.join(', ') };
-        rows.push({ ...base, variant: '', variantSku: '', price: p.price, oldPrice: p.oldPrice !== null && p.oldPrice > p.price ? p.oldPrice : null, cost: p.costPrice, stock: p.trackStock && !list.length ? p.stock : null, min: p.minStock, active: p.isActive, product });
-        for (const v of list) rows.push({ ...base, variant: v.name, variantSku: v.sku ?? '', price: v.price, oldPrice: null, cost: v.costPrice, stock: p.trackStock ? v.stock : null, min: v.minStock, active: v.isActive });
+        rows.push({ ...base, variant: '', variantSku: '', price: p.price, oldPrice: p.oldPrice !== null && p.oldPrice > p.price ? p.oldPrice : null, cost: p.costPrice, stock: p.trackStock && !list.length ? p.stock : null, min: p.minStock, active: p.isActive, rating: ratings.get(p.id)?.average ?? null, product });
+        for (const v of list) rows.push({ ...base, variant: v.name, variantSku: v.sku ?? '', price: v.price, oldPrice: null, cost: v.costPrice, stock: p.trackStock ? v.stock : null, min: v.minStock, active: v.isActive, rating: byVariant.get(v.id)?.average ?? null });
       }
     }
     const h = PRODUCT_HEADERS[locale] ?? PRODUCT_HEADERS.fr;
@@ -554,13 +565,14 @@ export class ProductService implements OnModuleInit {
         { header: h.description, value: (r: R) => r.product?.description ?? '' },
         { header: h.weight, value: (r: R) => r.product?.weightGrams ?? null },
         { header: h.keywords, value: (r: R) => r.product?.keywords ?? '' },
+        { header: h.rating, value: (r: R) => r.rating },
       ],
     };
   }
 }
 
 const PRODUCT_HEADERS = {
-  fr: { sheet: 'Produits', name: 'Nom', category: 'Catégorie', unit: 'Unité', price: 'Prix', oldPrice: 'Ancien prix', cost: 'Coût', stock: 'Stock', min: 'Seuil', variant: 'Variante', variantSku: 'SKU variante', active: 'Actif', trackStock: 'Suivi du stock', sellOutOfStock: 'Vente en rupture', description: 'Description', weight: 'Poids (g)', keywords: 'Mots-clés', yes: 'Oui', no: 'Non' },
-  en: { sheet: 'Products', name: 'Name', category: 'Category', unit: 'Unit', price: 'Price', oldPrice: 'Old price', cost: 'Cost', stock: 'Stock', min: 'Threshold', variant: 'Variant', variantSku: 'Variant SKU', active: 'Active', trackStock: 'Track stock', sellOutOfStock: 'Sell out of stock', description: 'Description', weight: 'Weight (g)', keywords: 'Keywords', yes: 'Yes', no: 'No' },
-  ar: { sheet: 'المنتجات', name: 'الاسم', category: 'الفئة', unit: 'الوحدة', price: 'السعر', oldPrice: 'السعر القديم', cost: 'التكلفة', stock: 'المخزون', min: 'الحد الأدنى', variant: 'المتغيّر', variantSku: 'SKU المتغيّر', active: 'نشط', trackStock: 'تتبع المخزون', sellOutOfStock: 'البيع عند نفاد المخزون', description: 'الوصف', weight: 'الوزن (غ)', keywords: 'الكلمات المفتاحية', yes: 'نعم', no: 'لا' },
+  fr: { sheet: 'Produits', name: 'Nom', category: 'Catégorie', unit: 'Unité', price: 'Prix', oldPrice: 'Ancien prix', cost: 'Coût', stock: 'Stock', min: 'Seuil', variant: 'Variante', variantSku: 'SKU variante', active: 'Actif', trackStock: 'Suivi du stock', sellOutOfStock: 'Vente en rupture', description: 'Description', weight: 'Poids (g)', keywords: 'Mots-clés', rating: 'Évaluation', yes: 'Oui', no: 'Non' },
+  en: { sheet: 'Products', name: 'Name', category: 'Category', unit: 'Unit', price: 'Price', oldPrice: 'Old price', cost: 'Cost', stock: 'Stock', min: 'Threshold', variant: 'Variant', variantSku: 'Variant SKU', active: 'Active', trackStock: 'Track stock', sellOutOfStock: 'Sell out of stock', description: 'Description', weight: 'Weight (g)', keywords: 'Keywords', rating: 'Rating', yes: 'Yes', no: 'No' },
+  ar: { sheet: 'المنتجات', name: 'الاسم', category: 'الفئة', unit: 'الوحدة', price: 'السعر', oldPrice: 'السعر القديم', cost: 'التكلفة', stock: 'المخزون', min: 'الحد الأدنى', variant: 'المتغيّر', variantSku: 'SKU المتغيّر', active: 'نشط', trackStock: 'تتبع المخزون', sellOutOfStock: 'البيع عند نفاد المخزون', description: 'الوصف', weight: 'الوزن (غ)', keywords: 'الكلمات المفتاحية', rating: 'التقييم', yes: 'نعم', no: 'لا' },
 } as const;

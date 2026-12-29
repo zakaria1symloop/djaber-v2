@@ -88,7 +88,7 @@ GET /ai/models
 
 ### Catalogue (GDS)
 ```
-GET /products?q&categoryIds&type&lowStock&active&minPrice&maxPrice&minCost&maxCost&minQty&maxQty&minMargin&maxMargin&sort
+GET /products?q&categoryIds&type&lowStock&active&minPrice&maxPrice&minCost&maxCost&minQty&maxQty&minMargin&maxMargin&rating&sort (PV-DJABER-04 point 6: `rating=4plus|3plus|under3|none`, `sort=rating` — the average rating of the orders holding the product)
 POST /products · GET|PATCH|DELETE /products/:id · POST /products/:id/restore · GET /products/search?q (AI)
 POST /products/import → 202 preview · POST /products/import/:jobId/commit → 202 · GET /products/export?…filters → 202
 POST /products/ai-fill (multipart, §8.6)

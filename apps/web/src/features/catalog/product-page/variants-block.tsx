@@ -13,7 +13,7 @@ import { moneyDigits } from '@/lib/money';
 import { catalogApi, useCatalogRefresh } from '../api';
 import type { Product, Variant } from '../contracts';
 import { GenerateVariantsDialog } from '../generate-variants-dialog';
-import { Money, Num, StockPill } from '../ui';
+import { Money, Num, RatingValue, StockPill } from '../ui';
 import { variantPatch } from './logic';
 import { Block, Note } from './parts';
 
@@ -136,6 +136,9 @@ function VariantRow({ productId, variant: v, advanced, editable, onAdjust, colum
           </span>
         </td>
         <td className={cell}>{editing ? input('minStock', t('products.page.variants.threshold'), false) : <Num value={v.minStock} />}</td>
+        <td className={cell} data-testid="variant-rating">
+          <RatingValue rating={v.rating} />
+        </td>
         {onAdjust ? (
           <td className={cn(cell, 'text-end')}>
             <Button size="sm" variant="ghost" onClick={(e) => (e.stopPropagation(), onAdjust())} aria-label={t('products.page.variants.adjustOf', { name: v.name })}>
@@ -161,7 +164,7 @@ export function VariantsBlock({ product, advanced, canWrite, onAdjust }: { produ
   const t = useT();
   const [generate, setGenerate] = useState(false);
   const variants = product.variants ?? [];
-  const columns = 5 + (advanced ? 1 : 0) + (onAdjust ? 1 : 0);
+  const columns = 6 + (advanced ? 1 : 0) + (onAdjust ? 1 : 0);
   const th = 'ts-label-micro whitespace-nowrap border-b border-line-hairline px-3 py-2 text-start uppercase text-text-muted';
   return (
     <Block
@@ -186,6 +189,8 @@ export function VariantsBlock({ product, advanced, canWrite, onAdjust }: { produ
               {advanced ? <th scope="col" className={th}>{t('products.page.variants.cost')}</th> : null}
               <th scope="col" className={th}>{t('products.page.variants.stock')}</th>
               <th scope="col" className={th}>{t('products.page.variants.threshold')}</th>
+              {/* PV-DJABER-04 point 6: the rated orders that hold this variant */}
+              <th scope="col" className={th}>{t('products.page.variants.rating')}</th>
               {onAdjust ? (
                 <th scope="col" className={th}>
                   <span className="sr-only">{t('action.actions')}</span>

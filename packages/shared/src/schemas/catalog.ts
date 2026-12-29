@@ -314,7 +314,9 @@ export const ProductAppealSchema = z
   .strict();
 
 // --- list query values (06 §10 "Produits", "Mouvements") --------------------------------------------------------------------
-export const PRODUCT_SORTS = ['name', 'sku', 'price', 'cost', 'stock', 'updatedAt'] as const;
+export const PRODUCT_SORTS = ['name', 'sku', 'price', 'cost', 'stock', 'updatedAt', 'rating'] as const;
+/** PV-DJABER-04 point 6: the « Évaluation » filter of the products list — 4 ★ and more, 3 ★ and more, under 3 ★, no rated order (several at once) */
+export const PRODUCT_RATING_FILTERS = ['4plus', '3plus', 'under3', 'none'] as const;
 export const PRODUCT_STATUS_FILTERS = ['active', 'inactive', 'archived'] as const;
 export const PRODUCT_TYPE_FILTERS = ['stock', 'service', 'variants', 'no_variants'] as const;
 export const PRODUCT_STOCK_STATE_FILTERS = ['low', 'out', 'in_stock'] as const;
@@ -325,6 +327,11 @@ export type StockState = 'ok' | 'low' | 'out' | 'untracked';
 export type ProductModerationPill = { status: 'not_required' | 'pending' | 'approved' | 'rejected' | 'appealed'; etaLabel?: string; reason?: string; changesRequested?: boolean };
 export type CategoryRefView = { id: string; name: string; color: string };
 export type UnitRefView = { id: string; abbreviation: string };
+/**
+ * PV-DJABER-04 point 6 — « Évaluation »: the average of the ratings (1 to 5, D5) of the orders that contain the product (all its
+ * variants together, an order counted once) or the variant, rounded to one decimal, and the number of those rated orders.
+ */
+export type ProductRatingView = { average: number; count: number };
 export type ProductListItemView = {
   id: string;
   sku: string;
@@ -353,6 +360,8 @@ export type ProductListItemView = {
   primaryImageUrl: string | null;
   aiState: 'proposed' | 'excluded';
   moderation: ProductModerationPill | null;
+  /** PV-DJABER-04 point 6: null when no order holding the product was rated */
+  rating: ProductRatingView | null;
   createdAt: string;
   updatedAt: string;
   actions: ActionDescriptor[];
@@ -370,6 +379,8 @@ export type VariantView = {
   stockState: 'ok' | 'low' | 'out';
   /** `GET /products/:id` only: units of this variant held by the open (`new`) orders — 0 for a product sold beyond its stock (client row 95: the dialog « Ajuster le stock » names them) */
   reserved?: number;
+  /** `GET /products/:id` only (PV-DJABER-04 point 6): the Évaluation of the orders that hold this variant; null when none was rated */
+  rating?: ProductRatingView | null;
 };
 export type ProductImageView = {
   id: string;

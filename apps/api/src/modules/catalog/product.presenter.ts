@@ -96,6 +96,8 @@ export const toListItem = (p: ProductListRow): ProductListItemView => ({
   primaryImageUrl: p.images[0] ? thumbUrlOf(p.images[0].url) : null,
   aiState: isProposed(p) ? 'proposed' : 'excluded',
   moderation: moderationPill(p),
+  // PV-DJABER-04 point 6: read from the orders by the service (`productRatings`) for the list and the product page
+  rating: null,
   createdAt: p.createdAt.toISOString(),
   updatedAt: p.updatedAt.toISOString(),
   actions: productActions(p),

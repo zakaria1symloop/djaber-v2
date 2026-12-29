@@ -390,7 +390,7 @@ describe('exports and jobs', () => {
       ['TEA-2', "'=Formule", '250 g', expect.any(String), '', '', '1100', '', '', '0', '0', '', '', 'Oui'],
       ['TEA-1', 'Thé vert', '', '', 'Thés', '', '800', '950', '300', '12', '2', 'Oui', 'Non', 'Oui'],
     ]);
-    expect(sheet[0]!.slice(14)).toEqual(['Description', 'Poids (g)', 'Mots-clés']);
+    expect(sheet[0]!.slice(14)).toEqual(['Description', 'Poids (g)', 'Mots-clés', 'Évaluation']); // PV-DJABER-04 point 6: no rated order ⇒ empty
     // the file is private: no signature, a wrong one or another key ⇒ 404
     const path = new URL(job.resultUrl).pathname;
     await request(app.http()).get(path).expect(404);
@@ -406,8 +406,8 @@ describe('exports and jobs', () => {
     const text = (await download(csvResult.resultUrl).expect(200)).body.toString('utf8');
     // the language of the member who asked for it (weak-points audit 12/11, 07 §4 « Language source »), not the shop's (fr)
     expect(parseCsv(text)).toEqual([
-      ['SKU', 'Name', 'Variant', 'Variant SKU', 'Category', 'Unit', 'Price', 'Old price', 'Cost', 'Stock', 'Threshold', 'Track stock', 'Sell out of stock', 'Active', 'Description', 'Weight (g)', 'Keywords'],
-      ['TEA-1', 'Thé vert', '', '', 'Thés', '', '800', '950', '300', '12', '2', 'Yes', 'No', 'Yes', '', '', ''],
+      ['SKU', 'Name', 'Variant', 'Variant SKU', 'Category', 'Unit', 'Price', 'Old price', 'Cost', 'Stock', 'Threshold', 'Track stock', 'Sell out of stock', 'Active', 'Description', 'Weight (g)', 'Keywords', 'Rating'],
+      ['TEA-1', 'Thé vert', '', '', 'Thés', '', '800', '950', '300', '12', '2', 'Yes', 'No', 'Yes', '', '', '', ''],
     ]);
 
     // selection export, archived rows included

@@ -7389,5 +7389,20 @@
  "channels.reviewInvite.saved": "تم حفظ الدعوة",
  "channels.reviewInvite.on": "الدعوة مفعّلة",
  "channels.reviewInvite.off": "الدعوة معطّلة",
- "channels.reviewInvite.empty": "لا توجد دعوة لهذه الصفحة."
+ "channels.reviewInvite.empty": "لا توجد دعوة لهذه الصفحة.",
+ "products.col.rating": "التقييم",
+ "products.sort.rating": "التقييم",
+ "products.filter.rating": "التقييم",
+ "products.filter.rating.4plus": "4 ★ فأكثر",
+ "products.filter.rating.3plus": "3 ★ فأكثر",
+ "products.filter.rating.under3": "أقل من 3 ★",
+ "products.filter.rating.none": "بدون تقييم",
+ "products.chip.rating": "التقييم: {rating}",
+ "products.rating.aria": "التقييم {average} من 5، {count, plural, zero {لا طلبات مقيَّمة} one {# طلب مقيَّم} two {طلبان مقيَّمان} few {# طلبات مقيَّمة} many {# طلبًا مقيَّمًا} other {# طلب مقيَّم}}",
+ "products.rating.long": "من 5 · {count, plural, zero {لا طلبات مقيَّمة} one {# طلب مقيَّم} two {طلبان مقيَّمان} few {# طلبات مقيَّمة} many {# طلبًا مقيَّمًا} other {# طلب مقيَّم}}",
+ "products.page.rating.title": "تقييم العملاء",
+ "products.page.rating.none": "لم يُقيَّم أي طلب لهذا المنتج بعد.",
+ "products.page.rating.note": "متوسط التقييمات (من 1 إلى 5 ★) التي منحها العملاء للطلبات التي تحتوي على هذا المنتج.",
+ "products.page.rating.noteVariants": "متوسط التقييمات (من 1 إلى 5 ★) التي منحها العملاء للطلبات التي تحتوي على هذا المنتج، لكل المتغيرات معًا. تقييم كل متغيّر موجود في قسم « المتغيرات ».",
+ "products.page.variants.rating": "التقييم"
 }

@@ -22,7 +22,7 @@ import { AddToAgentDialog, ProductsBulkBar, useProductsExport } from '@/features
 import { ProductsActiveFilters, ProductsFilterBar, ProductsFilterPanel, useCategoryOptions } from '@/features/catalog/products-list/filters';
 import { QuickEditSheet } from '@/features/catalog/products-list/quick-edit-sheet';
 import { PRODUCTS_LIST, productsQuery } from '@/features/catalog/products-list/spec';
-import { AiPill, aiExclusion, CategoryPill, ListPagination, ModerationPill, moderationPillStatus, Money, Num, Pct, ProductStatePill, ProductThumb, StockPill, stockTone } from '@/features/catalog/ui';
+import { AiPill, aiExclusion, CategoryPill, ListPagination, ModerationPill, moderationPillStatus, Money, Num, Pct, ProductStatePill, ProductThumb, RatingValue, StockPill, stockTone } from '@/features/catalog/ui';
 import { Link, useRouter } from '@/i18n/navigation';
 import { errorMessage } from '@/lib/forms';
 import { useLocaleCode, useT } from '@/lib/i18n';
@@ -160,6 +160,8 @@ export default function ProductsPage() {
     // full-test 15/11 PRODUCTS-02: below 1536 px the secondary columns (cost, margin, unit, IA, validation) give way, so STOCK is
     // never under the sticky « Actions » column (they stay on the product page and on wide screens)
     { key: 'stock', header: t('action.stock'), sortKey: 'stock', cell: stockCell },
+    // PV-DJABER-04 point 6: the average rating of the orders that hold the product (all its variants), sortable — never hidden
+    { key: 'rating', header: t('products.col.rating'), sortKey: 'rating', cell: (r) => <RatingValue rating={r.rating} className="ts-label-meta" /> },
     { key: 'unit', header: t('products.col.unit'), hideBelow: '2xl', cell: (r) => <span className="ts-label-meta text-text-muted">{r.unit?.abbreviation ?? '—'}</span> },
     { key: 'ai', header: t('products.col.ai'), hideBelow: '2xl', cell: (r) => <AiPill state={r.aiState} reason={aiExclusion(r)} /> },
     {

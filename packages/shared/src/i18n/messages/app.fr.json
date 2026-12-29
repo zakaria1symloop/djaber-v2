@@ -7389,5 +7389,20 @@
  "channels.reviewInvite.saved": "Invitation enregistrée",
  "channels.reviewInvite.on": "Invitation activée",
  "channels.reviewInvite.off": "Invitation désactivée",
- "channels.reviewInvite.empty": "Aucune invitation pour cette page."
+ "channels.reviewInvite.empty": "Aucune invitation pour cette page.",
+ "products.col.rating": "ÉVALUATION",
+ "products.sort.rating": "Évaluation",
+ "products.filter.rating": "ÉVALUATION",
+ "products.filter.rating.4plus": "4 ★ et plus",
+ "products.filter.rating.3plus": "3 ★ et plus",
+ "products.filter.rating.under3": "Moins de 3 ★",
+ "products.filter.rating.none": "Sans évaluation",
+ "products.chip.rating": "Évaluation : {rating}",
+ "products.rating.aria": "Évaluation {average} sur 5, {count, plural, one {# commande notée} other {# commandes notées}}",
+ "products.rating.long": "sur 5 · {count, plural, one {# commande notée} other {# commandes notées}}",
+ "products.page.rating.title": "Évaluation des clients",
+ "products.page.rating.none": "Aucune commande de ce produit n'a encore été notée.",
+ "products.page.rating.note": "Moyenne des notes (1 à 5 ★) données par les clients aux commandes qui contiennent ce produit.",
+ "products.page.rating.noteVariants": "Moyenne des notes (1 à 5 ★) données par les clients aux commandes qui contiennent ce produit, toutes variantes confondues. La note de chaque variante est dans le bloc « Variantes ».",
+ "products.page.variants.rating": "ÉVALUATION"
 }

@@ -1,6 +1,7 @@
 // 06 §10 "Produits" — filters and sorts of `GET /products`, as one SQL statement returning the ids of the page
 // (computed filters: margin, stock state incl. variants, trigram search). 07-non-functional: p95 < 500 ms at 10 k products.
 import { prisma, Prisma, TenantContext } from '@djaber/db';
+import type { ProductRatingView } from '@djaber/shared';
 import { AppException } from '../../core/errors/app.exception';
 import { algiersDayEnd, algiersDayStart } from '../../core/time/algiers';
 import { likePattern } from './catalog.util';
@@ -11,6 +12,11 @@ const VARIANT_LOW = Prisma.sql`EXISTS (SELECT 1 FROM "ProductVariant" v WHERE v.
 /** CAT-09 alert: tracked and (quantity ≤ minStock, or one active variant at or below its own threshold). */
 const ALERT = Prisma.sql`(p."trackStock" AND (COALESCE(p."stock", 0) <= p."minStock" OR ${VARIANT_LOW}))`;
 const OUT = Prisma.sql`(p."trackStock" AND COALESCE(p."stock", 0) <= 0)`;
+/**
+ * PV-DJABER-04 point 6 — the product's « Évaluation » as shown (one decimal): the average rating of the orders that contain it, each
+ * order once whatever its lines; null without a rated order. Bound to the product's workspace (see the margin sub-selects below).
+ */
+const RATING = Prisma.sql`(SELECT round(avg(o."reviewRating")::numeric, 1) FROM "Order" o WHERE o."workspaceId" = p."workspaceId" AND o."reviewRating" IS NOT NULL AND o."id" IN (SELECT i."orderId" FROM "OrderItem" i WHERE i."productId" = p."id"))`;
 
 const SORT_SQL: Record<string, Prisma.Sql> = {
   name: Prisma.sql`lower(p."name")`,
@@ -19,6 +25,7 @@ const SORT_SQL: Record<string, Prisma.Sql> = {
   cost: Prisma.sql`p."costPrice"`,
   stock: Prisma.sql`p."stock"`,
   updatedAt: Prisma.sql`p."updatedAt"`,
+  rating: RATING,
 };
 
 const or = (parts: Prisma.Sql[]) => Prisma.sql`(${Prisma.join(parts, ' OR ')})`;
@@ -96,6 +103,15 @@ export const productWhere = (q: Partial<ProductsQuery>): Prisma.Sql => {
   if (q.noAgent) and.push(Prisma.sql`NOT EXISTS (${sellingAgent})`);
   // same set as the supplier sheet's `productCount` (purchases of any status but cancelled)
   if (q.supplierId) and.push(Prisma.sql`EXISTS (SELECT 1 FROM "PurchaseItem" pi JOIN "Purchase" pu ON pu."id" = pi."purchaseId" WHERE pi."productId" = p."id" AND pu."workspaceId" = ${ws}::uuid AND pu."supplierId" = ${q.supplierId}::uuid AND (pu."status" <> 'cancelled' OR pi."receivedQty" > 0))`);
+  // PV-DJABER-04 point 6: « 4 ★ et plus », « 3 ★ et plus », « Moins de 3 ★ », « Sans évaluation » (several ⇒ any of them)
+  if (q.rating?.length) {
+    const parts: Prisma.Sql[] = [];
+    if (q.rating.includes('4plus')) parts.push(Prisma.sql`${RATING} >= 4`);
+    if (q.rating.includes('3plus')) parts.push(Prisma.sql`${RATING} >= 3`);
+    if (q.rating.includes('under3')) parts.push(Prisma.sql`${RATING} < 3`);
+    if (q.rating.includes('none')) parts.push(Prisma.sql`${RATING} IS NULL`);
+    and.push(or(parts));
+  }
   if (q.moderationStatus?.length) and.push(Prisma.sql`p."moderationStatus"::text = ANY(${q.moderationStatus}::text[])`);
 
   if (q.createdFrom) and.push(Prisma.sql`p."createdAt" >= ${algiersDayStart(q.createdFrom)}`);
@@ -113,7 +129,7 @@ export const productWhere = (q: Partial<ProductsQuery>): Prisma.Sql => {
   return Prisma.join(and, ' AND ');
 };
 
-/** Sort whitelist of 06 §10: name | sku | price | cost | stock | updatedAt (unknown field ⇒ 400 BAD_REQUEST). */
+/** Sort whitelist of 06 §10: name | sku | price | cost | stock | updatedAt | rating (PV-DJABER-04 point 6) (unknown field ⇒ 400 BAD_REQUEST). */
 export const productOrder = (sort: string | undefined): Prisma.Sql => {
   const s = sort ?? '-updatedAt';
   const field = s.replace(/^-/, '');
@@ -190,4 +206,31 @@ export const productStats = async (q: Partial<ProductsQuery>, advanced: boolean)
     unknownCostUnits: advanced ? (r?.unknown ?? 0) : null,
     valueAtRetail: Math.round(r?.retail ?? 0),
   };
+};
+
+type RatingRow = { id: string; average: number; count: number };
+const ratingMap = (rows: RatingRow[]) => new Map<string, ProductRatingView>(rows.map((r) => [r.id, { average: Number(r.average), count: r.count }]));
+/** PV-DJABER-04 point 6: the Évaluation of these products (absent ⇒ no rated order), rounded as `RATING` so the list, its sort and its filter agree. */
+export const productRatings = async (productIds: string[]): Promise<Map<string, ProductRatingView>> => {
+  if (!productIds.length) return new Map();
+  const ws = TenantContext.workspaceId();
+  return ratingMap(
+    await prisma.$queryRaw<RatingRow[]>`SELECT x."productId"::text AS id, round(avg(o."reviewRating")::numeric, 1)::float8 AS average, count(*)::int AS count
+      FROM (SELECT DISTINCT i."productId", i."orderId" FROM "OrderItem" i WHERE i."productId" = ANY(${productIds}::uuid[])) x
+      JOIN "Order" o ON o."id" = x."orderId"
+      WHERE o."workspaceId" = ${ws}::uuid AND o."reviewRating" IS NOT NULL
+      GROUP BY x."productId"`,
+  );
+};
+/** The same for each variant of these products: the rated orders that hold that variant (keyed by variant id). */
+export const variantRatings = async (productIds: string[]): Promise<Map<string, ProductRatingView>> => {
+  if (!productIds.length) return new Map();
+  const ws = TenantContext.workspaceId();
+  return ratingMap(
+    await prisma.$queryRaw<RatingRow[]>`SELECT x."variantId"::text AS id, round(avg(o."reviewRating")::numeric, 1)::float8 AS average, count(*)::int AS count
+      FROM (SELECT DISTINCT i."variantId", i."orderId" FROM "OrderItem" i WHERE i."productId" = ANY(${productIds}::uuid[]) AND i."variantId" IS NOT NULL) x
+      JOIN "Order" o ON o."id" = x."orderId"
+      WHERE o."workspaceId" = ${ws}::uuid AND o."reviewRating" IS NOT NULL
+      GROUP BY x."variantId"`,
+  );
 };

@@ -181,10 +181,11 @@ describe('preview', () => {
 
 describe('client list L77 / L78: products export → import round trip', () => {
   // the headers of the products export (product.service PRODUCT_HEADERS), in their column order
-  const fr = ['SKU', 'Nom', 'Variante', 'SKU variante', 'Catégorie', 'Unité', 'Prix', 'Ancien prix', 'Coût', 'Stock', 'Seuil', 'Suivi du stock', 'Vente en rupture', 'Actif', 'Description', 'Poids (g)', 'Mots-clés'];
-  const en = ['SKU', 'Name', 'Variant', 'Variant SKU', 'Category', 'Unit', 'Price', 'Old price', 'Cost', 'Stock', 'Threshold', 'Track stock', 'Sell out of stock', 'Active', 'Description', 'Weight (g)', 'Keywords'];
-  const ar = ['SKU', 'الاسم', 'المتغيّر', 'SKU المتغيّر', 'الفئة', 'الوحدة', 'السعر', 'السعر القديم', 'التكلفة', 'المخزون', 'الحد الأدنى', 'تتبع المخزون', 'البيع عند نفاد المخزون', 'نشط', 'الوصف', 'الوزن (غ)', 'الكلمات المفتاحية'];
-  const every = ['sku', 'name', 'variant', 'variantSku', 'category', 'unit', 'price', 'oldPrice', 'costPrice', 'stock', 'minStock', 'trackStock', 'sellOutOfStock', 'isActive', 'description', 'weightGrams', 'keywords'];
+  const fr = ['SKU', 'Nom', 'Variante', 'SKU variante', 'Catégorie', 'Unité', 'Prix', 'Ancien prix', 'Coût', 'Stock', 'Seuil', 'Suivi du stock', 'Vente en rupture', 'Actif', 'Description', 'Poids (g)', 'Mots-clés', 'Évaluation'];
+  const en = ['SKU', 'Name', 'Variant', 'Variant SKU', 'Category', 'Unit', 'Price', 'Old price', 'Cost', 'Stock', 'Threshold', 'Track stock', 'Sell out of stock', 'Active', 'Description', 'Weight (g)', 'Keywords', 'Rating'];
+  const ar = ['SKU', 'الاسم', 'المتغيّر', 'SKU المتغيّر', 'الفئة', 'الوحدة', 'السعر', 'السعر القديم', 'التكلفة', 'المخزون', 'الحد الأدنى', 'تتبع المخزون', 'البيع عند نفاد المخزون', 'نشط', 'الوصف', 'الوزن (غ)', 'الكلمات المفتاحية', 'التقييم'];
+  // PV-DJABER-04 point 6: the last column « Évaluation » is read from the orders — the import maps it to nothing and ignores it
+  const every = ['sku', 'name', 'variant', 'variantSku', 'category', 'unit', 'price', 'oldPrice', 'costPrice', 'stock', 'minStock', 'trackStock', 'sellOutOfStock', 'isActive', 'description', 'weightGrams', 'keywords', undefined];
   it.each([
     ['fr', fr],
     ['en', en],

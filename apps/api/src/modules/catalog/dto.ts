@@ -23,6 +23,7 @@ import {
   MovementTypeValues,
   PageQuery,
   PRODUCT_STATUS_FILTERS,
+  PRODUCT_RATING_FILTERS,
   PRODUCT_STOCK_STATE_FILTERS,
   PRODUCT_TYPE_FILTERS,
   ProductAppealSchema,
@@ -102,6 +103,8 @@ export const ProductsQuerySchema = PageQuery.extend({
   /** M11 (supplier sheet "Voir les produits (n)"): products in the purchase lines of this supplier (cancelled purchases excluded) */
   supplierId: z.string().uuid('validation.id').optional(),
   moderationStatus: csv(ModerationStatusProductValues),
+  /** PV-DJABER-04 point 6: the « Évaluation » of the product */
+  rating: csv(PRODUCT_RATING_FILTERS),
   createdFrom: day,
   createdTo: day,
   updatedFrom: day,

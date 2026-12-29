@@ -4,7 +4,7 @@ import { getMessages, reservedRemovalRefusal } from '@djaber/shared';
 import { adjustedStock, forceBox } from '@/features/catalog/adjust-stock-dialog';
 import { reservedRefusal } from '@/features/catalog/stock/movement-dialogs';
 import { productMenuActions } from '@/features/catalog/product-actions';
-import { activeChips, algiersDay, matchPreset, presetRange, productsQuery, PRODUCTS_LIST, tabQuery, type ChipLabels } from '@/features/catalog/products-list/spec';
+import { activeChips, algiersDay, matchPreset, presetRange, productsQuery, PRODUCTS_LIST, ratingAverage, tabQuery, withoutValue, type ChipLabels } from '@/features/catalog/products-list/spec';
 import { comboCount, exceedsVariantLimit, formatAttributeLine, normalizeAttributes, parseAttributeLine, splitExisting, totalVariantStock, variantMatrix } from '@/features/catalog/variants';
 import { actionState, offlineMenu, reasonText, toMenuActions } from './actions';
 import { ApiError } from './api';
@@ -381,6 +381,7 @@ describe('products list', () => {
       agent: (n) => `Agent : ${n}`,
       agentName: (id) => ({ a1: 'Vendeur Pro' })[id] ?? '…',
       moderation: { pending: 'En attente' },
+      rating: { '4plus': 'Évaluation : 4 ★ et plus', none: 'Évaluation : Sans évaluation' },
       qty: (r) => `Quantité ${r}`,
       price: (r) => `Prix ${r}`,
       cost: (r) => `Coût ${r}`,
@@ -390,7 +391,7 @@ describe('products list', () => {
       search: (q) => `Recherche : ${q}`,
       date: (d) => d,
     };
-    const s = parseListState(PRODUCTS_LIST, new URLSearchParams('q=robe&categoryIds=c1,c2&status=active&lowStock=1&minPrice=1000&maxPrice=20000&minMargin=10&moderationStatus=pending&createdFrom=2026-10-01'));
+    const s = parseListState(PRODUCTS_LIST, new URLSearchParams('q=robe&categoryIds=c1,c2&status=active&lowStock=1&minPrice=1000&maxPrice=20000&minMargin=10&moderationStatus=pending&rating=4plus,none&createdFrom=2026-10-01'));
     const chips = activeChips(s, labels);
     expect(chips.map((c) => c.label.replace(/\s/g, ' '))).toEqual([
       'Recherche : robe',
@@ -400,10 +401,29 @@ describe('products list', () => {
       'Prix 1 000 DA – 20 000 DA',
       'Marge ≥ 10 %',
       'En attente',
+      // PV-DJABER-04 point 6: one chip per « Évaluation » value; removing one keeps the other
+      'Évaluation : 4 ★ et plus',
+      'Évaluation : Sans évaluation',
       'Créé 2026-10-01 → …',
     ]);
+    expect(chips.find((c) => c.key === 'rating:none')!.clear).toEqual({ rating: null });
+    expect(withoutValue(s, 'rating', 'none')).toEqual(['4plus']);
     expect(chips.find((c) => c.key === 'minPrice')!.clear).toEqual({ minPrice: null, maxPrice: null });
     expect(chips[0]!.clear).toBe('q');
+  });
+});
+
+describe('PV-DJABER-04 point 6: « Évaluation » of a product', () => {
+  it('one decimal, a comma in French and Arabic, a point in English, Latin digits', () => {
+    expect(ratingAverage(4.3, 'fr')).toBe('4,3');
+    expect(ratingAverage(4.3, 'ar')).toBe('4,3');
+    expect(ratingAverage(4.3, 'en')).toBe('4.3');
+    expect(ratingAverage(5, 'fr')).toBe('5,0');
+  });
+  it('the filter and the sort are part of the list URL (several values at once)', () => {
+    const s = parseListState(PRODUCTS_LIST, new URLSearchParams('rating=3plus,under3&sort=-rating'));
+    expect(s.filters.rating).toEqual(['3plus', 'under3']);
+    expect(PRODUCTS_LIST.sorts).toContain('rating');
   });
 });
 

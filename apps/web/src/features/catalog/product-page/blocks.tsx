@@ -18,7 +18,7 @@ import { useMovements } from '../api';
 import type { Product, ProductImage } from '../contracts';
 import { IMAGE_ACCEPT } from '../product-form/images';
 import { useImageGridLabels, useProductImageEditor } from '../product-form/images-section';
-import { Money, MovementTypePill, Num, Pct, useMovementReason } from '../ui';
+import { Money, MovementTypePill, Num, Pct, RatingValue, useMovementReason } from '../ui';
 import { qtyText, stockSummary } from './logic';
 import { Block, Note, Row, Rows } from './parts';
 
@@ -325,6 +325,28 @@ export function DetailsBlock({ product }: { product: Pick<Product, 'category' | 
           {product.unit ? product.unit.abbreviation : <span className="text-text-muted">—</span>}
         </Row>
       </Rows>
+    </Block>
+  );
+}
+
+/**
+ * PV-DJABER-04 point 6 — « Évaluation des clients »: the average rating (1 to 5) of the orders that hold the product, all its variants
+ * together (each variant's own in the « Variantes » block), and how many orders were rated.
+ */
+export function RatingBlock({ product }: { product: Pick<Product, 'rating' | 'hasVariants'> }) {
+  const t = useT();
+  return (
+    <Block title={t('products.page.rating.title')} testId="block-rating">
+      {product.rating ? (
+        <p className="text-[14px]" data-testid="rating-product">
+          <RatingValue rating={product.rating} long />
+        </p>
+      ) : (
+        <p className="text-[13px] text-text-muted" data-testid="rating-none">
+          {t('products.page.rating.none')}
+        </p>
+      )}
+      <Note>{t(product.hasVariants ? 'products.page.rating.noteVariants' : 'products.page.rating.note')}</Note>
     </Block>
   );
 }

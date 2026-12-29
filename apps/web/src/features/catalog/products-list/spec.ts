@@ -25,6 +25,8 @@ export const PRODUCTS_LIST: ListSpec = {
     agentId: 'list',
     noAgent: 'bool',
     moderationStatus: 'list',
+    // PV-DJABER-04 point 6: « Évaluation » (4plus · 3plus · under3 · none)
+    rating: 'list',
     createdFrom: 'date',
     createdTo: 'date',
     updatedFrom: 'date',
@@ -95,6 +97,8 @@ export type ChipLabels = {
   agent: (names: string) => string;
   agentName: (id: string) => string;
   moderation: Record<string, string>;
+  /** PV-DJABER-04 point 6: « Évaluation : 4 ★ et plus » … */
+  rating: Record<string, string>;
   qty: (range: string) => string;
   price: (range: string) => string;
   cost: (range: string) => string;
@@ -140,6 +144,7 @@ export function activeChips(s: ListState, l: ChipLabels): Chip[] {
   if (agents.length) chips.push({ key: 'agentId', label: l.agent(agents.map(l.agentName).join(', ')), clear: { agentId: null } });
   if (filterBool(s, 'noAgent')) chips.push({ key: 'noAgent', label: l.noAgent, clear: { noAgent: null } });
   for (const v of filterList(s, 'moderationStatus')) chips.push({ key: `moderationStatus:${v}`, label: l.moderation[v] ?? v, clear: { moderationStatus: null } });
+  for (const v of filterList(s, 'rating')) chips.push({ key: `rating:${v}`, label: l.rating[v] ?? v, clear: { rating: null } });
   const supplier = filterText(s, 'supplierId');
   if (supplier) {
     const name = l.supplierName?.(supplier) ?? supplier;
@@ -156,6 +161,9 @@ export function activeChips(s: ListState, l: ChipLabels): Chip[] {
   }
   return chips;
 }
+
+/** PV-DJABER-04 point 6: the average of an « Évaluation », one decimal — « 4,3 » (« 4.3 » in English), Latin digits (rule 11). */
+export const ratingAverage = (n: number, locale: string): string => n.toFixed(1).replace('.', locale === 'en' ? '.' : ',');
 
 /** Removing one value of a multi filter keeps the others. */
 export const withoutValue = (s: ListState, name: string, value: string): string[] => filterList(s, name).filter((v) => v !== value);

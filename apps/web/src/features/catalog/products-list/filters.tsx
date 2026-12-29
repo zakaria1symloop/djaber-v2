@@ -1,7 +1,7 @@
 'use client';
 // Products list — filter bar, active chips and the "Filtres" panel. Figma "CAT-08 — Products — list (advanced)" and
 // "CAT-08 — Products — filter panel open (model: Product)". Every value lives in the URL (`useListState`).
-import { formatDate, formatNumber, PRODUCT_SORTS, type AppLocale } from '@djaber/shared';
+import { formatDate, formatNumber, PRODUCT_RATING_FILTERS, PRODUCT_SORTS, type AppLocale } from '@djaber/shared';
 import {
   ActiveFilters,
   Button,
@@ -86,6 +86,7 @@ export function ProductsActiveFilters({ list, categories }: { list: ListControll
     agent: (names) => t('products.chip.agent', { names }),
     agentName: (id) => agents.data?.rows.find((a) => a.id === id)?.name ?? '…',
     moderation: Object.fromEntries(['not_required', 'pending', 'approved', 'rejected', 'appealed'].map((v) => [v, t(`products.filter.moderation.${v}`)])),
+    rating: Object.fromEntries(PRODUCT_RATING_FILTERS.map((v) => [v, t('products.chip.rating', { rating: t(`products.filter.rating.${v}`) })])),
     qty: (range) => t('products.chip.qty', { range }),
     price: (range) => t('products.chip.price', { range }),
     cost: (range) => t('products.chip.cost', { range }),
@@ -163,6 +164,10 @@ export function ProductsFilterPanel({ open, onClose, list, categories, total, ad
       </FilterGroup>
       <FilterGroup label={t('products.filter.price')} source="Product.price">
         <FilterRange {...rangeOf('minPrice', 'maxPrice')} unit={t('common.currency')} />
+      </FilterGroup>
+      {/* PV-DJABER-04 point 6: the average rating of the orders that hold the product */}
+      <FilterGroup label={t('products.filter.rating')} source="avg(Order.reviewRating)">
+        <FilterChips label={t('products.filter.rating')} multiple options={opts(PRODUCT_RATING_FILTERS, 'products.filter.rating')} value={filterList(s, 'rating')} onChange={(v) => list.setFilter('rating', v)} />
       </FilterGroup>
       {advanced ? (
         <>

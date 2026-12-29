@@ -7389,5 +7389,20 @@
  "channels.reviewInvite.saved": "Invitation saved",
  "channels.reviewInvite.on": "Invitation on",
  "channels.reviewInvite.off": "Invitation off",
- "channels.reviewInvite.empty": "No invitation for this page."
+ "channels.reviewInvite.empty": "No invitation for this page.",
+ "products.col.rating": "RATING",
+ "products.sort.rating": "Rating",
+ "products.filter.rating": "RATING",
+ "products.filter.rating.4plus": "4 ★ and up",
+ "products.filter.rating.3plus": "3 ★ and up",
+ "products.filter.rating.under3": "Under 3 ★",
+ "products.filter.rating.none": "No rating",
+ "products.chip.rating": "Rating: {rating}",
+ "products.rating.aria": "Rating {average} out of 5, {count, plural, one {# rated order} other {# rated orders}}",
+ "products.rating.long": "out of 5 · {count, plural, one {# rated order} other {# rated orders}}",
+ "products.page.rating.title": "Customer rating",
+ "products.page.rating.none": "No order of this product has been rated yet.",
+ "products.page.rating.note": "Average of the ratings (1 to 5 ★) customers gave to the orders that contain this product.",
+ "products.page.rating.noteVariants": "Average of the ratings (1 to 5 ★) customers gave to the orders that contain this product, all variants together. Each variant’s rating is in the « Variants » block.",
+ "products.page.variants.rating": "RATING"
 }
