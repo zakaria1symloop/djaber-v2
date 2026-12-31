@@ -29,7 +29,7 @@ export type WorkspacePatch = Partial<{
 }>;
 
 export const workspaceApi = {
-  create: (b: { name: string; senderWilayaId: number | null; stockMode: 'simple' | 'advanced' }) => api<WorkspaceDto>('/workspaces', { method: 'POST', body: b }),
+  create: (b: { name: string; phone: string; senderWilayaId: number | null; stockMode: 'simple' | 'advanced' }) => api<WorkspaceDto>('/workspaces', { method: 'POST', body: b }),
   patch: (b: WorkspacePatch & { version?: number }) => api<WorkspaceDto>('/workspace', { method: 'PATCH', body: b }),
   onboarding: () => api<OnboardingDto>('/workspace/onboarding'),
   setOnboarding: (step: number) => api<OnboardingDto>('/workspace/onboarding', { method: 'PATCH', body: { step } }),

@@ -311,3 +311,32 @@ export const stockFigures = (details: unknown): { physical: number; reserved: nu
 /** Names of the order lines the current stock no longer covers (« Robe · rouge ») — the confirmation will be refused for them (L95). */
 export const shortStockNames = (items: readonly { productName: string; variantName: string | null; stockWarning: string | null }[]): string[] =>
   items.filter((i) => i.stockWarning === 'insufficient').map((i) => (i.variantName ? `${i.productName} · ${i.variantName}` : i.productName));
+
+/* ---------- PV Djaber 28/12/2026 point 4 — price reduction at the confirmation call ---------- */
+export type CallReductionKind = 'amount' | 'percent';
+export type CallReduction = { kind: CallReductionKind; value: string };
+export type ReductionPreview = {
+  /** DA taken off the products (0 = no reduction) */
+  amount: number;
+  /** what the customer pays after it (the delivery fee does not move) */
+  total: number;
+  error: 'validation.range' | null;
+  /** products after the discounts minus their cost — null when a line has no cost price */
+  marginBefore: number | null;
+  marginAfter: number | null;
+};
+/**
+ * The reduction typed during the call: a fixed amount (DA) or a percentage of the products (after the discount already given).
+ * It is added to the order's discount; the delivery fee stays as it is (a gesture never makes the customer pay more). Refused
+ * above the products' amount or above 100 %. The margin shows the merchant what the gesture costs him.
+ */
+export function reductionPreview(o: Pick<Order, 'subtotal' | 'discount' | 'total' | 'items'>, r: CallReduction): ReductionPreview {
+  const base = Math.max(0, o.subtotal - o.discount);
+  const cost = o.items.every((i) => i.costPrice !== null) ? o.items.reduce((s, i) => s + (i.costPrice ?? 0) * i.quantity, 0) : null;
+  const marginBefore = cost === null ? null : base - cost;
+  const n = /^\d+$/.test(r.value.trim()) ? Number(r.value.trim()) : r.value.trim() === '' ? 0 : NaN;
+  const amount = Number.isNaN(n) ? 0 : r.kind === 'amount' ? n : Math.round((base * n) / 100);
+  const error = Number.isNaN(n) || (r.kind === 'percent' && n > 100) || amount > base ? 'validation.range' : null;
+  const taken = error ? 0 : amount;
+  return { amount: taken, total: o.total - taken, error, marginBefore, marginAfter: marginBefore === null ? null : marginBefore - taken };
+}

@@ -27,6 +27,8 @@ export type NewWorkspace = {
   locale: AppLocale;
   stockMode?: 'simple' | 'advanced';
   senderWilayaId?: number | null;
+  /** PV Djaber 28/12 point 3: the shop's phone (normalised) */
+  phone?: string | null;
 };
 
 @Injectable()
@@ -47,6 +49,7 @@ export class ProvisioningService {
         locale: input.locale,
         stockMode: input.stockMode ?? 'simple',
         senderWilayaId: input.senderWilayaId ?? null,
+        phone: input.phone ?? null,
         onboardingStep: 1,
         systemMessages: DEFAULT_SYSTEM_MESSAGES,
       },

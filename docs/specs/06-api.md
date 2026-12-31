@@ -44,7 +44,7 @@ POST /me/devices · DELETE /me/devices/:token (§11)
 
 ### Workspace & team
 ```
-GET /workspaces (memberships, §11) · POST /workspaces (only when `ownedWorkspaceId` is null, D30) · GET /workspace · PATCH /workspace · DELETE /workspace (schedules deletion, §8.1)
+GET /workspaces (memberships, §11) · POST /workspaces { name, phone, senderWilayaId?, stockMode? } (only when `ownedWorkspaceId` is null, D30; `phone` = the shop phone, required by the web form — PV Djaber 28/12 point 3) · GET /workspace · PATCH /workspace (`phone` can be changed, never removed: `null` ⇒ 422 `validation.required`, PV Djaber 28/12 point 3) · DELETE /workspace (schedules deletion, §8.1)
 PATCH /workspace/onboarding { step }
 GET /workspace/members · PATCH /workspace/members/:id · DELETE /workspace/members/:id
 POST /workspace/invitations · POST /workspace/invitations/:id/resend (60 s cooldown) · DELETE /workspace/invitations/:id · GET /invitations/:token (§8.1) · POST /invitations/:token/accept

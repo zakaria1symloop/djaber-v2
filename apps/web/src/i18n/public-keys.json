@@ -729,6 +729,9 @@
 "orders.stock.figures",
 "orders.variant.choose",
 "parcel.manual.sent",
+"phone.preview.invalid",
+"phone.preview.landline",
+"phone.preview.mobile",
 "public.captcha.error",
 "public.captcha.loading",
 "public.contact.subject",
@@ -1190,5 +1193,7 @@
 "validation.url",
 "validation.url_https",
 "validation.url_private",
-"validation.wilaya"
+"validation.wilaya",
+"workspace.phone.hint",
+"workspace.phone.label"
 ]

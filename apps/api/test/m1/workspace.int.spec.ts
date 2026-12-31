@@ -189,8 +189,10 @@ describe('POST /workspaces (D30)', () => {
     await lone.post('/workspaces', { name: 'Ma boutique', senderWilayaId: 99 }).expect(422);
     await anonymous(app).post('/workspaces', { name: 'X' }).expect(401);
 
-    const res = await lone.post('/workspaces', { name: 'Ma boutique', senderWilayaId: 16, stockMode: 'advanced' }).expect(201);
-    expect(res.body.data).toMatchObject({ name: 'Ma boutique', senderWilayaId: 16, stockMode: 'advanced', onboardingStep: 1 });
+    // PV Djaber 28/12 point 3: the shop phone, given with the shop (an invalid one ⇒ 422)
+    expect((await lone.post('/workspaces', { name: 'Ma boutique', phone: '12' }).expect(422)).body.error.fields).toMatchObject({ phone: 'validation.phone' });
+    const res = await lone.post('/workspaces', { name: 'Ma boutique', phone: '0555 12 34 56', senderWilayaId: 16, stockMode: 'advanced' }).expect(201);
+    expect(res.body.data).toMatchObject({ name: 'Ma boutique', phone: '0555123456', senderWilayaId: 16, stockMode: 'advanced', onboardingStep: 1 });
     expect(res.body.data.plan).toMatchObject({ slug: 'pro', status: 'trial' });
     const wsId = res.body.data.id;
     const user = await db.user.findUniqueOrThrow({ where: { id: lone.userId } });

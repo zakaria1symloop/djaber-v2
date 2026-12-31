@@ -56,10 +56,13 @@ async function reuseAccount(request: APIRequestContext, o: { prefix: string; fin
   const account = { ...saved, accessToken: data.accessToken };
   if (account.workspaceId) {
     await request.patch(`${API}/workspace/onboarding`, { headers: authHeaders(account), data: { step: o.finishOnboarding ? 99 : 1 } });
-    await request.patch(`${API}/workspace`, { headers: authHeaders(account), data: { stockMode: 'simple' } });
+    await request.patch(`${API}/workspace`, { headers: authHeaders(account), data: { stockMode: 'simple', phone: E2E_SHOP_PHONE } });
   }
   return account;
 }
+
+/** The phone of the e2e test shops (a fake mobile number). */
+export const E2E_SHOP_PHONE = '0555000111';
 
 async function registerAccount(request: APIRequestContext, o: { prefix: string; firstName?: string; finishOnboarding?: boolean; invitationToken?: string }): Promise<Account> {
   const email = uniqueEmail(o.prefix);
@@ -79,6 +82,11 @@ async function registerAccount(request: APIRequestContext, o: { prefix: string; 
   const { data } = (await res.json()) as { data: { accessToken: string; user: { ownedWorkspaceId: string | null } } };
   const account: Account = { email, password: PASSWORD, firstName, lastName: 'Benali', accessToken: data.accessToken, workspaceId: data.user.ownedWorkspaceId };
   if (account.workspaceId) await trustWorkspace(account.workspaceId);
+  // PV Djaber 28/12 point 3: a shop without phone asks its owner for it in a blocking window — the test shops have one
+  if (account.workspaceId) {
+    const r = await request.patch(`${API}/workspace`, { headers: authHeaders(account), data: { phone: E2E_SHOP_PHONE } });
+    expect(r.ok(), await r.text()).toBeTruthy();
+  }
   if (o.finishOnboarding && account.workspaceId) {
     const r = await request.patch(`${API}/workspace/onboarding`, { headers: authHeaders(account), data: { step: 99 } });
     expect(r.ok(), await r.text()).toBeTruthy();

@@ -47,6 +47,7 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { meKey, useSession } from '@/lib/session';
 import { AppShell } from './app-shell';
 import type { ShellBanner } from './banner-stack';
+import { ShopPhoneGate } from '@/features/workspace/shop-phone-gate';
 import { filterNav, FOOTER_NAV, MAIN_NAV, type NavGroup } from './nav';
 import { Logo } from './sidebar';
 
@@ -160,6 +161,8 @@ export function MerchantShell({ children }: { children: ReactNode }) {
       </ImpersonationMessages>
       <JobToaster />
       <LegalInterstitial />
+      {/* PV Djaber 28/12 point 3: a shop without a phone is asked for it (owner, admin) */}
+      {suspended ? null : <ShopPhoneGate />}
     </WsProvider>
   );
 }

@@ -7419,5 +7419,21 @@
  "clients.sheet.facebookName": "الاسم على فيسبوك",
  "clients.sheet.instagramName": "الاسم على إنستغرام",
  "clients.sheet.rating": "التقييم",
- "clients.sheet.noRating": "لا تقييم بعد"
+ "clients.sheet.noRating": "لا تقييم بعد",
+ "workspace.phone.label": "هاتف المتجر",
+ "workspace.phone.hint": "إلزامي: يظهر في الرسائل القصيرة المرسلة إلى عملائك.",
+ "workspace.phone.saved": "تم حفظ رقم هاتف المتجر",
+ "workspace.phone.gate.title": "رقم هاتف المتجر",
+ "workspace.phone.gate.description": "أدخل رقم هاتف « {shop} » للمتابعة. الرقم إلزامي لكل متجر: يظهر في الرسائل القصيرة المرسلة إلى عملائك.",
+ "orders.reduction.label": "تخفيض ممنوح للعميل",
+ "orders.reduction.hint": "اختياري: مبادرة أثناء المكالمة. يُضاف إلى خصم الطلب؛ ولا تتغير رسوم التوصيل.",
+ "orders.reduction.kind": "نوع التخفيض",
+ "orders.reduction.amount": "مبلغ (دج)",
+ "orders.reduction.percent": "نسبة (%)",
+ "orders.reduction.tooMuch": "لا يمكن أن يتجاوز التخفيض سعر المنتجات ({max}).",
+ "orders.reduction.newTotal": "المجموع الجديد: {total} (بدلًا من {before})",
+ "orders.reduction.given": "تمنح {amount}",
+ "orders.reduction.margin": "الهامش المتبقي: {after} (بدلًا من {before})",
+ "orders.reduction.loss": "تنبيه: تبيع بخسارة (خسارة {amount})",
+ "orders.reduction.callNote": "تخفيض ممنوح: {amount}"
 }

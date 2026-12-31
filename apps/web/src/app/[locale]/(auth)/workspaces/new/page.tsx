@@ -4,8 +4,8 @@
 // shop opens « Supprimer mon compte… » from here (Paramètres › Profil needs a shop). UX-045: « Se déconnecter » opens the login.
 // UX-057 (retest 11/11): after « Annuler la suppression » the confirmation stays above the form until it is closed.
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CreateWorkspaceSchema, type CreateWorkspaceInput } from '@djaber/shared';
-import { Button, buttonClass, Field, FormAlert, Input, Select } from '@djaber/ui';
+import { CreateWorkspaceSchema, normalizePhoneDz, type CreateWorkspaceInput } from '@djaber/shared';
+import { Button, buttonClass, Field, FormAlert, Input, PhoneInput, Select } from '@djaber/ui';
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -15,6 +15,7 @@ import { DeleteAccountDialog } from '@/features/settings/account-dialogs';
 import { useWilayas, workspaceApi } from '@/features/workspace/api';
 import { Link, useRouter } from '@/i18n/navigation';
 import { applyServerErrors, fieldError } from '@/lib/forms';
+import { formatPhoneOnBlur, phonePreviewLine } from '@/lib/phone';
 import { useLocaleCode, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 
@@ -24,7 +25,7 @@ export default function CreateWorkspacePage() {
   const router = useRouter();
   const { me, refetchMe, switchWorkspace, logout } = useSession();
   const wilayas = useWilayas();
-  const form = useForm<CreateWorkspaceInput>({ resolver: zodResolver(CreateWorkspaceSchema), defaultValues: { name: '', senderWilayaId: '', stockMode: 'simple' } });
+  const form = useForm<CreateWorkspaceInput>({ resolver: zodResolver(CreateWorkspaceSchema), defaultValues: { name: '', phone: '', senderWilayaId: '', stockMode: 'simple' } });
   const [formError, setFormError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [reactivated, setReactivated] = useState(false);
@@ -52,12 +53,12 @@ export default function CreateWorkspacePage() {
   const submit = form.handleSubmit(async (values) => {
     setFormError(null);
     try {
-      const ws = await create.mutateAsync({ name: values.name, senderWilayaId: values.senderWilayaId ? Number(values.senderWilayaId) : null, stockMode: values.stockMode });
+      const ws = await create.mutateAsync({ name: values.name, phone: normalizePhoneDz(values.phone), senderWilayaId: values.senderWilayaId ? Number(values.senderWilayaId) : null, stockMode: values.stockMode });
       await refetchMe();
       switchWorkspace(ws.id);
       router.replace('/onboarding/welcome');
     } catch (e) {
-      setFormError(applyServerErrors(form, e, t, { fields: ['name', 'senderWilayaId', 'stockMode'] }));
+      setFormError(applyServerErrors(form, e, t, { fields: ['name', 'phone', 'senderWilayaId', 'stockMode'] }));
     }
   });
 
@@ -93,6 +94,10 @@ export default function CreateWorkspacePage() {
         ) : null}
         <Field label={t('auth.createWorkspace.name')} htmlFor="name" required error={fieldError(t, errors.name?.message, { max: 80 })}>
           <Input id="name" placeholder={t('auth.createWorkspace.namePlaceholder')} disabled={busy} aria-invalid={!!errors.name} {...form.register('name')} />
+        </Field>
+        {/* PV Djaber 28/12 point 3: the shop's phone is required (it goes in the SMS sent to the customer) */}
+        <Field label={t('workspace.phone.label')} htmlFor="phone" required hint={t('workspace.phone.hint')} error={fieldError(t, errors.phone?.message)}>
+          <PhoneInput id="phone" format={formatPhoneOnBlur} disabled={busy} aria-invalid={!!errors.phone} preview={phonePreviewLine(t, form.watch('phone'))} {...form.register('phone')} />
         </Field>
         <Field label={t('common.wilaya')} htmlFor="senderWilayaId" error={fieldError(t, errors.senderWilayaId?.message)}>
           <Select id="senderWilayaId" disabled={busy || wilayas.isPending} aria-invalid={!!errors.senderWilayaId} {...form.register('senderWilayaId')}>

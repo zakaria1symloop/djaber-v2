@@ -7419,5 +7419,21 @@
  "clients.sheet.facebookName": "FACEBOOK NAME",
  "clients.sheet.instagramName": "INSTAGRAM NAME",
  "clients.sheet.rating": "RATING",
- "clients.sheet.noRating": "No rating yet"
+ "clients.sheet.noRating": "No rating yet",
+ "workspace.phone.label": "SHOP PHONE",
+ "workspace.phone.hint": "Required: it appears in the SMS sent to your customers.",
+ "workspace.phone.saved": "Shop phone number saved",
+ "workspace.phone.gate.title": "Shop phone number",
+ "workspace.phone.gate.description": "Enter the phone number of « {shop} » to continue. Every shop needs one: it appears in the SMS sent to your customers.",
+ "orders.reduction.label": "REDUCTION GIVEN TO THE CUSTOMER",
+ "orders.reduction.hint": "Optional: a gesture during the call. It is added to the order discount; the delivery fee does not change.",
+ "orders.reduction.kind": "Reduction type",
+ "orders.reduction.amount": "Amount (DA)",
+ "orders.reduction.percent": "Percentage (%)",
+ "orders.reduction.tooMuch": "The reduction cannot exceed the price of the items ({max}).",
+ "orders.reduction.newTotal": "New total: {total} (instead of {before})",
+ "orders.reduction.given": "You give {amount}",
+ "orders.reduction.margin": "Margin left: {after} (instead of {before})",
+ "orders.reduction.loss": "Warning: you sell at a loss ({amount} lost)",
+ "orders.reduction.callNote": "Reduction given: {amount}"
 }

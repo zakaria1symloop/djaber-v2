@@ -291,7 +291,7 @@ export class WorkspaceService {
   }
 
   /** `POST /workspaces` — only for a user who owns no workspace yet (D30): same trial as sign-up (D60). */
-  async createForUser(userId: string, input: { name: string; senderWilayaId?: number | null; stockMode?: 'simple' | 'advanced'; locale?: AppLocale }, locale: string) {
+  async createForUser(userId: string, input: { name: string; phone?: string; senderWilayaId?: number | null; stockMode?: 'simple' | 'advanced'; locale?: AppLocale }, locale: string) {
     const ws = await TenantContext.runSystem(async () => {
       const user = await prisma.user.findFirst({ where: { id: userId, deletedAt: null } });
       if (!user || user.status !== 'active') throw new AppException('UNAUTHORIZED');
@@ -307,6 +307,7 @@ export class WorkspaceService {
           locale: input.locale ?? user.locale,
           stockMode: input.stockMode,
           senderWilayaId: input.senderWilayaId,
+          phone: input.phone ?? null,
         });
         // an owner accepts the content rules too (04 §15)
         await this.legal.acceptCurrent(tx, userId, ['content_rules'], null, 'web');

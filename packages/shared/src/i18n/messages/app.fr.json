@@ -7419,5 +7419,21 @@
  "clients.sheet.facebookName": "NOM FACEBOOK",
  "clients.sheet.instagramName": "NOM INSTAGRAM",
  "clients.sheet.rating": "ÉVALUATION",
- "clients.sheet.noRating": "Pas encore de note"
+ "clients.sheet.noRating": "Pas encore de note",
+ "workspace.phone.label": "TÉLÉPHONE DE LA BOUTIQUE",
+ "workspace.phone.hint": "Obligatoire : il figure dans le SMS envoyé à vos clients.",
+ "workspace.phone.saved": "Numéro de la boutique enregistré",
+ "workspace.phone.gate.title": "Numéro de téléphone de la boutique",
+ "workspace.phone.gate.description": "Saisissez le numéro de téléphone de « {shop} » pour continuer. Il est obligatoire pour chaque boutique : il figure dans le SMS envoyé à vos clients.",
+ "orders.reduction.label": "RÉDUCTION ACCORDÉE AU CLIENT",
+ "orders.reduction.hint": "Optionnel : un geste pendant l’appel. Elle s’ajoute à la remise de la commande ; les frais de livraison ne changent pas.",
+ "orders.reduction.kind": "Type de réduction",
+ "orders.reduction.amount": "Montant (DA)",
+ "orders.reduction.percent": "Pourcentage (%)",
+ "orders.reduction.tooMuch": "La réduction ne peut pas dépasser le prix des articles ({max}).",
+ "orders.reduction.newTotal": "Nouveau total : {total} (au lieu de {before})",
+ "orders.reduction.given": "Vous offrez {amount}",
+ "orders.reduction.margin": "Marge restante : {after} (au lieu de {before})",
+ "orders.reduction.loss": "Attention : vous vendez à perte ({amount} de perte)",
+ "orders.reduction.callNote": "Réduction accordée : {amount}"
 }

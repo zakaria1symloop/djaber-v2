@@ -3,8 +3,10 @@
 // 1 · VÉRIFIER (contact, region, items, totals, last calls; address missing ⇒ blocked ORDER_ADDRESS_REQUIRED) →
 // 2 · APPEL (CallResult + note; `picked_up` confirms the order server-side) → 3 · RÉSULTAT (status result, Préparer,
 // Envoyer au transporteur enabled only with a courier — server descriptor — , Fermer). Also "Résultat de l'appel".
+// PV Djaber 28/12/2026 point 4: on « Client a répondu » an Admin+ (`orders.money`) may lower the price — a fixed amount or a
+// percentage of the products — and sees the new total, what he gives and the margin left; saved as the order's discount.
 import { formatMoney, formatPhoneDz, isWilayaSeat } from '@djaber/shared';
-import { Button, ChecksNote, Dialog, Field, FormAlert, Ltr, StepChips, toast, Tooltip, type StepChip } from '@djaber/ui';
+import { Button, ChecksNote, Dialog, Field, FormAlert, Ltr, MoneyInput, NumberInput, SegmentedControl, StepChips, toast, Tooltip, type StepChip } from '@djaber/ui';
 import { Phone } from 'lucide-react';
 import { useState } from 'react';
 import { actionState } from '@/lib/actions';
@@ -15,7 +17,7 @@ import { ordersApi } from '../api';
 import { ORDER_NO_ANSWER_PROPOSAL_AT, type Order } from '../contracts';
 import { useCouriers } from '@/features/delivery/api';
 import { PreferredCourierSelect, preferredCourierOptions, preferredCourierShown, usePreferredCourierText } from '../preferred-courier';
-import { addressMissing, algiersTime, confirmChecks, linesWithoutVariant, newestFirst, shortStockNames, unansweredCalls } from '../logic';
+import { addressMissing, algiersTime, confirmChecks, linesWithoutVariant, newestFirst, reductionPreview, shortStockNames, unansweredCalls, type CallReduction } from '../logic';
 import { CallResultPill } from '../ui';
 import { ChooseVariantButton, useDialogSubmit, useOnOpen, type DialogBaseProps } from './common';
 import { emptyOutcome, OutcomeFields, outcomeErrors, type OutcomeValue } from './outcome';
@@ -60,12 +62,18 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
   const [statusAtOpen, setStatusAtOpen] = useState(order.status);
   // PV-DJABER-03 D6: on the call the team records or changes the delivery company the customer prefers (information only)
   const [courier, setCourier] = useState<string | null>(order.preferredCourier?.id ?? null);
+  const [reduction, setReduction] = useState<CallReduction>({ kind: 'amount', value: '' });
+  const { can } = useSession();
+  // the reduction saved by a first try whose call log then failed: a retry does not take it off twice
+  const [reductionSaved, setReductionSaved] = useState<number | null>(null);
   const callOpen = ['new', 'confirmed', 'preparing'].includes(order.status) && !order.noDelivery;
   const couriers = useCouriers(open && callOpen);
   const courierOptions = preferredCourierOptions(couriers.data, order.preferredCourier);
   const courierText = usePreferredCourierText();
   useOnOpen(open, () => {
     setCourier(order.preferredCourier?.id ?? null);
+    setReduction({ kind: 'amount', value: '' });
+    setReductionSaved(null);
     setStep(mode === 'log' ? 'call' : 'review');
     setOutcome(mode === 'confirm' ? { ...emptyOutcome(), result: 'picked_up' } : emptyOutcome());
     setTouched(false);
@@ -80,10 +88,24 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
   // row 106 (client list 29/11): a line without variant of a product that now has some — said before the call, with the way out
   const noVariant = order.status === 'new' ? linesWithoutVariant(order.items) : [];
   const errors = touched ? outcomeErrors(outcome) : {};
+  // point 4: the reduction is offered when the customer answered, the order can still be edited and the member may change prices
+  const reductionShown = outcome.result === 'picked_up' && can('orders.money') && !!actionState(order.actions, ORDER_ACTION.edit, t).enabled;
+  const preview = reductionPreview(order, reduction);
   const s = useDialogSubmit(async () => {
+    const giving = reductionShown && preview.amount > 0;
+    const wanted = giving ? preview.amount : 0;
+    const already = reductionSaved ?? 0;
+    if (wanted !== already) {
+      // added to the discount already given; the delivery fee is kept (a gesture never adds a fee)
+      const base = reductionSaved === null ? order : await ordersApi.order(order.id);
+      await ordersApi.update(order.id, { version: base.version, discount: base.discount - already + wanted, deliveryFee: base.deliveryFee });
+      setReductionSaved(wanted);
+    }
     // the company is sent only when the member changed it (absent = unchanged; null = cleared)
     const preferred = callOpen && courier !== (order.preferredCourier?.id ?? null) ? { preferredCourierId: courier } : {};
-    await ordersApi.logCall(order.id, { result: outcome.result!, callbackAt: outcome.callbackAt ?? undefined, notes: outcome.notes.trim() || undefined, ...preferred });
+    const given = giving ? t('orders.reduction.callNote', { amount: formatMoney(preview.amount) }) : '';
+    const notes = [outcome.notes.trim(), given].filter(Boolean).join(' — ');
+    await ordersApi.logCall(order.id, { result: outcome.result!, callbackAt: outcome.callbackAt ?? undefined, notes: notes || undefined, ...preferred });
     // the call answer is the order (or the call row): the result step needs the new state and its actions
     const next = await ordersApi.order(order.id);
     await onDone(next);
@@ -93,6 +115,7 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
     setTouched(true);
     if (Object.keys(outcomeErrors(outcome)).length) return;
     if (outcome.result === 'picked_up' && missing) return s.setError(t('error.ORDER_ADDRESS_REQUIRED'));
+    if (reductionShown && preview.error) return;
     const next = await s.submit();
     if (!next) return;
     setFresh(next);
@@ -255,6 +278,45 @@ export function ConfirmOrderDialog({ order, open, onClose, onDone, onAddress, on
                 ]}
                 text={missing ? t('orders.confirm.checksMissing') : noVariant.length ? t('error.ORDER_LINE_VARIANT_MISSING', { product: noVariant.map((i) => i.productName).join(', ') }) : short.length ? t('orders.confirm.checksStock', { products: short.join(', ') }) : t('orders.confirm.checksOk')}
               />
+            ) : null}
+            {reductionShown ? (
+              <div className="flex flex-col gap-2 rounded-card border border-line-edge px-3 py-3" data-testid="call-reduction">
+                <Field
+                  label={t('orders.reduction.label')}
+                  htmlFor="call-reduction-value"
+                  hint={t('orders.reduction.hint')}
+                  error={touched || reduction.value ? (preview.error ? t('orders.reduction.tooMuch', { max: formatMoney(Math.max(0, order.subtotal - order.discount)) }) : undefined) : undefined}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SegmentedControl
+                      label={t('orders.reduction.kind')}
+                      value={reduction.kind}
+                      onChange={(kind) => setReduction({ kind, value: '' })}
+                      options={[
+                        { value: 'amount', label: t('orders.reduction.amount') },
+                        { value: 'percent', label: t('orders.reduction.percent') },
+                      ]}
+                      disabled={s.busy}
+                    />
+                    {reduction.kind === 'amount' ? (
+                      <MoneyInput id="call-reduction-value" className="w-36" value={reduction.value} onValueChange={(v) => setReduction({ kind: 'amount', value: v })} disabled={s.busy} aria-invalid={!!preview.error} data-testid="call-reduction-value" />
+                    ) : (
+                      <NumberInput id="call-reduction-value" className="w-28" suffix="%" maxDigits={3} value={reduction.value} onValueChange={(v) => setReduction({ kind: 'percent', value: v })} disabled={s.busy} aria-invalid={!!preview.error} data-testid="call-reduction-value" />
+                    )}
+                  </div>
+                </Field>
+                {preview.amount > 0 ? (
+                  <div className="flex flex-col gap-0.5 text-[13px]" data-testid="call-reduction-summary">
+                    <span>{t('orders.reduction.newTotal', { total: formatMoney(preview.total), before: formatMoney(order.total) })}</span>
+                    <span className="text-accent-starred">{t('orders.reduction.given', { amount: formatMoney(preview.amount) })}</span>
+                    {preview.marginAfter !== null && preview.marginBefore !== null ? (
+                      <span className={preview.marginAfter < 0 ? 'text-accent-alert' : 'text-text-secondary'} data-testid="call-reduction-margin">
+                        {preview.marginAfter < 0 ? t('orders.reduction.loss', { amount: formatMoney(-preview.marginAfter) }) : t('orders.reduction.margin', { after: formatMoney(preview.marginAfter), before: formatMoney(preview.marginBefore) })}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
             ) : null}
             {outcome.result === 'no_answer' && order.callAttempts + 1 >= ORDER_NO_ANSWER_PROPOSAL_AT ? <FormAlert tone="warning">{t('orders.call.thirdNoAnswer')}</FormAlert> : null}
             {callOpen && preferredCourierShown(courierOptions, order.preferredCourier) ? (

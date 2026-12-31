@@ -359,6 +359,8 @@ test.describe('members, ownership and deletion', () => {
     await page.getByRole('menuitem', { name: 'Créer un espace' }).click();
     await expectUrl(page, '**/fr/workspaces/new');
     await page.locator('#name').fill('Atelier E2E');
+    // PV Djaber 28/12 point 3: the shop phone is required
+    await page.locator('#phone').fill('0555 12 34 56');
     await page.getByRole('button', { name: 'Créer et démarrer l’onboarding' }).click();
     await expectUrl(page, '**/fr/onboarding/welcome');
     await page.getByTestId('onboarding-skip').click();

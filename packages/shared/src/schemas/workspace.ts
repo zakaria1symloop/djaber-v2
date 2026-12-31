@@ -7,9 +7,22 @@ export const workspaceName = z.string().trim().min(2, 'validation.required').max
 /** Select value: '' = none, otherwise the wilaya id (1–69). */
 const wilayaSelect = z.string().refine((v) => v === '' || (/^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= WILAYA_COUNT), 'validation.wilaya');
 
+/**
+ * The shop's phone number (PV Djaber 28/12/2026 point 3): required for every workspace — it goes in the SMS sent to the
+ * customer (point 2). A valid Algerian number.
+ */
+export const shopPhone = z
+  .string()
+  .trim()
+  .superRefine((v, ctx) => {
+    if (v === '') ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'validation.required' });
+    else if (!isPhoneDz(normalizePhoneDz(v))) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'validation.phone' });
+  });
+
 /** `POST /workspaces` form — invited-only user creating the single workspace they may own (D30). */
 export const CreateWorkspaceSchema = z.object({
   name: workspaceName,
+  phone: shopPhone,
   senderWilayaId: wilayaSelect,
   stockMode: z.enum(['simple', 'advanced']),
 });
@@ -18,10 +31,7 @@ export type CreateWorkspaceInput = z.infer<typeof CreateWorkspaceSchema>;
 /** `PATCH /workspace` form (Settings › Espace de travail). Text inputs stay strings; the page converts them. */
 export const WorkspaceProfileSchema = z.object({
   name: workspaceName,
-  phone: z
-    .string()
-    .trim()
-    .refine((v) => v === '' || isPhoneDz(normalizePhoneDz(v)), 'validation.phone'),
+  phone: shopPhone,
   address: z.string().trim().max(500, 'validation.length'),
   senderWilayaId: wilayaSelect,
   locale: z.enum(['fr', 'ar', 'en']),
@@ -39,6 +49,9 @@ export const WorkspaceProfileSchema = z.object({
   freeDeliveryThreshold: z.string().refine((v) => v === '' || /^\d{1,9}$/.test(v), 'validation.price'),
 });
 export type WorkspaceProfileInput = z.infer<typeof WorkspaceProfileSchema>;
+/** The « Numéro de la boutique » window (PV 28/12 point 3): a shop without a phone is asked for it. */
+export const ShopPhoneSchema = z.object({ phone: shopPhone });
+export type ShopPhoneInput = z.infer<typeof ShopPhoneSchema>;
 
 export const InviteMemberSchema = z.object({ email, role: z.enum(['admin', 'operator']) });
 export type InviteMemberInput = z.infer<typeof InviteMemberSchema>;

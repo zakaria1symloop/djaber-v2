@@ -11,6 +11,8 @@ const totpCode = z.string().trim().max(12, 'validation.length').optional().nulla
 export const CreateWorkspaceSchema = z
   .object({
     name,
+    /** PV Djaber 28/12 point 3: the shop's phone (the web form requires it; a shop created without it is asked for it at once) */
+    phone: phoneDz.optional(),
     senderWilayaId: z.number().int().min(1, 'validation.wilaya').max(WILAYA_COUNT, 'validation.wilaya').optional().nullable(),
     stockMode: z.enum(['simple', 'advanced']).optional(),
     locale: localeSchema.optional(),
@@ -21,7 +23,10 @@ export class CreateWorkspaceDto extends createZodDto(CreateWorkspaceSchema) {}
 export const UpdateWorkspaceSchema = z
   .object({
     name: name.optional(),
-    phone: phoneDz.nullable().optional(),
+    // PV Djaber 28/12 point 3: the shop's phone is required — it can be changed, never removed (null ⇒ 422 validation.required)
+    phone: z.union([phoneDz, z.null()]).optional().superRefine((v, ctx) => {
+      if (v === null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'validation.required' });
+    }),
     address: z.string().trim().max(500, 'validation.length').nullable().optional(),
     senderWilayaId: z.number().int().min(1, 'validation.wilaya').max(WILAYA_COUNT, 'validation.wilaya').nullable().optional(),
     locale: localeSchema.optional(),

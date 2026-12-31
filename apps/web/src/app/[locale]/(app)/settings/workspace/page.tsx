@@ -33,7 +33,8 @@ const toForm = (w: WorkspaceDto): WorkspaceProfileInput => ({
 });
 const toPatch = (v: WorkspaceProfileInput): WorkspacePatch => ({
   name: v.name,
-  phone: v.phone ? normalizePhoneDz(v.phone) : null,
+  // PV Djaber 28/12 point 3: required — never sent empty
+  phone: normalizePhoneDz(v.phone),
   address: v.address || null,
   senderWilayaId: v.senderWilayaId ? Number(v.senderWilayaId) : null,
   locale: v.locale,
@@ -161,7 +162,7 @@ function WorkspaceForm() {
             <Field label={t('settings.workspace.name')} htmlFor="name" required error={fieldError(t, errors.name?.message, { max: 80 })}>
               <Input id="name" disabled={locked} aria-invalid={!!errors.name} {...form.register('name')} />
             </Field>
-            <Field label={t('common.phone')} htmlFor="phone" error={fieldError(t, errors.phone?.message)}>
+            <Field label={t('workspace.phone.label')} htmlFor="phone" required hint={t('workspace.phone.hint')} error={fieldError(t, errors.phone?.message)}>
               <PhoneInput id="phone" format={formatPhoneOnBlur} disabled={locked} aria-invalid={!!errors.phone} preview={phonePreviewLine(t, form.watch('phone'))} {...form.register('phone')} />
             </Field>
             <Field label={t('settings.workspace.locale')} htmlFor="ws-locale">
