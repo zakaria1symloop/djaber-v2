@@ -159,4 +159,24 @@ describe('R8 pack at the recap (CDC §6.6.1)', () => {
     const operator = await asOperator(app, s.owner.workspaceId);
     await operator.patch(`/recommendations/${s.rule.id}`, { discount: 100 }).expect(403);
   });
+
+  // Houssem 31/12: a pack can carry its own name; empty ⇒ « A + B » (the line of AT-REC-04b)
+  it('AT-REC-04g the pack name: saved on the rule, used by the offer, the recap and the order; removed ⇒ the two product names again', async () => {
+    const s = await shop();
+    expect(s.rule).toMatchObject({ name: null });
+    const named = (await s.owner.patch(`/recommendations/${s.rule.id}`, { name: '  Pack Soirée  ' }).expect(200)).body.data;
+    expect(named).toMatchObject({ name: 'Pack Soirée', discount: 300 });
+    expect((await s.owner.patch(`/recommendations/${s.rule.id}`, { name: 'x'.repeat(81) }).expect(422)).body.error.fields).toHaveProperty('name');
+    const sender = newSender();
+    const offer = await recap(s, sender, [{ productId: s.robe.id, quantity: 1 }]);
+    expect(plain(offer.text)).toContain('🎁 Pack « Pack Soirée » : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA.');
+    const t = await say(s, sender, 'pack');
+    expect(plain(t.text)).toContain('Remise pack (Pack Soirée) : -300 DA');
+    const done = await say(s, sender, 'oui');
+    expect(plain(done.text)).toContain('Remise pack (Pack Soirée) : -300 DA');
+    // the name is removed ⇒ the two products again; a cross-sell rule never keeps a name
+    expect((await s.owner.patch(`/recommendations/${s.rule.id}`, { name: '' }).expect(200)).body.data.name).toBeNull();
+    const cross = (await s.owner.post('/recommendations', { productId: s.sac.id, recommendedId: s.ceinture.id, type: 'cross_sell', name: 'Ignoré' }).expect(201)).body.data;
+    expect(cross.name).toBeNull();
+  });
 });

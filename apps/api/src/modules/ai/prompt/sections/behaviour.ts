@@ -39,7 +39,7 @@ export const crossSellSection = (c: PromptContext): string => {
     const key = [p.id, k.id].sort().join('|');
     if (seen.has(key)) return [];
     seen.add(key);
-    return [`- ${p.name} + ${k.name}: ${k.discount} DA off when both are in the same order`];
+    return [`- ${k.packName ? `« ${k.packName} » = ` : ''}${p.name} + ${k.name}: ${k.discount} DA off when both are in the same order`];
   })).slice(0, RECOMMENDATION_PAIRS_MAX);
   return [
     'CROSS-SELL (RECOMMENDATIONS)',

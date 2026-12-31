@@ -2684,6 +2684,8 @@ model Recommendation {
   source        RecommendationSource @default(manual)
   /// bundle only: DA taken off the order when both products are in it
   discount      Int?
+  /// bundle only: the pack's name typed by the merchant (Houssem 31/12/2026); null ⇒ the names of its two products « A + B »
+  name          String?
   impressions   Int                  @default(0)
   conversions   Int                  @default(0)
   revenue       Int                  @default(0)

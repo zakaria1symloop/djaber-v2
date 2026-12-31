@@ -118,6 +118,10 @@ export type StockRecoStatsView = {
 
 // --- cross-sell rules (REC-01…03) -------------------------------------------------------------------------------------
 /** R8: the amount off of a pack (`bundle` rules only: required there, refused elsewhere; below the price of both products — checked by the server). */
+/** Houssem 31/12/2026: the pack's own name (`bundle` rules only, 80 characters); empty ⇒ null ⇒ named by its two products « A + B ». */
+const packName = emptyToNull(z.string().trim().max(80, 'validation.length'));
+/** The name a pack is shown with: the merchant's, else its two products « A + B » (the AI, the recommendations list). */
+export const packDisplayName = (r: { name?: string | null; product: { name: string }; recommended: { name: string } }): string => r.name?.trim() || `${r.product.name} + ${r.recommended.name}`;
 const packDiscount = z.number().int('validation.price_integer').min(1, 'validation.amount_positive').max(100_000_000, 'validation.price_max').nullish();
 /** `POST /recommendations` — manual rule (409 CONFLICT when the pair + type exists; same product ⇒ 422 `fields.recommendedId`). */
 export const CreateRecommendationSchema = z
@@ -126,6 +130,7 @@ export const CreateRecommendationSchema = z
     recommendedId: id,
     type: z.enum(RecommendationTypeValues).default('cross_sell'),
     discount: packDiscount,
+    name: packName,
     score: z.number().int().min(0, 'validation.range').max(100, 'validation.range').default(50),
     reason: emptyToNull(z.string().trim().max(500, 'validation.length')),
     isActive: z.boolean().default(true),
@@ -141,6 +146,7 @@ export const UpdateRecommendationSchema = z
   .object({
     type: z.enum(RecommendationTypeValues).optional(),
     discount: packDiscount,
+    name: packName,
     score: z.number().int().min(0, 'validation.range').max(100, 'validation.range').optional(),
     reason: emptyToNull(z.string().trim().max(500, 'validation.length')),
     isActive: z.boolean().optional(),
@@ -176,6 +182,8 @@ export type RecommendationView = {
   type: RecommendationTypeName;
   /** bundle: DA off when both products are ordered together */
   discount: number | null;
+  /** bundle: the name typed by the merchant (null ⇒ shown as « A + B », `packDisplayName`) */
+  name: string | null;
   score: number;
   reason: string | null;
   source: (typeof RecommendationSourceValues)[number];

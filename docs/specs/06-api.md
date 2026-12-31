@@ -142,7 +142,7 @@ GET /delivery/overview → { kpis, failures[], stale[] } (the only delivery-over
 
 ### Recommendations (P2)
 ```
-GET|POST /recommendations · PATCH|DELETE /recommendations/:id · POST /recommendations/generate → 202 · GET /recommendations/stats
+GET|POST /recommendations · PATCH|DELETE /recommendations/:id (bundle: `discount`, and since 31/12 `name?` ≤ 80, empty ⇒ null ⇒ shown « A + B »; ignored on the other types) · POST /recommendations/generate → 202 · GET /recommendations/stats
 ```
 
 ### GDS operations (P2)

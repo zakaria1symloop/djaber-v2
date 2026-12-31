@@ -7436,5 +7436,9 @@
  "orders.reduction.margin": "Marge restante : {after} (au lieu de {before})",
  "orders.reduction.loss": "Attention : vous vendez à perte ({amount} de perte)",
  "orders.reduction.callNote": "Réduction accordée : {amount}",
- "clients.col.rating": "ÉVALUATION"
+ "clients.col.rating": "ÉVALUATION",
+ "recos.rule.packName": "NOM DU PACK",
+ "recos.rule.packNameHint": "Optionnel : le nom que le client lit dans Messenger. Vide : les noms des deux produits.",
+ "recos.rule.packNamePlaceholder": "Produit A + Produit B",
+ "recos.rule.packNameShown": "Pack : {name}"
 }

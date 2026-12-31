@@ -6,7 +6,7 @@
 // ⋯ menu Ouvrir le produit · Voir les ventes · Régler le seuil · Désactiver cette règle), history (applied / dismissed /
 // expired) and cross-sell rules (stats, table, manual rule dialog, generate job). Regenerate = 1 / 10 min
 // (`RECO_RATE_LIMITED`).
-import { formatDateTime, formatMoney, formatNumber, RECO_REGENERATE_COOLDOWN_S, type AppLocale } from '@djaber/shared';
+import { formatDateTime, formatMoney, formatNumber, packDisplayName, RECO_REGENERATE_COOLDOWN_S, type AppLocale } from '@djaber/shared';
 import {
   ActionsMenu,
   Button,
@@ -515,10 +515,18 @@ function CrossSell({ list, offline }: { list: ReturnType<typeof useListState>; o
       header: t('recos.cross.col.pair'),
       hideable: false,
       cell: (r) => (
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate">{r.product.name}</span>
-          <span className="text-text-muted">→</span>
-          <span className="truncate font-medium">{r.recommended.name}</span>
+        <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate">{r.product.name}</span>
+            <span className="text-text-muted">→</span>
+            <span className="truncate font-medium">{r.recommended.name}</span>
+          </span>
+          {/* Houssem 31/12: the name the customer reads (the merchant's, else « A + B ») */}
+          {r.type === 'bundle' ? (
+            <span className="ts-label-meta truncate text-text-secondary" data-testid="pack-name">
+              {t('recos.rule.packNameShown', { name: packDisplayName(r) })}
+            </span>
+          ) : null}
         </span>
       ),
     },
@@ -646,6 +654,8 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
   const [type, setType] = useState<CrossSellRule['type']>('cross_sell');
   /** R8: DA off the order when both products of the pack are in it */
   const [discount, setDiscount] = useState('');
+  /** Houssem 31/12: the pack's own name — empty ⇒ « A + B » */
+  const [packName, setPackName] = useState('');
   const [score, setScore] = useState('80');
   const [active, setActive] = useState('1');
   const [reason, setReason] = useState('');
@@ -655,6 +665,7 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
     setRecommended(r ? { id: r.recommended.id, name: r.recommended.name } : null);
     setType(r?.type ?? 'cross_sell');
     setDiscount(r?.discount ? String(r.discount) : '');
+    setPackName(r?.name ?? '');
     setScore(String(r?.score ?? 80));
     setActive(r && !r.isActive ? '0' : '1');
     setReason(r?.reason ?? '');
@@ -671,7 +682,7 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
   const pack = type === 'bundle';
   const noDiscount = pack && !(Number(discount) > 0);
   const s = useDialogSubmit(async () => {
-    const off = pack ? { discount: Number(discount) } : {};
+    const off = pack ? { discount: Number(discount), name: packName.trim() || null } : {};
     try {
       return await (editing
         ? gdsApi.updateCrossSell(editing.id, { type, ...off, score: Number(score) || 0, reason: reason.trim() || null, isActive: active === '1' })
@@ -745,6 +756,19 @@ export function RuleDialog({ rule, onClose }: { rule: CrossSellRule | 'new' | nu
         {pack ? (
           <Field label={t('recos.rule.discount')} htmlFor="rule-discount" required hint={t('recos.rule.discountHint')} error={touched && noDiscount ? t('validation.required') : s.fieldError('discount')}>
             <NumberInput id="rule-discount" value={discount} onValueChange={setDiscount} maxDigits={9} aria-invalid={(touched && noDiscount) || !!s.fieldError('discount') || undefined} suffix={t('common.currency')} />
+          </Field>
+        ) : null}
+        {pack ? (
+          <Field label={t('recos.rule.packName')} htmlFor="rule-pack-name" hint={t('recos.rule.packNameHint')} error={s.fieldError('name', { max: 80 })}>
+            <Input
+              id="rule-pack-name"
+              value={packName}
+              maxLength={80}
+              onChange={(e) => setPackName(e.target.value)}
+              placeholder={product && recommended ? `${product.name} + ${recommended.name}` : t('recos.rule.packNamePlaceholder')}
+              aria-invalid={!!s.fieldError('name') || undefined}
+              data-testid="rule-pack-name"
+            />
           </Field>
         ) : null}
         <div className="grid gap-3 sm:grid-cols-2">

@@ -45,7 +45,7 @@ export type CatalogueProduct = {
   /** `service`: the recommended product is a service (no stock, no delivery) — the prompt says so, so that the model suggests it as one (client row 55, PV-DJABER-03 D2). */
   also: { id: string; name: string; price: number; reason: string | null; type?: 'cross_sell' | 'up_sell'; service?: boolean }[];
   /** R8 (CDC §6.6.1): the packs of this product — the other product, its price, and the amount off when both are in the order */
-  packs?: { id: string; name: string; price: number; discount: number }[];
+  packs?: { id: string; name: string; price: number; discount: number; /** the pack's own name (Houssem 31/12), absent ⇒ « A + B » */ packName?: string }[];
 };
 /** `awaitingReview` (journey 16/11 J04-1): the agent sells nothing yet, but this many of its products wait for Djaber's first review */
 export type CatalogueSlice = { count: number; full: boolean; products: CatalogueProduct[]; awaitingReview?: number };
@@ -135,7 +135,7 @@ export class CatalogueService {
   }
 
   /** R8: the active packs of these products, both products sold by this agent; names and prices as the customer sees them. */
-  async packsFor(agent: AgentScope, productIds: string[]): Promise<(PackRule & { product: { id: string; name: string; price: number }; recommended: { id: string; name: string; price: number } })[]> {
+  async packsFor(agent: AgentScope, productIds: string[]): Promise<(PackRule & { name: string | null; product: { id: string; name: string; price: number }; recommended: { id: string; name: string; price: number } })[]> {
     if (!productIds.length) return [];
     const select = { id: true, name: true, description: true, price: true, moderationStatus: true, approvedSnapshot: true, hasVariants: true, trackStock: true, sellOutOfStock: true, variants: { where: { isActive: true, deletedAt: null }, select: { id: true, name: true, price: true, stock: true } } } as const;
     const rules = await prisma.recommendation.findMany({
@@ -147,7 +147,7 @@ export class CatalogueService {
       const f = approvedFields(p);
       return { id: p.id, name: f.name, price: sellingPrice({ price: f.price, hasVariants: p.hasVariants, sellOutOfStock: p.trackStock && p.sellOutOfStock, stock: p.trackStock ? 0 : null, variants: approvedVariants(p, p.variants) }) };
     };
-    return rules.map((r) => ({ id: r.id, productId: r.productId, recommendedId: r.recommendedId, discount: r.discount!, product: shown(r.product), recommended: shown(r.recommended) }));
+    return rules.map((r) => ({ id: r.id, productId: r.productId, recommendedId: r.recommendedId, discount: r.discount!, name: r.name?.trim() || null, product: shown(r.product), recommended: shown(r.recommended) }));
   }
 
   private async present(rows: Row[], withAlso: boolean, agent?: AgentScope): Promise<CatalogueProduct[]> {
@@ -197,7 +197,7 @@ export class CatalogueService {
         category: p.category?.name ?? null,
         also: also.get(p.id) ?? [],
         ...(packs.some((k) => k.productId === p.id || k.recommendedId === p.id)
-          ? { packs: packs.filter((k) => k.productId === p.id || k.recommendedId === p.id).slice(0, 3).map((k) => ({ ...(k.productId === p.id ? k.recommended : k.product), discount: k.discount })) }
+          ? { packs: packs.filter((k) => k.productId === p.id || k.recommendedId === p.id).slice(0, 3).map((k) => ({ ...(k.productId === p.id ? k.recommended : k.product), discount: k.discount, ...(k.name ? { packName: k.name } : {}) })) }
           : {}),
       };
     });

@@ -7436,5 +7436,9 @@
  "orders.reduction.margin": "الهامش المتبقي: {after} (بدلًا من {before})",
  "orders.reduction.loss": "تنبيه: تبيع بخسارة (خسارة {amount})",
  "orders.reduction.callNote": "تخفيض ممنوح: {amount}",
- "clients.col.rating": "التقييم"
+ "clients.col.rating": "التقييم",
+ "recos.rule.packName": "اسم الباقة",
+ "recos.rule.packNameHint": "اختياري: الاسم الذي يقرؤه العميل في ماسنجر. فارغ: اسما المنتجين.",
+ "recos.rule.packNamePlaceholder": "المنتج أ + المنتج ب",
+ "recos.rule.packNameShown": "الباقة: {name}"
 }

@@ -7436,5 +7436,9 @@
  "orders.reduction.margin": "Margin left: {after} (instead of {before})",
  "orders.reduction.loss": "Warning: you sell at a loss ({amount} lost)",
  "orders.reduction.callNote": "Reduction given: {amount}",
- "clients.col.rating": "RATING"
+ "clients.col.rating": "RATING",
+ "recos.rule.packName": "PACK NAME",
+ "recos.rule.packNameHint": "Optional: the name the customer reads in Messenger. Empty: the names of both products.",
+ "recos.rule.packNamePlaceholder": "Product A + Product B",
+ "recos.rule.packNameShown": "Pack: {name}"
 }

@@ -59,6 +59,7 @@ export class CrossSellService implements OnModuleInit {
       recommended: this.ref(r.recommended),
       type: r.type,
       discount: r.type === 'bundle' ? r.discount : null,
+      name: r.type === 'bundle' ? r.name : null,
       score: r.score,
       reason: this.reasonText(r.reason),
       source: r.source,
@@ -119,7 +120,7 @@ export class CrossSellService implements OnModuleInit {
       await this.reversedPack(input.productId, input.recommendedId);
     }
     try {
-      const r = await prisma.recommendation.create({ data: { workspaceId: TenantContext.workspaceId(), productId: input.productId, recommendedId: input.recommendedId, type: input.type, discount: input.type === 'bundle' ? input.discount : null, score: input.score, reason: input.reason ?? null, isActive: input.isActive, source: 'manual' } as Prisma.RecommendationUncheckedCreateInput });
+      const r = await prisma.recommendation.create({ data: { workspaceId: TenantContext.workspaceId(), productId: input.productId, recommendedId: input.recommendedId, type: input.type, discount: input.type === 'bundle' ? input.discount : null, name: input.type === 'bundle' ? (input.name ?? null) : null, score: input.score, reason: input.reason ?? null, isActive: input.isActive, source: 'manual' } as Prisma.RecommendationUncheckedCreateInput });
       return this.get(r.id);
     } catch (e) {
       if (isUnique(e)) throw await this.duplicate(input.productId, input.recommendedId, input.type);
@@ -148,11 +149,13 @@ export class CrossSellService implements OnModuleInit {
     const current = await this.get(id);
     const bundle = (input.type ?? current.type) === 'bundle';
     const discount = bundle ? (input.discount ?? current.discount) : null;
+    // Houssem 31/12: the pack's own name — kept when not sent, removed with « '' » / null, never on another type of rule
+    const name = bundle ? (input.name !== undefined ? input.name : current.name) : null;
     // (switching a rule on or off never asks for its amount again)
     if (bundle && (input.type !== undefined || input.discount !== undefined || !discount)) await this.checkDiscount(discount, [current.product.id, current.recommended.id]);
     if (bundle && current.type !== 'bundle') await this.reversedPack(current.product.id, current.recommended.id);
     try {
-      await prisma.recommendation.update({ where: { id }, data: { ...input, discount, source: 'manual' } });
+      await prisma.recommendation.update({ where: { id }, data: { ...input, discount, name, source: 'manual' } });
     } catch (e) {
       if (isUnique(e)) throw await this.duplicate(current.product.id, current.recommended.id, input.type ?? current.type);
       throw e;

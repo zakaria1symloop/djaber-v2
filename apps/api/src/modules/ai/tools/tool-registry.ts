@@ -1015,9 +1015,9 @@ export class ToolRegistry {
   private async packTerms(ctx: ToolRunContext, items: CreateOrderRequest['items']): Promise<{ discount: number; names: string[]; offer: () => Promise<PackOffer | null> }> {
     const rules = typeof this.catalogue.packsFor === 'function' ? await this.catalogue.packsFor(ctx.agent, [...new Set(items.map((i) => i.productId))]) : [];
     const { discount, packs } = packsOf(items, rules);
-    // Houssem 31/12: the customer is told which pack — named by its two products, the one of the order first
+    // Houssem 31/12: the customer is told which pack — the name the merchant gave it, else its two products, the one of the order first
     const order = items.map((i) => i.productId);
-    const nameOf = (r: (typeof rules)[number]) => (order.indexOf(r.product.id) <= order.indexOf(r.recommended.id) || order.indexOf(r.recommended.id) < 0 ? `${r.product.name} + ${r.recommended.name}` : `${r.recommended.name} + ${r.product.name}`);
+    const nameOf = (r: (typeof rules)[number]) => r.name || (order.indexOf(r.product.id) <= order.indexOf(r.recommended.id) || order.indexOf(r.recommended.id) < 0 ? `${r.product.name} + ${r.recommended.name}` : `${r.recommended.name} + ${r.product.name}`);
     const names = packs.flatMap((k) => rules.filter((r) => r.id === k.id).map(nameOf));
     const offer = async (): Promise<PackOffer | null> => {
       if (ctx.packLeft || (ctx.agent.capabilities as { crossSell?: boolean } | null)?.crossSell === false) return null;
@@ -1035,8 +1035,10 @@ export class ToolRegistry {
         // what the order would really lose with one unit of it
         const off = packsOf([...items, { productId: rec.id, quantity: 1, unitPrice: was }], rules).discount - discount;
         if (off > 0 && off < was) {
-          const source = items.find((i) => i.productId === c.sourceId)?.name ?? (c.rule.productId === c.sourceId ? rules.find((r) => r.id === c.rule.id)?.product.name : rules.find((r) => r.id === c.rule.id)?.recommended.name);
-          return { id: rec.id, sourceId: c.sourceId, name: rec.name, price: was - off, was, discount: off, ...(source ? { pack: `${source} + ${rec.name}` } : {}) };
+          const rule = rules.find((r) => r.id === c.rule.id);
+          const source = items.find((i) => i.productId === c.sourceId)?.name ?? (c.rule.productId === c.sourceId ? rule?.product.name : rule?.recommended.name);
+          const pack = rule?.name || (source ? `${source} + ${rec.name}` : null);
+          return { id: rec.id, sourceId: c.sourceId, name: rec.name, price: was - off, was, discount: off, ...(pack ? { pack } : {}) };
         }
       }
       return null;
