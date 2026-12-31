@@ -13,7 +13,7 @@ import type { AddressView, OrderListItemView } from './orders';
 export const CLIENT_TAGS_MAX = 20;
 export const CLIENT_TAG_MAX_CHARS = 40;
 export const CLIENT_BULK_MAX_IDS = 500;
-export const CLIENT_SORTS = ['lastOrderAt', 'name', 'totalSpent', 'createdAt'] as const;
+export const CLIENT_SORTS = ['lastOrderAt', 'name', 'totalSpent', 'createdAt', 'rating'] as const;
 export const CLIENT_QUALITY_FILTERS = ['placeholder', 'no_phone', 'no_address', 'duplicates'] as const;
 export const CLIENT_LAST_ORDER_FILTERS = ['lt30', '30_90', 'gt90', 'never'] as const;
 /** Pills of the clients list `[FIG REF Component sheet]`: FIABLE · INCONNU · RISQUE · BLOQUÉ · PLACEHOLDER. */

@@ -35,6 +35,9 @@ describe('clients list URL codec', () => {
     expect(s.filters).toEqual({ source: ['ai', 'manual'], minOrders: 2, riskLevel: 'high', lastOrder: 'lt30', wilayaId: ['16', '19'], createdFrom: '2026-10-01' });
     expect(s.sort).toBe('name');
     expect(parseListState(CLIENTS_LIST, params('sort=phone')).sort).toBe('-lastOrderAt');
+    // the « Évaluation » column sorts (Houssem 31/12: the click on its header was dropped, `rating` was not a known sort)
+    expect(parseListState(CLIENTS_LIST, params('sort=-rating')).sort).toBe('-rating');
+    expect(parseListState(CLIENTS_LIST, params('sort=rating')).sort).toBe('rating');
     expect(new URLSearchParams(serializeListState(CLIENTS_LIST, s)).toString()).toBe('source=ai%2Cmanual&riskLevel=high&minOrders=2&lastOrder=lt30&wilayaId=16%2C19&createdFrom=2026-10-01&sort=name');
   });
   it('sends phone fragments normalised and names as typed', () => {
