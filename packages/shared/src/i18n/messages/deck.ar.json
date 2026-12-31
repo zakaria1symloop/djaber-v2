@@ -768,5 +768,11 @@
  "notification.payment.received.surplus.body": "وصل هذا الدفع عبر الإنترنت والطلب لم يعد مدينًا بهذا المبلغ (رابط دفع قديم، طلب مدفوع من قبل أو مغلق). أعِد {surplus} للعميل ثم سجّل الاسترداد في الطلب.",
  "state.page.suspended.descriptionNote": "السبب: {reason}. توضيح من Djaber: « {note} ». بياناتك محفوظة. اتصل بالدعم لرفع الإيقاف.",
  "notification.workspace.suspended.detail.title": "أوقفت Djaber مساحة العمل: {reason}",
- "notification.workspace.suspended.detail.body": "توضيح: {note}. بياناتك محفوظة؛ اتصل بالدعم لرفع الإيقاف."
+ "notification.workspace.suspended.detail.body": "توضيح: {note}. بياناتك محفوظة؛ اتصل بالدعم لرفع الإيقاف.",
+ "notification.platform.announcement.cartReminders.off.title": "تم إيقاف تذكير العملاء",
+ "notification.platform.announcement.cartReminders.off.body": "أوقف جابر التذكيرات المرسلة إلى العملاء الذين لا يردّون، لكل المتاجر. لا يُرسل أي تذكير؛ اختيارك في خيارات المتجر محفوظ.",
+ "notification.platform.announcement.cartReminders.on_platform.title": "تذكير العملاء: نصّك",
+ "notification.platform.announcement.cartReminders.on_platform.body": "التذكيرات المرسلة إلى العملاء الذين لا يردّون تُرسل النص الذي تكتبه في خيارات المتجر (وإلا نص جابر)، بدون أرصدة.",
+ "notification.platform.announcement.cartReminders.on_ai.title": "تذكير العملاء يكتبه الذكاء الاصطناعي",
+ "notification.platform.announcement.cartReminders.on_ai.body": "يكتب ذكاؤك الاصطناعي الآن كل تذكير انطلاقًا من المحادثة. كل تذكير يكلّف أرصدة ردّ واحد للذكاء الاصطناعي؛ يبقى نصّك محفوظًا."
 }

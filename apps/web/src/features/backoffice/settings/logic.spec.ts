@@ -273,18 +273,13 @@ describe('failed jobs and queues', () => {
   });
 });
 
-describe('Règles & limites — « Relances des clients silencieux » (PV-01 D4, 24/12/2026)', () => {
-  const current = { creditsPerReminder: 1, planOnly: false };
-  it('reads a whole number of credits from 0 to 50', () => {
-    expect(remindersForm({ credits: '3', planOnly: false }, current)).toEqual({ value: { creditsPerReminder: 3, planOnly: false }, blocked: null });
-    expect(remindersForm({ credits: ' 0 ', planOnly: true }, current)).toEqual({ value: { creditsPerReminder: 0, planOnly: true }, blocked: null });
-    expect(remindersForm({ credits: '50', planOnly: false }, current).blocked).toBeNull();
-  });
-  it('refuses nothing, a decimal, a negative, letters, or more than the limit', () => {
-    for (const credits of ['', '1,5', '1.5', '-1', 'abc', '51', '1000']) expect(remindersForm({ credits, planOnly: false }, current)).toEqual({ value: null, blocked: 'invalid' });
+describe('Règles & limites — « Relances des clients » (PV-DJABER-04 point 7, 31/12/2026)', () => {
+  const current = { enabled: true, sender: 'platform' } as const;
+  it('saves on / off and who writes the reminders', () => {
+    expect(remindersForm({ enabled: false, sender: 'platform' }, current)).toEqual({ value: { enabled: false, sender: 'platform' }, blocked: null });
+    expect(remindersForm({ enabled: true, sender: 'ai' }, current)).toEqual({ value: { enabled: true, sender: 'ai' }, blocked: null });
   });
   it('the values in force are no change', () => {
-    expect(remindersForm({ credits: '1', planOnly: false }, current).blocked).toBe('unchanged');
-    expect(remindersForm({ credits: '1', planOnly: true }, current).blocked).toBeNull();
+    expect(remindersForm({ enabled: true, sender: 'platform' }, current).blocked).toBe('unchanged');
   });
 });

@@ -1,7 +1,7 @@
 // PV-DJABER-01 D4 / CDC §6.3.1: the 1 h reminder rule.
-import { cartRemindersPolicyOf } from '@djaber/shared';
-import { cartRemindersInfoOf } from './cart-reminder.policy';
+import { cartReminderTextOf, cartRemindersChange, cartRemindersPolicyOf } from '@djaber/shared';
 import { cartReminderDue, cartReminderKey } from './cart-reminder.service';
+import { AI_REMINDER_MAX, cleanAiReminder } from './cart-reminder.writer';
 
 const now = new Date('2026-11-29T14:00:00Z');
 const ago = (min: number) => new Date(now.getTime() - min * 60_000);
@@ -97,17 +97,43 @@ describe('cart reminder (CDC §6.3.1 « rappel si > 1h »)', () => {
     });
   });
 
-  describe('owner decision 24/12/2026: how the shops pay (platform setting `cart_reminders`)', () => {
-    it('no row or a broken value ⇒ 1 credit per reminder, every plan', () => {
-      expect(cartRemindersPolicyOf(undefined)).toEqual({ creditsPerReminder: 1, planOnly: false });
-      expect(cartRemindersPolicyOf({ creditsPerReminder: -1, planOnly: false })).toEqual({ creditsPerReminder: 1, planOnly: false });
-      expect(cartRemindersPolicyOf({ creditsPerReminder: 1.5, planOnly: false })).toEqual({ creditsPerReminder: 1, planOnly: false });
-      expect(cartRemindersPolicyOf({ creditsPerReminder: 0, planOnly: true })).toEqual({ creditsPerReminder: 0, planOnly: true });
+  describe('PV-DJABER-04 point 7: the platform rule (setting `cart_reminders`) — on / off, who writes them', () => {
+    it('no row, a broken value or the paid shape of 24/12 ⇒ on, written by the platform', () => {
+      expect(cartRemindersPolicyOf(undefined)).toEqual({ enabled: true, sender: 'platform' });
+      expect(cartRemindersPolicyOf({ creditsPerReminder: 1, planOnly: false })).toEqual({ enabled: true, sender: 'platform' });
+      expect(cartRemindersPolicyOf({ enabled: true, sender: 'robot' })).toEqual({ enabled: true, sender: 'platform' });
+      expect(cartRemindersPolicyOf({ enabled: false, sender: 'ai' })).toEqual({ enabled: false, sender: 'ai' });
     });
-    it('what a shop is held to: included on every plan unless reserved, then only with the feature', () => {
-      expect(cartRemindersInfoOf({ creditsPerReminder: 2, planOnly: false }, [])).toEqual({ creditsPerReminder: 2, planOnly: false, included: true });
-      expect(cartRemindersInfoOf({ creditsPerReminder: 2, planOnly: true }, ['couriers'])).toEqual({ creditsPerReminder: 2, planOnly: true, included: false });
-      expect(cartRemindersInfoOf({ creditsPerReminder: 0, planOnly: true }, ['couriers', 'cart_reminders'])).toEqual({ creditsPerReminder: 0, planOnly: true, included: true });
+    it('what the shops are told: off, on with the texts, on with the AI — nothing when nothing changed', () => {
+      const on = { enabled: true, sender: 'platform' } as const;
+      expect(cartRemindersChange(on, on)).toBeNull();
+      expect(cartRemindersChange(on, { enabled: false, sender: 'platform' })).toBe('off');
+      expect(cartRemindersChange(on, { enabled: true, sender: 'ai' })).toBe('on_ai');
+      expect(cartRemindersChange({ enabled: false, sender: 'platform' }, on)).toBe('on_platform');
+      // the writer changed while off: nothing to tell the shops yet
+      expect(cartRemindersChange({ enabled: false, sender: 'platform' }, { enabled: false, sender: 'ai' })).toBeNull();
+    });
+    it('the shop text read back: every language a string, missing or wrong ⇒ empty', () => {
+      expect(cartReminderTextOf(null)).toEqual({ fr: '', ar: '', en: '' });
+      expect(cartReminderTextOf({ fr: 'Bonjour {shop}', ar: 3 })).toEqual({ fr: 'Bonjour {shop}', ar: '', en: '' });
+      expect(cartReminderTextOf({ fr: 'x'.repeat(1200) }).fr).toHaveLength(1000);
+    });
+  });
+
+  describe('PV-DJABER-04 point 7: the reminder written by the AI, made safe to send', () => {
+    it('quotes, braces and the JSON of a reply are taken away; a link or nothing ⇒ unusable', () => {
+      expect(cleanAiReminder(' « Salam, votre commande vous attend 😊 » ')).toBe('Salam, votre commande vous attend 😊');
+      expect(cleanAiReminder('{"reply":"Votre commande attend votre confirmation."}')).toBe('Votre commande attend votre confirmation.');
+      expect(cleanAiReminder('Bonjour {shop} vous attend')).toBe('Bonjour shop vous attend');
+      expect(cleanAiReminder('Confirmez ici : https://exemple.dz')).toBe('');
+      expect(cleanAiReminder('   ')).toBe('');
+      expect(cleanAiReminder('{pas du json')).toBe('');
+    });
+    it('a long answer is cut at a sentence under the limit', () => {
+      const long = Array.from({ length: 40 }, (_, i) => `Phrase numéro ${i} du rappel.`).join(' ');
+      const t = cleanAiReminder(long);
+      expect(t.length).toBeLessThanOrEqual(AI_REMINDER_MAX);
+      expect(t.endsWith('.')).toBe(true);
     });
   });
 });

@@ -1,11 +1,12 @@
 'use client';
-// Configuration › Règles › « Relances des clients » (PV-DJABER-01 D4, owner decision 24/12/2026: the reminders to a silent
-// customer are chosen by each shop and PAID; « the admin decides in the back office » how). One panel, its own dialog and
-// its own audited save (`PUT /admin/settings/cart_reminders { value, reason, version }`): the credits taken for each reminder
-// sent (0 = free) and whether the reminders are reserved to the plans that carry the feature « Relances » (ticked on each plan
-// in Paiements › Offres). A version read before a colleague's change is refused (409) and the panel reads the setting again.
-import { CART_REMINDER_CREDITS_MAX, cartRemindersPolicyOf, type AdminSettingsDto } from '@djaber/shared';
-import { Button, Field, FormAlert, Input, MonoChip, OpsPanel, Switch } from '@djaber/ui';
+// Configuration › Règles › « Relances des clients » (PV-DJABER-04 point 7, meeting 24/12/2026, choices of Houssem 31/12; replaces
+// the paid reminders of 24/12 — « no payment part »). One rule for every shop, its own dialog and its own audited save
+// (`PUT /admin/settings/cart_reminders { value, reason, version }`): the reminders to a silent customer on or off (off ⇒ no shop
+// sends any, whatever it chose), and who writes them — the platform (each shop's own text, else the platform text; free) or each
+// shop's AI (from the conversation; the credits of an AI reply). Each change is told to the shops (bell + e-mail). A version read
+// before a colleague's change is refused (409) and the panel reads the setting again.
+import { CART_REMINDER_SENDERS, cartRemindersPolicyOf, type AdminSettingsDto, type CartReminderSender } from '@djaber/shared';
+import { Button, FormAlert, MonoChip, OpsPanel, SegmentedControl, Switch } from '@djaber/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { AdminDialog, ReasonField, reasonOk, useOnOpen } from '@/features/admin/dialog-kit';
@@ -36,20 +37,20 @@ export function CartRemindersPanel({ settings, write }: { settings: AdminSetting
       <ul className="flex flex-col divide-y divide-line-hairline">
         <li className="flex flex-wrap items-center gap-3 py-2.5">
           <div className="min-w-0 flex-1">
-            <div className="text-[14px]">{t('bo.settings.rules.reminders.credits')}</div>
-            <div className="text-[12px] text-text-muted">{t('bo.settings.rules.reminders.creditsHint')}</div>
+            <div className="text-[14px]">{t('bo.settings.rules.reminders.enabled')}</div>
+            <div className="text-[12px] text-text-muted">{t('bo.settings.rules.reminders.enabledHint')}</div>
           </div>
-          <MonoChip tone={policy.creditsPerReminder ? 'success' : 'neutral'}>
-            <span data-testid="bo-settings-rules-reminders-credits">{policy.creditsPerReminder ? t('bo.settings.rules.reminders.creditsValue', { credits: policy.creditsPerReminder }) : t('bo.settings.rules.reminders.free')}</span>
+          <MonoChip tone={policy.enabled ? 'success' : 'neutral'}>
+            <span data-testid="bo-settings-rules-reminders-enabled">{t(policy.enabled ? 'bo.settings.rules.reminders.on' : 'bo.settings.rules.reminders.off')}</span>
           </MonoChip>
         </li>
         <li className="flex flex-wrap items-center gap-3 py-2.5">
           <div className="min-w-0 flex-1">
-            <div className="text-[14px]">{t('bo.settings.rules.reminders.planOnly')}</div>
-            <div className="text-[12px] text-text-muted">{t('bo.settings.rules.reminders.planOnlyHint')}</div>
+            <div className="text-[14px]">{t('bo.settings.rules.reminders.sender')}</div>
+            <div className="text-[12px] text-text-muted">{t(`bo.settings.rules.reminders.sender.${policy.sender}.hint`)}</div>
           </div>
-          <MonoChip tone={policy.planOnly ? 'success' : 'neutral'}>
-            <span data-testid="bo-settings-rules-reminders-plan">{t(policy.planOnly ? 'bo.settings.rules.reminders.planOnlyOn' : 'bo.settings.rules.reminders.planOnlyOff')}</span>
+          <MonoChip tone={policy.enabled ? 'success' : 'neutral'}>
+            <span data-testid="bo-settings-rules-reminders-sender">{t(`bo.settings.rules.reminders.sender.${policy.sender}`)}</span>
           </MonoChip>
         </li>
       </ul>
@@ -59,21 +60,20 @@ export function CartRemindersPanel({ settings, write }: { settings: AdminSetting
   );
 }
 
-function RemindersDialog({ open, current, version, onClose }: { open: boolean; current: { creditsPerReminder: number; planOnly: boolean }; version: number | undefined; onClose: () => void }) {
+function RemindersDialog({ open, current, version, onClose }: { open: boolean; current: RemindersForm; version: number | undefined; onClose: () => void }) {
   const t = useT();
   const qc = useQueryClient();
-  const [form, setForm] = useState<RemindersForm>({ credits: '', planOnly: false });
+  const [form, setForm] = useState<RemindersForm>(current);
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   useOnOpen(open, () => {
-    setForm({ credits: String(current.creditsPerReminder), planOnly: current.planOnly });
+    setForm(current);
     setReason('');
     setError(null);
   });
   const read = remindersForm(form, current);
   const send = useMutation({ mutationFn: () => opsApi.putSetting('cart_reminders', read.value, reason.trim(), version ?? 0) });
   const submit = async () => {
-    if (!read.value) return;
     setError(null);
     try {
       await send.mutateAsync();
@@ -81,7 +81,7 @@ function RemindersDialog({ open, current, version, onClose }: { open: boolean; c
       onClose();
     } catch (e) {
       setError(errorMessage(e, t));
-      // a colleague saved meanwhile: the panel reads the setting again, what is typed here stays
+      // a colleague saved meanwhile: the panel reads the setting again, what is chosen here stays
       if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: opsKeys.settings });
     }
   };
@@ -100,17 +100,24 @@ function RemindersDialog({ open, current, version, onClose }: { open: boolean; c
       disabled={!!read.blocked || !reasonOk(reason)}
       disabledReason={read.blocked === 'unchanged' ? t('bo.settings.rules.reminders.unchanged') : undefined}
     >
-      <Field label={t('bo.settings.rules.reminders.credits')} required htmlFor="f-reminder-credits" hint={t('bo.settings.rules.reminders.creditsRange', { max: CART_REMINDER_CREDITS_MAX })} error={read.blocked === 'invalid' ? t('bo.settings.rules.reminders.creditsRange', { max: CART_REMINDER_CREDITS_MAX }) : undefined}>
-        <Input id="f-reminder-credits" name="credits" inputMode="numeric" dir="ltr" value={form.credits} onChange={(e) => setForm((v) => ({ ...v, credits: e.target.value }))} />
-      </Field>
       <div className="flex items-start gap-3">
-        <Switch checked={form.planOnly} onCheckedChange={(planOnly) => setForm((v) => ({ ...v, planOnly }))} label={t('bo.settings.rules.reminders.planOnly')} />
+        <Switch checked={form.enabled} onCheckedChange={(enabled) => setForm((v) => ({ ...v, enabled }))} label={t('bo.settings.rules.reminders.enabled')} />
         <div className="min-w-0">
-          <div className="text-[14px]">{t('bo.settings.rules.reminders.planOnly')}</div>
-          <div className="text-[12px] text-text-muted">{t('bo.settings.rules.reminders.planOnlyHint')}</div>
+          <div className="text-[14px]">{t('bo.settings.rules.reminders.enabled')}</div>
+          <div className="text-[12px] text-text-muted">{t('bo.settings.rules.reminders.enabledHint')}</div>
         </div>
       </div>
-      {form.planOnly && !current.planOnly ? <FormAlert tone="warning">{t('bo.settings.rules.reminders.planOnlyWarn')}</FormAlert> : null}
+      <div className={form.enabled ? undefined : 'opacity-60'}>
+        <SegmentedControl
+          label={t('bo.settings.rules.reminders.sender')}
+          value={form.sender}
+          onChange={(sender: CartReminderSender) => setForm((v) => ({ ...v, sender }))}
+          options={CART_REMINDER_SENDERS.map((s) => ({ value: s, label: t(`bo.settings.rules.reminders.sender.${s}`) }))}
+        />
+        <p className="mt-1.5 text-[12px] text-text-muted">{t(`bo.settings.rules.reminders.sender.${form.sender}.hint`)}</p>
+      </div>
+      {!form.enabled && current.enabled ? <FormAlert tone="warning">{t('bo.settings.rules.reminders.offWarn')}</FormAlert> : null}
+      {form.enabled && form.sender === 'ai' && current.sender !== 'ai' ? <FormAlert tone="warning">{t('bo.settings.rules.reminders.aiWarn')}</FormAlert> : null}
       <ReasonField value={reason} onChange={setReason} />
     </AdminDialog>
   );

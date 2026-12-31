@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react';
 import { ConflictDialog } from '@/components/global-states';
 import { Section, SettingsPage } from '@/features/settings/common';
 import { ShopOptionField } from '@/features/settings/shop-option-field';
+import { CartReminderTextCard } from '@/features/settings/cart-reminder-text';
 import { cartRemindersNote, hasUnsavedOptions, optionKeys, optionsPatchBody, shownOptions, type ShopOptionsDraft } from '@/features/settings/shop-options';
 import { conflictOf, usePatchWorkspace, useWorkspaceCache } from '@/features/workspace/api';
 import type { WorkspaceDto } from '@/lib/contracts';
@@ -77,7 +78,7 @@ function ShopOptionsForm() {
   }
   const busy = patch.isPending;
   const locked = busy || !editable;
-  // PV-01 D4 (24/12/2026): what a reminder costs this shop, and the choices its plan closes
+  // PV-DJABER-04 point 7: the platform rule of the reminders (off, the shops' texts, the AI) and the shop's own text
   const reminders = cartRemindersNote(workspace.cartReminders);
   return (
     <>
@@ -101,9 +102,9 @@ function ShopOptionsForm() {
                     value={shown[key]}
                     disabled={locked}
                     onChange={(choice) => setDraft((d) => ({ ...d, [key]: choice }))}
-                    note={key === 'cartReminders' && reminders ? { text: t(reminders.key, reminders.params), tone: reminders.tone } : undefined}
-                    lockedChoices={key === 'cartReminders' ? reminders?.locked : undefined}
+                    note={key === 'cartReminders' && reminders ? { text: t(reminders.key), tone: reminders.tone } : undefined}
                   />
+                  {key === 'cartReminders' && (reminders?.text ?? true) && shown.cartReminders !== 'off' ? <CartReminderTextCard saved={workspace.cartReminderText} shopName={workspace.name} editable={editable} /> : null}
                 </div>
               ))}
             </div>

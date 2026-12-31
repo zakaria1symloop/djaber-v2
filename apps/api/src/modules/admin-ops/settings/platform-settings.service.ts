@@ -4,8 +4,10 @@
 // technical providers (config, encrypted secret, test). Every write is audited (`AuditLog.reason` when given).
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import type { ZodTypeAny } from 'zod';
-import { prisma, type AppPlatform, type LegalDocKey, type PlatformProvider, type Prisma, type Tx } from '@djaber/db';
+import { prisma, TenantContext, type AppPlatform, type LegalDocKey, type PlatformProvider, type Prisma, type Tx } from '@djaber/db';
 import {
+  cartRemindersChange,
+  cartRemindersPolicyOf,
   PROVIDER_KEYS,
   SETTING_KEYS,
   SETTING_SCHEMAS,
@@ -68,6 +70,7 @@ const FAKE_DRIVER: Partial<Record<ProviderKey, (c: ConfigService) => boolean>> =
 const SMS_BALANCE_WARN = 1000;
 const APNS_WARN_DAYS = 30;
 const LEGAL_BATCH = 500;
+type CartRemindersChange = NonNullable<ReturnType<typeof cartRemindersChange>>;
 
 /** zod issues → `{ field: i18n key }` of a 422 VALIDATION_ERROR. */
 const parseOr422 = <T>(schema: ZodTypeAny, value: unknown, prefix = 'value'): T => {
@@ -107,6 +110,7 @@ export class PlatformSettingsService implements OnModuleInit {
   onModuleInit() {
     this.registry.register('jobs', 'app-update-push', (d: { platform: AppPlatform; kind: 'required' | 'recommended'; version: string; storeUrl: string }) => this.appUpdatePush(d), { concurrency: 1 });
     this.registry.register('jobs', 'legal-reacceptance-fanout', (d: { legalDocumentId: string }) => this.legalFanout(d.legalDocumentId), { concurrency: 1 });
+    this.registry.register('jobs', 'cart-reminders-fanout', (d: { version: number; change: CartRemindersChange }) => this.cartRemindersFanout(d.version, d.change), { concurrency: 1 });
   }
 
   // --- versioned settings ----------------------------------------------------------------------------------------------
@@ -140,7 +144,13 @@ export class PlatformSettingsService implements OnModuleInit {
     const r = (reason ?? '').trim();
     if (r.length < 10) throw new AppException('ADMIN_REASON_REQUIRED', {}, { reason: 'validation.length' });
     const parsed = parseOr422(SETTING_SCHEMAS[key as SettingKey], value);
-    const { before } = await sysTx((tx) => this.writeSetting(tx, key, parsed, actor, r, { version: readVersion, present: (row) => (row ? this.presentSetting(row) : null) }));
+    const { before } = await sysTx(async (tx) => {
+      const w = await this.writeSetting(tx, key, parsed, actor, r, { version: readVersion, present: (row) => (row ? this.presentSetting(row) : null) });
+      // PV-DJABER-04 point 7: the shops are told when the reminders are turned off / on or change writer (bell + e-mail)
+      const change = key === 'cart_reminders' ? cartRemindersChange(cartRemindersPolicyOf(w.before), cartRemindersPolicyOf(parsed)) : null;
+      if (change) await this.queue.add(tx, 'jobs', 'cart-reminders-fanout', { version: w.row.version, change }, `cart-reminders-fanout:${w.row.version}`, { attempts: 3 });
+      return w;
+    });
     await auditAdmin(this.audit, actor, { action: 'setting.update', entity: 'PlatformSetting', entityId: key, before, after: parsed, reason: r });
     return sys(async () => this.presentSetting(await prisma.platformSetting.findUniqueOrThrow({ where: { key }, include: { updatedBy: userRefSelect } })));
   }
@@ -428,6 +438,28 @@ export class PlatformSettingsService implements OnModuleInit {
       }
       return { notified };
     });
+  }
+
+  /**
+   * Job `jobs / cart-reminders-fanout` (PV-DJABER-04 point 7): every active shop is told what changed in the reminders — the
+   * members who may change them in « Options de la boutique » (`workspace.settings`: owner, admin), in the bell and by e-mail
+   * (their preferences decide, as for any platform notice). One notice per shop and per saved version (safe to run twice).
+   */
+  async cartRemindersFanout(version: number, change: CartRemindersChange) {
+    let notified = 0;
+    let cursor: string | undefined;
+    for (;;) {
+      const shops = await sys(() => prisma.workspace.findMany({ where: { deletedAt: null, status: 'active' }, select: { id: true }, orderBy: { id: 'asc' }, take: LEGAL_BATCH, ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}) }));
+      if (!shops.length) break;
+      for (const w of shops) {
+        await TenantContext.runAs(w.id, () =>
+          prisma.$transaction((db) => this.notifications.emit(db as Tx, { type: 'platform_announcement', workspaceId: w.id, target: { roles: ['owner', 'admin'] }, key: `cart_reminders:${version}:${w.id}`, data: { kind: 'cart_reminders', change, title: '' } })),
+        );
+        notified++;
+      }
+      cursor = shops[shops.length - 1]!.id;
+    }
+    return { notified };
   }
 
   async acceptanceStats(key: LegalDocKey): Promise<LegalAcceptanceStatsDto> {

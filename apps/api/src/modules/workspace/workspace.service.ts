@@ -1,7 +1,7 @@
 // SET (03 §20) — workspace profile & settings, plan summary with real usage counts, creation for invited-only users (D30).
 import { Injectable } from '@nestjs/common';
 import { DEFAULT_SYSTEM_MESSAGES, prisma, TenantContext, type Plan, type Subscription, type Workspace } from '@djaber/db';
-import { CART_REMINDER_COUNT, CART_REMINDERS_FEATURE, completeSafetyRules, completeShopOptions, SHOP_OPTION_KEYS, type AppLocale, type ShopOptions } from '@djaber/shared';
+import { cartReminderTextOf, completeSafetyRules, completeShopOptions, SHOP_OPTION_KEYS, type AppLocale, type CartReminderText, type ShopOptions } from '@djaber/shared';
 import { AuditService } from '../../core/audit/audit.service';
 import { AppException, conflict, notFound, validationError } from '../../core/errors/app.exception';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -12,7 +12,7 @@ import type { UpdateWorkspace } from './dto';
 import { LegalService } from './legal.service';
 import { ProvisioningService } from './provisioning.service';
 import { CONSUMPTION_ACTIONS } from '../credits/consumption';
-import { cartRemindersInfoOf, readCartRemindersPolicy } from '../messaging/cart-reminder.policy';
+import { readCartRemindersPolicy } from '../messaging/cart-reminder.policy';
 
 const CURRENT = ['trial', 'active', 'dunning'] as const;
 
@@ -144,8 +144,9 @@ export class WorkspaceService {
       safetyRules: completeSafetyRules(ws.safetyRules),
       // 03 §20 SET « Options de la boutique » (owner decision 21/12/2026): always complete, the defaults filled in
       options: completeShopOptions(ws.options),
-      // PV-01 D4 (owner decision 24/12/2026): what a reminder costs this shop and whether its plan may use them
-      cartReminders: cartRemindersInfoOf(await readCartRemindersPolicy(), await this.tenants.features(ws.id)),
+      // PV-DJABER-04 point 7: the platform rule of the reminders (on / off, who writes them) and the shop's own text
+      cartReminders: await readCartRemindersPolicy(),
+      cartReminderText: cartReminderTextOf(ws.cartReminderText),
       blockedWords: ws.blockedWords,
       billingInfo: ws.billingInfo ?? null,
       plan: await this.planBlock(ws.id, locale),
@@ -200,10 +201,6 @@ export class WorkspaceService {
       const current = completeShopOptions(before.options);
       const next = { ...current, ...(options as Partial<ShopOptions>) };
       if (SHOP_OPTION_KEYS.some((k) => next[k] !== current[k])) data.options = next;
-      // PV-01 D4 (24/12/2026): reminders reserved to some plans cannot be turned on (or raised) by a shop whose plan lacks them
-      if (CART_REMINDER_COUNT[next.cartReminders] > CART_REMINDER_COUNT[current.cartReminders] && !cartRemindersInfoOf(await readCartRemindersPolicy(), await this.tenants.features(before.id)).included) {
-        throw new AppException('PLAN_FEATURE_REQUIRED', { feature: CART_REMINDERS_FEATURE });
-      }
     }
 
     // journey J08-11: « Envoi automatique » needs a courier to send to (04 §22 D9: the default courier)
@@ -260,6 +257,30 @@ export class WorkspaceService {
       userAgent: client.userAgent,
     });
     return this.toDto(after, locale);
+  }
+
+  /**
+   * `PUT /workspace/cart-reminder-text` (PV-DJABER-04 point 7) — the shop's own text of the reminders to a silent customer, one
+   * text for the three reminders, per language; an empty language ⇒ the platform text in that language. `{shop}` is the only
+   * variable (any case); another one is refused inline. Kept when the platform lets the AI write the reminders. Audited.
+   */
+  async putCartReminderText(input: CartReminderText, locale: string, client: { ip?: string | null; userAgent?: string | null }) {
+    const t = TenantContext.get();
+    const fields: Record<string, string> = {};
+    const next = { fr: '', ar: '', en: '' } as CartReminderText;
+    for (const l of ['fr', 'ar', 'en'] as const) {
+      const v = input[l].trim().replace(/\{\s*([a-zA-Z_]+)\s*\}/g, (m, name: string) => (name.toLowerCase() === 'shop' ? '{shop}' : m));
+      if (/\{[^}]*\}/.test(v.split('{shop}').join(''))) fields[l] = 'validation.invalid';
+      next[l] = v;
+    }
+    if (Object.keys(fields).length) throw validationError(fields);
+    const before = await this.row();
+    const was = cartReminderTextOf(before.cartReminderText);
+    if (was.fr !== next.fr || was.ar !== next.ar || was.en !== next.en) {
+      await prisma.workspace.update({ where: { id: before.id }, data: { cartReminderText: next } });
+      await this.audit.write({ workspaceId: before.id, actorType: 'user', actorId: t.userId, actorRole: t.role, action: 'workspace.cart_reminder_text', entity: 'Workspace', entityId: before.id, before: { cartReminderText: was }, after: { cartReminderText: next }, ip: client.ip, userAgent: client.userAgent });
+    }
+    return this.toDto(await this.row(), locale);
   }
 
   /** `POST /workspace/logo` */

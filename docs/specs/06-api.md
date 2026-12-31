@@ -50,6 +50,7 @@ GET /workspace/members · PATCH /workspace/members/:id · DELETE /workspace/memb
 POST /workspace/invitations · POST /workspace/invitations/:id/resend (60 s cooldown) · DELETE /workspace/invitations/:id · GET /invitations/:token (§8.1) · POST /invitations/:token/accept
 GET|POST /workspace/quick-replies · PATCH|DELETE /workspace/quick-replies/:id · PATCH /workspace/quick-replies/order { ids[] } (§8.1)
 GET|PUT /workspace/system-messages { handoff, out_of_hours, out_of_stock, welcome } × { fr, ar, en } (11 §9)
+PUT /workspace/cart-reminder-text { fr, ar, en } — the shop's own text of the reminders to a silent customer (PV-DJABER-04 point 7; `workspace.settings`; `{shop}` only; '' = the platform text)
 ```
 
 ### Channels

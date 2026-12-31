@@ -768,5 +768,11 @@
  "notification.payment.received.surplus.body": "This online payment arrived when the order no longer owed that amount (old payment link, order already paid or closed). Refund {surplus} to the customer, then record the refund on the order.",
  "state.page.suspended.descriptionNote": "Reason: {reason}. Note from Djaber: “{note}”. Your data is kept. Contact support to lift the suspension.",
  "notification.workspace.suspended.detail.title": "Workspace suspended by Djaber: {reason}",
- "notification.workspace.suspended.detail.body": "Note: {note}. Your data is kept; contact support to lift the suspension."
+ "notification.workspace.suspended.detail.body": "Note: {note}. Your data is kept; contact support to lift the suspension.",
+ "notification.platform.announcement.cartReminders.off.title": "Customer reminders turned off",
+ "notification.platform.announcement.cartReminders.off.body": "Djaber has turned off the reminders to customers who stop answering, for every shop. No reminder is sent; your choice in Shop options is kept.",
+ "notification.platform.announcement.cartReminders.on_platform.title": "Customer reminders: your text",
+ "notification.platform.announcement.cartReminders.on_platform.body": "The reminders to customers who stop answering send the text you write in Shop options (else the Djaber text), without credits.",
+ "notification.platform.announcement.cartReminders.on_ai.title": "Customer reminders written by the AI",
+ "notification.platform.announcement.cartReminders.on_ai.body": "Your AI now writes each reminder from the conversation. Each reminder costs the credits of an AI reply; your text stays saved."
 }

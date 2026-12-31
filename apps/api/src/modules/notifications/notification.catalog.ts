@@ -136,7 +136,8 @@ const PATHS: Partial<Record<NotificationType, (d: Data) => string>> = {
   agent_preset_update_available: (d) => `/agents/${s(d.agentId)}`,
   legal_reacceptance_required: (d) => `/legal/${s(d.key)}`,
   // the notifications page opens the announcement itself (tester report 2026-10-21 UX-005: `/notifications` alone went nowhere)
-  platform_announcement: (d) => (d.cmsEntryId ? `/notifications?announcement=${s(d.cmsEntryId)}` : '/notifications'),
+  // PV-DJABER-04 point 7: the platform changed the reminders — they are set in « Options de la boutique »
+  platform_announcement: (d) => (d.kind === 'cart_reminders' ? '/settings/options' : d.cmsEntryId ? `/notifications?announcement=${s(d.cmsEntryId)}` : '/notifications'),
 };
 
 export const notificationDeepLink = (type: NotificationType, data: Data) => {
@@ -231,6 +232,8 @@ export const NOTIFICATION_PARAMS: Record<NotificationType, readonly string[]> = 
 
 /** Template variants of a type: `job.finished.import` when an import job reports its counts. */
 export const NOTIFICATION_VARIANTS: Partial<Record<NotificationType, { suffix: string; params: readonly string[]; when: (d: Data) => boolean; example?: Data }[]>> = {
+  // PV-DJABER-04 point 7: the platform turned the reminders to a silent customer off, or on with the shop's / platform text, or on with the AI
+  platform_announcement: (['off', 'on_platform', 'on_ai'] as const).map((change) => ({ suffix: `cartReminders.${change}`, params: [], when: (d: Data) => d.kind === 'cart_reminders' && d.change === change, example: { kind: 'cart_reminders', change, title: '' } })),
   // journey J05r-4: an ORDER import says « commandes importées » (it read « produits importés », the catalogue text)
   job_finished: [
     { suffix: 'orderImport', params: ['imported', 'skipped'], when: (d) => d.kind === 'import' && s(d.name).startsWith('order-import') && d.imported !== undefined && d.skipped !== undefined, example: { kind: 'import', name: 'order-import-commit', imported: 1, skipped: 1 } },

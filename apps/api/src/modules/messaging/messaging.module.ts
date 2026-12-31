@@ -4,6 +4,7 @@ import { BatchingService } from './batching.service';
 import { ConversationResolver } from './conversation-resolver';
 import { ConversationService } from './conversation.service';
 import { CartReminderService } from './cart-reminder.service';
+import { CartReminderWriter } from './cart-reminder.writer';
 import { DataLifecycleService } from './data-lifecycle.service';
 import { HistorySyncService } from './history-sync.service';
 import { InboundProcessor } from './inbound.processor';
@@ -23,7 +24,7 @@ import { UnfinishedOrderService } from './unfinished-order.service';
 @Module({
   imports: [ChannelsModule],
   controllers: [MetaWebhookController, DataDeletionController, AdminDataDeletionController, ConversationsController, MessagesController, ChannelMessagesController, SafetyController, DevSimulatorController],
-  providers: [MetaWebhookService, ConversationResolver, SafetyService, OutboundSendService, ConversationService, BatchingService, InboundProcessor, HistorySyncService, DataLifecycleService, CartReminderService, OrderReviewService, UnfinishedOrderService],
+  providers: [MetaWebhookService, ConversationResolver, SafetyService, OutboundSendService, ConversationService, BatchingService, InboundProcessor, HistorySyncService, DataLifecycleService, CartReminderService, CartReminderWriter, OrderReviewService, UnfinishedOrderService],
   exports: [OutboundSendService, ConversationService, BatchingService, SafetyService, MetaWebhookService, InboundProcessor, HistorySyncService, DataLifecycleService, OrderReviewService, UnfinishedOrderService],
 })
 export class MessagingModule {}

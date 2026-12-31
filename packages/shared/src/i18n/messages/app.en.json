@@ -7320,9 +7320,6 @@
  "settings.options.cartReminders.two.description": "After {first} h without an answer, then a last one at about {last} h, just before the 24 hours end.",
  "settings.options.cartReminders.three.label": "3 reminders",
  "settings.options.cartReminders.three.description": "After {first} h, after {middle} h, then a last one at about {last} h, just before the 24 hours end.",
- "settings.options.cartReminders.price.paid": "Paid: {credits, plural, one {# credit} other {# credits}} for each reminder sent, taken from your credits. Without credits, the reminder is not sent.",
- "settings.options.cartReminders.price.free": "Reminders do not use credits for now.",
- "settings.options.cartReminders.price.notIncluded": "Reminders are not included in your plan: none is sent. Change plan to turn them on.",
  "billing.credits.action.cart_reminder": "Customer reminder",
  "enum.CreditLedger.action.cart_reminder": "REMINDER",
  "orders.preferredCourier.title": "Preferred delivery company",
@@ -7404,5 +7401,13 @@
  "products.page.rating.none": "No order of this product has been rated yet.",
  "products.page.rating.note": "Average of the ratings (1 to 5 ★) customers gave to the orders that contain this product.",
  "products.page.rating.noteVariants": "Average of the ratings (1 to 5 ★) customers gave to the orders that contain this product, all variants together. Each variant’s rating is in the « Variants » block.",
- "products.page.variants.rating": "RATING"
+ "products.page.variants.rating": "RATING",
+ "settings.options.cartReminders.rule.platform": "Reminders send your text below (empty: the Djaber text). They do not use credits.",
+ "settings.options.cartReminders.rule.ai": "Djaber lets your AI write the reminders: it writes each one from the conversation, in the customer's language. Each reminder costs the credits of an AI reply; without credits, the Djaber text is sent for free.",
+ "settings.options.cartReminders.rule.off": "Djaber has turned reminders off for every shop: none is sent for now. Your choice is kept.",
+ "settings.options.cartReminders.text.title": "Reminder text",
+ "settings.options.cartReminders.text.help": "The same text for every reminder, in each language. The reminder goes in the customer's language; a language left empty sends the Djaber text (shown in grey).",
+ "settings.options.cartReminders.text.empty": "Empty: the Djaber text is sent.",
+ "settings.options.cartReminders.text.save": "Save the text",
+ "settings.options.cartReminders.text.saved": "Reminder text saved."
 }

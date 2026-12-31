@@ -7320,9 +7320,6 @@
  "settings.options.cartReminders.two.description": "بعد {first, plural, one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعةً} other {# ساعة}} بدون ردّ، ثم تذكير أخير بعد نحو {last, plural, one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعةً} other {# ساعة}}، قبيل انتهاء مهلة 24 ساعة.",
  "settings.options.cartReminders.three.label": "ثلاثة تذكيرات",
  "settings.options.cartReminders.three.description": "بعد {first, plural, one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعةً} other {# ساعة}}، ثم بعد {middle, plural, one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعةً} other {# ساعة}}، ثم تذكير أخير بعد نحو {last, plural, one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعةً} other {# ساعة}}، قبيل انتهاء مهلة 24 ساعة.",
- "settings.options.cartReminders.price.paid": "خدمة مدفوعة: {credits, plural, one {رصيد واحد} two {رصيدان} few {# أرصدة} many {# رصيدًا} other {# رصيد}} عن كل تذكير مُرسَل، تُخصم من أرصدتك. بدون أرصدة لا يُرسل التذكير.",
- "settings.options.cartReminders.price.free": "التذكيرات لا تستهلك أرصدة في الوقت الحالي.",
- "settings.options.cartReminders.price.notIncluded": "التذكيرات غير مشمولة في عرضك: لا يُرسل أي تذكير. غيّر العرض لتفعيلها.",
  "billing.credits.action.cart_reminder": "تذكير عميل",
  "enum.CreditLedger.action.cart_reminder": "تذكير",
  "orders.preferredCourier.title": "شركة التوصيل المرغوبة",
@@ -7404,5 +7401,13 @@
  "products.page.rating.none": "لم يُقيَّم أي طلب لهذا المنتج بعد.",
  "products.page.rating.note": "متوسط التقييمات (من 1 إلى 5 ★) التي منحها العملاء للطلبات التي تحتوي على هذا المنتج.",
  "products.page.rating.noteVariants": "متوسط التقييمات (من 1 إلى 5 ★) التي منحها العملاء للطلبات التي تحتوي على هذا المنتج، لكل المتغيرات معًا. تقييم كل متغيّر موجود في قسم « المتغيرات ».",
- "products.page.variants.rating": "التقييم"
+ "products.page.variants.rating": "التقييم",
+ "settings.options.cartReminders.rule.platform": "تُرسل التذكيرات نصّك أدناه (فارغ: نص جابر). لا تستهلك أرصدة.",
+ "settings.options.cartReminders.rule.ai": "أوكل جابر كتابة التذكيرات إلى ذكائك الاصطناعي: يكتب كل تذكير انطلاقًا من المحادثة وبلغة العميل. كل تذكير يكلّف أرصدة ردّ واحد للذكاء الاصطناعي؛ بدون أرصدة يُرسل نص جابر مجانًا.",
+ "settings.options.cartReminders.rule.off": "أوقف جابر التذكيرات لكل المتاجر: لا يُرسل أي تذكير حاليًا. اختيارك محفوظ.",
+ "settings.options.cartReminders.text.title": "نص التذكيرات",
+ "settings.options.cartReminders.text.help": "النص نفسه لكل تذكير، بكل لغة. يُرسل التذكير بلغة العميل؛ اللغة التي تُترك فارغة يُرسل فيها نص جابر (الظاهر بالرمادي).",
+ "settings.options.cartReminders.text.empty": "فارغ: يُرسل نص جابر.",
+ "settings.options.cartReminders.text.save": "حفظ النص",
+ "settings.options.cartReminders.text.saved": "تم حفظ نص التذكيرات."
 }

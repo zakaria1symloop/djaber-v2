@@ -1,5 +1,5 @@
 // Workspace, members, settings, onboarding and home calls (06 §2 "Workspace & team", §8.1) + TanStack Query hooks.
-import type { CreateQuickReply, ShopOptionsPatch, SystemMessageKey, SystemMessagesInput, UpdateQuickReply } from '@djaber/shared';
+import type { CartReminderText, CreateQuickReply, ShopOptionsPatch, SystemMessageKey, SystemMessagesInput, UpdateQuickReply } from '@djaber/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { InvitationDto, MemberDto, OnboardingDto, QuickReplyView, SystemMessages, UploadDto, Wilaya, WorkspaceDto } from '@/lib/contracts';
@@ -56,6 +56,9 @@ export const workspaceApi = {
   saveSystemMessages: (b: SystemMessagesInput) => api<SystemMessages>('/workspace/system-messages', { method: 'PUT', body: b }),
   /** "Réinitialiser": restores the 3 default locales of one key. */
   resetSystemMessage: (key: SystemMessageKey) => api<SystemMessages>('/workspace/system-messages/reset', { method: 'POST', body: { key } }),
+
+  /** PV-DJABER-04 point 7: the shop's own text of the reminders (« Options de la boutique »); answers the workspace */
+  saveCartReminderText: (b: CartReminderText) => api<WorkspaceDto>('/workspace/cart-reminder-text', { method: 'PUT', body: b }),
 
   wilayas: () => api<Wilaya[]>('/geo/wilayas'),
   upload: (file: File, kind: 'avatar' | 'logo' | 'category_image') => {

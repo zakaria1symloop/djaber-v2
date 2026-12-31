@@ -413,6 +413,12 @@ export class FakeAiGateway implements AiGateway {
         if (brand) return { object: { verdict: 'doubt', reason: `La marque « ${brand.word} » est citée : une personne doit vérifier que le produit est authentique.`, found: [{ kind: 'protected_brand', text: brand.word, field: brand.field }] } };
         return { object: { verdict: 'ok', reason: "Rien d'interdit trouvé.", found: [] } };
       }
+      case 'cart_reminder': {
+        // PV-DJABER-04 point 7: a reminder written by the AI — plumbing for the dev UI and the tests (the reminder and the shop named)
+        const input = readInput<{ shop?: string; reminder?: string; language?: string }>(req);
+        const lead = input?.language === 'ar' ? 'تذكير' : input?.language === 'en' ? 'Reminder' : 'Rappel';
+        return { text: `${lead} IA (${input?.reminder ?? 'first'}) — ${input?.shop ?? ''}`.trim() };
+      }
       default:
         return { text: '' };
     }

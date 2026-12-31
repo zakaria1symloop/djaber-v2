@@ -7320,9 +7320,6 @@
  "settings.options.cartReminders.two.description": "Après {first} h sans réponse, puis une dernière vers {last} h, juste avant la fin des 24 h.",
  "settings.options.cartReminders.three.label": "3 relances",
  "settings.options.cartReminders.three.description": "Après {first} h, après {middle} h, puis une dernière vers {last} h, juste avant la fin des 24 h.",
- "settings.options.cartReminders.price.paid": "Payant : {credits, plural, one {# crédit} other {# crédits}} par relance envoyée, pris sur vos crédits. Sans crédits, la relance n'est pas envoyée.",
- "settings.options.cartReminders.price.free": "Les relances ne consomment pas de crédits pour le moment.",
- "settings.options.cartReminders.price.notIncluded": "Les relances ne sont pas comprises dans votre offre : aucune n'est envoyée. Changez d'offre pour les activer.",
  "billing.credits.action.cart_reminder": "Relance client",
  "enum.CreditLedger.action.cart_reminder": "RELANCE",
  "orders.preferredCourier.title": "Société de livraison souhaitée",
@@ -7404,5 +7401,13 @@
  "products.page.rating.none": "Aucune commande de ce produit n'a encore été notée.",
  "products.page.rating.note": "Moyenne des notes (1 à 5 ★) données par les clients aux commandes qui contiennent ce produit.",
  "products.page.rating.noteVariants": "Moyenne des notes (1 à 5 ★) données par les clients aux commandes qui contiennent ce produit, toutes variantes confondues. La note de chaque variante est dans le bloc « Variantes ».",
- "products.page.variants.rating": "ÉVALUATION"
+ "products.page.variants.rating": "ÉVALUATION",
+ "settings.options.cartReminders.rule.platform": "Les relances envoient votre texte ci-dessous (vide : le texte de Djaber). Elles ne consomment pas de crédits.",
+ "settings.options.cartReminders.rule.ai": "Djaber a confié l'écriture des relances à votre IA : elle écrit chaque relance à partir de la conversation, dans la langue du client. Chaque relance coûte les crédits d'une réponse IA ; sans crédits, le texte de Djaber est envoyé gratuitement.",
+ "settings.options.cartReminders.rule.off": "Les relances sont désactivées par Djaber pour toutes les boutiques : aucune n'est envoyée pour le moment. Votre choix est conservé.",
+ "settings.options.cartReminders.text.title": "Texte des relances",
+ "settings.options.cartReminders.text.help": "Le même texte pour chaque relance, dans chaque langue. La relance part dans la langue du client ; une langue laissée vide envoie le texte de Djaber (affiché en gris).",
+ "settings.options.cartReminders.text.empty": "Vide : le texte de Djaber est envoyé.",
+ "settings.options.cartReminders.text.save": "Enregistrer le texte",
+ "settings.options.cartReminders.text.saved": "Texte des relances enregistré."
 }

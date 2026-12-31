@@ -4,7 +4,7 @@ import { DEFAULT_SHOP_OPTIONS, getMessages, isAnnouncementLink, SHOP_OPTION_CHOI
 import { describe, expect, it } from 'vitest';
 import { makeT } from '@/lib/format-message';
 import { SETTINGS_NAV } from './nav';
-import { cartRemindersNote, changedOptions, hasUnsavedOptions, isDefaultChoice, OPTION_TEXT_PARAMS, optionKeys, optionsPatchBody, shownOptions } from './shop-options';
+import { cartRemindersNote, reminderTextDirty, changedOptions, hasUnsavedOptions, isDefaultChoice, OPTION_TEXT_PARAMS, optionKeys, optionsPatchBody, shownOptions } from './shop-options';
 
 const saved: ShopOptions = { ...DEFAULT_SHOP_OPTIONS };
 
@@ -133,23 +133,28 @@ describe('shop options — « Relances d\'un client silencieux » (PV-01 D4, own
     expect(DEFAULT_SHOP_OPTIONS.cartReminders).toBe('off');
     expect(isDefaultChoice('cartReminders', 'off')).toBe(true);
   });
-  it('says what a reminder costs, and closes the choices the plan does not include', () => {
+  it('PV-DJABER-04 point 7: says the platform rule, and when the shop’s own text is used', () => {
     expect(cartRemindersNote(undefined)).toBeNull();
-    expect(cartRemindersNote({ creditsPerReminder: 2, planOnly: false, included: true })).toEqual({ key: 'settings.options.cartReminders.price.paid', params: { credits: 2 }, tone: 'muted', locked: [] });
-    expect(cartRemindersNote({ creditsPerReminder: 0, planOnly: true, included: true })).toEqual({ key: 'settings.options.cartReminders.price.free', tone: 'muted', locked: [] });
-    expect(cartRemindersNote({ creditsPerReminder: 2, planOnly: true, included: false })).toEqual({ key: 'settings.options.cartReminders.price.notIncluded', tone: 'warning', locked: ['one', 'two', 'three'] });
+    expect(cartRemindersNote({ enabled: true, sender: 'platform' })).toEqual({ key: 'settings.options.cartReminders.rule.platform', tone: 'muted', text: true });
+    expect(cartRemindersNote({ enabled: true, sender: 'ai' })).toEqual({ key: 'settings.options.cartReminders.rule.ai', tone: 'muted', text: false });
+    expect(cartRemindersNote({ enabled: false, sender: 'platform' })).toEqual({ key: 'settings.options.cartReminders.rule.off', tone: 'warning', text: false });
   });
-  it('the texts give the hours and the price in the three languages', () => {
+  it('the text is unsaved when any language differs from the saved one', () => {
+    const saved = { fr: 'Bonjour', ar: '', en: '' };
+    expect(reminderTextDirty(saved, { ...saved })).toBe(false);
+    expect(reminderTextDirty(saved, { ...saved, ar: 'مرحبا' })).toBe(true);
+  });
+  it('the texts give the hours and the platform rule in the three languages', () => {
     for (const locale of ['fr', 'ar', 'en'] as const) {
       const t = makeT(locale, getMessages(locale));
       for (const choice of SHOP_OPTION_CHOICES.cartReminders) {
         const text = t(optionKeys.choiceDescription('cartReminders', choice), OPTION_TEXT_PARAMS.cartReminders);
         expect(text).not.toMatch(/[{}]|^settings\./);
       }
-      expect(t('settings.options.cartReminders.price.paid', { credits: 2 })).not.toMatch(/[{}#]/);
+      for (const k of ['rule.platform', 'rule.ai', 'rule.off', 'text.title', 'text.help', 'text.empty']) expect(t(`settings.options.cartReminders.${k}`)).not.toMatch(/[{}#]|^settings\./);
     }
     const fr = makeT('fr', getMessages('fr'));
     expect(fr(optionKeys.choiceDescription('cartReminders', 'three'), OPTION_TEXT_PARAMS.cartReminders)).toBe('Après 1 h, après 6 h, puis une dernière vers 23 h, juste avant la fin des 24 h.');
-    expect(fr('settings.options.cartReminders.price.paid', { credits: 1 })).toBe("Payant : 1 crédit par relance envoyée, pris sur vos crédits. Sans crédits, la relance n'est pas envoyée.");
+    expect(fr('settings.options.cartReminders.rule.platform')).toBe('Les relances envoient votre texte ci-dessous (vide : le texte de Djaber). Elles ne consomment pas de crédits.');
   });
 });

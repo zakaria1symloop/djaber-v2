@@ -5,6 +5,7 @@ import { clientOf } from '../auth/session.service';
 import type { UploadedFile as Incoming } from '../uploads/image-upload.service';
 import { imageInterceptor } from '../uploads/uploads.controller';
 import {
+  CartReminderTextDto,
   CreateWorkspaceDto,
   DeleteWorkspaceDto,
   OnboardingDto,
@@ -59,6 +60,13 @@ export class WorkspaceController {
   @RequirePermission('workspace.settings')
   update(@Body() dto: UpdateWorkspaceDto, @Req() req: any) {
     return this.workspaces.update(dto, req.locale, clientOf(req));
+  }
+
+  /** PV-DJABER-04 point 7: the shop's own text of the reminders to a silent customer (same right as the « Options » it sits in). */
+  @Put('cart-reminder-text')
+  @RequirePermission('workspace.settings')
+  putCartReminderText(@Body() dto: CartReminderTextDto, @Req() req: any) {
+    return this.workspaces.putCartReminderText(dto, req.locale, clientOf(req));
   }
 
   /** Direct logo upload (multipart `file`); the two-step flow `POST /uploads` + `PATCH /workspace { logoUploadId }` also works. */

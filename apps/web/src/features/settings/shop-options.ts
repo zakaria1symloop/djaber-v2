@@ -1,7 +1,7 @@
 // Settings › « Options de la boutique » (03 §20 SET, owner decision 21/12/2026) — the rules of the screen, without React.
 // The options, their choices and their defaults are the shared list (`@djaber/shared` shop-options); this file only says
 // what the screen shows, what is unsaved and what `PATCH /workspace { options }` receives.
-import { CART_REMINDER_HOURS, DEFAULT_SHOP_OPTIONS, SUGGESTION_DAY_WINDOW_HOURS, UNFINISHED_ORDER_NEW_REQUEST_HOURS, type CartRemindersInfo, type ShopOptionKey, type ShopOptions, type ShopOptionsPatch } from '@djaber/shared';
+import { CART_REMINDER_HOURS, DEFAULT_SHOP_OPTIONS, SUGGESTION_DAY_WINDOW_HOURS, UNFINISHED_ORDER_NEW_REQUEST_HOURS, type CartReminderText, type CartRemindersInfo, type ShopOptionKey, type ShopOptions, type ShopOptionsPatch } from '@djaber/shared';
 
 /** The choices the merchant made on the screen and has not saved yet (kept on top of the saved options). */
 export type ShopOptionsDraft = ShopOptionsPatch;
@@ -39,14 +39,18 @@ export const OPTION_TEXT_PARAMS: Partial<Record<ShopOptionKey, Record<string, nu
 };
 
 /**
- * « Relances d'un client silencieux » (PV-01 D4, owner decision 24/12/2026): the line the screen writes under the option —
- * what a reminder costs this shop — and the choices its plan closes. `info` absent (an API not updated yet) ⇒ nothing said.
+ * « Relances d'un client silencieux » (PV-01 D4; PV-DJABER-04 point 7): the line the screen writes under the option — the
+ * platform rule — and whether the shop's own text is used (`text`: the card « Texte des relances » is shown). `info` absent
+ * (an API not updated yet) ⇒ nothing said, the text card shown.
  */
-export const cartRemindersNote = (info: CartRemindersInfo | null | undefined): { key: string; params?: Record<string, number>; tone: 'muted' | 'warning'; locked: readonly string[] } | null => {
+export const cartRemindersNote = (info: CartRemindersInfo | null | undefined): { key: string; tone: 'muted' | 'warning'; text: boolean } | null => {
   if (!info) return null;
-  if (!info.included) return { key: 'settings.options.cartReminders.price.notIncluded', tone: 'warning', locked: ['one', 'two', 'three'] };
-  return info.creditsPerReminder > 0 ? { key: 'settings.options.cartReminders.price.paid', params: { credits: info.creditsPerReminder }, tone: 'muted', locked: [] } : { key: 'settings.options.cartReminders.price.free', tone: 'muted', locked: [] };
+  if (!info.enabled) return { key: 'settings.options.cartReminders.rule.off', tone: 'warning', text: false };
+  return info.sender === 'ai' ? { key: 'settings.options.cartReminders.rule.ai', tone: 'muted', text: false } : { key: 'settings.options.cartReminders.rule.platform', tone: 'muted', text: true };
 };
+
+/** The shop's text as typed (each language) compared with the saved one: unsaved when any language differs. */
+export const reminderTextDirty = (saved: CartReminderText, draft: CartReminderText): boolean => (['fr', 'ar', 'en'] as const).some((l) => saved[l] !== draft[l]);
 
 /** i18n keys of the screen (catalogue `settings.options.*`). The help line of an option is optional. */
 export const optionKeys = {

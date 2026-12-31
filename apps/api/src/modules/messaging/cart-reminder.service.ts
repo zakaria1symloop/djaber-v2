@@ -3,19 +3,22 @@
 // Always inside Meta's 24 h window (MSG-06); never when the shop took the conversation (needs_human / paused), when an order was
 // placed, or when the page has not answered the last message.
 //
-// Owner decision 24/12/2026 (« make it configurable … for the client, and it is paid », « the admin decides in the back office »):
-//  - each SHOP chooses how many reminders a silence gets — option `cartReminders`: none (default), 1, 2 or 3;
-//  - the reminders are PAID: the platform setting `cart_reminders` gives the credits taken for each reminder sent (0 = free)
-//    and whether they are reserved to the plans that carry the feature `cart_reminders`;
-//  - a reminder the shop cannot pay (no credits left) or may not use (plan) is not sent; the debit and the message are written
-//    in one transaction (never one without the other), once per reminder of a silence.
+// Owner decision 24/12/2026: each SHOP chooses how many reminders a silence gets — option `cartReminders`: none (default), 1, 2 or 3.
+// PV-DJABER-04 point 7 (meeting 24/12/2026, choices of Houssem 31/12; replaces the paid reminders of 24/12 — « no payment part »):
+//  - the platform setting `cart_reminders` turns the reminders off for every shop (`enabled`), or says who writes them (`sender`);
+//  - `platform`: the shop's own text (`Workspace.cartReminderText`, one text for the three reminders, per language), else the
+//    platform text of that reminder — free;
+//  - `ai`: the shop's AI writes each reminder from the conversation and it costs the credits of a normal AI reply (pricing
+//    `text`). The debit and the message are written in one transaction, once per reminder of a silence. A shop whose credits
+//    cannot pay it, or an AI that fails, sends the shop's / platform text instead (free): the customer is still reminded.
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { prisma, TenantContext, type Tx } from '@djaber/db';
-import { CART_REMINDER_COUNT, CART_REMINDERS_FEATURE, completeShopOptions } from '@djaber/shared';
+import { CART_REMINDER_COUNT, cartReminderTextOf, completeShopOptions, isAppLocale } from '@djaber/shared';
 import { ProcessorRegistry } from '../../core/queue/processor.registry';
 import { TenantResolver } from '../../core/tenancy/tenant.resolver';
 import { CreditService } from '../credits/credit.service';
 import { readCartRemindersPolicy } from './cart-reminder.policy';
+import { CartReminderWriter } from './cart-reminder.writer';
 import { OutboundSendService } from './outbound-send.service';
 
 const HOUR = 3_600_000;
@@ -72,8 +75,11 @@ export const cartReminderKey = (c: Row, now: Date, count = 2): CartReminderKey |
 
 export const cartReminderDue = (c: Row, now: Date, count = 2): boolean => cartReminderKey(c, now, count) !== null;
 
-/** `sent` reminders; why the others were not: the shop's plan does not carry them, or its credits cannot pay. */
-export type CartReminderRun = { sent: number; notInPlan: number; noCredits: number };
+/**
+ * `sent` reminders, of which `byAi` written by the AI; `off`: the platform turned them off (nothing looked at); `aiFallback`: AI
+ * reminders sent with the shop's / platform text (credits that cannot pay, or the AI failed).
+ */
+export type CartReminderRun = { sent: number; byAi: number; aiFallback: number; off: boolean };
 
 @Injectable()
 export class CartReminderService implements OnModuleInit {
@@ -83,6 +89,7 @@ export class CartReminderService implements OnModuleInit {
     private readonly outbound: OutboundSendService,
     private readonly credits: CreditService,
     private readonly tenants: TenantResolver,
+    private readonly writer: CartReminderWriter,
   ) {}
 
   onModuleInit() {
@@ -95,7 +102,10 @@ export class CartReminderService implements OnModuleInit {
   }
 
   async runDetailed(now = new Date()): Promise<CartReminderRun> {
-    const out: CartReminderRun = { sent: 0, notInPlan: 0, noCredits: 0 };
+    const out: CartReminderRun = { sent: 0, byAi: 0, aiFallback: 0, off: false };
+    const policy = await readCartRemindersPolicy();
+    // PV-04 point 7: off for every shop — whatever each one chose (their choices stay for when it is on again)
+    if (!policy.enabled) return { ...out, off: true };
     const window = (from: number, to: number) => ({ lastCustomerMessageAt: { gte: new Date(now.getTime() - to), lte: new Date(now.getTime() - from) } });
     const rows = await TenantContext.runSystem(() =>
       prisma.conversation.findMany({
@@ -112,49 +122,69 @@ export class CartReminderService implements OnModuleInit {
       }),
     );
     if (!rows.length) return out;
-    const policy = await readCartRemindersPolicy();
-    const shops = await TenantContext.runSystem(() => prisma.workspace.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.workspaceId))] }, deletedAt: null }, select: { id: true, options: true } }));
-    const countOf = new Map(shops.map((s) => [s.id, CART_REMINDER_COUNT[completeShopOptions(s.options).cartReminders]]));
-    const included = new Map<string, boolean>();
+    const shops = await TenantContext.runSystem(() => prisma.workspace.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.workspaceId))] }, deletedAt: null }, select: { id: true, name: true, options: true, cartReminderText: true } }));
+    const shopOf = new Map(shops.map((s) => [s.id, s]));
     for (const c of rows) {
-      const key = cartReminderKey(c, now, countOf.get(c.workspaceId) ?? 0);
+      const shop = shopOf.get(c.workspaceId);
+      if (!shop) continue;
+      const key = cartReminderKey(c, now, CART_REMINDER_COUNT[completeShopOptions(shop.options).cartReminders]);
       if (!key) continue;
       // client row 101: only an order placed AFTER the recap ends the cart — her order of 10:43 silenced the reminder of her recap of 10:46
       const recapAt = new Date(((c.context as Ctx).cart as { recapShownAt: string }).recapShownAt);
       const placed = await TenantContext.runSystem(() => prisma.order.count({ where: { conversationId: c.id, orderedAt: { gte: recapAt } } }));
       if (placed) continue;
-      if (policy.planOnly) {
-        if (!included.has(c.workspaceId)) included.set(c.workspaceId, await this.tenants.hasFeature(c.workspaceId, CART_REMINDERS_FEATURE));
-        if (!included.get(c.workspaceId)) {
-          out.notInPlan += 1;
-          continue;
-        }
-      }
       const tenant = await this.tenants.forWorker(c.workspaceId).catch(() => null);
       if (!tenant) continue;
-      // one debit per reminder of a silence: the key carries the conversation, the reminder and the customer's last message
-      const chargeKey = `cart_reminder:${c.id}:${key}:${c.lastCustomerMessageAt!.getTime()}`;
-      const result = await TenantContext.run(tenant, () =>
-        prisma.$transaction(async (db) => {
-          const tx = db as Tx;
-          if (policy.creditsPerReminder > 0) {
-            const paid = await this.credits.chargeIn(tx, c.workspaceId, 'cart_reminder', policy.creditsPerReminder, { key: chargeKey, conversationId: c.id, channelId: c.channelId });
-            if (paid !== 'charged') return paid;
-          }
-          const msg = await this.outbound.sendSystemText(c.id, key, {}, { kind: 'system', tx });
-          // nothing to send (no text for this language): the debit of this transaction is undone with it
-          if (!msg) throw new NothingSent();
-          return 'sent' as const;
-        }),
-      ).catch((e) => {
-        if (e instanceof NothingSent) return 'nothing' as const;
+      const result = await TenantContext.run(tenant, () => this.sendOne(c, key, shop, policy.sender)).catch((e) => {
+        if (e instanceof NothingSent) return null;
         throw e;
       });
-      if (result === 'sent') out.sent += 1;
-      else if (result === 'insufficient') out.noCredits += 1;
+      if (!result) continue;
+      out.sent += 1;
+      if (result === 'ai') out.byAi += 1;
+      if (result === 'fallback') out.aiFallback += 1;
     }
-    if (out.notInPlan || out.noCredits) this.log.log({ ...out }, 'sched-cart-reminder: reminders not sent (plan or credits)');
+    if (out.aiFallback) this.log.log({ ...out }, 'sched-cart-reminder: AI reminders sent with the shop / platform text (credits or AI)');
     return out;
+  }
+
+  /**
+   * One reminder of one silence. The shop's own text in the customer's language (empty ⇒ the platform text of this reminder);
+   * with the AI sender, the AI's text paid like a reply, in one transaction with its debit — or, when the credits cannot pay
+   * it or the AI fails, the shop's / platform text (free). 'text' | 'ai' | 'fallback' = what was sent.
+   */
+  private async sendOne(c: Row & { channelId: string }, key: CartReminderKey, shop: { id: string; name: string; cartReminderText: unknown }, sender: 'platform' | 'ai'): Promise<'text' | 'ai' | 'fallback'> {
+    const locale = await prisma.$transaction((db) => this.outbound.customerLocale(db as Tx, c.id));
+    const own = cartReminderTextOf(shop.cartReminderText)[isAppLocale(locale) ? locale : 'fr'];
+    const sendText = (tx: Tx, text: string | null) => this.outbound.sendSystemText(c.id, key, {}, { kind: 'system', tx, text });
+    if (sender === 'ai') {
+      const cost = (await this.credits.costs(c.workspaceId)).text;
+      // the credits are looked at before the model is called: a shop that cannot pay costs no AI call
+      const canPay = cost <= 0 || (await prisma.$transaction(async (db) => { const b = await this.credits.balanceIn(db as Tx, c.workspaceId); return b.unlimited || b.total >= cost; }));
+      const written = canPay ? await this.writer.write(await this.writer.input(prisma, c.id, key, shop.name, isAppLocale(locale) ? locale : 'fr')) : null;
+      if (written) {
+        // one debit per reminder of a silence: the key carries the conversation, the reminder and the customer's last message
+        const chargeKey = `cart_reminder:${c.id}:${key}:${c.lastCustomerMessageAt!.getTime()}`;
+        const sent = await prisma.$transaction(async (db) => {
+          const tx = db as Tx;
+          if (cost > 0) {
+            const paid = await this.credits.chargeIn(tx, c.workspaceId, 'cart_reminder', cost, { key: chargeKey, conversationId: c.id, channelId: c.channelId });
+            if (paid === 'insufficient') return false;
+            // charged before for this very reminder (a retried tick): it went out with its debit
+            if (paid === 'already') throw new NothingSent();
+          }
+          if (!(await sendText(tx, written))) throw new NothingSent();
+          return true;
+        });
+        if (sent) return 'ai';
+      }
+      // the credits (or the AI) let the customer down: the shop's / platform text, free
+      if (!(await prisma.$transaction((db) => sendText(db as Tx, own)))) throw new NothingSent();
+      return 'fallback';
+    }
+    // nothing to send (no text for this language): nothing is written
+    if (!(await prisma.$transaction((db) => sendText(db as Tx, own)))) throw new NothingSent();
+    return 'text';
   }
 }
 

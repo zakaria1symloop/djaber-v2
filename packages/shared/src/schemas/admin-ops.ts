@@ -551,28 +551,36 @@ export const moderationAiInstructionsOf = (value: unknown): string => {
   return typeof t === 'string' ? t.trim().slice(0, MODERATION_AI_INSTRUCTIONS_MAX) : '';
 };
 /**
- * PV-DJABER-01 D4 (owner decision 24/12/2026: « configurable for the client and paid », « the admin decides in the back
- * office ») — how the shops pay for the reminders sent to a silent customer (shop option `cartReminders`):
- * `creditsPerReminder` credits are taken for each reminder sent (0 = free); `planOnly` reserves the reminders to the plans
- * that carry the feature `cart_reminders`. Both may be on. No row ⇒ 1 credit per reminder, every plan.
+ * PV-DJABER-04 point 7 (meeting 24/12/2026, choices of Houssem 31/12) — the reminders sent to a customer who went silent after
+ * the order recap (shop option `cartReminders`: how many), ruled by the platform for every shop at once:
+ * - `enabled`: off ⇒ no shop sends any reminder, whatever its option (the shops' choices are kept for when it is on again);
+ * - `sender`: `platform` ⇒ the shop's own text (`Workspace.cartReminderText`), else the platform text — free;
+ *   `ai` ⇒ the shop's AI writes each reminder from the conversation, and it costs the credits of a normal AI reply.
+ * Replaces the paid policy of 24/12 (credits per reminder, plans) — the corrected PV-04: « no payment part ».
+ * No row, or the shape of 24/12 ⇒ on, platform.
  */
 export const CART_REMINDERS_FEATURE = 'cart_reminders';
-export const CART_REMINDER_CREDITS_MAX = 50;
+export const CART_REMINDER_SENDERS = ['platform', 'ai'] as const;
+export type CartReminderSender = (typeof CART_REMINDER_SENDERS)[number];
 export const CartRemindersPolicySchema = z
   .object({
-    creditsPerReminder: z.number({ invalid_type_error: 'validation.invalid', required_error: 'validation.required' }).int('validation.invalid').min(0, 'validation.range').max(CART_REMINDER_CREDITS_MAX, 'validation.range'),
-    planOnly: z.boolean({ invalid_type_error: 'validation.invalid', required_error: 'validation.required' }),
+    enabled: z.boolean({ invalid_type_error: 'validation.invalid', required_error: 'validation.required' }),
+    sender: z.enum(CART_REMINDER_SENDERS, { errorMap: () => ({ message: 'validation.invalid' }) }),
   })
   .strict();
 export type CartRemindersPolicy = z.infer<typeof CartRemindersPolicySchema>;
-export const DEFAULT_CART_REMINDERS_POLICY: CartRemindersPolicy = { creditsPerReminder: 1, planOnly: false };
-/** The stored policy; no row or another shape ⇒ the default. */
+export const DEFAULT_CART_REMINDERS_POLICY: CartRemindersPolicy = { enabled: true, sender: 'platform' };
+/** The stored policy; no row or another shape (the paid policy of 24/12) ⇒ the default. */
 export const cartRemindersPolicyOf = (value: unknown): CartRemindersPolicy => {
   const r = CartRemindersPolicySchema.safeParse(value);
   return r.success ? r.data : DEFAULT_CART_REMINDERS_POLICY;
 };
-/** What a shop sees of the policy with its own plan: the price of a reminder and whether its plan may use them. */
-export type CartRemindersInfo = { creditsPerReminder: number; planOnly: boolean; included: boolean };
+/** What a shop sees of the platform rule (`GET /workspace` → `cartReminders`). */
+export type CartRemindersInfo = CartRemindersPolicy;
+/** The two changes a shop is told about when the platform saves the rule (notification `platform_announcement`, kind `cart_reminders`). */
+export const cartRemindersChange = (before: CartRemindersPolicy, after: CartRemindersPolicy): 'off' | 'on_platform' | 'on_ai' | null =>
+  // off before and after: the writer chosen meanwhile changes nothing for the shops yet (they hear it when it is on again)
+  (before.enabled === after.enabled && before.sender === after.sender) || (!before.enabled && !after.enabled) ? null : !after.enabled ? 'off' : after.sender === 'ai' ? 'on_ai' : 'on_platform';
 /**
  * PV-DJABER-02 D12 (22/12) — where a customer who rated an order 4 or 5 is invited to review Djaber: its Facebook page, its
  * Android app, its iOS app. Each link is an `https://` address or empty (an empty link is left out of the message; the three

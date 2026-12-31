@@ -768,5 +768,11 @@
  "notification.payment.received.surplus.body": "Ce paiement en ligne est arrivé alors que la commande ne devait plus ce montant (ancien lien de paiement, commande déjà payée ou clôturée). Remboursez {surplus} au client, puis enregistrez le remboursement sur la commande.",
  "state.page.suspended.descriptionNote": "Motif : {reason}. Précision de Djaber : « {note} ». Vos données sont conservées. Contactez le support pour lever la suspension.",
  "notification.workspace.suspended.detail.title": "Espace suspendu par Djaber : {reason}",
- "notification.workspace.suspended.detail.body": "Précision : {note}. Vos données sont conservées ; contactez le support pour lever la suspension."
+ "notification.workspace.suspended.detail.body": "Précision : {note}. Vos données sont conservées ; contactez le support pour lever la suspension.",
+ "notification.platform.announcement.cartReminders.off.title": "Relances des clients désactivées",
+ "notification.platform.announcement.cartReminders.off.body": "Djaber a désactivé les relances aux clients qui ne répondent plus, pour toutes les boutiques. Aucune relance n'est envoyée ; votre choix dans Options de la boutique est conservé.",
+ "notification.platform.announcement.cartReminders.on_platform.title": "Relances des clients : votre texte",
+ "notification.platform.announcement.cartReminders.on_platform.body": "Les relances aux clients qui ne répondent plus envoient le texte que vous écrivez dans Options de la boutique (sinon le texte de Djaber), sans crédits.",
+ "notification.platform.announcement.cartReminders.on_ai.title": "Relances des clients écrites par l'IA",
+ "notification.platform.announcement.cartReminders.on_ai.body": "Votre IA écrit maintenant chaque relance à partir de la conversation. Chaque relance coûte les crédits d'une réponse IA ; votre texte reste enregistré."
 }

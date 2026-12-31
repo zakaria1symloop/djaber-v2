@@ -204,37 +204,30 @@ test('Configuration › Règles: a switch of « inside a shop » opens with a re
   await expect(row).toHaveAttribute('data-open', 'false', { timeout: 30_000 });
 });
 
-test('Configuration › Règles: the price of a reminder is set, the shop reads it under its option and turns reminders on; a plan-only rule closes the choices', async ({ browser }) => {
+test('Configuration › Règles (PV-DJABER-04 point 7): the reminders are turned off and on and given to the AI; the shop reads the rule under its option and writes its own text', async ({ browser }) => {
   test.setTimeout(300_000);
   const shots = process.env.D4_SHOTS;
   const panel = page.getByTestId('bo-settings-rules-reminders');
-  const setRule = async (credits: string, planOnly: boolean, reason: string) => {
+  const setRule = async (enabled: boolean, sender: 'Plateforme' | 'IA', reason: string) => {
     await panel.getByTestId('bo-settings-rules-reminders-edit').click();
     await expect(dialog()).toBeVisible();
-    await dialog().locator('#f-reminder-credits').fill(credits);
     const sw = dialog().getByRole('switch');
-    if (((await sw.getAttribute('aria-checked')) === 'true') !== planOnly) await sw.click();
+    if (((await sw.getAttribute('aria-checked')) === 'true') !== enabled) await sw.click();
+    await dialog().getByRole('radio', { name: sender }).click();
     await confirm(reason, 'Enregistrer');
   };
   await page.goto('/fr/backoffice/settings?section=rules');
   await expect(panel).toBeVisible({ timeout: 90_000 });
-  await expect(panel.getByTestId('bo-settings-rules-reminders-plan')).toHaveText('TOUTES LES OFFRES');
+  await expect(panel.getByTestId('bo-settings-rules-reminders-enabled')).toHaveText('ACTIVÉES');
+  await expect(panel.getByTestId('bo-settings-rules-reminders-sender')).toHaveText('Plateforme');
 
-  // the dialog refuses what is not a whole number from 0 to 50, and the same values as the ones in force
+  // the same values as the ones in force are no change
   await panel.getByTestId('bo-settings-rules-reminders-edit').click();
-  await dialog().locator('#f-reason').fill(`Essai e2e ${stamp} : prix des relances`);
-  await expect(dialog().getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
-  await dialog().locator('#f-reminder-credits').fill('1,5');
-  await expect(dialog().getByText('Un nombre entier de 0 à 50.').first()).toBeVisible();
+  await dialog().locator('#f-reason').fill(`Essai e2e ${stamp} : relances`);
   await expect(dialog().getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
   await dialog().getByRole('button', { name: 'Annuler' }).click();
   await expect(dialog()).toHaveCount(0);
 
-  await setRule('3', false, `Essai e2e ${stamp} : 3 crédits par relance`);
-  await expect(panel.getByTestId('bo-settings-rules-reminders-credits')).toHaveText('3 CRÉDITS', { timeout: 30_000 });
-  if (shots) await panel.screenshot({ path: `${shots}/d4-1-admin-panel.png` });
-
-  // the shop: off by default, the price under the option, two reminders chosen and kept after a reload
   const shop = await (await browser.newContext({ locale: 'fr-DZ', timezoneId: 'Africa/Algiers', viewport: { width: 1440, height: 900 } })).newPage();
   try {
     await login(shop, merchant);
@@ -242,32 +235,43 @@ test('Configuration › Règles: the price of a reminder is set, the shop reads 
     await shop.goto('/fr/settings/options');
     const field = shop.locator('fieldset', { hasText: "Relances d'un client silencieux" });
     await expect(field).toBeVisible({ timeout: 90_000 });
-    await expect(field.locator('input[type=radio][value="off"], [data-choice="off"] input')).toBeChecked();
-    await expect(shop.getByTestId('option-cartReminders-note')).toHaveText("Payant : 3 crédits par relance envoyée, pris sur vos crédits. Sans crédits, la relance n'est pas envoyée.");
+    await expect(shop.getByTestId('option-cartReminders-note')).toHaveText('Les relances envoient votre texte ci-dessous (vide : le texte de Djaber). Elles ne consomment pas de crédits.');
+    // two reminders chosen: the card « Texte des relances » appears; the text is saved on its own and kept after a reload
     await field.locator('[data-choice="two"] input').check();
-    if (shots) await field.screenshot({ path: `${shots}/d4-2-shop-option.png` });
     await shop.locator('button[form="shop-options-form"]').click();
     await expect(shop.locator('button[form="shop-options-form"]')).toBeDisabled({ timeout: 30_000 });
+    const card = shop.getByTestId('cart-reminder-text');
+    await expect(card).toBeVisible();
+    await card.locator('textarea').fill('Bonjour ! Votre commande chez {shop} vous attend.');
+    await expect(shop.getByTestId('cart-reminder-text-preview')).toBeVisible();
+    await shop.getByTestId('cart-reminder-text-save').click();
+    await expect(shop.getByTestId('cart-reminder-text-save')).toBeDisabled({ timeout: 30_000 });
+    if (shots) await field.screenshot({ path: `${shots}/p7-1-shop-text.png` });
     await shop.reload();
-    await expect(shop.locator('fieldset', { hasText: "Relances d'un client silencieux" }).locator('[data-choice="two"] input')).toBeChecked({ timeout: 90_000 });
+    await expect(shop.getByTestId('cart-reminder-text').locator('textarea')).toHaveValue('Bonjour ! Votre commande chez {shop} vous attend.', { timeout: 90_000 });
 
-    // reserved to plans: the plan of this shop does not carry « Relances clients » — the shop is told, the higher choice is closed
-    await setRule('3', true, `Essai e2e ${stamp} : relances réservées aux offres choisies`);
-    await expect(panel.getByTestId('bo-settings-rules-reminders-plan')).toHaveText('OFFRES CHOISIES', { timeout: 30_000 });
+    // the AI writes them: the shop is told under the option and the text card goes
+    await setRule(true, 'IA', `Essai e2e ${stamp} : relances écrites par l'IA`);
+    await expect(panel.getByTestId('bo-settings-rules-reminders-sender')).toHaveText('IA', { timeout: 30_000 });
     await shop.reload();
-    const closed = shop.locator('fieldset', { hasText: "Relances d'un client silencieux" });
-    await expect(shop.getByTestId('option-cartReminders-note')).toHaveText("Les relances ne sont pas comprises dans votre offre : aucune n'est envoyée. Changez d'offre pour les activer.", { timeout: 90_000 });
-    await expect(closed.locator('[data-choice="three"] input')).toBeDisabled();
-    await expect(closed.locator('[data-choice="off"] input')).toBeEnabled();
-    if (shots) await closed.screenshot({ path: `${shots}/d4-3-shop-not-in-plan.png` });
+    await expect(shop.getByTestId('option-cartReminders-note')).toContainText("Djaber a confié l'écriture des relances à votre IA", { timeout: 90_000 });
+    await expect(shop.getByTestId('cart-reminder-text')).toHaveCount(0);
+
+    // off: the shop is told, its choice stays
+    await setRule(false, 'IA', `Essai e2e ${stamp} : relances désactivées`);
+    await expect(panel.getByTestId('bo-settings-rules-reminders-enabled')).toHaveText('DÉSACTIVÉES', { timeout: 30_000 });
+    await shop.reload();
+    await expect(shop.getByTestId('option-cartReminders-note')).toContainText('Les relances sont désactivées par Djaber', { timeout: 90_000 });
+    await expect(shop.locator('fieldset', { hasText: "Relances d'un client silencieux" }).locator('[data-choice="two"] input')).toBeChecked();
+    if (shots) await shop.locator('fieldset', { hasText: "Relances d'un client silencieux" }).screenshot({ path: `${shots}/p7-2-shop-off.png` });
   } finally {
     await shop.context().close();
-    // put back: 1 credit, every plan (the values of a platform that never saved the rule)
+    // put back: on, written by the platform (the values of a platform that never saved the rule)
     await page.goto('/fr/backoffice/settings?section=rules');
     await expect(panel).toBeVisible({ timeout: 90_000 });
-    if ((await panel.getByTestId('bo-settings-rules-reminders-credits').innerText()) !== '1 CRÉDIT' || (await panel.getByTestId('bo-settings-rules-reminders-plan').innerText()) !== 'TOUTES LES OFFRES') {
-      await setRule('1', false, `Essai e2e ${stamp} : retour au prix d'origine`);
-      await expect(panel.getByTestId('bo-settings-rules-reminders-credits')).toHaveText('1 CRÉDIT', { timeout: 30_000 });
+    if ((await panel.getByTestId('bo-settings-rules-reminders-enabled').innerText()) !== 'ACTIVÉES' || (await panel.getByTestId('bo-settings-rules-reminders-sender').innerText()) !== 'Plateforme') {
+      await setRule(true, 'Plateforme', `Essai e2e ${stamp} : retour aux relances d'origine`);
+      await expect(panel.getByTestId('bo-settings-rules-reminders-sender')).toHaveText('Plateforme', { timeout: 30_000 });
     }
   }
 });

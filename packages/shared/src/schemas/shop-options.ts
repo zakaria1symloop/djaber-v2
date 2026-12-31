@@ -29,8 +29,9 @@ export const SHOP_OPTION_CHOICES = {
   courierQuestion: ['office', 'off', 'always'],
   /**
    * PV-DJABER-01 D4 (owner decision 24/12/2026): the reminders sent to a customer who received the recap of an order and went
-   * silent — none (the default: each reminder is paid by the shop, so nothing is sent until the shop chooses), or 1, 2 or 3 per
-   * silence, all inside the 24 h during which Meta lets the page write (`CART_REMINDER_HOURS`).
+   * silent — none (the default: nothing is sent until the shop chooses), or 1, 2 or 3 per silence, all inside the 24 h during
+   * which Meta lets the page write (`CART_REMINDER_HOURS`). The platform turns them off for every shop or chooses who writes
+   * them (PV-DJABER-04 point 7, `cart_reminders` setting); the shop's own text is `Workspace.cartReminderText`.
    */
   cartReminders: ['off', 'one', 'two', 'three'],
 } as const;
@@ -80,3 +81,18 @@ export const CART_REMINDER_HOURS = { first: 1, middle: 6, last: 23 } as const;
 export const UNFINISHED_ORDER_NEW_REQUEST_HOURS = 6;
 /** `suggestionCount: 'per_day'`: the rolling window, in hours. */
 export const SUGGESTION_DAY_WINDOW_HOURS = 24;
+
+/**
+ * PV-DJABER-04 point 7: the shop's own text of the reminders (one text for the first, the middle and the last one), per language.
+ * `PUT /workspace/cart-reminder-text`; an empty language ⇒ the platform text in that language. `{shop}` is the only variable.
+ */
+export const CART_REMINDER_TEXT_MAX = 1000;
+const reminderText = z.string({ invalid_type_error: 'validation.invalid' }).max(CART_REMINDER_TEXT_MAX, 'validation.length');
+export const CartReminderTextSchema = z.object({ fr: reminderText, ar: reminderText, en: reminderText }).strict();
+export type CartReminderText = z.infer<typeof CartReminderTextSchema>;
+/** The stored JSON read back: every language a string (missing or not a string ⇒ '', a text over the limit cut to it). */
+export const cartReminderTextOf = (stored: unknown): CartReminderText => {
+  const v = (stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}) as Record<string, unknown>;
+  const one = (l: 'fr' | 'ar' | 'en') => (typeof v[l] === 'string' ? (v[l] as string).slice(0, CART_REMINDER_TEXT_MAX) : '');
+  return { fr: one('fr'), ar: one('ar'), en: one('en') };
+};

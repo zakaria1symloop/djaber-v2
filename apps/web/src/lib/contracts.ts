@@ -1,6 +1,6 @@
 // Wire types of the M1 endpoints (docs/implementation/api-contract.md §3.1–3.2, docs/specs/06-api.md §2 + §8.1).
 // Shapes the contract leaves open are listed in docs/implementation/assumptions-log.md (M1 web rows).
-import type { AppLocale, CartRemindersInfo, MemberRole, PlatformRole, QuickReplyView, ShopOptions, SystemMessageKey } from '@djaber/shared';
+import type { AppLocale, CartReminderText, CartRemindersInfo, MemberRole, PlatformRole, QuickReplyView, ShopOptions, SystemMessageKey } from '@djaber/shared';
 
 export type Locale = AppLocale;
 export type LocalizedText = { fr: string; ar?: string; en?: string };
@@ -76,8 +76,10 @@ export type WorkspaceDto = {
   targetMarginPct: number;
   /** Settings › « Options de la boutique » (owner decision 21/12/2026): always complete, the defaults filled in by the API */
   options: ShopOptions;
-  /** PV-01 D4 (24/12/2026): what a reminder to a silent customer costs this shop, and whether its plan may use them */
+  /** PV-DJABER-04 point 7: the platform rule of the reminders to a silent customer (on / off, who writes them) */
   cartReminders?: CartRemindersInfo;
+  /** PV-DJABER-04 point 7: the shop's own text of the reminders, per language ('' = the platform text) */
+  cartReminderText?: CartReminderText;
   systemMessages: SystemMessages;
   status: 'active' | 'suspended' | 'deletion_scheduled';
   suspendReason: 'fraud' | 'unpaid' | 'content' | 'owner_request' | 'other' | null;

@@ -204,7 +204,7 @@ export class OutboundSendService implements OnModuleInit {
     conversationId: string,
     key: string,
     params: Record<string, string | number> = {},
-    o: { kind?: SendKind; oncePer24h?: boolean; tx?: Tx; author?: 'system' | 'human'; authorUserId?: string | null; patch?: Prisma.ConversationUncheckedUpdateInput; /** the language of the AI turn being answered (journey 16/11 J04-2) */ lang?: string; /** stored with the text (PV-DJABER-02 D5: quick-reply buttons) */ payload?: Record<string, unknown> } = {},
+    o: { kind?: SendKind; oncePer24h?: boolean; tx?: Tx; author?: 'system' | 'human'; authorUserId?: string | null; patch?: Prisma.ConversationUncheckedUpdateInput; /** the language of the AI turn being answered (journey 16/11 J04-2) */ lang?: string; /** stored with the text (PV-DJABER-02 D5: quick-reply buttons) */ payload?: Record<string, unknown>; /** PV-DJABER-04 point 7: a text written by the shop or its AI, sent instead of the template of `key` (`{shop}` filled in); empty ⇒ the template */ text?: string | null } = {},
   ): Promise<MessageRow | null> {
     const run = async (tx: Tx) => {
       const conv = await tx.conversation.findFirst({ where: { id: conversationId } });
@@ -215,7 +215,7 @@ export class OutboundSendService implements OnModuleInit {
       if (o.oncePer24h && last && now.getTime() - Date.parse(last) < DAY_MS) return null;
       const ws = await tx.workspace.findUniqueOrThrow({ where: { id: conv.workspaceId }, select: { name: true, locale: true, systemMessages: true } });
       const locale = this.localeOf(o.lang ? { context: { ...ctx, lastLanguage: o.lang } as Prisma.JsonValue } : conv, ws.locale);
-      const template = this.templateOf(key, locale, ws.systemMessages);
+      const template = o.text?.trim() ? o.text.trim() : this.templateOf(key, locale, ws.systemMessages);
       if (!template) return null;
       const text = formatMessage(template, { shop: ws.name, ...params }, locale);
       const patch: Prisma.ConversationUncheckedUpdateInput = { ...(o.patch ?? {}), context: { ...((o.patch?.context as object | undefined) ?? {}), lastSystemTextAt: { ...(ctx.lastSystemTextAt ?? {}), [key]: now.toISOString() } } as Prisma.InputJsonValue };
