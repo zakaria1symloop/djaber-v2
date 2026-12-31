@@ -36,7 +36,7 @@ describe('order review (D5)', () => {
 // PV-DJABER-04 point 3 (24/12, built 29/12) — replaces D12 (Djaber's own review links): after 4 or 5 stars the thank-you is followed by
 // the page's own invitation, the text the merchant wrote for that page with one link button (Facebook reviews tab / Instagram profile)
 describe('invitation to review the page (PV-DJABER-04 point 3)', () => {
-  const FB_URL = 'https://www.facebook.com/104455667788990/reviews';
+  const FB_URL = 'https://www.facebook.com/profile.php?id=104455667788990&sk=reviews';
   const IG_URL = 'https://www.instagram.com/boutique.yasmine/';
   const TEXT = 'Merci ! Laissez-nous une note sur notre page 🙏';
   const FB_PAGE = { platform: 'facebook' as const, externalId: '104455667788990', name: 'Boutique Yasmine', reviewInviteEnabled: true, reviewInviteText: `  ${TEXT}  ` };

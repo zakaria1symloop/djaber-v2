@@ -34,9 +34,9 @@ describe('PUT /channels/:id/review-invite', () => {
     const page = await connectedPage(owner, app);
     const before = (await owner.get(`/channels/${page.id}`).expect(200)).body.data;
     // off by default, no text
-    expect(before.reviewInvite).toEqual({ enabled: false, text: null, url: `https://www.facebook.com/${page.externalId}/reviews` });
+    expect(before.reviewInvite).toEqual({ enabled: false, text: null, url: `https://www.facebook.com/profile.php?id=${page.externalId}&sk=reviews` });
     const res = await owner.put(`/channels/${page.id}/review-invite`, { enabled: true, text: `  ${TEXT}  ` }).expect(200);
-    expect(res.body.data.reviewInvite).toEqual({ enabled: true, text: TEXT, url: `https://www.facebook.com/${page.externalId}/reviews` });
+    expect(res.body.data.reviewInvite).toEqual({ enabled: true, text: TEXT, url: `https://www.facebook.com/profile.php?id=${page.externalId}&sk=reviews` });
     expect(await db.channel.findUniqueOrThrow({ where: { id: page.id }, select: { reviewInviteEnabled: true, reviewInviteText: true } })).toEqual({ reviewInviteEnabled: true, reviewInviteText: TEXT });
     expect((await auditRows('channel.review_invite_set', page.id))[0]).toMatchObject({ actorId: owner.userId });
     // switched off, the text is kept; an empty text clears it
@@ -113,7 +113,7 @@ describe('after a rating: the thank-you, then the page invitation', () => {
       ['reviewThanks', 'Merci pour votre avis !'],
       ['pageReviewInvite', TEXT],
     ]);
-    const url = `https://www.facebook.com/${page.externalId}/reviews`;
+    const url = `https://www.facebook.com/profile.php?id=${page.externalId}&sk=reviews`;
     expect(messages[1]).toMatchObject({ author: 'system', direction: 'out', deliveryStatus: 'sent', payload: expect.objectContaining({ linkButtons: [{ title: 'Noter la page', url }], waitFor: [messages[0]!.id] }) });
     // Djaber's own links are not added to the thank-you any more
     expect(messages[0]!.text).not.toContain('Djaber');

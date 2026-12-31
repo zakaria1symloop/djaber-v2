@@ -67,6 +67,8 @@ const INSTAGRAM_USERNAME = /^@([A-Za-z0-9._]{1,30})$/;
  * The page the invitation's button opens: a Facebook page's reviews tab (« Avis »), an Instagram account's profile (Instagram has no
  * reviews). The Instagram profile is read from the page name, kept as « @username » (at connect and at « Synchroniser les infos »);
  * null when the name is not one (Meta gave no user name): no invitation is sent then (Houssem 29/12).
+ * Houssem live test 31/12: `facebook.com/<id>/reviews` showed « page not available » — a page of the current Facebook page format is a
+ * profile, its reviews tab is `profile.php?id=<id>&sk=reviews` (the numeric id is what Meta gives at connect; a page without a user name has no other address).
  */
 export const pageReviewUrl = (c: { platform: string; externalId: string; name: string }): string | null => {
   if (c.platform === 'instagram') {
@@ -74,7 +76,7 @@ export const pageReviewUrl = (c: { platform: string; externalId: string; name: s
     return u ? `https://www.instagram.com/${u[1]}/` : null;
   }
   const pageId = c.externalId.split('#')[0]!;
-  return /^\d+$/.test(pageId) ? `https://www.facebook.com/${pageId}/reviews` : null;
+  return /^\d+$/.test(pageId) ? `https://www.facebook.com/profile.php?id=${pageId}&sk=reviews` : null;
 };
 /** `GET /channels/:id/messages?direction&from&to&cursor`. */
 export const ChannelMessagesQuerySchema = z
