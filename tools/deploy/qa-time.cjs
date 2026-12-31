@@ -10,12 +10,18 @@
 //                         ago, so Djaber sees Meta's 24 h window as closed (review after delivery E4: marked « Livrée » now ⇒ the
 //                         question waits for the customer's next message). The next customer message puts the window back by itself.
 //                         Djaber only sends less: Meta's real window is not changed.
+//   cart-silence <id>     a conversation of a test shop whose order recap waits for the customer (PV-04 point 7, Houssem 31/12): the
+//                         customer's last message, the page's last message, the recap and the system texts of the conversation are moved
+//                         61 min back, so the job `sched-cart-reminder` (every 5 min) sends the first reminder « after 1 h » at its next run.
+//                         Meta's real 24 h window is not changed (the customer wrote 61 min ago). Several runs ⇒ the later reminders
+//                         (6 h, before 24 h) are not reached: they need more than 3 h, the first one's window.
 // Usage, from the repo root on the server (cd /opt/djaber/v2):
 //   node ~/qa-time.cjs status <shop words…>
 //   node ~/qa-time.cjs renewal j-7 <shop words…> [--yes]
 //   node ~/qa-time.cjs expire-invite someone@example.com <shop words…> [--yes]
 //   node ~/qa-time.cjs restore <shop words…> [--yes]
 //   node ~/qa-time.cjs window-close <conversation or order id> [--yes]
+//   node ~/qa-time.cjs cart-silence <conversation id> [--yes]
 // Without --yes nothing changes: it says what would be done. Only the shops of QA_SHOPS (default « over 9000 » and « test's shop H-07 »)
 // are accepted; every change is written in the audit log (action qa.time_shift / qa.invite_expired / qa.time_restore).
 const fs = require('fs');
@@ -28,19 +34,21 @@ const [cmd, ...rest] = args;
 const usage = () => {
   console.error('usage (from the repo root): node ~/qa-time.cjs status|renewal <j-7|j0|j+3>|expire-invite <email>|restore <shop words…> [--yes]');
   console.error('                         node ~/qa-time.cjs window-close <conversation or order id> [--yes]');
+  console.error('                         node ~/qa-time.cjs cart-silence <conversation id> [--yes]');
   process.exit(1);
 };
 if (!cmd) usage();
 const step = cmd === 'renewal' ? rest.shift() : null;
 const email = cmd === 'expire-invite' ? (rest.shift() ?? '').trim().toLowerCase() : null;
-const targetId = cmd === 'window-close' ? (rest.shift() ?? '').trim().toLowerCase() : null;
+const BY_ID = ['window-close', 'cart-silence'];
+const targetId = BY_ID.includes(cmd) ? (rest.shift() ?? '').trim().toLowerCase() : null;
 if (cmd === 'renewal' && !['j-7', 'j0', 'j+3'].includes(step ?? '')) usage();
 if (cmd === 'expire-invite' && !/^[^@\s]+@[^@\s]+$/.test(email ?? '')) usage();
-if (cmd === 'window-close' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(targetId ?? '')) usage();
-if (!['status', 'renewal', 'expire-invite', 'restore', 'window-close'].includes(cmd)) usage();
+if (BY_ID.includes(cmd) && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(targetId ?? '')) usage();
+if (!['status', 'renewal', 'expire-invite', 'restore', ...BY_ID].includes(cmd)) usage();
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const terms = rest.map(norm).filter(Boolean);
-if (!terms.length && cmd !== 'window-close') usage();
+if (!terms.length && !BY_ID.includes(cmd)) usage();
 const ALLOWED = (process.env.QA_SHOPS || "over 9000|test's shop H-07").split('|').map(norm).filter(Boolean);
 
 const root = process.env.APP_DIR || process.cwd();
@@ -152,8 +160,45 @@ async function windowClose() {
   console.log('DONE. Now mark the order « Livrée » in Djaber: no question goes out. Then the customer writes on Messenger: the agent answers, then the question with the 5 buttons.');
 }
 
+/** PV-04 point 7: the customer silent for 61 min after the recap ⇒ the first cart reminder at the next run of sched-cart-reminder. */
+async function cartSilence() {
+  const c = await db.conversation.findFirst({ where: { id: targetId, deletedAt: null }, select: { id: true, workspaceId: true, status: true, aiPaused: true, context: true, lastCustomerMessageAt: true, lastMessageAt: true, client: { select: { name: true } }, workspace: { select: { name: true } }, channel: { select: { status: true } } } });
+  if (!c) return console.log(`No conversation with the id ${targetId}.`);
+  if (!ALLOWED.includes(norm(c.workspace.name))) return console.log(`« ${c.workspace.name} » is not a QA test shop (allowed: ${(process.env.QA_SHOPS || "over 9000|test's shop H-07").split('|').join(', ')}). Nothing changed.`);
+  const ctx = c.context && typeof c.context === 'object' ? c.context : {};
+  const cart = ctx.cart && typeof ctx.cart === 'object' ? ctx.cart : null;
+  const last = c.lastCustomerMessageAt ? c.lastCustomerMessageAt.getTime() : NaN;
+  const shown = cart && typeof cart.recapShownAt === 'string' ? Date.parse(cart.recapShownAt) : NaN;
+  // the job's own conditions (cart-reminder.service.ts cartReminderKey + its query), said before anything moves
+  const why = [
+    !(cart && Number(cart.items) > 0) && 'no product in the cart',
+    cart && cart.orderId && 'the order is already placed',
+    !Number.isFinite(shown) && 'the AI has not shown the order recap',
+    Number.isFinite(shown) && Number.isFinite(last) && shown < last && 'the customer wrote after the recap (the recap must be the last step)',
+    !(c.lastMessageAt && c.lastMessageAt.getTime() > last) && 'the customer wrote last (the page must answer last)',
+    c.status !== 'active' && `the conversation is « ${c.status} »`,
+    c.aiPaused && 'the AI is paused in this conversation',
+    c.channel && c.channel.status !== 'active' && 'the page is not connected',
+  ].filter(Boolean);
+  if (why.length) return console.log(`${c.workspace.name} · conversation of ${c.client?.name ?? 'the customer'}: no reminder can go out — ${why.join('; ')}. Nothing changed.`);
+  const MIN = 61 * 60_000;
+  const back = (iso) => new Date(Date.parse(iso) - MIN).toISOString();
+  const texts = ctx.lastSystemTextAt && typeof ctx.lastSystemTextAt === 'object' ? ctx.lastSystemTextAt : {};
+  const nextCtx = { ...ctx, cart: { ...cart, recapShownAt: back(cart.recapShownAt) }, lastSystemTextAt: Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, Number.isFinite(Date.parse(v)) ? back(v) : v])) };
+  const lastCustomer = new Date(last - MIN);
+  const lastMessage = new Date(c.lastMessageAt.getTime() - MIN);
+  console.log(`${c.workspace.name} · conversation of ${c.client?.name ?? 'the customer'}: moved 61 min back — customer's last message ${day(c.lastCustomerMessageAt)} → ${day(lastCustomer)}, page's last message ${day(c.lastMessageAt)} → ${day(lastMessage)}, recap ${day(cart.recapShownAt)} → ${day(nextCtx.cart.recapShownAt)}.`);
+  if (!YES) return console.log('Run again with --yes to do it.');
+  await db.$transaction(async (tx) => {
+    await tx.conversation.update({ where: { id: c.id }, data: { lastCustomerMessageAt: lastCustomer, lastMessageAt: lastMessage, context: nextCtx } });
+    await tx.auditLog.create({ data: { workspaceId: c.workspaceId, actorType: 'system', action: 'qa.cart_silence', entity: 'Conversation', entityId: c.id, before: { lastCustomerMessageAt: c.lastCustomerMessageAt.toISOString(), lastMessageAt: c.lastMessageAt.toISOString(), recapShownAt: cart.recapShownAt }, after: { lastCustomerMessageAt: lastCustomer.toISOString(), lastMessageAt: lastMessage.toISOString(), recapShownAt: nextCtx.cart.recapShownAt, via: 'tools/deploy/qa-time.cjs' }, reason: 'QA test shop: customer silent 1 h after the recap, cart reminder tested at once (PV-04 point 7)' } });
+  });
+  console.log('DONE. Within 5 minutes (job sched-cart-reminder) the first reminder arrives in Messenger — if reminders are on in Super admin and the shop chose them in Options.');
+}
+
 (async () => {
   if (cmd === 'window-close') return windowClose();
+  if (cmd === 'cart-silence') return cartSilence();
   const w = await shop();
   if (!w) return;
   if (cmd === 'status') return status(w);
