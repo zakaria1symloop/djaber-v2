@@ -88,6 +88,19 @@ describe('PV-DJABER-04 point 8: the clients for the merchant’s campaigns', () 
     expect(bad.body.error.code).toBe('VALIDATION_ERROR');
   });
 
+  it('list column « Évaluation » (31/12): each row carries its rating; sort=rating / -rating, the clients without one always last', async () => {
+    const owner = await asOwner(app);
+    await shop(owner);
+    const rows = (await owner.get('/clients?q=Rating&sort=name').expect(200)).body.data;
+    expect(Object.fromEntries(rows.map((r: any) => [r.name.split(' ')[0], r.rating]))).toEqual({ Amina: { average: 4.3, count: 3 }, Bilal: { average: 2, count: 1 }, Chahra: null, Dalia: { average: 3, count: 1 } });
+    const sorted = async (sort: string) => (await owner.get(`/clients?q=Rating&sort=${sort}`).expect(200)).body.data.map((r: any) => r.name.split(' ')[0]);
+    expect(await sorted('-rating')).toEqual(['Amina', 'Dalia', 'Bilal', 'Chahra']);
+    expect(await sorted('rating')).toEqual(['Bilal', 'Dalia', 'Amina', 'Chahra']);
+    // paged from the sorted ids, total kept
+    const p2 = (await owner.get('/clients?q=Rating&sort=-rating&pageSize=25&page=1').expect(200)).body;
+    expect(p2.meta.total).toBe(4);
+  });
+
   it('client page: the rating {average, count} (null without a rated order) and the names on Facebook / Instagram', async () => {
     const owner = await asOwner(app);
     const { amina, chahra } = await shop(owner);

@@ -452,7 +452,7 @@ describe('C. pack at the recap', () => {
       title: 'The recap of one product of a pack offers the other one with its reduced price',
       factors: { language: 'French', product: 'pack of 2 products (300 DA off)', stock: 'both in stock', moment: 'first recap of the conversation', delivery: 'home, Alger' },
       steps: [...PACK_STEPS, `The customer writes: ${q(LANG.fr.open('la robe satin bordeaux'))}`, 'The AI model\'s decision is scripted: create_order with 1 robe; the server writes the recap'],
-      expected: 'The recap ends with the line « 🎁 Pack : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA. Écrivez « pack » pour l’ajouter. » placed right before « Répondez « oui » … ». The total of the recap is still the robe alone. Nothing is ordered yet.',
+      expected: 'The recap ends with the line « 🎁 Pack « Robe satin bordeaux + Ceinture dorée » : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA. Écrivez « pack » pour l’ajouter. » placed right before « Répondez « oui » … ». The total of the recap is still the robe alone. Nothing is ordered yet.',
       spec: SPEC_PACK,
     },
     async (rec) => {
@@ -463,7 +463,8 @@ describe('C. pack at the recap', () => {
       const lines = plain(recap.text).split('\n');
       rec.seen(`recap received: ${q(recap.text)}`);
       rec.seen(`pack line: ${q(packLine(recap.text) ?? 'none')}`);
-      expect(lines.at(-2)).toBe('🎁 Pack : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA. Écrivez « pack » pour l’ajouter.');
+      // Houssem 31/12: the pack is named by its two products
+      expect(lines.at(-2)).toBe('🎁 Pack « Robe satin bordeaux + Ceinture dorée » : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA. Écrivez « pack » pour l’ajouter.');
       expect(lines.at(-1)).toContain('Répondez « oui »');
       expect(plain(recap.text)).toContain(`Total : ${plain(money(4500 + s.fee.home))} DA`);
       expect(await ordersOf(s)).toHaveLength(0);
@@ -476,7 +477,7 @@ describe('C. pack at the recap', () => {
       title: 'Pack accepted: a new recap with both products and the discount, then the order holds both with the discount',
       factors: { language: 'French', product: 'pack of 2 products (300 DA off)', stock: 'both in stock', answer: '« pack » then « oui »', delivery: 'home, Alger' },
       steps: [...PACK_STEPS, 'The customer orders 1 robe (model\'s decision scripted: create_order); the recap offers the pack', 'The customer writes « pack »', 'The customer writes « oui »'],
-      expected: '« pack »: nothing is ordered yet; a new recap shows both products, the line « Remise pack : -300 DA » and the new total (4 500 + 1 500 − 300 + delivery). « oui »: one order with the robe and the ceinture, discount 300 DA, total = 5 700 DA + delivery fee; the confirmation shows the discount.',
+      expected: '« pack »: nothing is ordered yet; a new recap shows both products, the line « Remise pack (Robe satin bordeaux + Ceinture dorée) : -300 DA » and the new total (4 500 + 1 500 − 300 + delivery). « oui »: one order with the robe and the ceinture, discount 300 DA, total = 5 700 DA + delivery fee; the confirmation shows the discount.',
       spec: SPEC_PACK,
     },
     async (rec) => {
@@ -494,12 +495,12 @@ describe('C. pack at the recap', () => {
       expect(ordersBeforeYes).toBe(0);
       expect(plain(withPack.text)).toContain('- 1 × Robe satin bordeaux : 4 500 DA');
       expect(plain(withPack.text)).toContain('- 1 × Ceinture dorée : 1 500 DA');
-      expect(plain(withPack.text)).toContain('Remise pack : -300 DA');
+      expect(plain(withPack.text)).toContain('Remise pack (Robe satin bordeaux + Ceinture dorée) : -300 DA');
       expect(plain(withPack.text)).toContain(`Total : ${money(5700 + s.fee.home)} DA`);
       expect(orders).toHaveLength(1);
       expect(orders[0]).toMatchObject({ subtotal: 6000, discount: 300, deliveryFee: s.fee.home, total: 5700 + s.fee.home });
       expect(orders[0]!.items.map((i) => i.productId).sort()).toEqual([s.robe.id, s.ceinture.id].sort());
-      expect(plain(yes.text)).toContain('Remise pack : -300 DA');
+      expect(plain(yes.text)).toContain('Remise pack (Robe satin bordeaux + Ceinture dorée) : -300 DA');
     },
   );
 

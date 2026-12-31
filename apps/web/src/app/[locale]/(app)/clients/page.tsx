@@ -23,6 +23,7 @@ import { useClientActions } from '@/features/clients/use-client-actions';
 import { useT } from '@/lib/i18n';
 import { filterList } from '@/lib/list-state';
 import { useSession } from '@/lib/session';
+import { RatingValue } from '@/features/catalog/ui';
 import { useListState } from '@/lib/use-list-state';
 
 export default function ClientsPage() {
@@ -64,6 +65,8 @@ export default function ClientsPage() {
     { key: 'orders', header: t('clients.col.orders'), align: 'end', cell: (r) => <Ltr className="ts-numeral-m tabular-nums">{formatNumber(r.orderCount)}</Ltr> },
     { key: 'spent', header: t('clients.col.spent'), sortKey: 'totalSpent', align: 'end', cell: (r) => <Ltr className="whitespace-nowrap tabular-nums text-text-secondary">{formatMoney(r.totalSpent)}</Ltr> },
     { key: 'last', header: t('clients.col.last'), sortKey: 'lastOrderAt', cell: (r) => <ShortDate iso={r.lastOrderAt} /> },
+    // PV-DJABER-04 point 8 (Houssem 31/12): the client's « Évaluation » — average of its rated orders, « — » without one
+    { key: 'rating', header: t('clients.col.rating'), sortKey: 'rating', cell: (r) => <RatingValue rating={r.rating} className="ts-label-meta" /> },
     {
       key: 'tags',
       header: t('clients.col.tags'),

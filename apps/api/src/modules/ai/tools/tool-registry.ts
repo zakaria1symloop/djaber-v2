@@ -1012,9 +1012,13 @@ export class ToolRegistry {
    * R8 (PV-DJABER-02, CDC §6.6.1 « pack à prix réduit — au récapitulatif »): the packs of the agent's products for this order — what they take
    * off, and the one product a recap may offer to complete a pack: in stock (or sold beyond it), not suggested before (options `suggestionCount`, `packOffer`).
    */
-  private async packTerms(ctx: ToolRunContext, items: CreateOrderRequest['items']): Promise<{ discount: number; offer: () => Promise<PackOffer | null> }> {
+  private async packTerms(ctx: ToolRunContext, items: CreateOrderRequest['items']): Promise<{ discount: number; names: string[]; offer: () => Promise<PackOffer | null> }> {
     const rules = typeof this.catalogue.packsFor === 'function' ? await this.catalogue.packsFor(ctx.agent, [...new Set(items.map((i) => i.productId))]) : [];
-    const { discount } = packsOf(items, rules);
+    const { discount, packs } = packsOf(items, rules);
+    // Houssem 31/12: the customer is told which pack — named by its two products, the one of the order first
+    const order = items.map((i) => i.productId);
+    const nameOf = (r: (typeof rules)[number]) => (order.indexOf(r.product.id) <= order.indexOf(r.recommended.id) || order.indexOf(r.recommended.id) < 0 ? `${r.product.name} + ${r.recommended.name}` : `${r.recommended.name} + ${r.product.name}`);
+    const names = packs.flatMap((k) => rules.filter((r) => r.id === k.id).map(nameOf));
     const offer = async (): Promise<PackOffer | null> => {
       if (ctx.packLeft || (ctx.agent.capabilities as { crossSell?: boolean } | null)?.crossSell === false) return null;
       const candidates = packsToOffer(items, rules);
@@ -1030,11 +1034,21 @@ export class ToolRegistry {
         const was = sellingPrice(rec);
         // what the order would really lose with one unit of it
         const off = packsOf([...items, { productId: rec.id, quantity: 1, unitPrice: was }], rules).discount - discount;
-        if (off > 0 && off < was) return { id: rec.id, sourceId: c.sourceId, name: rec.name, price: was - off, was, discount: off };
+        if (off > 0 && off < was) {
+          const source = items.find((i) => i.productId === c.sourceId)?.name ?? (c.rule.productId === c.sourceId ? rules.find((r) => r.id === c.rule.id)?.product.name : rules.find((r) => r.id === c.rule.id)?.recommended.name);
+          return { id: rec.id, sourceId: c.sourceId, name: rec.name, price: was - off, was, discount: off, ...(source ? { pack: `${source} + ${rec.name}` } : {}) };
+        }
       }
       return null;
     };
-    return { discount, offer };
+    return { discount, names, offer };
+  }
+
+  /** Houssem 31/12: the packs of the order placed, named by their two products — the order message names them on its discount line. */
+  private async packNamesOf(ctx: ToolRunContext, r: CreateOrderRequest): Promise<{ packNames?: string[] }> {
+    if (!r.discount) return {};
+    const { names } = await this.packTerms(ctx, r.items);
+    return names.length ? { packNames: names } : {};
   }
 
   /** PV-DJABER-01 R2: the units of this product / variant held by the customer's latest order that can still be changed (`new`, not sent). */
@@ -1383,7 +1397,7 @@ export class ToolRegistry {
     const recap = {
       items: items.map((i) => ({ name: i.name, variant: i.variant, quantity: i.quantity, unitPrice: i.unitPrice })),
       // J03-10: the wording of the request (the confirmed recap's, when the call only reworded it)
-      subtotal, ...(packs.discount ? { discount: packs.discount } : {}), deliveryFee, total: net + deliveryFee, clientName: request.clientName, clientPhone: phone, ...(request.secondPhone ? { secondPhone: request.secondPhone } : {}),
+      subtotal, ...(packs.discount ? { discount: packs.discount, ...(packs.names.length ? { packNames: packs.names } : {}) } : {}), deliveryFee, total: net + deliveryFee, clientName: request.clientName, clientPhone: phone, ...(request.secondPhone ? { secondPhone: request.secondPhone } : {}),
       wilaya: String(quote.wilayaName ?? ''), communeName: request.communeName, address: request.address, isStopdesk: d.isStopdesk,
       // journey retest R2-7: the Arabic recap writes the wilaya (and a commune of the list) in Arabic script
       ...(place?.nameAr ? { wilayaAr: place.nameAr } : {}),
@@ -1579,7 +1593,7 @@ export class ToolRegistry {
     }
     const r = prepared.request;
     // `draft`: the content key (a later turn never places the same order again); `etaDays`: the server's confirmation text
-    const beyond = { ...(prepared.beyondStock ? { beyondStock: prepared.beyondStock } : {}), ...(prepared.beyondAll ? { beyondAll: true } : {}), ...(prepared.noDelivery ? { noDelivery: true } : {}), draft: prepared.draft, ...(prepared.core ? { core: prepared.core } : {}), etaDays: '2–5', ...(await this.crossSellAfterOrder(ctx, r.items.map((i) => i.productId))) };
+    const beyond = { ...(prepared.beyondStock ? { beyondStock: prepared.beyondStock } : {}), ...(prepared.beyondAll ? { beyondAll: true } : {}), ...(prepared.noDelivery ? { noDelivery: true } : {}), draft: prepared.draft, ...(prepared.core ? { core: prepared.core } : {}), etaDays: '2–5', ...(await this.crossSellAfterOrder(ctx, r.items.map((i) => i.productId))), ...(await this.packNamesOf(ctx, r)) };
     // §8 dry run: everything validated, nothing written; a blocked phone is refused like live (journey J09-14, 04 §13)
     if (ctx.dryRun && (await this.orders.isBlocked?.({ conversationId: ctx.conversationId }, r.clientPhone))) return customerBlockedResult();
     if (ctx.dryRun) return { ok: true, orderId: null, number: `TEST-${seqOf(ctx.callId)}`, simulated: true, subtotal: r.subtotal, ...(r.discount ? { discount: r.discount } : {}), deliveryFee: r.deliveryFee, total: r.total, items: r.items.map((i) => ({ name: i.name, variant: i.variant, quantity: i.quantity, unitPrice: i.unitPrice })), duplicateOf: null, paymentOptions: ['cod'], ...(r.replaces ? { replaced: { number: r.replaces.number } } : {}), ...beyond };

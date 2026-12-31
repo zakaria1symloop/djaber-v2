@@ -38,7 +38,7 @@ import { ORDER_LIST_INCLUDE, presentOrderListItem } from '../orders/order.presen
 import { ClientAggregatesService } from './client-aggregates.service';
 
 const DAY = 86_400_000;
-const SORTS = ['lastOrderAt', 'name', 'totalSpent', 'createdAt'] as const;
+const SORTS = ['lastOrderAt', 'name', 'totalSpent', 'createdAt', 'rating'] as const;
 export const CLIENT_LIST_INCLUDE = {
   identities: { include: { channel: { select: { id: true, platform: true, name: true, avatarUrl: true, status: true } } } },
   _count: { select: { addresses: true, conversations: true } },
@@ -176,6 +176,7 @@ export class ClientService implements OnModuleInit {
     const field = s.replace(/^-/, '');
     if (!(SORTS as readonly string[]).includes(field)) throw new AppException('BAD_REQUEST');
     const dir = s.startsWith('-') ? 'desc' : 'asc';
+    if (field === 'rating') return [{ id: 'desc' }]; // sorted in `list` (computed average)
     if (field === 'lastOrderAt') return [{ lastOrderAt: { sort: dir, nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }];
     return [{ [field]: dir }, { id: 'desc' }];
   }
@@ -188,12 +189,13 @@ export class ClientService implements OnModuleInit {
   private async listViews(rows: ClientRow[], index: BlockIndex): Promise<ClientListItemView[]> {
     if (!rows.length) return [];
     const ids = rows.map((r) => r.id);
-    const [delivered, withAddressOrders, dupes, anyOrders, anySales] = await Promise.all([
+    const [delivered, withAddressOrders, dupes, anyOrders, anySales, ratings] = await Promise.all([
       prisma.order.groupBy({ by: ['clientId'], where: { clientId: { in: ids }, status: 'delivered' }, _count: { _all: true } }),
       prisma.order.groupBy({ by: ['clientId'], where: { clientId: { in: ids }, wilayaId: { not: null } }, _count: { _all: true } }),
       this.duplicateIds(),
       prisma.order.groupBy({ by: ['clientId'], where: { clientId: { in: ids } }, _count: { _all: true } }),
       prisma.sale.groupBy({ by: ['clientId'], where: { clientId: { in: ids } }, _count: { _all: true } }),
+      this.ratings(ids),
     ]);
     // orders or counter sales: the card has a history to keep (the DELETE rule)
     const withOrders = new Set([...anyOrders, ...anySales].map((d) => d.clientId));
@@ -230,6 +232,7 @@ export class ClientService implements OnModuleInit {
         cancelCount: c.cancelCount,
         archived: !!c.deletedAt,
         createdAt: c.createdAt.toISOString(),
+        rating: ratings.get(c.id) ?? null,
         actions: this.actions(c, blocked, withOrders.has(c.id)),
       };
     });
@@ -284,6 +287,24 @@ export class ClientService implements OnModuleInit {
       const byId = new Map(rows.map((r) => [r.id, r]));
       return page(await this.listViews(ids.map((id) => byId.get(id)!).filter(Boolean), index), all.length, q);
     }
+    if (sort.replace(/^-/, '') === 'rating') {
+      // PV-DJABER-04 point 8 (column 31/12): the average is computed, so the page is cut from the ids sorted here — best
+      // (or lowest) first, then the most rated orders, the clients without a rated order always last
+      const all = await prisma.client.findMany({ where, select: { id: true } });
+      const ratings = new Map<string, { average: number; count: number }>();
+      for (let i = 0; i < all.length; i += 5_000) for (const [k, v] of await this.ratings(all.slice(i, i + 5_000).map((c) => c.id))) ratings.set(k, v);
+      const dir = sort.startsWith('-') ? -1 : 1;
+      all.sort((a, b) => {
+        const ra = ratings.get(a.id);
+        const rb = ratings.get(b.id);
+        if (!ra || !rb) return ra ? -1 : rb ? 1 : a.id < b.id ? 1 : -1;
+        return dir * (ra.average - rb.average) || rb.count - ra.count || (a.id < b.id ? 1 : -1);
+      });
+      const ids = all.slice((q.page - 1) * q.pageSize, q.page * q.pageSize).map((c) => c.id);
+      const rows = await prisma.client.findMany({ where: { id: { in: ids } }, include: CLIENT_LIST_INCLUDE });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      return page(await this.listViews(ids.map((id) => byId.get(id)!).filter(Boolean), index), all.length, q);
+    }
     const [rows, total] = await Promise.all([
       prisma.client.findMany({ where, include: CLIENT_LIST_INCLUDE, orderBy: this.orderBy(q.sort), skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
       prisma.client.count({ where }),
@@ -301,7 +322,7 @@ export class ClientService implements OnModuleInit {
     const index = await this.safety.index();
     const c = await this.row(id);
     const [item] = await this.listViews([c], index);
-    const rating = (await this.ratings([id])).get(id) ?? null;
+    const rating = item?.rating ?? null;
     const identities = await prisma.clientIdentity.findMany({ where: { clientId: id }, select: { displayName: true, channel: { select: { platform: true } } }, orderBy: { id: 'asc' } });
     const [addresses, mergedFrom, recent, conversations, counts, block, sales, ordersSum, salesSum] = await Promise.all([
       prisma.clientAddress.findMany({ where: { clientId: id }, include: { wilaya: true, commune: true }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }] }),

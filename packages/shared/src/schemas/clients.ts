@@ -197,6 +197,8 @@ export type ClientListItemView = ClientRefView & {
   cancelCount: number;
   archived: boolean;
   createdAt: string;
+  /** PV-DJABER-04 point 8 — « Évaluation » (column of the list since 31/12): null = no rated order */
+  rating: ClientRatingView | null;
   actions: ActionDescriptor[];
 };
 export type ClientAddressView = AddressView & { id: string; isDefault: boolean };
@@ -216,7 +218,6 @@ export type ClientRatingView = { average: number; count: number };
 export type ClientSocialNamesView = { facebook: string | null; instagram: string | null };
 export type ClientView = ClientListItemView & {
   email: string | null;
-  rating: ClientRatingView | null;
   socialNames: ClientSocialNamesView;
   notes: string | null;
   riskSetManually: boolean;

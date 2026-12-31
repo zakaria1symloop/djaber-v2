@@ -55,4 +55,29 @@ describe('the recap and the confirmation of a pack', () => {
     expect(plain(orderConfirmationText(placed(300), 'fr')!)).toContain('Remise pack : -300 DA');
     expect(orderConfirmationText(placed(), 'fr')).not.toContain('pack');
   });
+  // Houssem 31/12: the customer is told WHICH pack — named by its two products (a pack has no name of its own)
+  it('the pack is named by its two products: in the offer, on the discount line of the recap and of the order', () => {
+    const named = { ...offer, pack: 'Robe satin + Ceinture dorée' };
+    for (const [lang, line] of [
+      ['fr', '🎁 Pack « Robe satin + Ceinture dorée » : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA. Écrivez « pack » pour l’ajouter.'],
+      ['en', '🎁 Pack “Robe satin + Ceinture dorée”: add Ceinture dorée for 1 200 DA instead of 1 500 DA. Reply “pack” to add it.'],
+      ['arabizi', '🎁 Pack « Robe satin + Ceinture dorée »: zid Ceinture dorée b 1 200 DA f blaset 1 500 DA. Ktb « pack » bach nzidouh.'],
+      ['ar', '🎁 باك: زيد Ceinture dorée بـ 1 200 دج بدل 1 500 دج («Robe satin + Ceinture dorée»). اكتب «باك» باش نزيدوه.'],
+    ] as const) {
+      expect(plain(orderRecapText(recap({ packOffer: named }), lang)).split('\n').at(-2)).toBe(line);
+      expect(serverRecapAsked(orderRecapText(recap({ packOffer: named }), lang))).toBe(true);
+    }
+    // the formal Arabic rewrite still applies around the name
+    const msa = withMsaWording(orderRecapText(recap({ packOffer: named }), 'ar'));
+    expect(msa).toContain('🎁 باقة: أضف Ceinture dorée');
+    expect(msa).toContain('(«Robe satin + Ceinture dorée»). اكتب «باك» لإضافته.');
+    const packNames = ['Robe satin + Ceinture dorée'];
+    expect(plain(orderRecapText(recap({ discount: 300, total: 5900, packNames }), 'fr'))).toContain('Remise pack (Robe satin + Ceinture dorée) : -300 DA');
+    expect(withMsaWording(plain(orderRecapText(recap({ discount: 300, total: 5900, packNames }), 'ar')))).toContain('خصم الباقة: 300 دج (Robe satin + Ceinture dorée)');
+    const placed = [{ name: 'create_order', result: { ok: true, number: 'CMD-1', items: [{ name: 'Robe satin', quantity: 1, unitPrice: 4500 }], deliveryFee: 500, discount: 300, packNames, total: 4700, etaDays: '2–5' } }];
+    expect(plain(orderConfirmationText(placed, 'fr')!)).toContain('Remise pack (Robe satin + Ceinture dorée) : -300 DA');
+    expect(plain(orderConfirmationText(placed, 'en')!)).toContain('Pack discount (Robe satin + Ceinture dorée): -300 DA');
+    // two packs in one order
+    expect(plain(orderRecapText(recap({ discount: 500, total: 5700, packNames: ['A + B', 'C + D'] }), 'fr'))).toContain('Remise pack (A + B · C + D) : -500 DA');
+  });
 });

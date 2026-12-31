@@ -7435,5 +7435,6 @@
  "orders.reduction.given": "Vous offrez {amount}",
  "orders.reduction.margin": "Marge restante : {after} (au lieu de {before})",
  "orders.reduction.loss": "Attention : vous vendez à perte ({amount} de perte)",
- "orders.reduction.callNote": "Réduction accordée : {amount}"
+ "orders.reduction.callNote": "Réduction accordée : {amount}",
+ "clients.col.rating": "ÉVALUATION"
 }

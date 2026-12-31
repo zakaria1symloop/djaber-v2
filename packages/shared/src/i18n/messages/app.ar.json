@@ -7435,5 +7435,6 @@
  "orders.reduction.given": "تمنح {amount}",
  "orders.reduction.margin": "الهامش المتبقي: {after} (بدلًا من {before})",
  "orders.reduction.loss": "تنبيه: تبيع بخسارة (خسارة {amount})",
- "orders.reduction.callNote": "تخفيض ممنوح: {amount}"
+ "orders.reduction.callNote": "تخفيض ممنوح: {amount}",
+ "clients.col.rating": "التقييم"
 }

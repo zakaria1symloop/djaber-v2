@@ -7435,5 +7435,6 @@
  "orders.reduction.given": "You give {amount}",
  "orders.reduction.margin": "Margin left: {after} (instead of {before})",
  "orders.reduction.loss": "Warning: you sell at a loss ({amount} lost)",
- "orders.reduction.callNote": "Reduction given: {amount}"
+ "orders.reduction.callNote": "Reduction given: {amount}",
+ "clients.col.rating": "RATING"
 }

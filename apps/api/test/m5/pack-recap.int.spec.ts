@@ -67,7 +67,7 @@ describe('R8 pack at the recap (CDC §6.6.1)', () => {
     expect(t.result.recap).toMatchObject({ subtotal: 4500, packOffer: { id: s.ceinture.id, sourceId: s.robe.id, name: 'Ceinture dorée', price: 1200, was: 1500, discount: 300 } });
     expect(t.result.recap.discount).toBeUndefined();
     const lines = plain(t.text).split('\n');
-    expect(lines.at(-2)).toBe('🎁 Pack : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA. Écrivez « pack » pour l’ajouter.');
+    expect(lines.at(-2)).toBe('🎁 Pack « Robe satin bordeaux + Ceinture dorée » : ajoutez Ceinture dorée pour 1 200 DA au lieu de 1 500 DA. Écrivez « pack » pour l’ajouter.');
     expect(lines.at(-1)).toContain('Répondez « oui »');
     // REC-03: one impression of the pack, no conversion without its second product
     expect(await db.recommendation.findUniqueOrThrow({ where: { id: s.rule.id } })).toMatchObject({ impressions: 1, conversions: 0 });
@@ -88,11 +88,11 @@ describe('R8 pack at the recap (CDC §6.6.1)', () => {
     expect(t.result.recap).toMatchObject({ subtotal: 6000, discount: 300 });
     expect(t.result.recap.packOffer).toBeUndefined();
     const fee = t.result.recap.deliveryFee;
-    expect(plain(t.text)).toContain('Remise pack : -300 DA');
+    expect(plain(t.text)).toContain('Remise pack (Robe satin bordeaux + Ceinture dorée) : -300 DA');
     expect(t.result.recap.total).toBe(5700 + fee);
     expect(t.run.inputTokens).toBe(0);
     const done = await say(s, sender, 'oui');
-    expect(plain(done.text)).toContain('Remise pack : -300 DA');
+    expect(plain(done.text)).toContain('Remise pack (Robe satin bordeaux + Ceinture dorée) : -300 DA');
     const [order] = await ordersOf(s);
     expect(order).toMatchObject({ subtotal: 6000, discount: 300, total: 5700 + fee });
     expect(order!.items.map((i) => i.productId).sort()).toEqual([s.robe.id, s.ceinture.id].sort());

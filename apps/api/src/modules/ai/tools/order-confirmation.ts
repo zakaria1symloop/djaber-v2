@@ -64,7 +64,7 @@ const lastDrop = (history: OrderCallHistory | undefined): number => Math.max(0, 
 /** The latest recap an earlier turn of this conversation / session showed (fresh), with its core and its wording. */
 export type LatestRecap = { draft: string; core: string | null; wording: (RecapWording & { wilaya: string | null }) | null; at: Date; /** journey retest R8-1 */ order: DraftOrder | null; /** journey retest R8-1: every word the recap showed (names, items, place) */ shown: string; /** R8: the pack this recap offered */ packOffer: PackOffer | null; /** PV-03 D6: the delivery companies this recap asked the customer to choose from */ courierChoice: CourierCompany[] | null };
 /** R8 (PV-DJABER-02, CDC §6.6.1 « pack au récapitulatif »): the product offered with a recap — its price with the pack, and alone. */
-export type PackOffer = { id: string; sourceId: string; name: string; price: number; was: number; discount: number };
+export type PackOffer = { id: string; sourceId: string; name: string; price: number; was: number; discount: number; /** Houssem 31/12: the pack named by its two products (« Robe + Ceinture ») */ pack?: string };
 export const packOfferOf = (result: unknown): PackOffer | null => {
   const o = (result as { recap?: { packOffer?: Partial<PackOffer> } } | null)?.recap?.packOffer;
   return o && typeof o.id === 'string' && typeof o.name === 'string' && typeof o.price === 'number' && typeof o.was === 'number' ? (o as PackOffer) : null;
