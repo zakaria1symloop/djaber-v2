@@ -8,6 +8,7 @@ import { ActionsMenu, Banner, Button, buttonClass, MetricTile, SheetSection, Sid
 import { Ltr } from '@djaber/ui';
 import type { ReactNode } from 'react';
 import { QueryError } from '@/components/global-states';
+import { RatingValue } from '@/features/catalog/ui';
 import { SaleStatusPill } from '@/features/gds/ui';
 import { decimalLabel } from '@/features/orders/logic';
 import { Link } from '@/i18n/navigation';
@@ -120,6 +121,24 @@ export function ClientDetailBody({ client: c, pillInHeader = false }: { client: 
           <div>
             <dt className="ts-label-micro text-text-muted">{t('clients.sheet.channels')}</dt>
             <dd>{c.channels.length ? c.channels.map((ch) => `${t(`clients.channel.${ch.platform}`)} · ${ch.name}`).join(', ') : '—'}</dd>
+          </div>
+          {/* PV-DJABER-04 point 8: the client's own name on Facebook / Instagram (shown when it wrote on that network) */}
+          {c.socialNames?.facebook ? (
+            <div data-testid="client-facebook-name">
+              <dt className="ts-label-micro text-text-muted">{t('clients.sheet.facebookName')}</dt>
+              <dd>{c.socialNames.facebook}</dd>
+            </div>
+          ) : null}
+          {c.socialNames?.instagram ? (
+            <div data-testid="client-instagram-name">
+              <dt className="ts-label-micro text-text-muted">{t('clients.sheet.instagramName')}</dt>
+              <dd>{c.socialNames.instagram}</dd>
+            </div>
+          ) : null}
+          {/* PV-DJABER-04 point 8: the average of the ratings the client gave after delivery */}
+          <div data-testid="client-rating">
+            <dt className="ts-label-micro text-text-muted">{t('clients.sheet.rating')}</dt>
+            <dd>{c.rating ? <RatingValue rating={c.rating} long /> : <span className="text-text-muted">{t('clients.sheet.noRating')}</span>}</dd>
           </div>
           {c.tags.length ? (
             <div>

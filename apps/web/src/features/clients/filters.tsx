@@ -13,7 +13,7 @@ import { useLocaleCode, useT } from '@/lib/i18n';
 import { filterBool, filterList, filterText, formatSort, parseSort } from '@/lib/list-state';
 import type { ListController } from '@/lib/use-list-state';
 import { CLIENT_SORTS } from './contracts';
-import { activeChips, CLIENT_DATE_PRESETS, CLIENT_SOURCES, LAST_ORDER_FILTERS, matchPreset, ORDER_CHIPS, orderChipsPatch, orderChipsValue, presetRange, QUALITY_FILTERS, withoutValue } from './spec';
+import { activeChips, CLIENT_DATE_PRESETS, CLIENT_RATING_FILTERS, CLIENT_SOURCES, LAST_ORDER_FILTERS, matchPreset, ORDER_CHIPS, orderChipsPatch, orderChipsValue, presetRange, QUALITY_FILTERS, withoutValue } from './spec';
 
 const NO_CONVERSATION = '__none';
 
@@ -134,6 +134,7 @@ export function ClientsActiveFilters({ list }: { list: ListController }) {
       return w ? (locale === 'ar' ? w.nameAr : w.nameFr) : id;
     },
     created: (range) => t('clients.chip.created', { range }),
+    rating: Object.fromEntries(CLIENT_RATING_FILTERS.map((v) => [v, t('clients.chip.rating', { rating: t(`clients.filter.rating.${v}`) })])),
     blocked: t('enum.Client.blocked'),
     archived: t('clients.filter.archived'),
     date: (day) => formatDate(`${day}T12:00:00Z`, locale),
@@ -219,6 +220,10 @@ export function ClientsFilterPanel({ open, onClose, list, tags, total }: { open:
       </FilterGroup>
       <FilterGroup label={t('clients.filter.lastOrder')} source="Client.lastOrderAt">
         <FilterChips label={t('clients.filter.lastOrder')} options={opts(LAST_ORDER_FILTERS, 'clients.filter.lastOrder')} value={filterText(s, 'lastOrder') ? [filterText(s, 'lastOrder')] : []} onChange={(v) => list.setFilter('lastOrder', v[0] ?? null)} />
+      </FilterGroup>
+      {/* PV-DJABER-04 point 8: the average rating the client gave its delivered orders */}
+      <FilterGroup label={t('clients.filter.rating')} source="avg(Order.reviewRating)">
+        <FilterChips label={t('clients.filter.rating')} multiple options={opts(CLIENT_RATING_FILTERS, 'clients.filter.rating')} value={filterList(s, 'rating')} onChange={(v) => list.setFilter('rating', v)} />
       </FilterGroup>
       <FilterGroup label={t('common.wilaya')} source="ClientAddress.wilayaId">
         <FilterCheckList options={wilayaOptions} value={filterList(s, 'wilayaId')} onChange={(v) => list.setFilter('wilayaId', v)} searchPlaceholder={t('clients.filter.wilayaSearch')} emptyLabel={t('geo.empty')} maxHeight={160} />

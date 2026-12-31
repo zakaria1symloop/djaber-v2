@@ -1,6 +1,6 @@
 // Clients list — URL state definition (06 §10 "Clients [CLI-03 filter panel]", api-contract §4 `ClientsQuery`), date
 // presets, active filter chips, list pill. Pure functions (unit tested); the page wires them to `useListState`.
-import { clientPillOf } from '@djaber/shared';
+import { CLIENT_RATING_FILTERS, clientPillOf } from '@djaber/shared';
 import type { PillEnum } from '@djaber/ui';
 import { matchPreset, presetRange, type DatePreset } from '@/features/catalog/products-list/spec';
 import type { ApiQuery, ListSpec, ListState } from '@/lib/list-state';
@@ -29,6 +29,8 @@ export const CLIENTS_LIST: ListSpec = {
     createdTo: 'date',
     blocked: 'bool',
     archived: 'bool',
+    // PV-DJABER-04 point 8: the client's « Évaluation » (average of its rated orders)
+    rating: 'list',
   },
   sorts: CLIENT_SORTS,
   defaultSort: '-lastOrderAt',
@@ -38,6 +40,7 @@ export const CLIENT_SOURCES = ['ai', 'manual', 'import', 'api'] as const;
 export const QUALITY_FILTERS = ['placeholder', 'no_phone', 'no_address', 'duplicates'] as const;
 export const LAST_ORDER_FILTERS = ['lt30', '30_90', 'gt90', 'never'] as const;
 export const CLIENT_DATE_PRESETS = ['7d', '30d'] as const satisfies readonly DatePreset[];
+export { CLIENT_RATING_FILTERS };
 export { matchPreset, presetRange };
 
 /**
@@ -87,6 +90,7 @@ export type ChipLabels = {
   wilaya: (names: string) => string;
   wilayaName: (id: string) => string;
   created: (range: string) => string;
+  rating: Record<string, string>;
   blocked: string;
   archived: string;
   date: (day: string) => string;
@@ -127,6 +131,7 @@ export function activeChips(s: ListState, l: ChipLabels): Chip[] {
   const a = filterText(s, 'createdFrom');
   const b = filterText(s, 'createdTo');
   if (a || b) chips.push({ key: 'createdFrom', label: l.created([a ? l.date(a) : '…', b ? l.date(b) : '…'].join(' → ')), clear: { createdFrom: null, createdTo: null } });
+  for (const v of filterList(s, 'rating')) chips.push({ key: `rating:${v}`, label: l.rating[v] ?? v, clear: { rating: null } });
   if (filterBool(s, 'blocked')) chips.push({ key: 'blocked', label: l.blocked, clear: { blocked: null } });
   if (filterBool(s, 'archived')) chips.push({ key: 'archived', label: l.archived, clear: { archived: null } });
   return chips;

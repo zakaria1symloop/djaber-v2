@@ -20,6 +20,7 @@ import {
   type UpdateClientInput,
 } from '@djaber/shared';
 import { AuditService } from '../../core/audit/audit.service';
+import { ConfigService } from '../../core/config/config.service';
 import { AppException, notFound } from '../../core/errors/app.exception';
 import { lockRowById } from '../../core/lock';
 import { page, type Page } from '../../core/http/pagination';
@@ -43,6 +44,15 @@ export const CLIENT_LIST_INCLUDE = {
   _count: { select: { addresses: true, conversations: true } },
 } satisfies Prisma.ClientInclude;
 type ClientRow = Prisma.ClientGetPayload<{ include: typeof CLIENT_LIST_INCLUDE }>;
+/**
+ * PV-DJABER-04 point 8 — the client's « Évaluation » as shown (one decimal): the average rating (1 to 5, D5) of its rated orders.
+ * One expression for the filter, the sheet and the export, so they agree.
+ */
+const CLIENT_RATING = Prisma.sql`(SELECT round(avg(o."reviewRating")::numeric, 1) FROM "Order" o WHERE o."workspaceId" = c."workspaceId" AND o."clientId" = c."id" AND o."reviewRating" IS NOT NULL)`;
+type RatingRow = { id: string; average: Prisma.Decimal | number | string; count: number };
+/** The client's names on one platform (its identities on the shop's pages), distinct, joined. */
+const namesOn = (identities: { displayName: string | null; channel: { platform: string } }[], platform: 'facebook' | 'instagram'): string | null =>
+  [...new Set(identities.filter((i) => i.channel.platform === platform).map((i) => i.displayName?.trim()).filter((n): n is string => !!n))].join(', ') || null;
 
 const isPhoneConflict = (e: unknown) => (e as { code?: string } | null)?.code === 'P2002';
 const userAction = (key: string, permission: MerchantPermission, reasonCode?: string | null, primary = false) => {
@@ -59,6 +69,7 @@ export class ClientService implements OnModuleInit {
     private readonly exports: ExportService,
     private readonly outbox: OutboxService,
     private readonly audit: AuditService,
+    private readonly config: ConfigService,
   ) {}
 
   onModuleInit() {
@@ -74,6 +85,28 @@ export class ClientService implements OnModuleInit {
         AND EXISTS (SELECT 1 FROM "Client" d WHERE d."workspaceId" = c."workspaceId" AND d."deletedAt" IS NULL AND d."id" <> c."id" AND NOT d."isPlaceholder"
                     AND (lower(d."name") = lower(c."name") OR (c."phone2" IS NOT NULL AND d."phone" = c."phone2")))`;
     return rows.map((r) => r.id);
+  }
+
+  /** PV-DJABER-04 point 8: the clients whose rating matches one of the numeric chips (≥ 4 · ≥ 3 · < 3). */
+  private async ratedIds(chips: readonly string[]): Promise<string[]> {
+    const parts: Prisma.Sql[] = [];
+    if (chips.includes('4plus')) parts.push(Prisma.sql`${CLIENT_RATING} >= 4`);
+    if (chips.includes('3plus')) parts.push(Prisma.sql`${CLIENT_RATING} >= 3`);
+    if (chips.includes('under3')) parts.push(Prisma.sql`${CLIENT_RATING} < 3`);
+    if (!parts.length) return [];
+    const rows = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT c."id" FROM "Client" c WHERE c."workspaceId" = ${TenantContext.workspaceId()}::uuid AND (${Prisma.join(parts, ' OR ')})`;
+    return rows.map((r) => r.id);
+  }
+
+  /** PV-DJABER-04 point 8: the « Évaluation » of these clients (absent ⇒ no rated order), rounded as `CLIENT_RATING`. */
+  private async ratings(ids: string[]): Promise<Map<string, { average: number; count: number }>> {
+    if (!ids.length) return new Map();
+    const rows = await prisma.$queryRaw<RatingRow[]>`
+      SELECT o."clientId" AS id, round(avg(o."reviewRating")::numeric, 1) AS average, count(*)::int AS count
+      FROM "Order" o WHERE o."workspaceId" = ${TenantContext.workspaceId()}::uuid AND o."reviewRating" IS NOT NULL AND o."clientId" = ANY(${ids}::uuid[])
+      GROUP BY o."clientId"`;
+    return new Map(rows.map((r) => [r.id, { average: Number(r.average), count: Number(r.count) }]));
   }
 
   private async where(q: ClientsQuery, index: BlockIndex): Promise<Prisma.ClientWhereInput> {
@@ -114,6 +147,12 @@ export class ClientService implements OnModuleInit {
     const to = q.createdTo ?? q.to;
     if (from) and.push({ createdAt: { gte: algiersDayStart(from) } });
     if (to) and.push({ createdAt: { lt: algiersDayEnd(to) } });
+    if (q.rating?.length) {
+      const or: Prisma.ClientWhereInput[] = [];
+      if (q.rating.some((r) => r !== 'none')) or.push({ id: { in: await this.ratedIds(q.rating) } });
+      if (q.rating.includes('none')) or.push({ orders: { none: { reviewRating: { not: null } } } });
+      and.push({ OR: or });
+    }
     // a client to call back is never a blocked one (unless the blocked filter says otherwise)
     const blocked = q.blocked ?? (q.unconfirmed ? false : undefined);
     if (blocked !== undefined) {
@@ -262,6 +301,8 @@ export class ClientService implements OnModuleInit {
     const index = await this.safety.index();
     const c = await this.row(id);
     const [item] = await this.listViews([c], index);
+    const rating = (await this.ratings([id])).get(id) ?? null;
+    const identities = await prisma.clientIdentity.findMany({ where: { clientId: id }, select: { displayName: true, channel: { select: { platform: true } } }, orderBy: { id: 'asc' } });
     const [addresses, mergedFrom, recent, conversations, counts, block, sales, ordersSum, salesSum] = await Promise.all([
       prisma.clientAddress.findMany({ where: { clientId: id }, include: { wilaya: true, commune: true }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }] }),
       prisma.client.findMany({ where: { mergedIntoId: id }, select: { id: true, name: true, deletedAt: true, updatedAt: true } }),
@@ -287,6 +328,8 @@ export class ClientService implements OnModuleInit {
     return {
       ...item!,
       email: c.email,
+      rating,
+      socialNames: { facebook: namesOn(identities, 'facebook'), instagram: namesOn(identities, 'instagram') },
       notes: c.notes,
       riskSetManually: c.riskSetManually,
       mergedIntoId: c.mergedIntoId,
@@ -610,8 +653,37 @@ export class ClientService implements OnModuleInit {
     const index = await this.safety.index();
     // the selected rows, archived ones included (the list of archived clients exported an empty file); a merged card is no client
     const where = q.ids?.length ? { id: { in: q.ids }, mergedIntoId: null } : await this.where({ ...q, page: 1, pageSize: 25 } as ClientsQuery, index);
-    const rows = await prisma.client.findMany({ where, orderBy: this.orderBy(q.sort), take: 50_000 });
+    const rows = await prisma.client.findMany({
+      where,
+      orderBy: this.orderBy(q.sort),
+      take: 50_000,
+      include: {
+        identities: { select: { displayName: true, channel: { select: { platform: true } } }, orderBy: { id: 'asc' } },
+        addresses: { include: { wilaya: true, commune: true }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }], take: 1 },
+        conversations: { where: { deletedAt: null }, select: { id: true, lastMessageAt: true, channel: { select: { platform: true } } }, orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }] },
+      },
+    });
     const h = HEADERS[locale] ?? HEADERS.fr;
+    // PV-DJABER-04 point 8: wilaya and commune of the address the sheet shows (the default one, else the last order's — not a
+    // cancelled one first), the names on Facebook / Instagram, the latest conversation on each (a link to the Djaber inbox), the rating
+    const noAddress = rows.filter((r) => !r.addresses.length).map((r) => r.id);
+    const orderPlaces = new Map<string, { status: string; wilaya: { nameFr: string; nameAr: string } | null; commune: { nameFr: string; nameAr: string } | null; communeText: string | null }>();
+    for (let i = 0; i < noAddress.length; i += 5_000) {
+      const orders = await prisma.order.findMany({ where: { clientId: { in: noAddress.slice(i, i + 5_000) }, wilayaId: { not: null } }, select: { clientId: true, status: true, communeText: true, wilaya: true, commune: true }, orderBy: [{ orderedAt: 'desc' }, { id: 'desc' }] });
+      for (const o of orders) {
+        if (!o.clientId) continue;
+        const seen = orderPlaces.get(o.clientId);
+        if (!seen || (seen.status === 'cancelled' && o.status !== 'cancelled')) orderPlaces.set(o.clientId, o);
+      }
+    }
+    const ratings = new Map<string, { average: number; count: number }>();
+    for (let i = 0; i < rows.length; i += 5_000) for (const [k, v] of await this.ratings(rows.slice(i, i + 5_000).map((r) => r.id))) ratings.set(k, v);
+    const web = this.config.get('PUBLIC_WEB_URL').replace(/\/$/, '');
+    const placeOf = (r: { id: string; addresses: { wilaya: { nameFr: string; nameAr: string }; commune: { nameFr: string; nameAr: string } | null; communeText: string | null }[] }) => r.addresses[0] ?? orderPlaces.get(r.id) ?? null;
+    const conversationOn = (r: { conversations: { id: string; channel: { platform: string } }[] }, platform: 'facebook' | 'instagram') => {
+      const cv = r.conversations.find((x) => x.channel.platform === platform);
+      return cv ? `${web}/${locale}/inbox/${cv.id}` : '';
+    };
     type R = (typeof rows)[number];
     // Houssem live 25/11 UX-094: the list shows BLOQUÉ / RISQUE / FIABLE on each client and the export had no such column — the
     // same pill as the list (`clientPillOf`), written in words; « à compléter » and « nouveau » are not a risk and stay empty
@@ -635,13 +707,20 @@ export class ClientService implements OnModuleInit {
         { header: h.lastOrder, value: (r: R) => exportDateTime(r.lastOrderAt) },
         { header: h.risk, value: riskCell },
         { header: h.tags, value: (r: R) => r.tags.join(', ') },
+        { header: h.wilaya, value: (r: R) => { const p = placeOf(r); return p?.wilaya ? (locale === 'ar' ? p.wilaya.nameAr : p.wilaya.nameFr) : ''; } },
+        { header: h.commune, value: (r: R) => { const p = placeOf(r); return p ? (communeNameOf(p, locale) ?? '') : ''; } },
+        { header: h.facebookName, value: (r: R) => namesOn(r.identities, 'facebook') ?? '' },
+        { header: h.instagramName, value: (r: R) => namesOn(r.identities, 'instagram') ?? '' },
+        { header: h.facebookConversation, value: (r: R) => conversationOn(r, 'facebook') },
+        { header: h.instagramConversation, value: (r: R) => conversationOn(r, 'instagram') },
+        { header: h.rating, value: (r: R) => ratings.get(r.id)?.average ?? '' },
       ],
     };
   }
 }
 
 const HEADERS = {
-  fr: { sheet: 'Clients', name: 'Nom', phone: 'Téléphone', email: 'E-mail', source: 'Source', orders: 'Commandes + ventes', spent: 'Dépensé (DA)', lastOrder: 'Dernière commande', risk: 'Risque', tags: 'Étiquettes' },
-  en: { sheet: 'Clients', name: 'Name', phone: 'Phone', email: 'E-mail', source: 'Source', orders: 'Orders + sales', spent: 'Spent (DA)', lastOrder: 'Last order', risk: 'Risk', tags: 'Tags' },
-  ar: { sheet: 'العملاء', name: 'الاسم', phone: 'الهاتف', email: 'البريد الإلكتروني', source: 'المصدر', orders: 'الطلبات + المبيعات', spent: 'المصروف (DA)', lastOrder: 'آخر طلب', risk: 'الخطر', tags: 'الوسوم' },
+  fr: { sheet: 'Clients', name: 'Nom', phone: 'Téléphone', email: 'E-mail', source: 'Source', orders: 'Commandes + ventes', spent: 'Dépensé (DA)', lastOrder: 'Dernière commande', risk: 'Risque', tags: 'Étiquettes', wilaya: 'Wilaya', commune: 'Commune', facebookName: 'Nom Facebook', instagramName: 'Nom Instagram', facebookConversation: 'Conversation Facebook', instagramConversation: 'Conversation Instagram', rating: 'Évaluation' },
+  en: { sheet: 'Clients', name: 'Name', phone: 'Phone', email: 'E-mail', source: 'Source', orders: 'Orders + sales', spent: 'Spent (DA)', lastOrder: 'Last order', risk: 'Risk', tags: 'Tags', wilaya: 'Wilaya', commune: 'Commune', facebookName: 'Facebook name', instagramName: 'Instagram name', facebookConversation: 'Facebook conversation', instagramConversation: 'Instagram conversation', rating: 'Rating' },
+  ar: { sheet: 'العملاء', name: 'الاسم', phone: 'الهاتف', email: 'البريد الإلكتروني', source: 'المصدر', orders: 'الطلبات + المبيعات', spent: 'المصروف (DA)', lastOrder: 'آخر طلب', risk: 'الخطر', tags: 'الوسوم', wilaya: 'الولاية', commune: 'البلدية', facebookName: 'الاسم على فيسبوك', instagramName: 'الاسم على إنستغرام', facebookConversation: 'محادثة فيسبوك', instagramConversation: 'محادثة إنستغرام', rating: 'التقييم' },
 } as const;

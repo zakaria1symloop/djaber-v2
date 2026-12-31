@@ -21,6 +21,7 @@ const labels: ChipLabels = {
   wilaya: (n) => `wilaya:${n}`,
   wilayaName: (id) => `W${id}`,
   created: (r) => `créé ${r}`,
+  rating: { '4plus': '≥ 4', none: 'sans note' },
   blocked: 'bloqué',
   archived: 'archivés',
   date: (d) => d,
@@ -48,6 +49,17 @@ describe('active chips', () => {
   it('one chip per group, ranges merged', () => {
     const s = parseListState(CLIENTS_LIST, params('q=ami&source=ai&minSpent=1000&maxSpent=5000&neverOrdered=1&channelId=c1&tags=vip,fidèle&createdFrom=2026-10-01'));
     expect(activeChips(s, labels).map((c) => c.label)).toEqual(['q:ami', 'IA', 'tags:vip, fidèle', 'canal:#c1', 'jamais', 'dépensé 1000 DA – 5000 DA', 'créé 2026-10-01 → …']);
+  });
+});
+
+describe('« Évaluation » (PV-DJABER-04 point 8)', () => {
+  it('several chips at once, sent to the API, one chip each, cleared together', () => {
+    const st = parseListState(CLIENTS_LIST, params('rating=4plus,none'));
+    expect(st.filters).toEqual({ rating: ['4plus', 'none'] });
+    expect(clientsQuery(listApiQuery(st))).toMatchObject({ rating: ['4plus', 'none'] });
+    const chips = activeChips(st, labels);
+    expect(chips.map((c) => c.label)).toEqual(['≥ 4', 'sans note']);
+    expect(chips[0]!.clear).toEqual({ rating: null });
   });
 });
 

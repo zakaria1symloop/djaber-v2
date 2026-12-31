@@ -124,6 +124,8 @@ export const BulkDeleteClientsSchema = z.object({ ids, archive: z.boolean().opti
 export const DeleteClientQuerySchema = z.object({ archive: flag.optional() }).strict();
 
 // --- list query (06 §10 "Clients") ------------------------------------------------------------------------------------
+/** PV-DJABER-04 point 8 — the chips of the filter « Évaluation » (the same as the products, point 6). */
+export const CLIENT_RATING_FILTERS = ['4plus', '3plus', 'under3', 'none'] as const;
 export const ClientsQuerySchema = z
   .object({
     page: z.coerce.number().int().min(1).default(1),
@@ -160,6 +162,8 @@ export const ClientsQuerySchema = z
     from: day.optional(),
     to: day.optional(),
     blocked: flag.optional(),
+    /** PV-DJABER-04 point 8: the client's « Évaluation » (average of its rated orders, one decimal) — ≥ 4 · ≥ 3 · < 3 · none; several ⇒ any */
+    rating: csv(z.enum(CLIENT_RATING_FILTERS)).optional(),
     q: z.string().trim().max(120).optional(),
   })
   .strict();
@@ -203,8 +207,17 @@ export type ClientAddressView = AddressView & { id: string; isDefault: boolean }
 export type ClientMetricsView = { orders: number; delivered: number; spent: number; ordersSpent: number; sales: number; salesSpent: number; salesDue: number; returns: number; returnPct: number; cancels: number; conversations: number; lastOrderAt: string | null };
 /** Counter sale of a client (drafts left out), latest first. */
 export type ClientSaleItemView = { id: string; number: string; soldAt: string; total: number; status: 'completed' | 'cancelled'; paymentStatus: 'unpaid' | 'partial' | 'paid' };
+/**
+ * PV-DJABER-04 point 8 — the client's « Évaluation »: the average of the ratings (1 to 5, D5) it gave its delivered orders, one
+ * decimal, and the number of those orders.
+ */
+export type ClientRatingView = { average: number; count: number };
+/** PV-DJABER-04 point 8 — the client's own name on Facebook / on Instagram (its profiles on the shop's pages; several, joined). */
+export type ClientSocialNamesView = { facebook: string | null; instagram: string | null };
 export type ClientView = ClientListItemView & {
   email: string | null;
+  rating: ClientRatingView | null;
+  socialNames: ClientSocialNamesView;
   notes: string | null;
   riskSetManually: boolean;
   mergedIntoId: string | null;

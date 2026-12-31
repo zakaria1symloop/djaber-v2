@@ -7409,5 +7409,15 @@
  "settings.options.cartReminders.text.help": "النص نفسه لكل تذكير، بكل لغة. يُرسل التذكير بلغة العميل؛ اللغة التي تُترك فارغة يُرسل فيها نص جابر (الظاهر بالرمادي).",
  "settings.options.cartReminders.text.empty": "فارغ: يُرسل نص جابر.",
  "settings.options.cartReminders.text.save": "حفظ النص",
- "settings.options.cartReminders.text.saved": "تم حفظ نص التذكيرات."
+ "settings.options.cartReminders.text.saved": "تم حفظ نص التذكيرات.",
+ "clients.filter.rating": "التقييم",
+ "clients.filter.rating.4plus": "4 ★ فأكثر",
+ "clients.filter.rating.3plus": "3 ★ فأكثر",
+ "clients.filter.rating.under3": "أقل من 3 ★",
+ "clients.filter.rating.none": "بدون تقييم",
+ "clients.chip.rating": "التقييم: {rating}",
+ "clients.sheet.facebookName": "الاسم على فيسبوك",
+ "clients.sheet.instagramName": "الاسم على إنستغرام",
+ "clients.sheet.rating": "التقييم",
+ "clients.sheet.noRating": "لا تقييم بعد"
 }

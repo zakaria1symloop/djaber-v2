@@ -7409,5 +7409,15 @@
  "settings.options.cartReminders.text.help": "The same text for every reminder, in each language. The reminder goes in the customer's language; a language left empty sends the Djaber text (shown in grey).",
  "settings.options.cartReminders.text.empty": "Empty: the Djaber text is sent.",
  "settings.options.cartReminders.text.save": "Save the text",
- "settings.options.cartReminders.text.saved": "Reminder text saved."
+ "settings.options.cartReminders.text.saved": "Reminder text saved.",
+ "clients.filter.rating": "RATING",
+ "clients.filter.rating.4plus": "4 ★ and up",
+ "clients.filter.rating.3plus": "3 ★ and up",
+ "clients.filter.rating.under3": "Under 3 ★",
+ "clients.filter.rating.none": "No rating",
+ "clients.chip.rating": "Rating: {rating}",
+ "clients.sheet.facebookName": "FACEBOOK NAME",
+ "clients.sheet.instagramName": "INSTAGRAM NAME",
+ "clients.sheet.rating": "RATING",
+ "clients.sheet.noRating": "No rating yet"
 }

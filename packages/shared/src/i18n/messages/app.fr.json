@@ -7409,5 +7409,15 @@
  "settings.options.cartReminders.text.help": "Le même texte pour chaque relance, dans chaque langue. La relance part dans la langue du client ; une langue laissée vide envoie le texte de Djaber (affiché en gris).",
  "settings.options.cartReminders.text.empty": "Vide : le texte de Djaber est envoyé.",
  "settings.options.cartReminders.text.save": "Enregistrer le texte",
- "settings.options.cartReminders.text.saved": "Texte des relances enregistré."
+ "settings.options.cartReminders.text.saved": "Texte des relances enregistré.",
+ "clients.filter.rating": "ÉVALUATION",
+ "clients.filter.rating.4plus": "4 ★ et plus",
+ "clients.filter.rating.3plus": "3 ★ et plus",
+ "clients.filter.rating.under3": "Moins de 3 ★",
+ "clients.filter.rating.none": "Sans évaluation",
+ "clients.chip.rating": "Évaluation : {rating}",
+ "clients.sheet.facebookName": "NOM FACEBOOK",
+ "clients.sheet.instagramName": "NOM INSTAGRAM",
+ "clients.sheet.rating": "ÉVALUATION",
+ "clients.sheet.noRating": "Pas encore de note"
 }
